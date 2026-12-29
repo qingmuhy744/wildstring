@@ -804,10 +804,15 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 				t.Fatal(res.Code, res.Body.String())
 			}
 		}
-		upload := func(name string, data []byte, library string, want int) {
+		upload := func(name string, data []byte, library string, want int, fields ...string) {
 			t.Helper()
 			var body bytes.Buffer
 			form := multipart.NewWriter(&body)
+			for _, field := range fields {
+				if err := form.WriteField(field, "music.mp3"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			item, err := form.CreateFormFile("file", name)
 			if err != nil {
 				t.Fatal(err)
@@ -842,9 +847,12 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		upload("family.mp3", data, "all", 422)
 		upload("family.mp3", data, "missing", 403)
 		upload("family.lrc", data, lib.ID, 403)
+		for _, field := range []string{"relative_path", "override_artist", "override_album"} {
+			upload("family.mp3", data, lib.ID, 403, field)
+		}
 		upload("family.mp3", data, lib.ID, 200)
 		upload("Family.mp3", append(bytes.Clone(data), 0), lib.ID, 202)
-		upload("renamed.mp3", data, lib.ID, 202)
+		upload("renamed.mp3", data, lib.ID, 200)
 		change("owner", false, 200)
 		upload("another.mp3", data, lib.ID, 403)
 	})

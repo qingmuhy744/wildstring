@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,7 +14,7 @@ import (
 const canManageMusic = `(EXISTS(SELECT FROM user_library_access a WHERE a.library_id=l.id AND a.user_id=$1 AND a.role='manager'))`
 const canEditMusic = `(EXISTS(SELECT FROM user_library_access a WHERE a.library_id=l.id AND a.user_id=$1 AND a.role IN ('editor','manager')))`
 
-func (s *server) queueMusic(w http.ResponseWriter, r *http.Request, u user, library string, source *os.Root, name, format, artist, album string, conflict, needsReview bool) error {
+func (s *server) queueMusic(w http.ResponseWriter, r *http.Request, u user, library string, source *os.Root, name, format, digest string, conflict, needsReview bool) error {
 	ctx := r.Context()
 	f, err := source.Open(name)
 	if err != nil {
@@ -35,39 +34,32 @@ func (s *server) queueMusic(w http.ResponseWriter, r *http.Request, u user, libr
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
 	}
-	if artist == "" {
-		artist = tags.first("artist")
-	}
-	if album == "" {
-		album = tags.first("album")
-	}
 	id, err := agentID()
 	if err != nil {
 		return err
 	}
 	dir := filepath.Join("submissions", id)
-	if err = s.media.MkdirAll(dir, 0700); err != nil {
+	if err = s.media.MkdirAll("submissions", 0700); err != nil {
 		return err
 	}
-	v := mediaSubmission{ID: id, Kind: "music", LibraryID: library, SubmitterID: u.ID, Title: title, FileName: filepath.Base(name), Path: filepath.Join(dir, filepath.Base(name)), ContentType: mediaTypes[format].media, Author: artist, Description: album, Data: object{"name": name, "review_required": needsReview}, Status: "pending"}
+	if err = s.media.Rename(filepath.Base(source.Name()), dir); err != nil {
+		return err
+	}
+	v := mediaSubmission{
+		ID: id, Kind: "music", LibraryID: library, SubmitterID: u.ID, Status: "pending",
+		Title: title, FileName: name, Path: filepath.Join(dir, name), ContentType: mediaTypes[format].media,
+		Author: tags.first("artist"), Description: tags.first("album"),
+		Data: object{"name": name, "source_sha256": digest, "review_required": needsReview},
+	}
 	if conflict {
 		v.Status = "conflict"
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			_ = s.media.Remove(v.Path)
-			_ = s.media.Remove(dir)
+			_ = s.media.RemoveAll(dir)
 		}
 	}()
-	out, err := s.media.OpenFile(v.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, io.NewSectionReader(f, 0, stat.Size()))
-	if err = errors.Join(copyErr, out.Close()); err != nil {
-		return err
-	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -90,14 +82,13 @@ func (s *server) publishMusic(ctx context.Context, tx pgx.Tx, v mediaSubmission)
 		return "", failure(409, "preview_unavailable")
 	}
 	defer source.Close()
-	storage, release, _, err := s.musicStorageRoot(ctx, v.LibraryID)
+	dest, err := s.openMusicImportTarget(ctx, v.LibraryID)
 	if err != nil {
 		return "", err
 	}
-	defer release()
-	dir := filepath.Join("imported", importID(v.LibraryID))
-	if err = storage.MkdirAll(dir, 0700); err != nil {
-		return "", err
+	defer dest.release()
+	if dest.mode != "copy" {
+		return "", failure(409, "local_copy_required")
 	}
 	name := stringField(v.Data, "name")
 	if v.Data["resolved"] == true {
@@ -105,7 +96,7 @@ func (s *server) publishMusic(ctx context.Context, tx pgx.Tx, v mediaSubmission)
 	}
 	format := strings.ToLower(strings.TrimPrefix(filepath.Ext(v.FileName), "."))
 	opts := importOverrides{addOnly: true, artist: v.Author, album: v.Description, identityName: name, sourceName: name, review: object{"title": v.Title}}
-	err = importTrack(ctx, tx, source, storage.Name(), filepath.Join(storage.Name(), dir), v.LibraryID, "web-upload", v.FileName, format, opts)
+	err = importTrack(ctx, tx, source, dest.storage.Name(), dest.managed, v.LibraryID, "web-upload", v.FileName, format, opts)
 	if errors.Is(err, errTrackUploadConflict) {
 		return "", failure(409, "track_upload_conflict")
 	}

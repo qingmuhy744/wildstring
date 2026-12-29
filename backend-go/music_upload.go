@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -188,7 +190,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil {
 		return err
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, (502 << 20))
+	r.Body = http.MaxBytesReader(w, r.Body, 510<<20)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
@@ -197,6 +199,26 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return failure(422, "invalid_request")
 	}
 	defer r.MultipartForm.RemoveAll()
+	intent := r.FormValue("intent")
+	if (intent != "" && intent != "add") || len(r.Form["intent"]) > 1 || len(r.MultipartForm.File["file"]) != 1 {
+		return failure(422, "invalid_request")
+	}
+	addOnly = addOnly || intent == "add"
+	if addOnly {
+		if remoteAccount != nil {
+			return failure(409, "local_copy_required")
+		}
+		for field := range r.Form {
+			if field == "relative_path" || strings.HasPrefix(field, "override_") {
+				return failure(403, "permission_denied")
+			}
+			if field == "lyrics" || field == "cover" {
+				return failure(422, "invalid_"+field)
+			}
+		}
+	} else if len(r.MultipartForm.File) != 1 {
+		return failure(422, "invalid_request")
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		return failure(422, "invalid_request")
@@ -212,8 +234,8 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	ext := strings.ToLower(path.Ext(name))
 	kind := strings.TrimPrefix(ext, ".")
-	lyrics := ext == ".lrc" || ext == ".txt"
-	if addOnly && (lyrics || path.Base(name) != name || r.FormValue("override_artist") != "" || r.FormValue("override_album") != "") {
+	lyrics := ext == ".lrc" || ext == ".lryc" || ext == ".txt"
+	if addOnly && (lyrics || strings.ContainsAny(name, `/\`)) {
 		return failure(403, "permission_denied")
 	}
 	if ext == ".wav" {
@@ -228,7 +250,13 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if header.Size > 500<<20 || (lyrics && header.Size > 1<<20) {
 		return failure(413, "file_too_large")
 	}
-	temp, err := os.MkdirTemp("", "wildstring-upload-")
+	// Stage additions on the submissions volume so a review can retain the
+	// audio and its sidecars together without copying a second time.
+	var parent string
+	if addOnly {
+		parent = s.media.Name()
+	}
+	temp, err := os.MkdirTemp(parent, "wildstring-upload-")
 	if err != nil {
 		return err
 	}
@@ -253,9 +281,6 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	_, copyErr := io.Copy(destination, file)
 	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
-	}
-	if needsReview && remoteAccount != nil {
-		return failure(409, "local_copy_required")
 	}
 	if remoteAccount != nil {
 		drive := &driveService{s: s, client: driveHTTPClient}
@@ -283,24 +308,31 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		writeJSON(w, 200, object{"id": id, "status": "imported", "target_path": name})
 		return nil
 	}
-	storage, release, _, err := s.musicStorageRoot(ctx, library)
-	if err != nil {
-		return err
-	}
-	defer release()
-	dir := filepath.Join("imported", importID(library))
-	if err := storage.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	id := importID(library, "web-upload", name)
 	var before string
 	if addOnly {
-		var duplicate bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tracks WHERE library_id=$1 AND (id=$2 OR source_sha256=$3 OR lower(metadata->>'relative_path')=lower($4)))`, library, id, hex.EncodeToString(hash.Sum(nil)), name).Scan(&duplicate); err != nil {
+		if err := stageMusicSidecars(source, name, r.MultipartForm); err != nil {
 			return err
 		}
-		if duplicate || needsReview {
-			return s.queueMusic(w, r, u, library, source, name, kind, trimText(r.FormValue("override_artist"), 256), trimText(r.FormValue("override_album"), 256), duplicate, needsReview)
+		digest := hex.EncodeToString(hash.Sum(nil))
+		var duplicate, conflict bool
+		err := s.db.QueryRow(ctx, `WITH queued AS (
+			SELECT filename,data->>'source_sha256' AS digest FROM media_submissions
+			WHERE kind='music' AND library_id=$1 AND status IN ('pending','conflict')
+		)
+		SELECT EXISTS(SELECT FROM tracks WHERE library_id=$1 AND source_sha256=$2)
+			OR EXISTS(SELECT FROM queued WHERE digest=$2),
+			EXISTS(SELECT FROM tracks WHERE library_id=$1 AND (id=$3 OR lower(split_part(metadata->>'relative_path','/',-1))=lower($4)))
+			OR EXISTS(SELECT FROM queued WHERE lower(filename)=lower($4))`, library, digest, id, name).Scan(&duplicate, &conflict)
+		if err != nil {
+			return err
+		}
+		if duplicate {
+			writeJSON(w, 200, object{"status": "duplicate"})
+			return nil
+		}
+		if conflict || needsReview {
+			return s.queueMusic(w, r, u, library, source, name, kind, digest, conflict, needsReview)
 		}
 	} else {
 		err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)
@@ -308,10 +340,19 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 			return err
 		}
 	}
+	dest, err := s.openMusicImportTarget(ctx, library)
+	if err != nil {
+		return err
+	}
+	defer dest.release()
 	tags := importOverrides{addOnly: addOnly, artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
-	if err := importTrack(ctx, s.db, source, storage.Name(), filepath.Join(storage.Name(), dir), library, "web-upload", name, kind, tags); err != nil {
+	if err := importTrack(ctx, s.db, source, dest.storage.Name(), dest.managed, library, "web-upload", name, kind, tags); err != nil {
 		if errors.Is(err, errTrackUploadConflict) {
 			return failure(409, "track_upload_conflict")
+		}
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return failure(503, "library_storage_unavailable")
 		}
 		return failure(422, "metadata_invalid")
 	}
@@ -324,5 +365,61 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		status = "duplicate"
 	}
 	writeJSON(w, 200, object{"id": id, "status": status, "target_path": imported})
+	return nil
+}
+
+func stageMusicSidecars(source *os.Root, name string, form *multipart.Form) error {
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	for field, files := range form.File {
+		if field == "file" {
+			continue
+		}
+		if len(files) != 1 {
+			return failure(422, "invalid_request")
+		}
+		header := files[0]
+		base := strings.TrimSuffix(header.Filename, path.Ext(header.Filename))
+		ext := strings.ToLower(path.Ext(header.Filename))
+		match := strings.EqualFold(base, stem)
+		switch field {
+		case "lyrics":
+			if !match || (ext != ".lrc" && ext != ".lryc" && ext != ".txt") {
+				return failure(422, "invalid_lyrics")
+			}
+			if header.Size > 512<<10 {
+				return failure(413, "file_too_large")
+			}
+		case "cover":
+			albumArt := slices.Contains([]string{"cover", "folder", "front"}, strings.ToLower(base))
+			if (!match && !albumArt) || (ext != ".jpg" && ext != ".jpeg" && ext != ".png") {
+				return failure(422, "invalid_cover")
+			}
+			if header.Size > 8<<20 {
+				return failure(413, "file_too_large")
+			}
+		default:
+			return failure(422, "invalid_request")
+		}
+		file, err := header.Open()
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+		if field == "cover" && !validMusicCover(data) {
+			return failure(422, "invalid_cover")
+		}
+		if err := source.WriteFile(header.Filename, data, 0600); err != nil {
+			return err
+		}
+		if field == "lyrics" {
+			if parsed, err := readSidecar(source, name); err != nil || parsed == nil {
+				return failure(422, "invalid_lyrics")
+			}
+		}
+	}
 	return nil
 }

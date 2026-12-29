@@ -34,9 +34,18 @@
 ### 入库与退回
 
 - `POST /manage/library/upload?library_id=…` 与 `POST /books` 均要求指定库，书籍请求在表单中传 `library_id`。成员只向本地复制库上传。Drive 另需所有者身份和对应授权。分享公开播客用 `POST /podcasts/{show}/share`。成功入库返回资源，待确认或有冲突则返回 202 和 `submission_id`、`status`。
-- 入库确认默认关闭。开启后，库管理员本人直接入库，其他有添加权的成员需等待该库管理员处理。重名或重复文件冲突进入待整理。资料编辑能改稿，只有库管理员能确认或退回，管理员改过的版本也可由本人确认。
+- 入库确认默认关闭。开启后，库管理员本人直接入库，其他有添加权的成员需等待该库管理员处理。音乐按下方规则跳过重复项或转入待整理。资料编辑能改稿，只有库管理员能确认或退回，管理员改过的版本也可由本人确认。
 - `GET /sharing/submissions/{id}` 提供当前版本和可用操作。`GET /sharing/submissions/{id}/preview` 允许查看可用原件，未知类型按二进制返回，预览不影响批准资格。
 - `POST /sharing/submissions/{id}/{action}` 传 `version`。确认 `approve`、撤回 `withdraw` 无其他参数，退回 `return` 填 `reason`，编辑 `edit`、重新提交 `resubmit` 和解决冲突 `resolve` 填 `title`。处理过期版本返回 409。发布前重新检查作者权限。变更库开关不批量发布旧投稿。
+
+### 添加音乐
+
+Web 从本地多选、选择文件夹或拖入文件后，按曲目逐个发送 `multipart/form-data` 至 `POST /manage/library/upload?library_id=…`。每次只提交一首，重试与取消不回滚已成功的曲目。
+
+- 表单传 `intent=add` 及音频 `file`（原文件名，最多 500 MiB）。仅支持已授权的本地复制库。库管理员从此入口添加同样遵守只新增规则。其他成员即使省略 `intent` 也只能新增。禁止提交 `relative_path`、`override_*` 或单独上传歌词。管理中心和 Drive 的库管理员导入不传此标记，保留原有路径和覆盖字段。
+- 每首可附一份 `lyrics` 与一份 `cover`。Web 只在同次选择的同目录内匹配，文件名忽略大小写。歌词依次找同名 `.lrc`、`.lryc`、`.txt`（最多 512 KiB）。封面依次找同名、`cover`、`folder`、`front`，每种名称依次找 `.jpg`、`.jpeg`、`.png`（最多 8 MiB）。服务端检查名称、类型与内容，文件超限返回 413 `file_too_large`，无效附件返回 422 `invalid_lyrics` 或 `invalid_cover`。入库沿用[歌词优先级](lyrics-editing.md)和内嵌封面优先规则。
+- 同库对已入库、待确认和待整理的音频按文件字节摘要查重。内容相同即使改名也返回 200 `{"status":"duplicate"}`，不替换原有资料、歌词或封面。同名不同内容返回 202 `conflict`，解决时保留原曲并为新版本分配独立标识。其余按入库确认设置返回 202 `pending` 或 200 `imported`。
+- 待确认和待整理的音频与附件一起暂存，退回后保留供重新提交。发布时一起导入托管库，发布或撤回后移除整份暂存文件。
 
 ### 目录与存储
 
