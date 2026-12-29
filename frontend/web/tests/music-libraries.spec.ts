@@ -94,7 +94,7 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(4);
 });
 
-test('音乐库编辑者只看到可执行的管理动作', async ({ page }, info) => {
+test('音乐库编辑者从歌曲菜单编辑资料，不显示管理中心和节点列表', async ({ page }, info) => {
   const libraries = await owner(page);
   const primary = libraries.find((library) => library.name !== '古典测试库')!;
   const username = `editor-actions-${info.project.name}`;
@@ -114,12 +114,17 @@ test('音乐库编辑者只看到可执行的管理动作', async ({ page }, inf
     ).status(),
   ).toBe(200);
   await page.reload();
-  await manageTab(page, '歌曲信息');
-  for (const name of ['概览', '导入与整理', '任务记录', '用户', '诊断', '存储与成员']) {
-    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
-  }
-  await expect(page.getByRole('button', { name: '查询本页资料', exact: true })).toHaveCount(0);
-  await expect(page.getByText('编辑信息', { exact: true }).first()).toBeVisible();
+  const track = page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true });
+  await expect(track).toBeVisible();
+  await expect(page.getByRole('button', { name: '管理中心', exact: true })).toHaveCount(0);
+  await track.click();
+  await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+  await dialog.getByRole('button', { name: '歌词', exact: true }).click();
+  await dialog.getByLabel('歌词内容', { exact: true }).fill('夕阳照进山谷');
+  await dialog.getByRole('button', { name: '生成逐字时间' }).click();
+  await expect(dialog.getByRole('button', { name: '开始校准', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('option', { name: '专用节点' })).toHaveCount(0);
 });
 
 test('所有者创建多来源库、分配权限、停用时保留配置', async ({ page }, info) => {

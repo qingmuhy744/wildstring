@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, type Lyrics } from './api';
-import { libraryUser } from './library-context';
+import { libraryUser, ServerOwner } from './library-context';
 import './lyrics-alignment.css';
 
 type Mode = 'after_episode' | 'after_chunk' | 'dedicated';
@@ -68,6 +68,7 @@ export function LyricsAlignment({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [source, setSource] = useState<Source>();
+  const owner = useContext(ServerOwner);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [mode, setMode] = useState<Mode>('after_episode');
   const [worker, setWorker] = useState('');
@@ -86,11 +87,12 @@ export function LyricsAlignment({
   const active = job?.status === 'queued' || job?.status === 'running';
   const schedule = { mode, worker_id: mode === 'dedicated' ? worker : null };
   const supported =
-    mode === 'after_chunk'
+    !owner ||
+    (mode === 'after_chunk'
       ? workers.some((w) => w.after_chunk)
       : mode === 'dedicated'
         ? workers.some((w) => w.id === worker)
-        : workers.length > 0;
+        : workers.length > 0);
 
   function failure(reason: unknown) {
     if (reason instanceof ApiError && reason.code) {
@@ -128,13 +130,15 @@ export function LyricsAlignment({
       const current = record ?? (await api<Source>(root));
       setSource(current);
       const [available, previous] = await Promise.all([
-        api<{ workers: Worker[] }>(`/compute/workers?track_id=${encodeURIComponent(trackId)}`),
+        owner
+          ? api<{ workers: Worker[] }>(`/compute/workers?track_id=${encodeURIComponent(trackId)}`)
+          : { workers: [] },
         api<{ job_id: string | null; draft_text: string | null }>(
           endpoint + (revision ? `?draft_id=${encodeURIComponent(revision.draft_id)}` : ''),
         ),
       ]);
       setWorkers(available.workers);
-      const saved = localStorage.getItem(pref);
+      const saved = owner ? localStorage.getItem(pref) : null;
       setMode(saved === 'after_chunk' || saved === 'dedicated' ? saved : 'after_episode');
       setWorker(localStorage.getItem(pref + ':worker') || available.workers[0]?.id || '');
       if (previous.job_id) {
@@ -146,7 +150,7 @@ export function LyricsAlignment({
         );
         setJobId(previous.job_id);
         setJob(currentJob);
-        setMode(currentJob.requested_mode);
+        setMode(owner ? currentJob.requested_mode : 'after_episode');
         if (currentJob.target_worker) setWorker(currentJob.target_worker);
       }
     });
@@ -351,23 +355,25 @@ export function LyricsAlignment({
       )}
       {source && (job?.status === 'queued' || (!jobId && (revision || text?.trim()))) && (
         <div className="alignment-controls">
-          {workers.length ? (
+          {!owner || workers.length ? (
             <>
-              <label>
-                {t('lyricsAlignment.schedule')}
-                <select
-                  value={mode}
-                  disabled={busy}
-                  onChange={(e) => setMode(e.target.value as Mode)}
-                >
-                  <option value="after_episode">{t('lyricsAlignment.after_episode')}</option>
-                  <option value="after_chunk" disabled={!workers.some((w) => w.after_chunk)}>
-                    {t('lyricsAlignment.after_chunk')}
-                  </option>
-                  <option value="dedicated">{t('lyricsAlignment.dedicated')}</option>
-                </select>
-              </label>
-              {mode === 'dedicated' && (
+              {owner && (
+                <label>
+                  {t('lyricsAlignment.schedule')}
+                  <select
+                    value={mode}
+                    disabled={busy}
+                    onChange={(e) => setMode(e.target.value as Mode)}
+                  >
+                    <option value="after_episode">{t('lyricsAlignment.after_episode')}</option>
+                    <option value="after_chunk" disabled={!workers.some((w) => w.after_chunk)}>
+                      {t('lyricsAlignment.after_chunk')}
+                    </option>
+                    <option value="dedicated">{t('lyricsAlignment.dedicated')}</option>
+                  </select>
+                </label>
+              )}
+              {owner && mode === 'dedicated' && (
                 <label>
                   {t('lyricsAlignment.worker')}
                   <select

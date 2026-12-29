@@ -1,9 +1,8 @@
 import { HelpLabel } from './desktop-help';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import type { AgentConnection, AgentPage } from './agent-api';
+import type { AgentConnection, AgentPage, ManagedConnection, AiAccess } from './agent-api';
 import { errorFeedback } from './workspace-ui';
 import i18n from './i18n';
 
@@ -20,8 +19,11 @@ export function useModelConnections() {
   return list;
 }
 
+type ListedConnection = ManagedConnection | (AgentConnection & { read_only: true });
+
 function useAccountConnections() {
-  const [items, setItems] = useState<AgentConnection[]>([]),
+  const [items, setItems] = useState<ListedConnection[]>([]),
+    [access, setAccess] = useState<AiAccess | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState<React.ReactNode>(''),
     [revision, setRevision] = useState(0);
@@ -40,11 +42,11 @@ function useAccountConnections() {
       sequence = ++epoch.current;
     setLoading(true);
     setError('');
-    void (async () => {
-      const values: AgentConnection[] = [];
+    async function connections() {
+      const values: ListedConnection[] = [];
       let offset = 0;
       while (!controller.signal.aborted) {
-        const page = await api<AgentPage<AgentConnection>>(
+        const page = await api<AgentPage<ListedConnection>>(
           `/agent/connections?limit=100&offset=${offset}`,
           { signal: controller.signal },
         );
@@ -54,13 +56,18 @@ function useAccountConnections() {
         if (!page.items.length || offset >= 10000)
           throw new Error(i18n.t('modelConnection.loadError'));
       }
-      if (!controller.signal.aborted && sequence === epoch.current) {
+      return values;
+    }
+    void Promise.all([api<AiAccess>('/agent/access', { signal: controller.signal }), connections()])
+      .then(([permission, values]) => {
+        if (controller.signal.aborted || sequence !== epoch.current) return;
+        setAccess(permission);
         setItems(values);
-      }
-    })()
+      })
       .catch((reason) => {
         if (controller.signal.aborted || sequence !== epoch.current) return;
         setItems([]);
+        setAccess(null);
         setError(errorFeedback(reason));
       })
       .finally(() => {
@@ -71,17 +78,14 @@ function useAccountConnections() {
       ++epoch.current;
     };
   }, [revision]);
-  const models = items.filter((item) => item.enabled);
-  return { items, models, loading, error, reload };
+  const models = access?.enabled ? items.filter((item) => item.enabled) : [];
+  const backgroundModels = access?.background_allowed
+    ? models.filter((item) => item.background_allowed)
+    : [];
+  return { items, models, backgroundModels, access, setAccess, loading, error, reload };
 }
-export function connectionLabel(item: AgentConnection, t: TFunction) {
-  const scope =
-    item.scope === 'personal'
-      ? t('modelConnection.personal')
-      : item.shared
-        ? t('modelConnection.shared')
-        : t('modelConnection.instance');
-  return `${item.name} · ${scope} · ${item.model}`;
+export function connectionLabel(item: AgentConnection) {
+  return `${item.name} · ${item.model}`;
 }
 export function ModelConnectionChoice({
   items,
@@ -105,23 +109,19 @@ export function ModelConnectionChoice({
   const { t } = useTranslation();
   const text = label || t('modelConnection.defaultLabel');
   const selected = items.find((item) => item.id === value);
+  const { access } = useModelConnections();
+  if (!access?.enabled) return null;
   const budgetHint =
     value === 'local'
       ? t('modelConnection.localHint')
       : selected
         ? [
-            t('modelConnection.budget', {
-              budget: selected.daily_call_budget ?? t('modelConnection.notProvided'),
-            }),
-            selected.daily_calls_remaining != null
-              ? t('modelConnection.remaining', { count: selected.daily_calls_remaining })
-              : '',
-            selected.my_usage?.calls != null
-              ? t('modelConnection.used', { count: selected.my_usage.calls })
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
+            t('modelConnection.used', { count: access.used_today }),
+            access.remaining == null
+              ? t('aiAccess.unlimited')
+              : t('modelConnection.remaining', { count: access.remaining }),
+            t('aiAccess.reset'),
+          ].join(' ')
         : t('modelConnection.selectHint');
   return (
     <div className={compact ? 'model-connection-choice compact' : 'model-connection-choice'}>
@@ -139,7 +139,7 @@ export function ModelConnectionChoice({
               .filter((item) => item.enabled || item.id === value)
               .map((item) => (
                 <option key={item.id} value={item.id} disabled={!item.enabled}>
-                  {connectionLabel(item, t)}
+                  {connectionLabel(item)}
                   {item.enabled ? '' : t('modelConnection.disabled')}
                 </option>
               ))}
@@ -150,21 +150,19 @@ export function ModelConnectionChoice({
             )}
           </select>
         </label>
-        {compact &&
-          selected?.daily_calls_remaining != null &&
-          selected.daily_call_budget != null && (
-            <span
-              className="model-budget-chip"
-              title={budgetHint}
-              aria-label={budgetHint}
-              role="group"
-            >
-              {t('modelConnection.budgetCompact', {
-                remaining: selected.daily_calls_remaining,
-                budget: selected.daily_call_budget,
-              })}
-            </span>
-          )}
+        {compact && selected && access.remaining != null && (
+          <span
+            className="model-budget-chip"
+            title={budgetHint}
+            aria-label={budgetHint}
+            role="group"
+          >
+            {t('modelConnection.budgetCompact', {
+              remaining: access.remaining,
+              budget: access.daily_limit,
+            })}
+          </span>
+        )}
         {onManage && items.some((item) => item.enabled) && (
           <button type="button" className="text-button" onClick={onManage}>
             {t(compact ? 'modelConnection.manageCompact' : 'modelConnection.manage')}

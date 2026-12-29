@@ -39,8 +39,8 @@ export interface EpisodeTranscriptResponse {
   status: 'none' | 'queued' | 'running' | 'ready' | 'failed';
   can_transcribe: boolean;
   can_edit: boolean;
-  configured_workers: number;
-  online_workers: number;
+  transcription_available: boolean;
+  transcription_online: boolean;
   job: TranscriptionJob | null;
   transcript: ServerTranscript | null;
 }

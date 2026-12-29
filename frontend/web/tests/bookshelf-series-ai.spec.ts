@@ -104,7 +104,12 @@ async function upload(
 async function createConnection(page: Page): Promise<string> {
   const response = await page.request.post('/api/v1/agent/connections', {
     headers,
-    data: { name: '书目测试模型', model: 'curation-fixture', base_url: 'https://model.example/v1' },
+    data: {
+      name: '书目测试模型',
+      background_allowed: true,
+      model: 'curation-fixture',
+      base_url: 'https://model.example/v1',
+    },
   });
   expect(response.ok()).toBeTruthy();
   await page.reload();

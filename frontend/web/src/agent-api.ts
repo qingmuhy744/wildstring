@@ -193,31 +193,40 @@ export interface NotificationPage extends AgentPage<AgentNotification> {
   unread_count: number;
   high_watermark: number;
 }
+export interface AiAccess {
+  enabled: boolean;
+  daily_limit: number | null;
+  used_today: number;
+  remaining: number | null;
+  background_allowed: boolean;
+  search_available: boolean;
+  search_enabled: boolean;
+}
 export interface AgentConnection {
+  id: string;
+  name: string;
+  model: string;
+  enabled: boolean;
+  background_allowed: boolean;
+}
+export interface ManagedConnection extends AgentConnection {
+  read_only?: false;
   protocol?: string;
   provider?: string;
   reasoning_effort?: string;
   max_output_tokens?: number;
   native_search?: boolean;
   stream_output?: boolean;
-  id: string;
-  name: string;
-  scope: 'personal' | 'instance';
   base_url: string;
-  model: string;
   timeout: number;
   shared: boolean;
-  background_allowed: boolean;
   daily_call_budget: number;
-  daily_calls_used?: number;
-  daily_calls_remaining?: number;
-  my_usage?: { calls: number; tokens?: number; unknown_calls?: number };
-  enabled: boolean;
+  daily_calls_used: number;
+  daily_calls_remaining: number;
   has_api_key: boolean;
   version: number;
   capabilities: Record<string, unknown> | null;
   created_at: string;
-  read_only?: boolean;
 }
 export interface ConversationMessage {
   reader?: ReaderScope;

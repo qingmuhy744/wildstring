@@ -151,7 +151,7 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
     const { submission_id } = await submitted.json();
     const visibleToOwner = async () =>
       (await (await page.request.get('/api/v1/books?library_id=' + id)).json()).items;
-    await personalSettings(reader, 'sharing');
+    await personalSettings(reader, 'display');
     const open = reader.getByRole('button', { name: '查看投稿' });
     await open.click();
     const own = reader.getByRole('dialog', { name: '查看投稿' });
@@ -215,7 +215,7 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
     page.once('dialog', (entry) => entry.accept());
     await page.getByRole('button', { name: '移入回收站' }).click();
     await expect(page.getByText(title + ' 第一卷')).toHaveCount(0);
-    await personalSettings(page, 'sharing');
+    await manageTab(page, '书库回收站');
     await page.getByRole('button', { name: '恢复', exact: true }).click();
     await expect(page.getByRole('button', { name: '恢复', exact: true })).toHaveCount(0);
     expect(await visibleToOwner()).toHaveLength(1);
@@ -621,7 +621,15 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     expect(loginResponse.ok()).toBeTruthy();
     await other.goto('/?manage=1');
     await expect(other.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
-    await personalSettings(other, 'sharing');
+    await manageTab(other, '库成员');
+    const center = other.locator('.management');
+    await expect(
+      center.getByRole('button', {
+        name: /^(用户|数据源与模型|算力节点|服务器|存储与成员|存储与曲库|访问设置|AI 服务)$/,
+      }),
+    ).toHaveCount(0);
+    await expect(center.getByRole('button', { name: '入库审核' })).toBeVisible();
+    await expect(center.locator('.storage-space')).toHaveCount(1);
     const panel = other.getByRole('region', { name, exact: true });
     await panel.getByRole('button', { name: '库成员' }).click();
     const role = panel.getByLabel('admin 的库角色');

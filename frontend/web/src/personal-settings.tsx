@@ -1,3 +1,4 @@
+import { readPreference, writePreference } from './user-preferences';
 import { ContentDisplay } from './sharing-access';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,15 +36,23 @@ const AssistantSettings = lazy(() =>
   import('./assistant-settings').then((module) => ({ default: module.AssistantSettings })),
 );
 
-export type PersonalSection =
-  | 'account'
-  | 'appearance'
-  | 'playback'
-  | 'downloads'
-  | 'display'
-  | 'sharing'
-  | 'assistant'
-  | 'about';
+const personalSections = [
+  { id: 'account', icon: 'artist' },
+  { id: 'appearance', icon: 'album' },
+  { id: 'playback', icon: 'music' },
+  { id: 'downloads', icon: 'download' },
+  { id: 'assistant', icon: 'assistant' },
+  { id: 'display', icon: 'book' },
+  { id: 'about', icon: 'info' },
+] as const;
+
+export type PersonalSection = (typeof personalSections)[number]['id'];
+export function lastPersonalSection(
+  saved = readPreference('wildstring:personal-section'),
+): PersonalSection {
+  return personalSections.find((item) => item.id === saved)?.id ?? 'account';
+}
+
 function AboutSettings({
   onOpenShortcuts,
   playing,
@@ -145,7 +154,8 @@ export function PersonalSettings({
   player,
   playing,
   cast,
-  initialSection,
+  section,
+  onSection,
   initialAssistantTab,
   initialSubmission,
   sharingFeedback,
@@ -158,7 +168,8 @@ export function PersonalSettings({
   player: Player;
   playing: boolean;
   cast?: CastController;
-  initialSection: PersonalSection | null;
+  section: PersonalSection;
+  onSection: (section: PersonalSection) => void;
   initialAssistantTab?: AssistantSettingsTab;
   initialSubmission?: string;
   sharingFeedback: React.ReactNode;
@@ -168,28 +179,23 @@ export function PersonalSettings({
   onOpenShortcuts?: () => void;
 }) {
   const { t } = useTranslation();
-  const [section, setSection] = useState<PersonalSection | null>(initialSection);
-  const categories: SettingsCategory[] = [
-    { id: 'account', icon: 'artist' },
-    { id: 'appearance', icon: 'album' },
-    { id: 'playback', icon: 'music' },
-    { id: 'downloads', icon: 'download' },
-    { id: 'assistant', icon: 'assistant' },
-    { id: 'display', icon: 'album' },
-    { id: 'sharing', icon: 'task' },
-    { id: 'about', icon: 'info' },
-  ].map((item) => ({
+  const categories: SettingsCategory[] = personalSections.map((item) => ({
     ...item,
     label: t(`settings.${item.id}`),
     description: t(`settings.${item.id}Description`),
-  })) as SettingsCategory[];
+  }));
+  useEffect(() => {
+    writePreference('wildstring:personal-section', section);
+  }, [section]);
   return (
     <main className="library personal-settings">
       <SettingsLayout
         title={t('settings.personal')}
         categories={categories}
         selected={section}
-        onSelect={(id) => setSection(id as PersonalSection | null)}
+        onSelect={(id) => {
+          if (id !== section) onSection(id as PersonalSection);
+        }}
         onBack={onBack}
       >
         {section === 'account' && <AccountSettings user={user} onUserChange={onUserChange} />}
@@ -233,11 +239,13 @@ export function PersonalSettings({
             <AssistantSettings user={user} initialTab={initialAssistantTab} embedded />
           </Suspense>
         )}
-        {section === 'display' && (sharingFeedback ?? <ContentDisplay />)}
-        {section === 'sharing' && (
-          <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-            <SharingSubmissions initialId={initialSubmission} />
-          </Suspense>
+        {section === 'display' && (
+          <>
+            {sharingFeedback ?? <ContentDisplay />}
+            <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+              <SharingSubmissions initialId={initialSubmission} />
+            </Suspense>
+          </>
         )}
         {section === 'about' && (
           <AboutSettings onOpenShortcuts={onOpenShortcuts} playing={playing} />

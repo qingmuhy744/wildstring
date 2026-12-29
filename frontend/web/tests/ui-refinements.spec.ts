@@ -20,10 +20,12 @@ test('主题表单可读，默认连接参数与折叠导航一致', async ({ pa
     await expect(sidebar.getByRole('button', { name: '助手', exact: true })).toBeVisible();
   }
   await expect(page.getByRole('button', { name: '通知中心', exact: true })).toBeVisible();
-  await section(page, '助手设置');
+  await manageTab(page, 'AI 服务');
   await expect(page.getByLabel('单次输出 Token 上限')).toHaveValue('8192');
   await expect(page.getByLabel('推理强度', { exact: true })).toHaveValue('low');
   await expect(page.getByLabel('超时（秒）', { exact: true })).toHaveValue('90');
+  await leaveSettings(page);
+  await section(page, '助手设置');
   await page.getByRole('button', { name: '对话历史', exact: true }).click();
   const input = page.getByLabel('助手历史保留天数');
   for (const theme of ['light', 'dark'] as const) {

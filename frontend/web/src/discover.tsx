@@ -317,7 +317,7 @@ function Choices({
 type DiscoverProps = HomeProps & {
   favorites: Favorites;
   onSaved: (list: Playlist) => void;
-  onConnections: () => void;
+  onConnections?: () => void;
   playlists: Playlist[];
   onOpenAlbum: (track: Track) => void;
 };
@@ -583,7 +583,7 @@ function DiscoveryPage({
           body: JSON.stringify({
             prompt,
             limit: 30,
-            connection_id: draftPreferences.connection_id,
+            connection_id: connections.access?.enabled ? draftPreferences.connection_id : 'local',
             sources: draftPreferences.sources,
           }),
         });
@@ -655,7 +655,7 @@ function DiscoveryPage({
             />
             {draftPreferences && (
               <ModelConnectionChoice
-                items={connections.items}
+                items={connections.models}
                 value={draftPreferences.connection_id}
                 onChange={(id) =>
                   setDraftPreferences({
@@ -801,7 +801,7 @@ function DiscoveryPage({
             saved={preferences}
             onChange={setDraftPreferences}
             busy={!!busy}
-            connections={connections.items}
+            connections={connections.models}
             connectionsBusy={connections.loading || !!connections.error}
             onConnections={onConnections}
             onSave={() =>
@@ -872,7 +872,9 @@ function DiscoveryPage({
                         method: 'POST',
                         timeoutMs: 0,
                         body: JSON.stringify({
-                          connection_id: draftPreferences.connection_id,
+                          connection_id: connections.access?.enabled
+                            ? draftPreferences.connection_id
+                            : 'local',
                           sources: draftPreferences.sources,
                         }),
                       }),

@@ -5,24 +5,30 @@ const headers = { 'X-Wildstring-Client': 'web' };
 const localSources = ['personal', 'community', 'discovery', 'revisit'];
 
 async function fixture(page: Page, waitForAI?: () => Promise<void>) {
-  const connection = (id: string, scope: string, shared: boolean) => ({
+  const connection = (id: string, shared: boolean) => ({
     id,
     name: id === 'mine' ? '我的连接' : '全站共享',
-    scope,
     shared,
     model: 'synthetic-model',
     enabled: true,
-    daily_call_budget: 20,
-    daily_calls_used: 4,
-    daily_calls_remaining: 16,
-    my_usage: { calls: 2 },
-    read_only: id !== 'mine',
-    can_manage: id === 'mine',
   });
+  await page.route('**/api/v1/agent/access', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        daily_limit: 20,
+        used_today: 4,
+        remaining: 16,
+        background_allowed: false,
+        search_available: false,
+        search_enabled: false,
+      },
+    }),
+  );
   await page.route('**/api/v1/agent/connections?*', (route) =>
     route.fulfill({
       json: {
-        items: [connection('mine', 'personal', false), connection('shared', 'instance', true)],
+        items: [connection('mine', false), connection('shared', true)],
         total: 2,
         limit: 100,
         offset: 0,
@@ -691,7 +697,7 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   });
 });
 
-test('助手设置提供统一连接管理入口', async ({ page }) => {
+test('推荐偏好的连接管理入口打开管理中心 AI 服务', async ({ page }) => {
   await fixture(page);
   await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await page
@@ -699,7 +705,7 @@ test('助手设置提供统一连接管理入口', async ({ page }) => {
     .getByRole('button', { name: '管理模型连接 ↗', exact: true })
     .first()
     .click();
-  const panel = page.getByRole('region', { name: '助手与通知设置', exact: true });
+  const panel = page.getByRole('region', { name: '模型连接管理', exact: true });
   await expect(panel).toContainText('模型连接');
   await expect(panel.getByRole('button', { name: '添加连接', exact: true })).toBeVisible();
 });
@@ -839,7 +845,7 @@ test('偏好读取失败时只用本地检索，不会默用付费模型', async
   expect(modelCalls).toBe(0);
 });
 
-test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({ page }, info) => {
+test('真实后端：切换账号后推荐偏好与所有者连接隔离', async ({ page }, info) => {
   await login(page);
   const username = `recommend-user-${info.project.name}`,
     password = 'synthetic-private-password';
@@ -852,7 +858,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   const model = await page.request.post('/api/v1/agent/connections', {
     headers,
     data: {
-      name: `私人推荐连接-${info.project.name}`,
+      name: `所有者推荐连接-${info.project.name}`,
       base_url: 'https://model.example.invalid/v1',
       model: 'synthetic-unused',
       daily_call_budget: 0,
@@ -888,7 +894,7 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
     panel
       .getByLabel('找歌与推荐模型连接')
       .locator('option')
-      .filter({ hasText: `私人推荐连接-${info.project.name}` }),
+      .filter({ hasText: `所有者推荐连接-${info.project.name}` }),
   ).toHaveCount(1);
   await page
     .getByRole('button', { name: /^退出登录/ })
@@ -908,9 +914,12 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
     panel
       .getByLabel('找歌与推荐模型连接')
       .locator('option')
-      .filter({ hasText: `私人推荐连接-${info.project.name}` }),
+      .filter({ hasText: `所有者推荐连接-${info.project.name}` }),
   ).toHaveCount(0);
-  await expect(panel.getByLabel('找歌与推荐模型连接')).toHaveValue('local');
+  await expect(panel.getByLabel('找歌与推荐模型连接')).toHaveCount(0);
+  await expect(
+    page.locator('.sidebar').getByRole('button', { name: '助手', exact: true }),
+  ).toHaveCount(0);
 });
 
 test('每日推荐点播后台记录接受反馈，成功不留回执，失败仍提示', async ({ page }, info) => {

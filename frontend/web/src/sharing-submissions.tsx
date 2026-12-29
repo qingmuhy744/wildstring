@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import { SharingDialog, useSharingResource, type Sharing, type Submission } from './sharing';
-import { SpaceAccess } from './sharing-access';
+import {
+  SharingDialog,
+  useSharingResource,
+  useSpaces,
+  type Sharing,
+  type Submission,
+} from './sharing';
 
 type Detail = Submission & {
   filename: string;
@@ -14,22 +19,36 @@ type Detail = Submission & {
 };
 type Action = 'approve' | 'return' | 'edit' | 'resolve' | 'resubmit' | 'withdraw';
 
-export function SharingSubmissions({ initialId }: { initialId?: string }) {
+export function SharingSubmissions({
+  initialId,
+  review = false,
+}: {
+  initialId?: string;
+  review?: boolean;
+}) {
   const { t } = useTranslation();
   const { data, feedback, refresh, loading } = useSharingResource<Sharing>('/sharing');
   const [selected, setSelected] = useState(initialId);
   const [filter, setFilter] = useState('');
   const [notice, setNotice] = useState('');
-  const assigned = data?.spaces.filter((space) => space.role === 'manager');
-  const queue = data?.submissions ?? [];
-  const items = queue.filter(
-    (item) => !filter || (filter === 'mine' ? item.mine : item.status === filter),
+  useEffect(() => setSelected(initialId), [initialId]);
+  if (!data) return feedback;
+  const queue = data.submissions.filter((item) =>
+    review ? item.can_review || item.can_resolve : item.mine,
   );
+  const items = queue.filter((item) => !filter || item.status === filter);
+  if (
+    !review &&
+    !queue.length &&
+    !data.spaces.some((space) => space.require_confirmation) &&
+    !selected
+  )
+    return null;
   return (
     <>
       <section className="management-card sharing-stack">
         <div className="sharing-line sharing-row">
-          <h3>{t('sharing.submissions')}</h3>
+          <h3>{t(review ? 'sharing.reviewQueue' : 'sharing.mine')}</h3>
           <div className="sharing-line">
             {queue.length > 0 && (
               <select
@@ -38,7 +57,6 @@ export function SharingSubmissions({ initialId }: { initialId?: string }) {
                 onChange={(event) => setFilter(event.target.value)}
               >
                 <option value="">{t('sharing.all')}</option>
-                <option value="mine">{t('sharing.mine')}</option>
                 {Array.from(new Set(queue.map((item) => item.status))).map((status) => (
                   <option key={status} value={status}>
                     {t('sharing.' + status)}
@@ -59,7 +77,7 @@ export function SharingSubmissions({ initialId }: { initialId?: string }) {
         </div>
         {feedback}
         {notice && <p role="status">{notice}</p>}
-        {data && !items.length && <p className="muted">{t('sharing.empty')}</p>}
+        {!items.length && <p className="muted">{t('sharing.empty')}</p>}
         {items.map((item) => (
           <div key={item.id} className="sharing-line sharing-row">
             <div>
@@ -84,6 +102,7 @@ export function SharingSubmissions({ initialId }: { initialId?: string }) {
       {selected && (
         <SubmissionDialog
           id={selected}
+          review={review}
           onClose={() => setSelected(undefined)}
           onUpdated={(action) => {
             setSelected(undefined);
@@ -92,16 +111,13 @@ export function SharingSubmissions({ initialId }: { initialId?: string }) {
           }}
         />
       )}
-      {!!assigned?.length && <SpaceAccess spaces={assigned} onChanged={refresh} />}
-      {data?.spaces.some((space) => space.kind === 'book' && space.role === 'manager') && (
-        <BookTrash sharing={data} />
-      )}
     </>
   );
 }
 
-function BookTrash({ sharing }: { sharing: Sharing }) {
+export function BookTrash() {
   const { t } = useTranslation();
+  const spaces = useSpaces();
   const { data, feedback, refresh, loading } = useSharingResource<{
     items: { id: string; title: string; library_id: string }[];
   }>('/books/trash');
@@ -131,11 +147,7 @@ function BookTrash({ sharing }: { sharing: Sharing }) {
           <div>
             <strong>{book.title}</strong>
             <p className="muted">
-              {
-                sharing.spaces.find(
-                  (space) => space.kind === 'book' && space.id === book.library_id,
-                )?.name
-              }
+              {spaces.find((space) => space.kind === 'book' && space.id === book.library_id)?.name}
             </p>
           </div>
           <button disabled={busy || loading} onClick={() => void restore(book.id)}>
@@ -149,10 +161,12 @@ function BookTrash({ sharing }: { sharing: Sharing }) {
 
 function SubmissionDialog({
   id,
+  review,
   onClose,
   onUpdated,
 }: {
   id: string;
+  review: boolean;
   onClose: () => void;
   onUpdated: (action: Action) => void;
 }) {
@@ -236,7 +250,7 @@ function SubmissionDialog({
                     {t('sharing.edit')}
                   </button>
                 )}
-                {item.can_resolve && (
+                {review && item.can_resolve && (
                   <button
                     disabled={busy || loading || !draftTitle}
                     onClick={() => void act('resolve')}
@@ -253,7 +267,7 @@ function SubmissionDialog({
                     {t('sharing.resubmit')}
                   </button>
                 )}
-                {item.can_review && (
+                {review && item.can_review && (
                   <>
                     <button
                       disabled={busy || !ready || !reason.trim()}
@@ -324,7 +338,7 @@ function SubmissionDialog({
               />
             </label>
           )}
-          {item.can_review && (
+          {review && item.can_review && (
             <>
               <label>
                 {t('sharing.reason')}

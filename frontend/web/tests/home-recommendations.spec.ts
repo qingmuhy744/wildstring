@@ -24,6 +24,11 @@ async function listenAsMember(page: Page, bookLibrary?: string) {
   });
   expect(user.status()).toBe(201);
   const { id } = await user.json();
+  const access = await page.request.put(`/api/v1/manage/users/${id}/ai-access`, {
+    headers,
+    data: { enabled: true, daily_limit: 10, background_allowed: false },
+  });
+  expect(access.ok()).toBeTruthy();
   await grantRole(page.request, 'music/main', id, 'viewer');
   await grantRole(page.request, 'podcast/family', id, 'viewer');
   if (bookLibrary) await grantRole(page.request, 'book/' + bookLibrary, id, 'viewer');

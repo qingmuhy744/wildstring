@@ -197,8 +197,8 @@ test('预览逐字稿不影响正在播放的内容，加载失败可重试，�
     episode_id: 'radio-6',
     status: 'none',
     can_transcribe: false,
-    configured_workers: 1,
-    online_workers: 1,
+    transcription_available: true,
+    transcription_online: true,
     job: null,
     transcript: null,
   };
@@ -266,8 +266,8 @@ test('单集多选沿用筛选，按列表顺序转写，失败时保留选择�
         unknown: 0,
         ready: 1,
         busy: 0,
-        configured_workers: 1,
-        online_workers: 0,
+        transcription_available: true,
+        transcription_online: false,
       },
     });
   });
@@ -482,8 +482,8 @@ test('多选读取失败可重试，缺少节点只提示配置，关闭后保�
         unknown: 0,
         ready: 0,
         busy: 0,
-        configured_workers: 0,
-        online_workers: 0,
+        transcription_available: false,
+        transcription_online: false,
       },
     }),
   );

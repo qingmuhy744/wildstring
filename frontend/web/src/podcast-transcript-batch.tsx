@@ -10,8 +10,8 @@ export type TranscriptPreview = {
   unknown: number;
   ready: number;
   busy: number;
-  configured_workers: number;
-  online_workers: number;
+  transcription_available: boolean;
+  transcription_online: boolean;
 };
 
 export function TranscriptSummary({ preview }: { preview: TranscriptPreview }) {
@@ -35,10 +35,10 @@ export function TranscriptSummary({ preview }: { preview: TranscriptPreview }) {
       )}
       {!preview.episode_ids.length ? (
         <p role="status">{t('episodeBatch.empty')}</p>
-      ) : !preview.configured_workers ? (
+      ) : !preview.transcription_available ? (
         <p role="status">{t('podcastStage.transcriptNoWorkers')}</p>
       ) : (
-        !preview.online_workers && <p className="muted">{t('episodeBatch.offline')}</p>
+        !preview.transcription_online && <p className="muted">{t('episodeBatch.offline')}</p>
       )}
     </>
   );

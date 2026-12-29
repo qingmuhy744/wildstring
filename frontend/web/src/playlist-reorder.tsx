@@ -6,36 +6,6 @@ import { ReorderHandle } from './reorder-handle';
 
 export function PlaylistReorder({
   playlist,
-  filtered,
-  updated,
-}: {
-  playlist: Playlist;
-  filtered: boolean;
-  updated: (list: Playlist) => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        disabled={filtered}
-        aria-describedby={filtered ? 'order-filter' : undefined}
-        onClick={() => setOpen(true)}
-      >
-        {t('order.edit')}
-      </button>
-      {filtered && (
-        <small id="order-filter" className="muted">
-          {t('order.filtered')}
-        </small>
-      )}
-      {open && <OrderEditor playlist={playlist} updated={updated} close={() => setOpen(false)} />}
-    </>
-  );
-}
-
-function OrderEditor({
-  playlist,
   updated,
   close,
 }: {

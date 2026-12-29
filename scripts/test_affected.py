@@ -145,6 +145,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "player-focus.spec.ts",
     ],
     "reorder-handle": ["queue-playlist-reorder.spec.ts", "collections.spec.ts"],
+    "playlist-transfer": ["collections.spec.ts", "multipage-real.spec.ts"],
     "playlist-reorder": [
         "queue-playlist-reorder.spec.ts",
         "collections.spec.ts",

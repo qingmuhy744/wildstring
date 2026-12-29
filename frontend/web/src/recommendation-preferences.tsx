@@ -28,7 +28,7 @@ export function RecommendationPreferencesForm({
   busy: boolean;
   connections: AgentConnection[];
   connectionsBusy: boolean;
-  onConnections: () => void;
+  onConnections?: () => void;
 }) {
   const { t } = useTranslation();
   const [tagsInput, setTagsInput] = useState(value.lastfm_tags.join(', '));
@@ -225,22 +225,25 @@ export function RecommendationPreferencesForm({
                   ))}
                 </select>
               </label>
-              <label className="workspace-check">
-                <input
-                  type="checkbox"
-                  checked={value.external_use_ai}
-                  disabled={value.connection_id === 'local'}
-                  onChange={(event) =>
-                    onChange({ ...value, external_use_ai: event.target.checked })
-                  }
-                />
-                {t('recommendations.preferences.useAi')}
-              </label>
+              {connections.length > 0 && (
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    checked={value.external_use_ai}
+                    disabled={value.connection_id === 'local'}
+                    onChange={(event) =>
+                      onChange({ ...value, external_use_ai: event.target.checked })
+                    }
+                  />
+                  {t('recommendations.preferences.useAi')}
+                </label>
+              )}
             </div>
             <p className="muted">
-              {value.external_use_ai
-                ? t('recommendations.preferences.useAiHintOn')
-                : t('recommendations.preferences.useAiHintOff')}{' '}
+              {connections.length > 0 &&
+                (value.external_use_ai
+                  ? t('recommendations.preferences.useAiHintOn')
+                  : t('recommendations.preferences.useAiHintOff'))}{' '}
               {t('recommendations.preferences.autoHint')}
             </p>
           </>
@@ -342,6 +345,7 @@ export function recommendationWarningKey(code: string) {
   if (code === 'musicbrainz_no_match') return 'artistUnknown';
   if (code === 'listenbrainz_empty_seed') return 'noArtist';
   if (code === 'source_call_budget_exhausted') return 'sourceBudget';
+  if (code === 'ai_daily_limit_exhausted') return 'dailyLimit';
   if (code.includes('budget')) return 'budget';
   if (code.includes('disabled') || code.includes('not_configured')) return 'disabled';
   if (code.includes('no_match') || code.includes('empty')) return 'noMatch';

@@ -112,7 +112,7 @@ export function GenerateRule({
 }) {
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
-  const enabled = connections.items.filter((c) => c.enabled);
+  const enabled = connections.models;
   const [choice, setChoice] = useState(''),
     [instructions, setInstructions] = useState(''),
     [apply, setApply] = useState(false),
@@ -150,6 +150,7 @@ export function GenerateRule({
       setBusy(false);
     }
   }
+  if (!enabled.length && !connections.loading && !connections.error) return null;
   return (
     <div className="rule-generator">
       {(!sourceId || enabled.length > 1) && (
@@ -234,6 +235,7 @@ export function BookLibraryRules({
     [rows, setRows] = useState<[string, string][]>([]),
     [words, setWords] = useState<string[]>([]),
     [apply, setApply] = useState(false);
+  const { models } = useModelConnections();
   const [preview, setPreview] = useState<BookRulePreviewResponse>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -480,10 +482,12 @@ export function BookLibraryRules({
             <p className="muted">{t('bookRules.previewFirst')}</p>
           )}
           {occupied && <p role="status">{t('errors.library_task_busy')}</p>}
-          <details open={ai} onToggle={(e) => setAi(e.currentTarget.open)}>
-            <summary>{t('bookRules.ai')}</summary>
-            {ai && <GenerateRule libraryId={id} onOpenDrafts={onOpenDrafts} />}
-          </details>
+          {models.length > 0 && (
+            <details open={ai} onToggle={(e) => setAi(e.currentTarget.open)}>
+              <summary>{t('bookRules.ai')}</summary>
+              {ai && <GenerateRule libraryId={id} onOpenDrafts={onOpenDrafts} />}
+            </details>
+          )}
         </>
       )}
     </section>

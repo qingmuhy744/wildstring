@@ -17,7 +17,7 @@ export function BookCurationAction({
 }: {
   bookId: string;
   onApplied: () => void;
-  onConnections: () => void;
+  onConnections?: () => void;
 }) {
   const { t } = useTranslation();
   const { models } = useModelConnections();
@@ -57,7 +57,7 @@ function BookCurationDialog({
   connections: AgentConnection[];
   onClose: () => void;
   onApplied: () => void;
-  onConnections: () => void;
+  onConnections?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
@@ -197,7 +197,7 @@ function BookCurationDialog({
                 >
                   {connections.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {connectionLabel(item, t)}
+                      {connectionLabel(item)}
                     </option>
                   ))}
                 </select>
@@ -228,7 +228,7 @@ function BookCurationDialog({
           {error && (
             <div role="alert" className="book-curation-error">
               <p>{denied ? t('bookCuration.permission') : error}</p>
-              {!denied && !draft && (
+              {!denied && !draft && onConnections && (
                 <button type="button" className="text-button" onClick={onConnections}>
                   {t('modelConnection.manage')}
                 </button>

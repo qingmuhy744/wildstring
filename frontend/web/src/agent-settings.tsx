@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { useModelConnections } from './model-connection';
 import type {
-  AgentConnection,
+  ManagedConnection,
   AgentPage,
   OAuthClient,
   OAuthGrant,
@@ -25,7 +25,6 @@ import {
 
 const empty = {
   name: '',
-  scope: 'personal',
   base_url: '',
   model: '',
   api_key: '',
@@ -43,31 +42,19 @@ const empty = {
   stream_output: true,
 };
 const isOwner = (user: User) => user.profile === 'owner';
-export function AgentConnections({ user }: { user: User }) {
+export function AgentConnections() {
   const { t } = useTranslation();
-  const list = useModelConnections(),
-    policy = useWorkspaceResource<{ allowed_hosts: string[]; allow_private: boolean }>(
-      isOwner(user) ? '/agent/endpoint-policy' : null,
-    );
+  const list = useModelConnections();
   const [form, setForm] = useState({ ...empty }),
-    [editing, setEditing] = useState<AgentConnection | null>(null),
+    [editing, setEditing] = useState<ManagedConnection | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
-    [test, setTest] = useState<{ id: string; value: Record<string, unknown> } | null>(null),
-    [hosts, setHosts] = useState(''),
-    [privateHosts, setPrivateHosts] = useState(false);
-  useEffect(() => {
-    if (policy.value) {
-      setHosts(policy.value.allowed_hosts.join('\n'));
-      setPrivateHosts(policy.value.allow_private);
-    }
-  }, [policy.value]);
-  function edit(item: AgentConnection) {
+    [test, setTest] = useState<{ id: string; value: Record<string, unknown> } | null>(null);
+  function edit(item: ManagedConnection) {
     setEditing(item);
     setForm({
       name: item.name,
-      scope: item.scope,
       base_url: item.base_url,
       model: item.model,
       api_key: '',
@@ -112,7 +99,7 @@ export function AgentConnections({ user }: { user: User }) {
       setBusy(false);
     }
   }
-  async function action(item: AgentConnection, kind: 'test' | 'delete') {
+  async function action(item: ManagedConnection, kind: 'test' | 'delete') {
     if (busy) return;
     if (kind === 'delete' && !confirm(t('agentSettings.deleteConfirm', { name: item.name })))
       return;
@@ -139,30 +126,8 @@ export function AgentConnections({ user }: { user: User }) {
       setBusy(false);
     }
   }
-  async function savePolicy() {
-    setBusy(true);
-    setError('');
-    try {
-      await api('/agent/endpoint-policy', {
-        method: 'PUT',
-        body: JSON.stringify({
-          allowed_hosts: hosts
-            .split(/[\n,]/)
-            .map((h) => h.trim())
-            .filter(Boolean),
-          allow_private: privateHosts,
-        }),
-      });
-      setNotice(t('agentSettings.policySavedNotice'));
-      await policy.reload();
-    } catch (reason) {
-      setError(errorFeedback(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
-    <section className="workspace-card" aria-label={t('agentSettings.ariaLabel')}>
+    <section className="workspace-card ai-service" aria-label={t('agentSettings.ariaLabel')}>
       <div className="workspace-card-head">
         <div>
           <h2>{t('agentSettings.title')}</h2>
@@ -173,58 +138,49 @@ export function AgentConnections({ user }: { user: User }) {
         </button>
       </div>
       <WorkspaceNotice error={error || list.error} notice={notice} />
+      {list.loading && !list.items.length && <p role="status">{t('settings.loadingAssistant')}</p>}
       {!list.error && (
         <>
           <div>
-            {list.items.map((item) => (
-              <article className="workspace-row" key={item.id}>
-                <div className="workspace-row-main">
-                  <strong>{item.name}</strong>
-                  <small>
-                    {item.model} ·{' '}
-                    {item.scope === 'personal'
-                      ? t('agentSettings.scopePersonal')
-                      : item.shared
-                        ? t('agentSettings.scopeShared')
-                        : t('agentSettings.scopeAdmin')}
-                    {item.read_only ? t('agentSettings.readOnlyBadge') : ''}
-                    <br />
-                    {item.background_allowed
-                      ? t('agentSettings.backgroundAllowed')
-                      : t('agentSettings.manualAllowed')}{' '}
-                    · {t('agentSettings.dailyBudget', { count: item.daily_call_budget })}
-                    {item.daily_calls_remaining != null
-                      ? t('agentSettings.dailyRemaining', { count: item.daily_calls_remaining })
-                      : ''}
-                    {item.my_usage?.calls != null
-                      ? t('agentSettings.myUsage', { count: item.my_usage.calls })
-                      : ''}
-                  </small>
-                </div>
-                <StateBadge state={item.enabled ? 'ready' : 'disabled'} />
-                <div className="workspace-actions">
-                  {!item.read_only && (
-                    <>
-                      <button disabled={busy} onClick={() => edit(item)}>
-                        {t('agentSettings.editConnection')}
-                      </button>
-                      <button
-                        disabled={busy || !item.enabled}
-                        onClick={() => void action(item, 'test')}
-                      >
-                        {t('agentSettings.testCapabilities')}
-                      </button>
-                      <button disabled={busy} onClick={() => void action(item, 'delete')}>
-                        {t('agentSettings.revokeConnection')}
-                      </button>
-                    </>
+            {list.items
+              .filter((item) => !item.read_only)
+              .map((item) => (
+                <article className="workspace-row" key={item.id}>
+                  <div className="workspace-row-main">
+                    <strong>{item.name}</strong>
+                    <small className="tnum">
+                      {item.model} ·{' '}
+                      {item.shared ? t('agentSettings.shared') : t('agentSettings.ownerOnly')}
+                      <br />
+                      {item.background_allowed
+                        ? t('agentSettings.backgroundAllowed')
+                        : t('agentSettings.manualAllowed')}{' '}
+                      · {t('agentSettings.dailyBudget', { count: item.daily_call_budget })}
+                      {item.daily_calls_remaining != null
+                        ? t('agentSettings.dailyRemaining', { count: item.daily_calls_remaining })
+                        : ''}
+                    </small>
+                  </div>
+                  <StateBadge state={item.enabled ? 'ready' : 'disabled'} />
+                  <div className="workspace-actions">
+                    <button disabled={busy} onClick={() => edit(item)}>
+                      {t('agentSettings.editConnection')}
+                    </button>
+                    <button
+                      disabled={busy || !item.enabled}
+                      onClick={() => void action(item, 'test')}
+                    >
+                      {t('agentSettings.testCapabilities')}
+                    </button>
+                    <button disabled={busy} onClick={() => void action(item, 'delete')}>
+                      {t('agentSettings.revokeConnection')}
+                    </button>
+                  </div>
+                  {(item.capabilities || test?.id === item.id) && (
+                    <Capabilities value={test?.id === item.id ? test.value : item.capabilities!} />
                   )}
-                </div>
-                {(item.capabilities || test?.id === item.id) && (
-                  <Capabilities value={test?.id === item.id ? test.value : item.capabilities!} />
-                )}
-              </article>
-            ))}
+                </article>
+              ))}
           </div>
           <form onSubmit={(e) => void save(e)}>
             <h3>{editing ? t('agentSettings.editTitle') : t('agentSettings.addTitle')}</h3>
@@ -307,26 +263,6 @@ export function AgentConnections({ user }: { user: User }) {
                   onChange={(e) => setForm({ ...form, max_output_tokens: Number(e.target.value) })}
                 />
               </label>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={form.stream_output}
-                  onChange={(e) => setForm({ ...form, stream_output: e.target.checked })}
-                />
-                <HelpLabel hint="aiStream">{t('agentSettings.streamOutput')}</HelpLabel>
-              </label>
-              {((form.protocol === 'responses' &&
-                ['openai', 'deepseek', 'qwen'].includes(form.provider)) ||
-                (form.protocol === 'gemini' && form.provider === 'gemini')) && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={form.native_search}
-                    onChange={(e) => setForm({ ...form, native_search: e.target.checked })}
-                  />
-                  <HelpLabel hint="nativeSearch">{t('agentSettings.nativeSearch')}</HelpLabel>
-                </label>
-              )}
               <label>
                 {t('agentSettings.nameLabel')}
                 <input
@@ -337,20 +273,6 @@ export function AgentConnections({ user }: { user: User }) {
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
               </label>
-              {isOwner(user) && (
-                <label>
-                  {t('agentSettings.scopeLabel')}
-                  <select
-                    aria-label={t('agentSettings.scopeLabel')}
-                    value={form.scope}
-                    disabled={!!editing}
-                    onChange={(e) => setForm({ ...form, scope: e.target.value, shared: false })}
-                  >
-                    <option value="personal">{t('agentSettings.scopeOptionPersonal')}</option>
-                    <option value="instance">{t('agentSettings.scopeOptionInstance')}</option>
-                  </select>
-                </label>
-              )}
               <label>
                 {t('agentSettings.baseUrlLabel')}
                 <input
@@ -405,13 +327,35 @@ export function AgentConnections({ user }: { user: User }) {
                 <HelpLabel hint="aiBudget">{t('agentSettings.dailyBudgetLabel')}</HelpLabel>
                 <input
                   type="number"
-                  min={1}
+                  min={0}
                   max={10000}
                   required
                   value={form.daily_call_budget}
                   onChange={(e) => setForm({ ...form, daily_call_budget: Number(e.target.value) })}
                 />
               </label>
+              <div className="span-all workspace-check-grid">
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    checked={form.stream_output}
+                    onChange={(e) => setForm({ ...form, stream_output: e.target.checked })}
+                  />
+                  <HelpLabel hint="aiStream">{t('agentSettings.streamOutput')}</HelpLabel>
+                </label>
+                {((form.protocol === 'responses' &&
+                  ['openai', 'deepseek', 'qwen'].includes(form.provider)) ||
+                  (form.protocol === 'gemini' && form.provider === 'gemini')) && (
+                  <label className="workspace-check">
+                    <input
+                      type="checkbox"
+                      checked={form.native_search}
+                      onChange={(e) => setForm({ ...form, native_search: e.target.checked })}
+                    />
+                    <HelpLabel hint="nativeSearch">{t('agentSettings.nativeSearch')}</HelpLabel>
+                  </label>
+                )}
+              </div>
               <div className="span-all workspace-check-grid">
                 {editing?.has_api_key && (
                   <label className="workspace-check">
@@ -441,17 +385,14 @@ export function AgentConnections({ user }: { user: User }) {
                   />
                   <HelpLabel hint="backgroundAI">{t('agentSettings.allowBackground')}</HelpLabel>
                 </label>
-                <p className="muted">{t('agentSettings.backgroundHelp')}</p>
-                {isOwner(user) && form.scope === 'instance' && (
-                  <label className="workspace-check">
-                    <input
-                      type="checkbox"
-                      checked={form.shared}
-                      onChange={(e) => setForm({ ...form, shared: e.target.checked })}
-                    />
-                    {t('agentSettings.shareWithOthers')}
-                  </label>
-                )}
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    checked={form.shared}
+                    onChange={(e) => setForm({ ...form, shared: e.target.checked })}
+                  />
+                  {t('agentSettings.shareWithOthers')}
+                </label>
               </div>
               <div className="span-all workspace-actions">
                 <button className="primary" disabled={busy}>
@@ -477,32 +418,6 @@ export function AgentConnections({ user }: { user: User }) {
               </div>
             </div>
           </form>
-          {isOwner(user) && (
-            <details>
-              <summary>{t('agentSettings.policySummary')}</summary>
-              <p className="muted">{t('agentSettings.policyNotice')}</p>
-              <label>
-                {t('agentSettings.policyHostsLabel')}
-                <textarea
-                  aria-label={t('agentSettings.policyHostsAriaLabel')}
-                  value={hosts}
-                  onChange={(e) => setHosts(e.target.value)}
-                />
-              </label>
-              <label className="workspace-check">
-                <input
-                  type="checkbox"
-                  checked={privateHosts}
-                  onChange={(e) => setPrivateHosts(e.target.checked)}
-                />
-                {t('agentSettings.allowPrivateHosts')}
-              </label>
-              <button disabled={busy || !policy.value} onClick={() => void savePolicy()}>
-                {t('agentSettings.savePolicy')}
-              </button>
-              <WorkspaceNotice error={policy.error} />
-            </details>
-          )}
         </>
       )}
     </section>
@@ -815,7 +730,9 @@ function OAuthConnections() {
 
 export function ToolCredentials({ user }: { user: User }) {
   const spaces = useSpaces();
+  const { access } = useModelConnections();
   function permitted(scope: string) {
+    if (scope === 'web:search') return access?.enabled && access.search_available;
     if (scope === 'diagnostics:read') return isOwner(user);
     if (scope === 'library:manage') return spaces.some((space) => hasRole(space.role, 'editor'));
     if (scope === 'lyrics:review' || scope === 'tasks:write')
@@ -850,7 +767,7 @@ export function ToolCredentials({ user }: { user: User }) {
     try {
       const result = await api<ToolCredential>('/agent/credentials', {
         method: 'POST',
-        body: JSON.stringify({ name, scopes: selected, expires_in_days: days }),
+        body: JSON.stringify({ name, scopes: selected.filter(permitted), expires_in_days: days }),
       });
       setToken(result.token || '');
       setName('');

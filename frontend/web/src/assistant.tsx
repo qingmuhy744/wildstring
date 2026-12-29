@@ -334,10 +334,12 @@ export function Assistant({
     }
   }, [conversation, content, running]);
 
+  const exhausted = connections.access?.remaining === 0;
   async function send(retry?: AgentRun) {
     if (
       busy ||
       running ||
+      exhausted ||
       (retry
         ? !conversation
         : overLimit || !content.trim() || (!ephemeral && !!selected && !conversation))
@@ -1019,7 +1021,10 @@ export function Assistant({
                             <StateBadge state={run.status} />
                             <DiagnosticId id={run.trace_id} code={run.error_code} />
                             {!archivedReading && (
-                              <button disabled={busy || running} onClick={() => void send(run)}>
+                              <button
+                                disabled={busy || running || exhausted}
+                                onClick={() => void send(run)}
+                              >
                                 {t('assistant.retry')}
                               </button>
                             )}
@@ -1182,6 +1187,7 @@ export function Assistant({
                 disabled={
                   busy ||
                   running ||
+                  exhausted ||
                   (!ephemeral && !!selected && !conversation) ||
                   overLimit ||
                   !content.trim()
@@ -1196,13 +1202,15 @@ export function Assistant({
               </p>
             )}
             <p className="muted assistant-keyboard-hint">
-              {archivedReading
-                ? t('companion.readerArchive')
-                : t(
-                    sendMode === 'enter'
-                      ? 'assistant.keyboardHint'
-                      : 'assistant.keyboardHintModified',
-                  )}
+              {exhausted
+                ? t('errors.ai_daily_limit_exhausted')
+                : archivedReading
+                  ? t('companion.readerArchive')
+                  : t(
+                      sendMode === 'enter'
+                        ? 'assistant.keyboardHint'
+                        : 'assistant.keyboardHintModified',
+                    )}
             </p>
           </div>
         </div>

@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApplicationPolicySettings } from './application-policy';
-import type { User } from './api';
+import { api, type User } from './api';
+import { useModelConnections } from './model-connection';
+import type { AiAccess } from './agent-api';
 import { AgentConnections, AssistantPreferences, ToolCredentials } from './agent-settings';
 import { TelegramSettings } from './telegram-settings';
-import { WorkspaceHeader } from './workspace-ui';
-import { ResearchSettings } from './assistant-research';
+import { WorkspaceHeader, WorkspaceNotice, errorFeedback } from './workspace-ui';
+import { ResearchSettings, SearchService } from './assistant-research';
 export type AssistantSettingsTab =
-  'connections' | 'application' | 'telegram' | 'credentials' | 'history' | 'research';
+  'usage' | 'application' | 'telegram' | 'credentials' | 'history' | 'research';
 export function AssistantSettings({
   user,
-  initialTab = 'connections',
+  initialTab = 'usage',
   embedded = false,
 }: {
   user: User;
@@ -29,7 +31,7 @@ export function AssistantSettings({
       )}
       <nav className="settings-tabs" aria-label={t('assistantSettings.tabsAriaLabel')}>
         {[
-          ['connections', t('assistantSettings.tabConnections')],
+          ['usage', t('aiAccess.usage')],
           ['application', t('assistantSettings.tabApplication')],
           ['telegram', t('assistantSettings.tabTelegram')],
           ['credentials', t('assistantSettings.tabCredentials')],
@@ -45,12 +47,95 @@ export function AssistantSettings({
           </button>
         ))}
       </nav>
-      {tab === 'connections' && <AgentConnections user={user} />}{' '}
+      {tab === 'usage' && <PersonalAiUsage />}
       {tab === 'telegram' && <TelegramSettings />}
-      {tab === 'credentials' && <ToolCredentials user={user} />}{' '}
+      {tab === 'credentials' && <ToolCredentials user={user} />}
       {tab === 'history' && <AssistantPreferences />}
       {tab === 'application' && <ApplicationPolicySettings />}
       {tab === 'research' && <ResearchSettings />}
+    </section>
+  );
+}
+
+export function AiServices() {
+  const { t } = useTranslation();
+  const [search, setSearch] = useState(false);
+  return (
+    <>
+      <nav className="settings-tabs" aria-label={t('management.tabModels')}>
+        <button aria-pressed={!search} onClick={() => setSearch(false)}>
+          {t('agentSettings.title')}
+        </button>
+        <button aria-pressed={search} onClick={() => setSearch(true)}>
+          {t('assistantResearch.searchTitle')}
+        </button>
+      </nav>
+      {search ? <SearchService /> : <AgentConnections />}
+    </>
+  );
+}
+
+function PersonalAiUsage() {
+  const { t } = useTranslation();
+  const { access, setAccess, loading, error, reload } = useModelConnections();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<React.ReactNode>();
+  async function save(enabled: boolean) {
+    if (!access) return;
+    setSaving(true);
+    setAccess({ ...access, search_enabled: enabled });
+    setSaveError(null);
+    try {
+      setAccess(
+        await api<AiAccess>('/agent/access', {
+          method: 'PUT',
+          body: JSON.stringify({ search_enabled: enabled }),
+        }),
+      );
+    } catch (reason) {
+      setAccess(access);
+      setSaveError(errorFeedback(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <section className="workspace-card" aria-label={t('aiAccess.usage')}>
+      <div className="workspace-card-head">
+        <h2>{t('aiAccess.usage')}</h2>
+        <button disabled={loading || saving} onClick={reload}>
+          {t('common.refresh')}
+        </button>
+      </div>
+      <WorkspaceNotice error={error || saveError} />
+      {loading && !access && <p role="status">{t('common.loading')}</p>}
+      {access &&
+        (access.enabled ? (
+          <>
+            <p className="tnum">
+              {t('aiAccess.used', { count: access.used_today })} ·{' '}
+              {access.daily_limit == null
+                ? t('aiAccess.unlimited')
+                : t('aiAccess.limitValue', { count: access.daily_limit })}
+            </p>
+            <p className="muted">
+              {access.remaining === 0 ? t('errors.ai_daily_limit_exhausted') : t('aiAccess.reset')}
+            </p>
+            {access.search_available && (
+              <label className="workspace-check">
+                <input
+                  type="checkbox"
+                  checked={access.search_enabled}
+                  disabled={loading || saving}
+                  onChange={(event) => void save(event.target.checked)}
+                />
+                {t('aiAccess.allowSearch')}
+              </label>
+            )}
+          </>
+        ) : (
+          <p role="status">{t('errors.ai_access_denied')}</p>
+        ))}
     </section>
   );
 }
