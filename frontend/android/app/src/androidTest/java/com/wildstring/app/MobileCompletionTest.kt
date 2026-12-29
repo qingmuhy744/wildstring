@@ -477,6 +477,8 @@ class MobileCompletionTest {
 
     @Test fun lastSongOfLongListStopsWhenDailyHasNoPicks() {
         Fixture(101).use { fixture ->
+            // The home screen also saves the ordinary daily response for offline playback.
+            fixture.dailyTracks.clear()
             fixture.cachedDailyStatus = 204
             val vm = connect(fixture)
             try {
@@ -486,6 +488,7 @@ class MobileCompletionTest {
                 compose.waitUntil(15000) { vm.state.value.current?.id == "completion-100" && vm.state.value.playing }
                 assertEquals(1, vm.state.value.queue.size)
                 compose.runOnIdle { vm.controller!!.seekTo(11500) }
+                compose.waitUntil(15000) { fixture.requests.any { it.contains("/recommendations/daily/cached") } }
                 compose.waitUntil(15000) { compose.runOnIdle { vm.controller!!.playbackState == Player.STATE_ENDED } }
                 assertEquals(false, vm.state.value.heartBatch?.recommended)
                 assertEquals("completion-100", vm.state.value.current?.id)
