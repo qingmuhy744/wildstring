@@ -194,6 +194,22 @@ func TestServerSearchAccess(t *testing.T) {
 	member.request("PUT", "/agent/access", object{"enabled": true, "daily_limit": 99}, 422)
 	path := "/manage/users/" + created["id"].(string) + "/ai-access"
 	owner.request("PUT", path, object{"enabled": true, "daily_limit": 10, "background_allowed": false}, 200)
+	member.request("GET", "/manage/users", nil, 403)
+	if _, err := s.db.Exec(t.Context(), `INSERT INTO go_agent_user_usage(user_id,day,calls) VALUES ($1,(now() AT TIME ZONE 'UTC')::date,3),($1,(now() AT TIME ZONE 'UTC')::date-1,8)`, created["id"]); err != nil {
+		t.Fatal(err)
+	}
+	list := owner.request("GET", "/manage/users", nil, 200)["items"].([]any)
+	for _, item := range list {
+		row := item.(map[string]any)
+		a := row["ai"].(map[string]any)
+		if row["id"] == created["id"] {
+			if a["enabled"] != true || a["background_allowed"] != false || a["daily_limit"] != float64(10) || a["used_today"] != float64(3) {
+				t.Fatal(a)
+			}
+		} else if a["daily_limit"] != nil || a["used_today"] != float64(0) {
+			t.Fatal(a)
+		}
+	}
 	member.request("PUT", "/agent/access", optIn, 409)
 	owner.request("PUT", "/agent/search-settings", object{"provider": "tavily", "api_key": "synthetic-search-credential", "enabled": true, "daily_budget": 1}, 200)
 	args := object{"query": "synthetic"}

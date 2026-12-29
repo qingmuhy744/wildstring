@@ -98,15 +98,28 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, u user) error
 	if err := userOwner(u); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), "SELECT "+userColumns+" FROM users u ORDER BY lower(username),id")
+	rows, err := s.db.Query(r.Context(), `SELECT `+userColumns+`,a.enabled,a.background_allowed,a.daily_limit,coalesce(d.calls,0)
+ FROM users u JOIN go_agent_access a ON a.id=u.id
+ LEFT JOIN go_agent_user_usage d ON d.user_id=u.id AND d.day=(now() AT TIME ZONE 'UTC')::date
+ ORDER BY lower(u.username),u.id`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	items := []user{}
+	type account struct {
+		user
+		AI struct {
+			Enabled           bool `json:"enabled"`
+			BackgroundAllowed bool `json:"background_allowed"`
+			DailyLimit        *int `json:"daily_limit"`
+			UsedToday         int  `json:"used_today"`
+		} `json:"ai"`
+	}
+	items := []account{}
 	for rows.Next() {
-		var record user
-		if err := rows.Scan(record.fields()...); err != nil {
+		var record account
+		a := &record.AI
+		if err := rows.Scan(append(record.fields(), &a.Enabled, &a.BackgroundAllowed, &a.DailyLimit, &a.UsedToday)...); err != nil {
 			return err
 		}
 		items = append(items, record)
