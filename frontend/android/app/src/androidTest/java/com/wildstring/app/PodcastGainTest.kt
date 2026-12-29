@@ -42,7 +42,13 @@ class PodcastGainTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (request.requestUrl?.encodedPath == "/api/v1/podcasts" && !offline.get()) {
+                    val path = request.requestUrl?.encodedPath
+                    if (path == "/api/v1/sharing") {
+                        return MockResponse().setHeader("Content-Type", "application/json").setBody(
+                            """{"spaces":[{"id":"family","name":"Family","kind":"podcast","role":"viewer","displayed":true}]}"""
+                        )
+                    }
+                    if (path == "/api/v1/podcasts" && !offline.get()) {
                         return MockResponse().setHeader("Content-Type", "application/json").setBody("[]")
                     }
                     return MockResponse().setResponseCode(503)
