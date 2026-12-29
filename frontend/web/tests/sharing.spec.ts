@@ -152,6 +152,7 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
     const visibleToOwner = async () =>
       (await (await page.request.get('/api/v1/books?library_id=' + id)).json()).items;
     await personalSettings(reader, 'display');
+    await expect(reader.getByRole('switch', { name, exact: true }).locator('..')).toHaveText(name);
     const open = reader.getByRole('button', { name: '查看投稿' });
     await open.click();
     const own = reader.getByRole('dialog', { name: '查看投稿' });
@@ -557,6 +558,7 @@ test('全部歌曲临时筛选音乐库，浏览器返回后恢复合并；内�
     const toggle = page.getByRole('switch', { name });
     await toggle.click();
     await expect(toggle).not.toBeChecked();
+    await expect(toggle.locator('..')).toHaveText(name);
     await captureWindows(page, info, 'display');
     await page.reload();
     await section(page, '全部歌曲');

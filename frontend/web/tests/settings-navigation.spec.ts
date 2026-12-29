@@ -148,7 +148,9 @@ test('个人设置直达分类、窄屏切换、记忆位置与一次返回', as
   await stable();
   for (const width of [1360, 900, 720]) {
     await page.setViewportSize({ width, height: 850 });
-    await captureThemes(page, center, info, '个人设置-' + width, { viewport: true });
+    await captureThemes(page, center.locator('header').first(), info, '个人设置-' + width, {
+      viewport: true,
+    });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

@@ -89,7 +89,7 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
       },
       { times: 1 },
     );
-    await mixed.getByRole('button').click();
+    await mixed.getByText('混合目录', { exact: true }).click();
     await expect(panel.getByRole('status')).toContainText('正在读取文件夹歌曲');
     release();
     await expect(panel.getByRole('button', { name: '前往专辑页' })).toBeVisible();
@@ -100,7 +100,8 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
     await panel.getByRole('button', { name: '前往专辑页' }).click();
     await expect(page.getByRole('button', { name: '打开专辑 平铺唱片 01' })).toBeVisible();
     await select();
-    await small.getByRole('button').click();
+    await small.getByRole('button').press('Enter');
+    await expect(small.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
     await panel.getByRole('button', { name: '标为混合目录' }).click();
     await expect(panel.getByRole('button', { name: '仅看问题 0' })).toBeVisible();
     await page.reload();
@@ -111,6 +112,15 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
     await expect(panel.getByRole('button', { name: '仅看问题 1' })).toBeVisible();
     await expect(panel.getByRole('button', { name: '应用到整组歌曲' })).toBeEnabled();
     await capture(panel.locator('.folder-metadata-editor'), 'folder-editor');
+    const album = panel.getByRole('textbox', { name: '专辑', exact: true });
+    const initial = await album.inputValue();
+    await album.fill('草稿');
+    await small.getByRole('button').click();
+    await expect(album).toHaveValue('草稿');
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await mixed.getByRole('button').click();
+    await expect(album).toHaveValue('草稿');
+    await album.fill(initial);
     await panel.getByRole('button', { name: '重排全库文件' }).click();
     const preview = page.getByRole('region', { name: '文件重排预览' });
     await expect(preview.getByRole('button', { name: '确认移动 13 首' })).toBeEnabled();
@@ -191,7 +201,7 @@ test('Google Drive 音乐库隐藏全库和单目录文件重排入口', async (
   await login(page);
   await manageTab(page, '概览');
   const panel = page.getByRole('region', { name: '按文件夹批量整理' });
-  await panel.getByRole('button', { name: '编辑', exact: true }).first().click();
+  await panel.getByRole('list', { name: '文件夹分组' }).getByRole('button').first().click();
   await expect(panel.getByRole('button', { name: '标为混合目录' })).toBeVisible();
   await expect(panel.getByRole('button', { name: /重排.*文件/ })).toHaveCount(0);
 });

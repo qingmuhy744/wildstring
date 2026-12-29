@@ -97,23 +97,50 @@ test('管理员建号和重置、普通用户权限与自行改密', async ({ pa
   await manage(page, info.project.name === 'mobile');
   await manageTab(page, '用户');
   const username = `listener-${info.project.name}`;
-  const create = page.getByRole('form', { name: '创建账号', exact: true });
+  const newUser = page.getByRole('button', { name: '创建账号', exact: true });
+  await newUser.click();
+  const create = page.getByRole('dialog', { name: '创建账号', exact: true });
   await create.getByLabel('用户名', { exact: true }).fill(username);
   await create.getByRole('checkbox').first().check();
   await create.getByLabel('初始密码', { exact: true }).fill('first-test-password');
   await create.getByLabel('确认初始密码', { exact: true }).fill('first-test-password');
   await create.getByRole('button', { name: '创建账号', exact: true }).click();
-  await expect(page.getByLabel('用户管理', { exact: true }).getByRole('status')).toContainText(
-    '账号已创建',
-  );
-  await page.getByRole('button', { name: `重置密码 · ${username}`, exact: true }).click();
-  const reset = page.getByRole('form', { name: `重置 ${username} 的密码`, exact: true });
+  await expect(create).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: '账号已创建' })).toBeVisible();
+  await expect(newUser).toBeFocused();
+  const more = page.getByRole('button', { name: username + '的更多操作', exact: true });
+  await more.click();
+  await page.getByRole('menuitem', { name: '编辑用户' }).click();
+  const edit = page.getByRole('dialog', { name: '编辑用户 · ' + username });
+  const role = edit.getByRole('combobox', { name: '角色' });
+  await role.selectOption('owner');
+  page.once('dialog', (entry) => entry.dismiss());
+  await edit.getByRole('button', { name: '取消' }).click();
+  await expect(role).toHaveValue('owner');
+  await role.selectOption('user');
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await more.click();
+  await page.getByRole('menuitem', { name: '重置密码' }).click();
+  const reset = page.getByRole('dialog', { name: '重置 ' + username + ' 的密码', exact: true });
+  await expect(reset.getByLabel('重置密码', { exact: true })).toBeFocused();
   await reset.getByLabel('重置密码', { exact: true }).fill('reset-test-password');
   await reset.getByLabel('确认重置密码', { exact: true }).fill('reset-test-password');
   await reset.getByRole('button', { name: '确认重置密码', exact: true }).click();
-  await expect(page.getByLabel('用户管理', { exact: true }).getByRole('status')).toContainText(
-    '密码已重置',
-  );
+  await expect(reset).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(page.getByRole('status').filter({ hasText: '密码已重置' })).toBeVisible();
+  for (const item of ['停用', '启用']) {
+    await more.click();
+    await page.getByRole('menuitem', { name: item }).click();
+    const confirm = page.getByRole('dialog', { name: item + ' ' + username });
+    await expect(confirm.getByRole('button', { name: '取消' })).toBeFocused();
+    await confirm.getByRole('button', { name: item, exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByRole('listitem').filter({ hasText: username })).toContainText(
+      '已' + item,
+    );
+  }
   await page.screenshot({ path: `../../artifacts/users-${info.project.name}.png` });
   await page.request.post('/api/v1/auth/logout', { headers });
   await signIn(page, username, 'reset-test-password');

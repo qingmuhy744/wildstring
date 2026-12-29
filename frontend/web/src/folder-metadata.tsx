@@ -119,8 +119,17 @@ export function FolderMetadataEditor({
     return !dirty || window.confirm(t('common.discardUnsavedChanges'));
   }
 
+  function folderName(path: string) {
+    if (path === '.') return t('folderMetadata.root');
+    if (/^imported\/[0-9a-f]{32}$/.test(path)) return t('folderMetadata.managedRoot');
+    const parts = path.split('/');
+    return /^CD[0-9]+$/i.test(parts.at(-1)!) && parts.length > 1
+      ? parts.slice(-2).join(' / ')
+      : parts.at(-1)!;
+  }
+
   async function open(folder: string) {
-    if (!canDiscard()) return;
+    if (folder === selected?.folder || !canDiscard()) return;
     setBusy(true);
     setOpening(folder);
     setError('');
@@ -350,14 +359,17 @@ export function FolderMetadataEditor({
                 <h3>{t('folderMetadata.groupsHeading')}</h3>
                 <span>{t('folderMetadata.resultsCount', { count: filteredFolders.length })}</span>
               </div>
-              <ul className="manage-track-list folder-metadata-list">
+              <ul className="folder-metadata-list" aria-label={t('folderMetadata.groupsHeading')}>
                 {visibleFolders.map((item) => (
-                  <li
-                    key={item.folder}
-                    className={(opening || selected?.folder) === item.folder ? 'selected' : ''}
-                  >
-                    <div>
-                      <strong>{item.folder}</strong>
+                  <li key={item.folder}>
+                    <button
+                      type="button"
+                      title={item.folder}
+                      aria-pressed={(opening || selected?.folder) === item.folder}
+                      disabled={busy}
+                      onClick={() => void open(item.folder)}
+                    >
+                      <strong>{folderName(item.folder)}</strong>
                       <span>
                         {t('folderMetadata.folderItemSummary', {
                           count: item.track_count,
@@ -374,15 +386,6 @@ export function FolderMetadataEditor({
                           {t('folderMetadata.multiVersionWarning')}
                         </small>
                       )}
-                    </div>
-                    <button
-                      aria-pressed={selected?.folder === item.folder}
-                      disabled={busy}
-                      onClick={() => void open(item.folder)}
-                    >
-                      {selected?.folder === item.folder
-                        ? t('folderMetadata.selectedButton')
-                        : t('folderMetadata.editButton')}
                     </button>
                   </li>
                 ))}
@@ -413,8 +416,10 @@ export function FolderMetadataEditor({
                 <>
                   <div className="folder-metadata-editor-heading">
                     <div>
-                      <span className="eyebrow">{t('folderMetadata.eyebrowSelected')}</span>
-                      <h3>{selected.folder}</h3>
+                      <h3>{folderName(selected.folder)}</h3>
+                      {selected.folder.includes('/') && (
+                        <p className="muted folder-path">{selected.folder}</p>
+                      )}
                     </div>
                     <span>
                       {t('folderMetadata.selectedTracksCount', { count: selected.track_count })}

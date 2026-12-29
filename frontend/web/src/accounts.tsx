@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { applyLanguagePreference, languagePreferences, type LanguagePreference } from './i18n';
@@ -8,6 +8,10 @@ import { LoginDevices } from './login-devices';
 import type { AiAccess } from './agent-api';
 import { useModelConnections } from './model-connection';
 import { useWorkspaceResource, WorkspaceNotice, errorFeedback } from './workspace-ui';
+import { toast } from 'sonner';
+import { RowMenu } from './row-menu';
+import { DesktopDialog } from './shortcuts';
+import { libraryUser } from './library-context';
 import type { MusicLibrary } from './music-libraries';
 
 type Profile = User['profile'];
@@ -70,7 +74,6 @@ export function LanguageControl({
     </>
   );
 }
-const userProfile = (user: User): Profile => user.profile;
 
 export function AccountSettings({
   user,
@@ -265,454 +268,421 @@ export function AccountSettings({
   );
 }
 
+type ManagedUser = User & {
+  ai: Pick<AiAccess, 'enabled' | 'daily_limit' | 'background_allowed' | 'used_today'>;
+};
+type UserAction =
+  { kind: 'create' } | { kind: 'edit' | 'ai' | 'reset' | 'toggle'; user: ManagedUser };
+
 export function UsersPanel() {
   const { t } = useTranslation();
-  const [libraries, setLibraries] = useState<MusicLibrary[]>([]);
-  const [libraryIds, setLibraryIds] = useState<string[]>([]);
-  const [users, setUsers] = useState<User[]>([]),
-    [self, setSelf] = useState<User | null>(null);
-  const [username, setUsername] = useState(''),
-    [password, setPassword] = useState(''),
-    [confirmation, setConfirmation] = useState(''),
-    [profile, setProfile] = useState<Profile>('user');
-  const [aiUser, setAiUser] = useState<string>();
-  const [resetting, setResetting] = useState<User | null>(null),
-    [resetPassword, setResetPassword] = useState(''),
-    [resetConfirm, setResetConfirm] = useState('');
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState('');
-  async function load(signal?: AbortSignal) {
-    const [list, auth] = await Promise.all([
-      api<{ items: User[] }>('/manage/users', { signal }),
-      api<{ user: User }>('/auth/status', { signal }),
-    ]);
-    if (signal?.aborted) return;
-    setUsers(list.items);
-    setSelf(auth.user);
-    const available = await api<MusicLibrary[]>('/libraries?include_disabled=true', {
-      signal,
-    }).catch(() => []);
-    if (!signal?.aborted) setLibraries(available.filter((item) => item.enabled));
-  }
+  const { value, error, loading, unsupported, reload } = useWorkspaceResource<{
+    items: ManagedUser[];
+  }>('/manage/users');
+  const [action, setAction] = useState<UserAction>();
   useEffect(() => {
-    const controller = new AbortController();
-    const refresh = () => {
-      void load(controller.signal).catch((reason) => {
-        if (!controller.signal.aborted) setError(reason.message);
-      });
-    };
-    refresh();
-    window.addEventListener('wildstring:libraries-updated', refresh);
-    return () => {
-      controller.abort();
-      window.removeEventListener('wildstring:libraries-updated', refresh);
-    };
-  }, []);
-  async function act(work: () => Promise<unknown>, message: string) {
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await work();
-      await load();
-      window.dispatchEvent(new Event('wildstring:users-updated'));
-      setNotice(message);
-      return true;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('accountsAdmin.operationIncomplete'));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    if (password !== confirmation) {
-      setError(t('accountsAdmin.passwordMismatch'));
-      return;
-    }
-    if (
-      await act(
-        () =>
-          api('/manage/users', {
-            method: 'POST',
-            body: JSON.stringify({
-              username,
-              password,
-              profile,
-              library_ids: libraryIds,
-            }),
-          }),
-        t('accountsAdmin.accountCreated'),
-      )
-    ) {
-      setUsername('');
-      setPassword('');
-      setConfirmation('');
-      setLibraryIds([]);
-    }
-  }
-  function update(user: User, values: { profile?: Profile; enabled?: boolean }) {
-    void act(
-      () =>
-        api(`/manage/users/${user.id}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            version: user.version,
-            profile: values.profile ?? userProfile(user),
-            enabled: values.enabled ?? user.enabled,
-          }),
-        }),
-      t('accountsAdmin.accountUpdated'),
-    );
-  }
-  async function reset(event: FormEvent) {
-    event.preventDefault();
-    if (!resetting) return;
-    if (resetPassword !== resetConfirm) {
-      setError(t('accountsAdmin.resetPasswordMismatch'));
-      return;
-    }
-    if (
-      await act(
-        () =>
-          api(`/manage/users/${resetting.id}/password`, {
-            method: 'POST',
-            body: JSON.stringify({ version: resetting.version, new_password: resetPassword }),
-          }),
-        t('accountsAdmin.passwordReset'),
-      )
-    ) {
-      setResetting(null);
-      setResetPassword('');
-      setResetConfirm('');
-    }
-  }
+    window.addEventListener('wildstring:libraries-updated', reload);
+    return () => window.removeEventListener('wildstring:libraries-updated', reload);
+  }, [reload]);
   return (
-    <section aria-label={t('accountsAdmin.title')} className="management-users">
-      <div className="management-card">
+    <section aria-label={t('accountsAdmin.title')} className="management-card management-users">
+      <div className="management-section-heading">
         <h2>{t('accountsAdmin.title')}</h2>
-        <p className="muted">{t('accountsAdmin.description')}</p>
-        {error && (
-          <p className="error" role="alert">
-            {error}{' '}
-            <button
-              disabled={busy}
-              onClick={() => {
-                setResetting(null);
-                void act(() => Promise.resolve(), t('accountsAdmin.accountsRefreshed'));
-              }}
-            >
-              {t('accountsAdmin.reloadAccounts')}
-            </button>
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="ai-status">
-            {notice}
-          </p>
-        )}
+        <button className="primary" onClick={() => setAction({ kind: 'create' })}>
+          {t('accountsAdmin.createAccount')}
+        </button>
+      </div>
+      <WorkspaceNotice error={error} unavailable={unsupported} />
+      {error && <button onClick={reload}>{t('accountsAdmin.reloadAccounts')}</button>}
+      {loading && !value && <p role="status">{t('common.loading')}</p>}
+      {value && (
         <div className="account-table">
           <div className="account-list-heading" aria-hidden="true">
             <span>{t('accountsAdmin.colAccount')}</span>
             <span>{t('accountsAdmin.colRole')}</span>
+            <span>{t('aiAccess.usage')}</span>
             <span>{t('accountsAdmin.colActions')}</span>
           </div>
           <ul className="account-list" aria-label={t('accountsAdmin.accountList')}>
-            {users.map((user) => (
-              <li key={user.id}>
-                <div className="account-row-identity">
-                  <strong>{user.username}</strong>
-                  <small>
-                    {user.enabled
-                      ? t('accountsAdmin.statusEnabled')
-                      : t('accountsAdmin.statusDisabled')}
-                    {self?.id === user.id ? t('accountsAdmin.currentAccount') : ''}
-                  </small>
-                </div>
-                <select
-                  className="account-row-role"
-                  aria-label={t('accountsAdmin.roleAria', { username: user.username })}
-                  disabled={busy || !self || self.id === user.id}
-                  value={userProfile(user)}
-                  onChange={(e) => update(user, { profile: e.target.value as Profile })}
-                >
-                  <option value="user">{t('accountsAdmin.roleUser')}</option>
-                  <option value="owner">{t('accountsAdmin.roleOwner')}</option>
-                </select>
-                <div className="account-row-actions">
-                  <button
-                    aria-label={t('aiAccess.forUser', { user: user.username })}
-                    aria-expanded={aiUser === user.id}
-                    disabled={busy}
-                    onClick={() => setAiUser(aiUser === user.id ? undefined : user.id)}
-                  >
-                    {t('aiAccess.title')}
-                  </button>
-                  <button
-                    aria-label={
-                      user.enabled
-                        ? t('accountsAdmin.disableUserAria', { username: user.username })
-                        : t('accountsAdmin.enableUserAria', { username: user.username })
-                    }
-                    disabled={busy || !self || self.id === user.id}
-                    onClick={() => update(user, { enabled: !user.enabled })}
-                  >
-                    {user.enabled ? t('accountsAdmin.disable') : t('accountsAdmin.enable')}
-                  </button>
-                  <button
-                    aria-label={t('accountsAdmin.resetPasswordAria', { username: user.username })}
-                    disabled={busy || !self || self.id === user.id}
-                    onClick={() => {
-                      setResetting(user);
-                      setResetPassword('');
-                      setResetConfirm('');
-                      setError('');
-                    }}
-                  >
-                    {t('accountsAdmin.resetPassword')}
-                  </button>
-                </div>
-                {aiUser === user.id && <UserAiAccess user={user} self={self?.id === user.id} />}
-              </li>
+            {value.items.map((user) => (
+              <AccountRow key={user.id} user={user} open={setAction} />
             ))}
           </ul>
         </div>
-        {resetting && (
-          <form
-            className="account-form reset-password-form"
-            onSubmit={reset}
-            aria-label={t('accountsAdmin.resetPasswordForAria', { username: resetting.username })}
-          >
-            <h3>{t('accountsAdmin.resetPasswordFor', { username: resetting.username })}</h3>
-            <label>
-              {t('accountsAdmin.newPassword')}
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={12}
-                maxLength={128}
-                value={resetPassword}
-                onChange={(e) => setResetPassword(e.target.value)}
-              />
-            </label>
-            <label>
-              {t('accountsAdmin.confirmResetPassword')}
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={12}
-                maxLength={128}
-                value={resetConfirm}
-                onChange={(e) => setResetConfirm(e.target.value)}
-              />
-            </label>
-            <div className="editor-footer">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setResetting(null);
-                  setResetPassword('');
-                  setResetConfirm('');
-                }}
-              >
-                {t('accountsAdmin.cancelReset')}
-              </button>
-              <button className="primary" disabled={busy}>
-                {t('accountsAdmin.confirmResetPassword')}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-      <form
-        className="management-card account-form"
-        onSubmit={create}
-        aria-label={t('accountsAdmin.createAccount')}
-      >
-        <h2>{t('accountsAdmin.createAccount')}</h2>
-        {profile === 'user' && <p className="muted">{t('aiAccess.newUser')}</p>}
-        <label>
-          {t('accountsAdmin.username')}
-          <input
-            required
-            minLength={1}
-            maxLength={32}
-            pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,31}"
-            autoComplete="off"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </label>
-        <span className="muted">{t('accountsAdmin.usernameHint')}</span>
-        <label>
-          {t('accountsAdmin.role')}
-          <select value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
-            <option value="user">{t('accountsAdmin.roleUser')}</option>
-            <option value="owner">{t('accountsAdmin.roleOwner')}</option>
-          </select>
-        </label>
-        {libraries.length > 0 && (
-          <fieldset className="music-library-options">
-            <legend>{t('accountsAdmin.accessibleLibraries')}</legend>
-            {libraries.map((library) => (
-              <label key={library.id} className="music-library-grant-option">
-                <input
-                  type="checkbox"
-                  checked={libraryIds.includes(library.id)}
-                  onChange={(event) =>
-                    setLibraryIds((values) =>
-                      event.target.checked
-                        ? [...values, library.id]
-                        : values.filter((key) => key !== library.id),
-                    )
-                  }
-                />
-                <span>{library.name}</span>
-              </label>
-            ))}
-            <small>{t('accountsAdmin.noLibrariesHint')}</small>
-          </fieldset>
-        )}
-        <label>
-          {t('accountsAdmin.initialPassword')}
-          <input
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={12}
-            maxLength={128}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        <label>
-          {t('accountsAdmin.confirmInitialPassword')}
-          <input
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={12}
-            maxLength={128}
-            value={confirmation}
-            onChange={(e) => setConfirmation(e.target.value)}
-          />
-        </label>
-        <button className="primary" disabled={busy}>
-          {busy ? t('accountsAdmin.processing') : t('accountsAdmin.createAccount')}
-        </button>
-      </form>
+      )}
+      {action && (
+        <AccountDialog
+          action={action}
+          close={() => setAction(undefined)}
+          saved={() => {
+            void reload();
+            window.dispatchEvent(new Event('wildstring:users-updated'));
+          }}
+        />
+      )}
     </section>
   );
 }
 
-function UserAiAccess({ user, self }: { user: User; self: boolean }) {
+function AccountRow({ user, open }: { user: ManagedUser; open: (action: UserAction) => void }) {
   const { t } = useTranslation();
-  const path = `/manage/users/${user.id}/ai-access`;
-  const { value, error, reload, loading, setValue, unsupported } =
-    useWorkspaceResource<AiAccess>(path);
+  const row = useRef<HTMLLIElement>(null);
+  const self = libraryUser() === user.id;
+  const ai = user.ai;
+  function choose(kind: Exclude<UserAction['kind'], 'create'>) {
+    // The menu item disappears when selected. Return focus to the persistent trigger on close.
+    row.current
+      ?.querySelector<HTMLButtonElement>('.row-menu-trigger')
+      ?.focus({ preventScroll: true });
+    open({ kind, user });
+  }
+  return (
+    <li ref={row}>
+      <RowMenu
+        label={user.username}
+        className="account-row"
+        actions={[
+          {
+            label: t('accountsAdmin.edit'),
+            icon: 'edit',
+            run: () => choose('edit'),
+            disabled: self,
+          },
+          { label: t('aiAccess.title'), icon: 'assistant', run: () => choose('ai') },
+          {
+            label: t('accountsAdmin.resetPassword'),
+            icon: 'refresh',
+            run: () => choose('reset'),
+            disabled: self,
+          },
+          {
+            label: t(user.enabled ? 'accountsAdmin.disable' : 'accountsAdmin.enable'),
+            icon: user.enabled ? 'remove' : 'select',
+            danger: user.enabled,
+            run: () => choose('toggle'),
+            disabled: self,
+          },
+        ]}
+      >
+        <div className="account-row-identity">
+          <strong>{user.username}</strong>
+          <small>
+            {t(user.enabled ? 'accountsAdmin.statusEnabled' : 'accountsAdmin.statusDisabled')}
+            {self ? t('accountsAdmin.currentAccount') : ''}
+          </small>
+        </div>
+        <span>
+          {t(user.profile === 'owner' ? 'accountsAdmin.roleOwner' : 'accountsAdmin.roleUser')}
+        </span>
+        <span className="account-usage tnum">
+          <span className="account-usage-label">AI </span>
+          {ai.enabled
+            ? t('accountsAdmin.usage', {
+                used: ai.used_today,
+                limit: ai.daily_limit ?? t('aiAccess.unlimited'),
+              })
+            : t('accountsAdmin.aiOff')}
+        </span>
+      </RowMenu>
+    </li>
+  );
+}
+
+function AccountDialog({
+  action,
+  close,
+  saved,
+}: {
+  action: UserAction;
+  close: () => void;
+  saved: () => void;
+}) {
+  const { t } = useTranslation();
   const { reload: refreshModels } = useModelConnections();
-  const [draft, setDraft] = useState<AiAccess>();
+  const user = action.kind === 'create' ? undefined : action.user;
+  const { kind } = action;
+  const creating = kind === 'create';
+  const initialRole = user?.profile ?? 'user';
+  const [profile, setProfile] = useState<Profile>(initialRole);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [libraryIds, setLibraryIds] = useState<string[]>([]);
+  const libraries = useWorkspaceResource<MusicLibrary[]>(
+    creating ? '/libraries?include_disabled=true' : null,
+  );
+  const available = libraries.value?.filter((l) => l.enabled);
+  const [ai, setAi] = useState(
+    user?.ai ?? { enabled: false, daily_limit: null, background_allowed: false, used_today: 0 },
+  );
   const [busy, setBusy] = useState(false);
-  const [saveError, setSaveError] = useState<React.ReactNode>();
-  const [notice, setNotice] = useState('');
-  const current = draft ?? value;
+  const [error, setError] = useState<React.ReactNode>();
+  const dirty = !!(
+    username ||
+    password ||
+    confirmation ||
+    libraryIds.length ||
+    profile !== initialRole ||
+    (user &&
+      (ai.enabled !== user.ai.enabled ||
+        ai.background_allowed !== user.ai.background_allowed ||
+        ai.daily_limit !== user.ai.daily_limit))
+  );
+  function cancel() {
+    if (!dirty || window.confirm(t('common.discardUnsavedChanges'))) close();
+  }
+  const title = !user
+    ? t('accountsAdmin.createAccount')
+    : kind === 'edit'
+      ? t('accountsAdmin.editFor', { username: user.username })
+      : kind === 'ai'
+        ? t('aiAccess.forUser', { user: user.username })
+        : kind === 'reset'
+          ? t('accountsAdmin.resetPasswordFor', { username: user.username })
+          : t(user.enabled ? 'accountsAdmin.disableUserAria' : 'accountsAdmin.enableUserAria', {
+              username: user.username,
+            });
+  const submit = !user
+    ? t('accountsAdmin.createAccount')
+    : kind === 'edit'
+      ? t('accountsAdmin.saveRole')
+      : kind === 'ai'
+        ? t('aiAccess.save')
+        : kind === 'reset'
+          ? t('accountsAdmin.confirmResetPassword')
+          : t(user.enabled ? 'accountsAdmin.disable' : 'accountsAdmin.enable');
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!current) return;
+    if (password !== confirmation) {
+      setError(
+        t(creating ? 'accountsAdmin.passwordMismatch' : 'accountsAdmin.resetPasswordMismatch'),
+      );
+      return;
+    }
     setBusy(true);
-    setSaveError(null);
-    const { enabled, daily_limit, background_allowed } = current;
+    setError(null);
     try {
-      const saved = await api<AiAccess>(path, {
-        method: 'PUT',
-        body: JSON.stringify({
-          enabled,
-          daily_limit,
-          background_allowed: enabled && background_allowed,
-        }),
-      });
-      setValue(saved);
-      setDraft(undefined);
-      if (self) refreshModels();
-      setNotice(t('aiAccess.saved'));
+      let message: string;
+      if (action.kind === 'create') {
+        await api('/manage/users', {
+          method: 'POST',
+          body: JSON.stringify({ username, password, profile, library_ids: libraryIds }),
+        });
+        message = t('accountsAdmin.accountCreated');
+      } else {
+        const target = action.user;
+        const path = `/manage/users/${target.id}`;
+        if (action.kind === 'ai') {
+          await api(path + '/ai-access', {
+            method: 'PUT',
+            body: JSON.stringify({
+              enabled: ai.enabled,
+              daily_limit: ai.daily_limit,
+              background_allowed: ai.enabled && ai.background_allowed,
+            }),
+          });
+          if (target.id === libraryUser()) refreshModels();
+          message = t('aiAccess.saved');
+        } else if (action.kind === 'reset') {
+          await api(path + '/password', {
+            method: 'POST',
+            body: JSON.stringify({ version: target.version, new_password: password }),
+          });
+          message = t('accountsAdmin.passwordReset');
+        } else {
+          await api(path, {
+            method: 'PUT',
+            body: JSON.stringify({
+              version: target.version,
+              profile,
+              enabled: action.kind === 'toggle' ? !target.enabled : target.enabled,
+            }),
+          });
+          message = t('accountsAdmin.accountUpdated');
+        }
+      }
+      close();
+      saved();
+      toast(<span role="status">{message}</span>);
     } catch (reason) {
-      setSaveError(errorFeedback(reason));
-    } finally {
+      setError(errorFeedback(reason));
       setBusy(false);
     }
   }
   return (
-    <form
-      className="account-ai-access account-form"
-      aria-label={t('aiAccess.forUser', { user: user.username })}
-      onSubmit={save}
-      onChange={() => setNotice('')}
-    >
-      <WorkspaceNotice error={error || saveError} unavailable={unsupported} />
-      {error && (
-        <button type="button" onClick={reload}>
-          {t('common.refresh')}
-        </button>
-      )}
-      {loading && !value && <p role="status">{t('common.loading')}</p>}
-      {current && (
-        <>
-          <div className="workspace-inline">
-            <label className="workspace-check">
-              <input
-                type="checkbox"
-                disabled={busy}
-                checked={current.enabled}
-                onChange={(event) => setDraft({ ...current, enabled: event.target.checked })}
-              />
-              {t('aiAccess.enable')}
-            </label>
-            <label className="workspace-check">
-              <input
-                type="checkbox"
-                disabled={busy || !current.enabled}
-                checked={current.enabled && current.background_allowed}
-                onChange={(event) =>
-                  setDraft({ ...current, background_allowed: event.target.checked })
-                }
-              />
-              {t('aiAccess.background')}
-            </label>
-          </div>
-          <div className="workspace-inline tnum">
+    <DesktopDialog title={title} className="account-dialog" close={cancel} busy={busy}>
+      <form onSubmit={save} aria-label={title} onChange={() => setError(null)}>
+        <div className="account-form scroll-dialog-body">
+          {creating && (
             <label>
-              {t('aiAccess.dailyLimit')}
+              {t('accountsAdmin.username')}
               <input
-                type="number"
-                min={1}
-                max={10000}
-                disabled={busy || !current.enabled}
-                value={current.daily_limit ?? ''}
-                placeholder={t('aiAccess.unlimited')}
-                onChange={(event) =>
-                  setDraft({
-                    ...current,
-                    daily_limit: event.target.value ? Number(event.target.value) : null,
-                  })
-                }
+                aria-label={t('accountsAdmin.username')}
+                data-initial-focus=""
+                required
+                minLength={1}
+                maxLength={32}
+                pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,31}"
+                autoComplete="off"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
               />
+              <small className="muted">{t('accountsAdmin.usernameHint')}</small>
             </label>
-            <span>{t('aiAccess.used', { count: value?.used_today })}</span>
-          </div>
-          <p className="muted">{t('aiAccess.reset')}</p>
-          <div className="workspace-inline">
-            <button className="primary" disabled={busy || loading || !draft}>
-              {t('aiAccess.save')}
-            </button>
-            {notice && <span role="status">{notice}</span>}
-          </div>
-        </>
-      )}
-    </form>
+          )}
+          {(creating || kind === 'edit') && (
+            <label>
+              {t('accountsAdmin.role')}
+              <select
+                data-initial-focus=""
+                value={profile}
+                onChange={(e) => setProfile(e.target.value as Profile)}
+              >
+                <option value="user">{t('accountsAdmin.roleUser')}</option>
+                <option value="owner">{t('accountsAdmin.roleOwner')}</option>
+              </select>
+            </label>
+          )}
+          {kind === 'edit' && <p className="muted">{t('accountsAdmin.roleHint')}</p>}
+          {creating && (
+            <>
+              {profile === 'user' && <p className="muted">{t('aiAccess.newUser')}</p>}
+              {libraries.loading && <p role="status">{t('common.loading')}</p>}
+              <WorkspaceNotice error={libraries.error} unavailable={libraries.unsupported} />
+              {libraries.error && (
+                <button type="button" onClick={libraries.reload}>
+                  {t('common.refresh')}
+                </button>
+              )}
+              {!!available?.length && (
+                <fieldset className="music-library-options">
+                  <legend>{t('accountsAdmin.accessibleLibraries')}</legend>
+                  {available.map((library) => (
+                    <label key={library.id} className="music-library-grant-option">
+                      <input
+                        type="checkbox"
+                        checked={libraryIds.includes(library.id)}
+                        onChange={(e) =>
+                          setLibraryIds(
+                            e.target.checked
+                              ? [...libraryIds, library.id]
+                              : libraryIds.filter((id) => id !== library.id),
+                          )
+                        }
+                      />
+                      <span>{library.name}</span>
+                    </label>
+                  ))}
+                  <small>{t('accountsAdmin.noLibrariesHint')}</small>
+                </fieldset>
+              )}
+            </>
+          )}
+          {(creating || kind === 'reset') && (
+            <>
+              <label>
+                {t(creating ? 'accountsAdmin.initialPassword' : 'accountsAdmin.newPassword')}
+                <input
+                  type="password"
+                  data-initial-focus=""
+                  autoComplete="new-password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              <label>
+                {t(
+                  creating
+                    ? 'accountsAdmin.confirmInitialPassword'
+                    : 'accountsAdmin.confirmResetPassword',
+                )}
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                />
+              </label>
+              {kind === 'reset' && <p className="muted">{t('accountsAdmin.resetHint')}</p>}
+            </>
+          )}
+          {kind === 'toggle' && user && (
+            <p>
+              {t(user.enabled ? 'accountsAdmin.disableHint' : 'accountsAdmin.enableHint', {
+                username: user.username,
+              })}
+            </p>
+          )}
+          {kind === 'ai' && (
+            <>
+              <div className="account-grant-head">
+                <label>
+                  <input
+                    type="checkbox"
+                    data-initial-focus=""
+                    checked={ai.enabled}
+                    onChange={(e) => setAi({ ...ai, enabled: e.target.checked })}
+                  />
+                  {t('aiAccess.enable')}
+                </label>
+                <span className="tnum muted">{t('aiAccess.used', { count: ai.used_today })}</span>
+              </div>
+              <label>
+                {t('aiAccess.dailyLimit')}
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  disabled={!ai.enabled}
+                  value={ai.daily_limit ?? ''}
+                  placeholder={t('aiAccess.unlimited')}
+                  onChange={(e) =>
+                    setAi({ ...ai, daily_limit: e.target.value ? Number(e.target.value) : null })
+                  }
+                />
+              </label>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  disabled={!ai.enabled}
+                  checked={ai.enabled && ai.background_allowed}
+                  onChange={(e) => setAi({ ...ai, background_allowed: e.target.checked })}
+                />
+                {t('aiAccess.background')}
+              </label>
+              <p className="muted">{t('aiAccess.reset')}</p>
+            </>
+          )}
+        </div>
+        <footer className="scroll-dialog-footer">
+          {error && (
+            <span role="alert" className="error">
+              {error}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={cancel}
+            data-initial-focus={kind === 'toggle' ? '' : undefined}
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="submit"
+            className={kind === 'toggle' && user?.enabled ? 'danger' : 'primary'}
+            disabled={busy || (kind !== 'toggle' && !dirty)}
+          >
+            {busy ? t('accountsAdmin.processing') : submit}
+          </button>
+        </footer>
+      </form>
+    </DesktopDialog>
   );
 }

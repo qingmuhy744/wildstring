@@ -108,18 +108,28 @@
   flex-shrink: 0;
 }
 
+.space-group h3 {
+  margin-bottom: 4px;
+}
 .space-switch {
-  min-height: 44px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
   cursor: pointer;
 }
+.space-switch + .space-switch {
+  border-top: 1px solid var(--border);
+}
 .space-switch strong {
-  flex: 1;
   font-size: 14px;
   font-weight: 500;
 }
 .space-switch input {
   width: 18px;
   height: 18px;
+  margin: 0;
 }
 .storage-space + .storage-space {
   padding-block-start: 16px;

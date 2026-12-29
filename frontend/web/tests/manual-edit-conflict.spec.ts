@@ -521,7 +521,7 @@ test('目录并发后可重选曲目，整批响应丢失后核对实际覆盖�
   try {
     await manageTab(page, '概览');
     const panel = page.getByRole('region', { name: '按文件夹批量整理' });
-    await panel.getByRole('button', { name: '编辑', exact: true }).first().click();
+    await panel.getByRole('list', { name: '文件夹分组' }).getByRole('button').first().click();
     const name = panel.getByRole('textbox', { name: '专辑', exact: true });
     await name.fill('目录统一的新名称');
     expect(
@@ -1483,7 +1483,7 @@ test('目录明确成员冲突时保留草稿，即使移出的曲目已有同�
   const name = '目录意图已满足但成员变化';
   await manageTab(page, '概览');
   const panel = page.getByRole('region', { name: '按文件夹批量整理' });
-  await panel.getByRole('button', { name: '编辑', exact: true }).first().click();
+  await panel.getByRole('list', { name: '文件夹分组' }).getByRole('button').first().click();
   const draft = panel.getByRole('textbox', { name: '专辑', exact: true });
   await draft.fill(name);
   const [retained, moved] = initial.tracks;

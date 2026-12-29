@@ -276,8 +276,14 @@ test('新用户默认关闭 AI，所有者可授权、设置限额和恢复不�
   expect(created.ok()).toBeTruthy();
   const { id } = await created.json();
   await manageTab(page, '用户');
-  await page.getByRole('button', { name: username + ' 的 AI 授权' }).click();
-  const form = page.getByRole('form', { name: username + ' 的 AI 授权' });
+  const row = page.getByRole('listitem').filter({ hasText: username });
+  await expect(row).toContainText('未启用');
+  const open = async () => {
+    await row.getByRole('button', { name: username + '的更多操作' }).click();
+    await page.getByRole('menuitem', { name: 'AI 授权' }).click();
+  };
+  await open();
+  const form = page.getByRole('dialog', { name: username + ' 的 AI 授权' });
   const enable = form.getByLabel('启用 AI');
   const background = form.getByLabel('允许后台任务使用 AI');
   const limit = form.getByRole('spinbutton');
@@ -288,7 +294,11 @@ test('新用户默认关闭 AI，所有者可授权、设置限额和恢复不�
   await limit.fill('7');
   const save = form.getByRole('button', { name: '保存 AI 授权' });
   await save.click();
-  await expect(form.getByRole('status')).toContainText('AI 授权已保存');
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'AI 授权已保存' })).toBeVisible();
+  await expect(row).toContainText('今日 0 / 7');
+  await open();
+  await expect(limit).toHaveValue('7');
   const readAccess = async () =>
     (await page.request.get('/api/v1/manage/users/' + id + '/ai-access')).json();
   expect(await readAccess()).toMatchObject({
@@ -305,6 +315,10 @@ test('新用户默认关闭 AI，所有者可授权、设置限额和恢复不�
     await captureThemes(page, form, info, 'ai-access-' + width, { viewport: true });
   }
   await limit.clear();
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.keyboard.press('Escape');
+  await expect(limit).toHaveValue('');
   await save.click();
+  await expect(row).toContainText('今日 0 / 不限');
   await expect.poll(readAccess).toMatchObject({ daily_limit: null, remaining: null });
 });
