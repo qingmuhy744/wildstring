@@ -28,6 +28,7 @@ func (s *server) registerPersonal(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/playlists/{playlist}/tracks", s.protected(s.appendPlaylistTracks))
 	mux.HandleFunc("PUT /api/v1/playlists/{playlist}", s.protected(s.renamePlaylist))
 	mux.HandleFunc("DELETE /api/v1/playlists/{playlist}", s.protected(s.deletePlaylist))
+	mux.HandleFunc("DELETE /api/v1/playlists/{playlist}/tracks", s.protected(s.removePlaylistTrack))
 	mux.HandleFunc("DELETE /api/v1/playlists/{playlist}/tracks/{track}", s.protected(s.removePlaylistTrack))
 	mux.HandleFunc("PUT /api/v1/playlists/{playlist}/order", s.protected(s.orderPlaylist))
 	mux.HandleFunc("POST /api/v1/playlists/{playlist}/move", s.protected(s.movePlaylistTrack))

@@ -173,8 +173,15 @@ func (s *server) playlistTracks(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 
+type playlistInput struct {
+	TrackIDs      []string `json:"track_ids"`
+	SourceID      string   `json:"source_playlist_id"`
+	SourceVersion int      `json:"source_version"`
+}
+
 func (s *server) createPlaylist(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
+		playlistInput
 		Name       string          `json:"name"`
 		Kind       string          `json:"kind"`
 		Definition json.RawMessage `json:"definition"`
@@ -189,8 +196,12 @@ func (s *server) createPlaylist(w http.ResponseWriter, r *http.Request, u user) 
 	if body.Kind == "" {
 		body.Kind = "manual"
 	}
+	hasInput := body.TrackIDs != nil || body.SourceID != "" || body.SourceVersion != 0
 	var definition any
 	if body.Kind == "smart" {
+		if hasInput {
+			return failure(422, "invalid_playlist_tracks")
+		}
 		plan, err := parseSmart(body.Definition)
 		if err != nil {
 			return err
@@ -204,11 +215,25 @@ func (s *server) createPlaylist(w http.ResponseWriter, r *http.Request, u user) 
 		return err
 	}
 	id := hex.EncodeToString(buf)
-	if _, err := s.db.Exec(r.Context(), "INSERT INTO playlists(id,user_id,name,kind,definition) VALUES($1,$2,$3,$4,$5)", id, u.ID, body.Name, body.Kind, definition); err != nil {
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
 		return err
 	}
-	doc, err := playlistDocument(r, s.db, u, id)
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "INSERT INTO playlists(id,user_id,name,kind,definition) VALUES($1,$2,$3,$4,$5)", id, u.ID, body.Name, body.Kind, definition); err != nil {
+		return err
+	}
+	if hasInput {
+		if err := body.insert(ctx, tx, u, id); err != nil {
+			return err
+		}
+	}
+	doc, err := playlistDocument(r, tx, u, id)
 	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	writeJSON(w, 201, doc)
@@ -267,41 +292,108 @@ func (s *server) mutatePlaylist(w http.ResponseWriter, r *http.Request, u user, 
 
 func (s *server) appendPlaylistTracks(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
-		Version  int      `json:"version"`
-		TrackIDs []string `json:"track_ids"`
+		Version int `json:"version"`
+		playlistInput
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
-	}
-	if len(body.TrackIDs) == 0 || len(body.TrackIDs) > 5000 {
-		return failure(422, "invalid_playlist_tracks")
 	}
 	return s.mutatePlaylist(w, r, u, body.Version, func(tx pgx.Tx, id string) error {
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
-		available, err := visibleDurations(r.Context(), tx, u, body.TrackIDs)
+		return body.insert(r.Context(), tx, u, id)
+	}, false)
+}
+
+// Resolve the source from the same authorized, ordered set as playlist browsing,
+// independent of any search or page currently displayed on the client.
+func (input playlistInput) sourceTracks(ctx context.Context, tx pgx.Tx, u user) ([]string, error) {
+	version := 1
+	kind := "favorites"
+	var definition json.RawMessage
+	if input.SourceID != "favorites-"+u.ID {
+		err := tx.QueryRow(ctx, "SELECT version,kind,definition FROM playlists WHERE id=$1 AND user_id=$2 FOR SHARE", input.SourceID, u.ID).Scan(&version, &kind, &definition)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, failure(404, "playlist_not_found")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if version != input.SourceVersion {
+		return nil, failure(409, "playlist_version_conflict")
+	}
+	var ids []string
+	switch kind {
+	case "manual":
+		slots, err := playlistSlots(ctx, tx, u, input.SourceID)
+		if err != nil {
+			return nil, err
+		}
+		for _, slot := range slots {
+			if slot.Available {
+				ids = append(ids, slot.ID)
+			}
+		}
+	case "smart":
+		plan, err := parseSmart(definition)
+		if err != nil {
+			return nil, err
+		}
+		query, args := smartSelection(plan, u)
+		if err := tx.QueryRow(ctx, query+" SELECT array_agg(id ORDER BY smart_position) FROM selected", args...).Scan(&ids); err != nil {
+			return nil, err
+		}
+	case "favorites":
+		err := tx.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`) SELECT ARRAY(SELECT id FROM visible WHERE loved AND metadata->>'status'='available' ORDER BY sort_key,id LIMIT 5001)`, u.ID, u.Profile, "").Scan(&ids)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+func (input playlistInput) insert(ctx context.Context, tx pgx.Tx, u user, id string) error {
+	ids := input.TrackIDs
+	if input.SourceID != "" {
+		if input.SourceID == id || input.SourceVersion < 1 || ids != nil {
+			return failure(422, "invalid_playlist_tracks")
+		}
+		var err error
+		ids, err = input.sourceTracks(ctx, tx, u)
 		if err != nil {
 			return err
 		}
-		for _, trackID := range body.TrackIDs {
+		if len(ids) == 0 {
+			return failure(422, "playlist_no_available_tracks")
+		}
+	} else {
+		if len(ids) == 0 || len(ids) > 5000 || input.SourceVersion != 0 {
+			return failure(422, "invalid_playlist_tracks")
+		}
+		available, err := visibleDurations(ctx, tx, u, ids)
+		if err != nil {
+			return err
+		}
+		for _, trackID := range ids {
 			if _, ok := available[trackID]; !ok {
 				return failure(404, "track_not_found")
 			}
 		}
-		var count int
-		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT track_id,missing_id FROM playlist_tracks WHERE playlist_id=$1 UNION SELECT unnest($2::text[]),NULL::bigint) members`, id, body.TrackIDs).Scan(&count); err != nil {
-			return err
-		}
-		if count > 5000 {
-			return failure(422, "playlist_track_limit")
-		}
-		_, err = tx.Exec(r.Context(), `INSERT INTO playlist_tracks(playlist_id,track_id,position)
-			SELECT $1,input.id,base.pos+input.ordinality FROM unnest($2::text[]) WITH ORDINALITY input(id,ordinality)
-			CROSS JOIN (SELECT coalesce(max(position),0) AS pos FROM playlist_tracks WHERE playlist_id=$1) base
-			ON CONFLICT DO NOTHING`, id, body.TrackIDs)
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT track_id,missing_id FROM playlist_tracks WHERE playlist_id=$1 UNION SELECT unnest($2::text[]),NULL::bigint) members`, id, ids).Scan(&count); err != nil {
 		return err
-	}, false)
+	}
+	if count > 5000 {
+		return failure(422, "playlist_track_limit")
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO playlist_tracks(playlist_id,track_id,position)
+		SELECT $1,input.id,base.pos+input.ordinality FROM unnest($2::text[]) WITH ORDINALITY input(id,ordinality)
+		CROSS JOIN (SELECT coalesce(max(position),0) AS pos FROM playlist_tracks WHERE playlist_id=$1) base
+		ON CONFLICT DO NOTHING`, id, ids)
+	return err
 }
 
 func (s *server) renamePlaylist(w http.ResponseWriter, r *http.Request, u user) error {
@@ -352,14 +444,28 @@ func (s *server) deletePlaylist(w http.ResponseWriter, r *http.Request, u user) 
 }
 
 func (s *server) removePlaylistTrack(w http.ResponseWriter, r *http.Request, u user) error {
-	version, _ := strconv.Atoi(r.URL.Query().Get("version"))
-	return s.mutatePlaylist(w, r, u, version, func(tx pgx.Tx, id string) error {
+	var body struct {
+		Version  int      `json:"version"`
+		TrackIDs []string `json:"track_ids"`
+	}
+	if track := r.PathValue("track"); track != "" {
+		body.Version, _ = strconv.Atoi(r.URL.Query().Get("version"))
+		body.TrackIDs = []string{track}
+	} else {
+		if err := readJSON(w, r, &body); err != nil {
+			return err
+		}
+		if len(body.TrackIDs) == 0 || len(body.TrackIDs) > 5000 {
+			return failure(422, "invalid_playlist_tracks")
+		}
+	}
+	return s.mutatePlaylist(w, r, u, body.Version, func(tx pgx.Tx, id string) error {
 		if err := requireManualPlaylist(r, tx, id); err != nil {
 			return err
 		}
 		result, err := tx.Exec(r.Context(), `WITH visible AS (`+visibleTracks+`)
- DELETE FROM playlist_tracks WHERE playlist_id=$4 AND track_id=$5 AND track_id IN (SELECT id FROM visible)`, u.ID, u.Profile, "", id, r.PathValue("track"))
-		if err == nil && result.RowsAffected() == 0 {
+ DELETE FROM playlist_tracks WHERE playlist_id=$4 AND track_id=ANY($5) AND track_id IN (SELECT id FROM visible)`, u.ID, u.Profile, "", id, body.TrackIDs)
+		if err == nil && result.RowsAffected() != int64(len(body.TrackIDs)) {
 			return failure(404, "playlist_track_not_found")
 		}
 		return err
