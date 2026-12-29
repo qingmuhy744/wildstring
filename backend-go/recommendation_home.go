@@ -81,14 +81,6 @@ func (s *server) recommendationHome(w http.ResponseWriter, r *http.Request, u us
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if book != nil {
-		if err := s.enrichAudioBook(r, u, book["id"].(string), book); err != nil {
-			return err
-		}
-		if book["resume_kind"] == nil {
-			book = nil
-		}
-	}
 	rows, err = s.db.Query(ctx, bookSummaryQuery+` AND g.displayed AND b.added_at IS NOT NULL
 		ORDER BY b.added_at DESC,b.id LIMIT 6`, u.ID, u.Profile)
 	if err != nil {
@@ -98,10 +90,15 @@ func (s *server) recommendationHome(w http.ResponseWriter, r *http.Request, u us
 	if err != nil {
 		return err
 	}
-	for _, item := range books {
-		if err := s.enrichAudioBook(r, u, item["id"].(string), item); err != nil {
-			return err
-		}
+	summaries := books
+	if book != nil {
+		summaries = append(summaries, book)
+	}
+	if err := s.enrichAudioBooks(ctx, u, summaries); err != nil {
+		return err
+	}
+	if book["resume_kind"] == nil {
+		book = nil
 	}
 	writeJSON(w, 200, object{
 		"resume_track": track, "position_ms": position, "resume_episode": episode, "resume_book": book,

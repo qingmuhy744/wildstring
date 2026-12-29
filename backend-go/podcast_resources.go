@@ -153,6 +153,13 @@ func (s *server) podcastResourceSize(path string) (int64, error) {
 	return st.Size(), nil
 }
 
+// One media file can be referenced by multiple episodes. Keep the episode
+// count, but charge its bytes only once. Drive imports already store a size.
+const podcastFilesByPath = `SELECT e.relative_path,count(*) AS episodes,
+ max(coalesce(e.file_size,d.file_size,0)) AS bytes
+ FROM podcast_episodes e LEFT JOIN drive_podcast_files d ON d.episode_id=e.id
+ WHERE e.relative_path<>''`
+
 func (s *server) listPodcastResources(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := userOwner(u); err != nil {
 		return err
@@ -164,25 +171,39 @@ func (s *server) listPodcastResources(w http.ResponseWriter, r *http.Request, u 
 	if !r.URL.Query().Has("limit") {
 		limit = 100
 	}
-	values, err := listPodcastResourceRows(r.Context(), s.db, "")
+	// Restrict per-user counts and activity to the page. Compute totals in
+	// the same statement so empty and out-of-range pages still have counts.
+	var values []podcastResource
+	var total, bytes int64
+	err = s.db.QueryRow(r.Context(), `WITH files AS ( `+podcastFilesByPath+` GROUP BY e.relative_path ),
+ selected AS (
+   SELECT id,show_id,relative_path,metadata->>'title' AS title FROM podcast_episodes
+   WHERE relative_path<>'' ORDER BY id LIMIT $1 OFFSET $2
+ ), refs AS (
+   SELECT episode_id,count(*) AS n FROM (
+     SELECT episode_id,user_id FROM podcast_saved_episodes JOIN selected ON id=episode_id
+     UNION SELECT episode_id,user_id FROM podcast_automatic_saves JOIN selected ON id=episode_id
+   ) users GROUP BY episode_id
+ ), favorites AS (
+   SELECT episode_id,count(*) AS n FROM podcast_favorites JOIN selected ON id=episode_id GROUP BY episode_id
+ ), active AS (
+   SELECT episode_id FROM podcast_resource_leases l JOIN selected s ON s.id=l.episode_id WHERE expires_at>now()
+   UNION SELECT episode_id FROM podcast_download_jobs j JOIN selected s ON s.id=j.episode_id WHERE status IN ('queued','downloading')
+ ), items AS (
+   SELECT s.id,s.show_id AS podcast_id,coalesce(s.title,'') AS title,p.title AS podcast_title,
+     coalesce(rs.protected,false) AS protected,rs.zero_since,coalesce(rs.version,1) AS version,
+     coalesce(r.n,0) AS reference_count,coalesce(f.n,0) AS favorite_count,a.episode_id IS NOT NULL AS active,
+     files.bytes AS size_bytes,'downloaded' AS download_status
+   FROM selected s JOIN podcast_shows p ON p.id=s.show_id JOIN files USING(relative_path)
+   LEFT JOIN podcast_resource_state rs ON rs.episode_id=s.id LEFT JOIN refs r ON r.episode_id=s.id
+   LEFT JOIN favorites f ON f.episode_id=s.id LEFT JOIN active a ON a.episode_id=s.id
+ )
+ SELECT coalesce(sum(episodes),0)::bigint,coalesce(sum(bytes),0)::bigint,
+   coalesce((SELECT jsonb_agg(items ORDER BY id) FROM items),'[]') FROM files`, limit, offset).Scan(&total, &bytes, &values)
 	if err != nil {
 		return err
 	}
-	sizes := map[string]int64{}
-	var total int64
-	for i := range values {
-		record := &values[i]
-		n, ok := sizes[record.Path]
-		if !ok {
-			n, _ = s.podcastResourceSize(record.Path)
-			sizes[record.Path] = n
-			total += n
-		}
-		record.Size = n
-	}
-	lo := min(len(values), offset)
-	hi := lo + min(limit, len(values)-lo)
-	writeJSON(w, 200, object{"items": values[lo:hi], "total": len(values), "offset": offset, "limit": limit, "total_bytes": total})
+	writeJSON(w, 200, object{"items": values, "total": total, "offset": offset, "limit": limit, "total_bytes": bytes})
 	return nil
 }
 
@@ -323,7 +344,7 @@ func (s *server) cleanupPodcastFile(ctx context.Context, result *podcastCleanupR
 	for _, value := range values {
 		ids = append(ids, value.ID)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path='',media_bytes=NULL WHERE id=ANY($1)", ids); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path='',file_size=NULL WHERE id=ANY($1)", ids); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM podcast_playback_cache WHERE episode_id=ANY($1)", ids); err != nil {
@@ -386,30 +407,19 @@ func (s *server) podcastStorage(w http.ResponseWriter, r *http.Request, u user) 
 	ctx := r.Context()
 	id := r.PathValue("show")
 	var title string
-	var episodes int
-	err := s.db.QueryRow(ctx, `SELECT p.title,(SELECT count(*) FROM podcast_episodes e WHERE e.show_id=p.id)
-		FROM podcast_shows p WHERE p.id=$1`, id).Scan(&title, &episodes)
+	var episodes, downloaded, sizes int64
+	err := s.db.QueryRow(ctx, `WITH files AS ( `+podcastFilesByPath+` AND e.show_id=$1 GROUP BY e.relative_path )
+ SELECT p.title,(SELECT count(*) FROM podcast_episodes e WHERE e.show_id=p.id),
+ (SELECT coalesce(sum(episodes),0)::bigint FROM files),(SELECT coalesce(sum(bytes),0)::bigint FROM files)
+ FROM podcast_shows p WHERE p.id=$1`, id).Scan(&title, &episodes, &downloaded, &sizes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_not_found")
 	}
 	if err != nil {
 		return err
 	}
-	values, err := listPodcastResourceRows(ctx, s.db, " AND e.show_id=$1", id)
-	if err != nil {
-		return err
-	}
-	paths := map[string]int64{}
-	var sizes int64
-	for _, file := range values {
-		if _, ok := paths[file.Path]; !ok {
-			n, _ := s.podcastResourceSize(file.Path)
-			paths[file.Path] = n
-			sizes += n
-		}
-	}
 	writeJSON(w, 200, object{"podcast_id": id, "podcast_title": title, "storage_path": "podcasts", "relative_path": "podcasts",
-		"total_episodes": episodes, "downloaded_episodes": len(values), "disk_usage_bytes": sizes,
+		"total_episodes": episodes, "downloaded_episodes": downloaded, "disk_usage_bytes": sizes,
 		"disk_usage_human": fmt.Sprintf("%.1f MB", float64(sizes)/(1<<20))})
 	return nil
 }

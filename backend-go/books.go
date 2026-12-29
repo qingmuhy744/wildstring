@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -372,7 +374,7 @@ func (s *server) bookSummary(r *http.Request, u user, id string) (object, error)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.enrichAudioBook(r, u, id, item); err != nil {
+	if err = s.enrichAudioBooks(r.Context(), u, []object{item}); err != nil {
 		return nil, err
 	}
 	return item, nil
@@ -410,48 +412,117 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			return failure(422, "invalid_request")
 		}
 	}
-	rows, err := s.db.Query(r.Context(), bookSummaryQuery+` AND g.displayed AND ($3='' OR b.library_id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0) ORDER BY COALESCE((p.state->>'updated_at')::float,0) DESC,lower(b.title),b.id`, u.ID, u.Profile, library, strings.TrimSpace(q.Get("q")))
+	series := q.Get("series_name")
+	onlySeries := strings.HasSuffix(r.URL.Path, "/books/series")
+	group := onlySeries || (q.Get("group_by_series") == "true" && series == "")
+	// Keep the same Unicode case folding for titles and series as the series
+	// summaries. Only fetch sort keys until the page (including grouped series)
+	// is known. Stale listening positions outside the current chapters don't count.
+	rows, err := s.db.Query(r.Context(), `WITH listening AS (
+		SELECT p.book_id,p.state FROM book_listening_progress p JOIN book_audio_files f ON f.book_id=p.book_id
+		WHERE p.user_id=$1 GROUP BY p.book_id,p.user_id
+		HAVING coalesce((p.state->>'chapter_index')::int,0) BETWEEN 0 AND
+			sum(greatest(1,jsonb_array_length(nullif(f.embedded_chapters,'null'::jsonb))))-1
+	)
+	SELECT b.id,b.title,coalesce(b.extra_metadata->>'series_name',''),(b.extra_metadata->>'series_index')::float,
+		greatest(0,(p.state->>'updated_at')::float,(a.state->>'updated_at')::float)
+	FROM books b JOIN book_library_grants g ON g.library_id=b.library_id AND g.user_id=$1
+	LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1
+	LEFT JOIN listening a ON a.book_id=b.id
+	WHERE b.trashed_at IS NULL AND g.displayed AND ($2='' OR b.library_id=$2)
+		AND ($3='' OR position(lower($3) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0)
+		AND ($4='' OR CASE WHEN $4='ebook' THEN b.path<>'' ELSE EXISTS (SELECT FROM book_audio_files WHERE book_id=b.id) END)
+		AND ($5='' OR $5=CASE
+			WHEN (p.state IS NOT NULL AND NOT coalesce((p.state->>'completed')::boolean,false))
+				OR (a.state IS NOT NULL AND NOT coalesce((a.state->>'completed')::boolean,false)) THEN 'in_progress'
+			WHEN p.state IS NOT NULL OR a.state IS NOT NULL THEN 'finished'
+			ELSE 'unread' END)`, u.ID, library, strings.TrimSpace(q.Get("q")), format, status)
 	if err != nil {
 		return err
 	}
-	summaries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (object, error) { return scanBookSummary(row) })
-	if err != nil {
-		return err
+	type bookKey struct {
+		id, title, series string
+		volume            *float64
+		stamp             float64
 	}
-	items := []object{}
-	for _, v := range summaries {
-		if err := s.enrichAudioBook(r, u, v["id"].(string), v); err != nil {
+	defer rows.Close()
+	keys := []bookKey{}
+	seriesKey := normalize(series)
+	for rows.Next() {
+		var key bookKey
+		if err := rows.Scan(&key.id, &key.title, &key.series, &key.volume, &key.stamp); err != nil {
 			return err
 		}
-		if series := q.Get("series_name"); series != "" {
-			name, _ := v["series_name"].(string)
-			if normalize(name) != normalize(series) {
-				continue
-			}
-		}
-		if ((format == "audio" || format == "audiobook") && v["has_audiobook"] != true) || (format == "ebook" && v["has_ebook"] != true) || (status != "" && v["progress_status"] != status) {
+		key.series = normalize(key.series)
+		if (series != "" && key.series != seriesKey) || (onlySeries && key.series == "") {
 			continue
 		}
-		items = append(items, v)
+		key.title = normalize(key.title)
+		keys = append(keys, key)
 	}
-	sortBookItems(items, q.Get("series_name") != "")
-	if strings.HasSuffix(r.URL.Path, "/books/series") {
-		items = groupBookSeries(items, true)
-	} else if q.Get("group_by_series") == "true" && q.Get("series_name") == "" {
-		items = groupBookSeries(items, false)
+	if err := rows.Err(); err != nil {
+		return err
 	}
-	count := len(items)
-	if offset > count {
-		offset = count
+	slices.SortFunc(keys, func(a, b bookKey) int {
+		if series != "" {
+			if a.volume == nil && b.volume != nil {
+				return -1
+			}
+			if a.volume != nil && b.volume == nil {
+				return 1
+			}
+			if a.volume != nil && *a.volume != *b.volume {
+				return cmp.Compare(*a.volume, *b.volume)
+			}
+		} else if a.stamp != b.stamp {
+			return cmp.Compare(b.stamp, a.stamp)
+		} else if onlySeries && a.series != b.series {
+			return cmp.Compare(a.series, b.series)
+		}
+		return cmp.Or(cmp.Compare(a.title, b.title), cmp.Compare(a.id, b.id))
+	})
+	positions := map[string]int{}
+	count := 0
+	var ids []string
+	for _, key := range keys {
+		pos := count
+		if group && key.series != "" {
+			if first, ok := positions[key.series]; ok {
+				pos = first
+			} else {
+				positions[key.series] = pos
+			}
+		}
+		if pos == count {
+			count++
+		}
+		if pos >= offset && pos-offset < limit {
+			ids = append(ids, key.id)
+		}
 	}
-	end := offset + limit
-	if end > count {
-		end = count
+	items := []object{}
+	if len(ids) > 0 {
+		rows, err := s.db.Query(r.Context(), bookSummarySelect+`
+			JOIN unnest($3::text[]) WITH ORDINALITY page(id,pos) ON page.id=b.id
+			WHERE b.trashed_at IS NULL AND g.displayed ORDER BY page.pos`, u.ID, u.Profile, ids)
+		if err != nil {
+			return err
+		}
+		items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (object, error) { return scanBookSummary(row) })
+		if err != nil {
+			return err
+		}
+		if err := s.enrichAudioBooks(r.Context(), u, items); err != nil {
+			return err
+		}
+		if group {
+			items = groupBookSeries(items, onlySeries)
+		}
 	}
-	page := items[offset:end]
-	writeJSON(w, 200, object{"items": page, "total": count, "has_more": end < count})
+	writeJSON(w, 200, object{"items": items, "total": count, "has_more": count-offset > limit})
 	return nil
 }
+
 func (s *server) bookSeries(w http.ResponseWriter, r *http.Request, u user) error {
 	return s.books(w, r, u)
 }

@@ -77,14 +77,53 @@ func readBookAudioFiles(ctx context.Context, db bookAudioQuery, id string) ([]bo
 	}
 	return files, rows.Err()
 }
-func (s *server) enrichAudioBook(r *http.Request, u user, id string, item object) error {
-	files, err := s.bookAudioFiles(r, id)
+func (s *server) enrichAudioBooks(ctx context.Context, u user, items []object) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item["id"].(string)
+	}
+	// Return the account's progress only once, alongside the first file.
+	rows, err := s.db.Query(ctx, `SELECT f.book_id,f.file_index,f.codec,f.chapter_title,f.duration_ms,
+		f.start_book_ms,f.embedded_chapters,p.state
+		FROM book_audio_files f LEFT JOIN book_listening_progress p
+			ON p.book_id=f.book_id AND p.user_id=$2 AND f.file_index=0
+		WHERE f.book_id=ANY($1) ORDER BY f.book_id,f.file_index`, ids, u.ID)
 	if err != nil {
 		return err
 	}
-	if len(files) == 0 {
-		return nil
+	defer rows.Close()
+	files := make(map[string][]bookAudioFile)
+	progress := make(map[string]object)
+	for rows.Next() {
+		var id string
+		var f bookAudioFile
+		var state object
+		if err = rows.Scan(&id, &f.Index, &f.Codec, &f.Title, &f.Duration, &f.Start, &f.Parts, &state); err != nil {
+			return err
+		}
+		if f.Index != len(files[id]) {
+			return failure(409, "book_chapter_changed")
+		}
+		files[id] = append(files[id], f)
+		if state != nil {
+			progress[id] = state
+		}
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if len(files[id]) != 0 {
+			applyBookAudio(items[i], files[id], progress[id])
+		}
+	}
+	return nil
+}
+
+func applyBookAudio(item object, files []bookAudioFile, progress object) {
 	last := files[len(files)-1]
 	duration := last.Start + last.Duration
 	codec := files[0].Codec
@@ -97,18 +136,13 @@ func (s *server) enrichAudioBook(r *http.Request, u user, id string, item object
 	item["has_audiobook"] = true
 	chapters := bookAudioChapters(files)
 	item["audiobook_summary"] = object{"total_duration_ms": duration, "chapter_count": len(chapters), "codec_summary": codec}
-	var progress object
-	err = s.db.QueryRow(r.Context(), `SELECT state FROM book_listening_progress WHERE book_id=$1 AND user_id=$2`, id, u.ID).Scan(&progress)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
+	if progress == nil {
+		return
 	}
 	index, _ := progress["chapter_index"].(float64)
 	n := int(index)
 	if n < 0 || n >= len(chapters) {
-		return nil
+		return
 	}
 	pos, _ := progress["book_position_ms"].(float64)
 	summary := object{"chapter_index": n, "chapter_title": chapters[n].Title, "chapter_position_ms": progress["chapter_position_ms"], "book_position_ms": pos, "total_duration_ms": duration, "overall_ratio": pos / float64(duration), "playback_rate": progress["playback_rate"], "completed": progress["completed"], "updated_at": progress["updated_at"]}
@@ -131,8 +165,8 @@ func (s *server) enrichAudioBook(r *http.Request, u user, id string, item object
 		item["progress_status"] = "finished"
 		item["resume_kind"] = nil
 	}
-	return nil
 }
+
 func (s *server) audioManifest(w http.ResponseWriter, r *http.Request, u user) error {
 	id, _, _, _, _, _, err := s.bookRecord(r, u)
 	if err != nil {

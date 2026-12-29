@@ -470,6 +470,11 @@ func TestRecommendationHome(t *testing.T) {
 		len(h.Albums) != 2 || h.Albums[0]["id"] != "new" || h.Albums[1]["id"] != "old" {
 		t.Fatal(h)
 	}
+	exec(`UPDATE books SET added_at=now()+interval '1 day' WHERE id='old'`)
+	h = home()
+	if len(h.Books) != 2 || h.Books[0]["id"] != "old" || h.Books[0]["resume_kind"] != "listening" || h.Book["resume_kind"] != "listening" {
+		t.Fatal(h)
+	}
 	exec(`UPDATE book_listening_progress SET state=state||'{"completed":true}' WHERE book_id='old';
  UPDATE user_library_access SET displayed=false WHERE user_id='u';
  DELETE FROM podcast_library_members WHERE user_id='u';`)
