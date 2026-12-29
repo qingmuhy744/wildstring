@@ -291,7 +291,7 @@ func (s *server) mergePodcasts(ctx context.Context, ids []string) (object, error
 			}
 		}
 		if target.path == "" && e.path != "" {
-			if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2,media_bytes=(SELECT media_bytes FROM podcast_episodes WHERE id=$3) WHERE id=$1", target.id, e.path, e.id); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2,file_size=(SELECT file_size FROM podcast_episodes WHERE id=$3) WHERE id=$1", target.id, e.path, e.id); err != nil {
 				return nil, err
 			}
 			res["downloads_moved"] = res["downloads_moved"].(int) + 1

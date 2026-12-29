@@ -424,6 +424,41 @@ func TestMetadataReviewPendingScope(t *testing.T) {
 	if other := read(s.agentReview, "/review?album_id=other"); other["total"] != float64(0) {
 		t.Fatal(other)
 	}
+	// Exercise a full page, including tracks without suggestions and another
+	// library sharing the album ID. Each pool acquisition here is one query.
+	if _, err := s.db.Exec(ctx, `
+	 UPDATE tracks SET metadata=jsonb_set(metadata,'{album_id}','"music"') WHERE id='other';
+	 INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+	 SELECT n::text,'music',n::text,1,1,n::text,'',jsonb_build_object('title','Song','format','flac','duration_ms',60000,'status','available','album_id','music','track_number',n)
+	 FROM generate_series(5,501) n;
+	 INSERT INTO plugin_lyric_jobs(id,track_id,user_id,plugin_ids) VALUES('lyrics','art','editor','{}');`); err != nil {
+		t.Fatal(err)
+	}
+	signature := pluginTrackVersion("art", trackRecord{RelativePath: "art", Size: 1, Mtime: 1})
+	if _, err := s.db.Exec(ctx, `INSERT INTO plugin_lyric_candidates(id,track_id,job_id,data,normalized)
+	 SELECT k,'art','lyrics',jsonb_build_object('file_version',CASE WHEN k='old-file' THEN '' ELSE $1::text END,
+	  'lyrics_version',lyrics_version + CASE WHEN k='old-lyrics' THEN 1 ELSE 0 END),'{}'
+	 FROM tracks CROSS JOIN unnest(ARRAY['valid','old-file','old-lyrics']) k WHERE id='art'`, signature); err != nil {
+		t.Fatal(err)
+	}
+	before := s.db.Stat().AcquireCount()
+	full := read(s.agentReview, "/review?album_id=music&limit=500")
+	if calls := s.db.Stat().AcquireCount() - before; calls > 4 {
+		t.Fatalf("full album page took %d database calls", calls)
+	}
+	items = remoteItems(full["items"])
+	if full["total"] != float64(501) || len(items) != 500 || remoteObject(items[499])["id"] != "500" {
+		t.Fatalf("review page total=%v size=%d", full["total"], len(items))
+	}
+	art := remoteObject(items[1])
+	candidates := remoteItems(art["suggestions"])
+	if art["id"] != "art" || art["lyric_candidate_count"] != float64(1) || len(candidates) != 1 || remoteObject(candidates[0])["id"] != "art" {
+		t.Fatal(art)
+	}
+	last := read(s.agentReview, "/review?track_id=501&limit=100")
+	if last["offset"] != float64(500) || len(remoteItems(last["items"])) != 1 {
+		t.Fatal(last)
+	}
 	out := httptest.NewRecorder()
 	if err := s.agentReviewPurge(out, httptest.NewRequest("POST", "/purge", nil), u); err != nil {
 		t.Fatal(err)

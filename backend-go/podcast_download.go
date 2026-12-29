@@ -372,7 +372,7 @@ func (s *server) downloadEpisode(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2,media_bytes=$3 WHERE id=$1", id, target, size); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2,file_size=$3 WHERE id=$1", id, target, size); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM podcast_download_jobs WHERE episode_id=$1", id); err != nil {

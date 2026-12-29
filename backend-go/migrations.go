@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,9 @@ INSERT INTO podcast_library_members(library_id,user_id,role)
  SELECT 'family',id,'manager' FROM users WHERE profile='owner'
  ON CONFLICT(library_id,user_id) DO UPDATE SET role='manager';
 `
+
+//go:embed performance_schema.sql
+var performanceSchema string
 
 var schemaMigrations = []schemaMigration{
 	{
@@ -164,6 +168,7 @@ UPDATE media_submissions SET status='published', updated_at=now()
  SELECT FROM podcast_library_shows p WHERE p.library_id=media_submissions.library_id AND p.show_id=data->>'show_id');
 DROP TABLE IF EXISTS podcast_catalog_access,podcast_catalog_settings,podcast_publications,podcast_directory_members,podcast_directories;`,
 	},
+	{version: 11, name: "library_query_indexes_and_podcast_sizes", sql: performanceSchema},
 }
 
 func runMigrations(ctx context.Context, db *pgxpool.Pool) error {

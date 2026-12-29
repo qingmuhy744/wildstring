@@ -16,25 +16,74 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const playlistList = `WITH visible AS (` + visibleTracks + `), members AS (
-	SELECT pt.playlist_id,v.* FROM playlist_tracks pt JOIN visible v ON v.id=pt.track_id
-	WHERE $4 OR v.metadata->>'status'='available'
-), library_lists AS (
-	SELECT p.id,p.name,'manual' AS kind,p.version,p.created_at,p.updated_at,count(m.id) AS track_count,
-		coalesce(sum((m.metadata->>'duration_ms')::bigint),0) AS duration_ms,min(m.id) AS cover_track_id
-	FROM playlists p LEFT JOIN members m ON p.id=m.playlist_id WHERE p.user_id=$1 GROUP BY p.id
-	UNION ALL
-	SELECT 'favorites-'||$1,'♥ 我喜欢','favorites',1,now(),now(),count(*),
-		coalesce(sum((metadata->>'duration_ms')::bigint),0),min(id) FROM visible
-	WHERE loved AND ($4 OR metadata->>'status'='available')
-), listed AS (
-	SELECT id,name,kind,updated_at,jsonb_build_object('id',id,'name',name,'kind',kind,
-		'definition',NULL,'version',version,'track_count',track_count,'duration_ms',duration_ms,
-		'cover_track_id',cover_track_id,'created_at',created_at,'updated_at',updated_at) AS document FROM library_lists
-)`
+type playlistSummary struct {
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Kind         string          `json:"kind"`
+	Definition   json.RawMessage `json:"definition"`
+	Version      int             `json:"version"`
+	TrackCount   int             `json:"track_count"`
+	DurationMS   int64           `json:"duration_ms"`
+	CoverTrackID *string         `json:"cover_track_id"`
+	CreatedAt    string          `json:"created_at"`
+	UpdatedAt    string          `json:"updated_at"`
+}
 
 func playlistArgs(r *http.Request, u user) []any {
 	return []any{u.ID, u.Profile, "", r.URL.Query().Get("include_unavailable") == "true"}
+}
+
+func playlistSummaries(r *http.Request, db queryable, u user, id, q string, limit, offset int) ([]playlistSummary, int, error) {
+	var items []playlistSummary
+	var count int
+	err := db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`), lists AS (
+		SELECT id,name,kind,CASE WHEN kind='smart' THEN definition END AS definition,version,created_at,updated_at
+		FROM playlists WHERE user_id=$1
+		UNION ALL SELECT 'favorites-'||$1,'♥ 我喜欢','favorites',NULL,1,now(),now()
+	), matched AS (
+		SELECT * FROM lists WHERE ($5='' OR id=$5) AND strpos(lower(name),$6)>0
+	), page AS (
+		SELECT * FROM matched ORDER BY (kind='favorites') DESC,updated_at DESC,id LIMIT $7 OFFSET $8
+	), members AS (
+		SELECT p.id,pt.track_id FROM page p JOIN playlist_tracks pt ON pt.playlist_id=p.id WHERE p.kind='manual'
+		UNION ALL
+		SELECT p.id,s.track_id FROM page p JOIN user_track_state s ON s.user_id=$1 AND s.loved WHERE p.kind='favorites'
+	), totals AS (
+		SELECT m.id,count(*) AS track_count,sum((v.metadata->>'duration_ms')::bigint) AS duration_ms,min(v.id) AS cover_track_id
+		FROM members m JOIN visible v ON v.id=m.track_id WHERE $4 OR v.metadata->>'status'='available' GROUP BY m.id
+	)
+	SELECT (SELECT count(*) FROM matched), coalesce(jsonb_agg(to_jsonb(p) || jsonb_build_object(
+		'track_count',coalesce(t.track_count,0),'duration_ms',coalesce(t.duration_ms,0),'cover_track_id',t.cover_track_id)
+		ORDER BY (p.kind='favorites') DESC,p.updated_at DESC,p.id),'[]'::jsonb)
+	FROM page p LEFT JOIN totals t ON t.id=p.id`, append(playlistArgs(r, u), id, q, limit, offset)...).Scan(&count, &items)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Kind != "smart" {
+			continue
+		}
+		// Smart playlists historically emit UTC timestamps. Keep the database's
+		// original offset notation for manual lists and favorites.
+		for _, stamp := range []*string{&item.CreatedAt, &item.UpdatedAt} {
+			value, err := time.Parse(time.RFC3339Nano, *stamp)
+			if err != nil {
+				return nil, 0, err
+			}
+			*stamp = value.UTC().Format(time.RFC3339Nano)
+		}
+		plan, err := parseSmart(item.Definition)
+		if err != nil {
+			return nil, 0, err
+		}
+		query, args := smartSelection(plan, u)
+		err = db.QueryRow(r.Context(), query+` SELECT count(*),coalesce(sum((metadata->>'duration_ms')::bigint),0),coalesce(min(id) FILTER (WHERE (metadata->>'has_cover')::boolean),min(id)) FROM selected`, args...).Scan(&item.TrackCount, &item.DurationMS, &item.CoverTrackID)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return items, count, nil
 }
 
 func (s *server) playlists(w http.ResponseWriter, r *http.Request, u user) error {
@@ -42,62 +91,23 @@ func (s *server) playlists(w http.ResponseWriter, r *http.Request, u user) error
 	if err != nil {
 		return err
 	}
-	q := normalize(r.URL.Query().Get("q"))
-	var ids []string
-	var count int
-	err = s.db.QueryRow(r.Context(), `WITH listed AS (SELECT id,name,updated_at,false AS favorite FROM playlists WHERE user_id=$1 UNION ALL SELECT 'favorites-'||$1,'♥ 我喜欢',NULL,true), numbered AS (SELECT id,row_number() OVER (ORDER BY favorite DESC,updated_at DESC,id) AS position FROM listed WHERE strpos(lower(name),$2)>0) SELECT (SELECT count(*) FROM numbered), coalesce(array_agg(id ORDER BY position),'{}') FROM numbered WHERE position>$3 AND position<=$3::bigint+$4::bigint`, u.ID, q, offset, limit).Scan(&count, &ids)
+	items, count, err := playlistSummaries(r, s.db, u, "", normalize(r.URL.Query().Get("q")), limit, offset)
 	if err != nil {
 		return err
-	}
-	items := []json.RawMessage{}
-	for _, id := range ids {
-		doc, err := playlistDocument(r, s.db, u, id)
-		if err != nil {
-			return err
-		}
-		items = append(items, doc)
 	}
 	writeJSON(w, 200, page(items, count, limit, offset))
 	return nil
 }
 
 func playlistDocument(r *http.Request, db queryable, u user, id string) (json.RawMessage, error) {
-	if id != "favorites-"+u.ID {
-		var kind, name string
-		var definition json.RawMessage
-		var version int
-		var createdAt, updatedAt time.Time
-		err := db.QueryRow(r.Context(), "SELECT kind,name,definition,version,created_at,updated_at FROM playlists WHERE id=$1 AND user_id=$2", id, u.ID).Scan(&kind, &name, &definition, &version, &createdAt, &updatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, failure(404, "playlist_not_found")
-		}
-		if err != nil {
-			return nil, err
-		}
-		if kind == "smart" {
-			plan, err := parseSmart(definition)
-			if err != nil {
-				return nil, err
-			}
-			query, args := smartSelection(plan, u)
-			var count int
-			var duration int64
-			var cover *string
-			err = db.QueryRow(r.Context(), query+` SELECT count(*),coalesce(sum((metadata->>'duration_ms')::bigint),0),coalesce(min(id) FILTER (WHERE (metadata->>'has_cover')::boolean),min(id)) FROM selected`, args...).Scan(&count, &duration, &cover)
-			if err != nil {
-				return nil, err
-			}
-			return json.Marshal(object{"id": id, "name": name, "kind": "smart", "definition": definition, "version": version, "track_count": count, "duration_ms": duration, "cover_track_id": cover, "created_at": createdAt.UTC().Format(time.RFC3339Nano), "updated_at": updatedAt.UTC().Format(time.RFC3339Nano)})
-		}
+	items, _, err := playlistSummaries(r, db, u, id, "", 1, 0)
+	if err != nil {
+		return nil, err
 	}
-
-	var doc json.RawMessage
-	err := db.QueryRow(r.Context(), playlistList+` SELECT document FROM listed WHERE id=$5`,
-		append(playlistArgs(r, u), id)...).Scan(&doc)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if len(items) == 0 {
 		return nil, failure(404, "playlist_not_found")
 	}
-	return doc, err
+	return json.Marshal(items[0])
 }
 
 func (s *server) playlist(w http.ResponseWriter, r *http.Request, u user) error {

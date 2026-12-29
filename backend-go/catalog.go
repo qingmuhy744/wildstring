@@ -129,6 +129,25 @@ const albumListing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_s
 	max(metadata->>'added_at') AS added_at,min(nullif(metadata->>'release_date','')) AS release_date
 	FROM matched WHERE coalesce(metadata->>'album_id','')<>'' AND metadata->>'album' IS NOT NULL`
 
+// Facets cover all displayed tracks of the selected albums, even if a single
+// artist or a play history filter qualified the album for this page.
+const albumFacets = `, facets AS (
+	SELECT a.id,
+		jsonb_agg(DISTINCT label ORDER BY label) FILTER (WHERE kind='genre') AS genres,
+		jsonb_agg(DISTINCT label ORDER BY label) FILTER (WHERE kind='tag') AS tags
+	FROM album_page a JOIN tracks t ON t.metadata->>'album_id'=a.id JOIN libraries l ON l.id=t.library_id
+	CROSS JOIN LATERAL (
+		SELECT 'genre' AS kind,btrim(value) AS label FROM jsonb_array_elements_text(nullif(t.metadata->'genres','null'::jsonb))
+		UNION ALL SELECT 'tag',btrim(value) FROM jsonb_array_elements_text(nullif(t.metadata->'tags','null'::jsonb))
+	) labels
+	WHERE ` + displayedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)
+		AND ($8 OR t.metadata->>'status'='available') AND label<>''
+	GROUP BY a.id
+)`
+
+const albumDocument = `a.document || jsonb_build_object(
+	'genres',coalesce(f.genres,'[]'::jsonb),'tags',coalesce(f.tags,'[]'::jsonb))`
+
 func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, string, []any, error) {
 	q := r.URL.Query()
 	query := normalize(q.Get("q"))
@@ -345,23 +364,12 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 				) r
 			), '[]'::jsonb)`, append(args, offset, limit)...).Scan(&total, &items)
 	} else if kind == "albums" {
-		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`)
-		SELECT (SELECT count(*) FROM listed),
-			coalesce((
-				SELECT jsonb_agg(document || jsonb_build_object(
-					'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=r.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
-					'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=r.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
-				) ORDER BY pos)
-				FROM (
-					SELECT id, document, row_number() OVER () AS pos
-					FROM (
-						SELECT id, document
-						FROM listed
-						ORDER BY `+order+`
-						LIMIT $11 OFFSET $10
-					) q
-				) r
-			), '[]'::jsonb)`, append(args, offset, limit)...).Scan(&total, &items)
+		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`), album_page AS (
+			SELECT id,document,row_number() OVER () AS pos
+			FROM (SELECT id,document FROM listed ORDER BY `+order+` LIMIT $11 OFFSET $10) q
+		)`+albumFacets+`
+		SELECT (SELECT count(*) FROM listed),coalesce(jsonb_agg(`+albumDocument+` ORDER BY a.pos),'[]'::jsonb)
+		FROM album_page a LEFT JOIN facets f ON f.id=a.id`, append(args, offset, limit)...).Scan(&total, &items)
 	} else {
 		err = s.db.QueryRow(r.Context(), ctes+`, listed AS (`+listing+`)
 		SELECT (SELECT count(*) FROM listed),
@@ -446,13 +454,12 @@ func (s *server) catalogDetail(w http.ResponseWriter, r *http.Request, u user, k
 	}
 	var item json.RawMessage
 	if kind == "albums" {
-		err = s.db.QueryRow(r.Context(), ctes+` SELECT d.document || jsonb_build_object(
-            'description',coalesce(am.description,''),'metadata_version',coalesce(am.version,0),
-			'genres', coalesce((SELECT jsonb_agg(DISTINCT btrim(g) ORDER BY btrim(g)) FROM tracks gt JOIN libraries gl ON gl.id=gt.library_id, jsonb_array_elements_text(coalesce(gt.metadata->'genres','[]'::jsonb)) g WHERE NOT gt.trashed AND gl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=gl.id AND a.user_id=$1)) AND ($3='' OR gl.id=$3) AND gt.metadata->>'album_id'=d.id AND ($8 OR gt.metadata->>'status'='available') AND btrim(g)<>''),'[]'::jsonb),
-			'tags', coalesce((SELECT jsonb_agg(DISTINCT btrim(tg) ORDER BY btrim(tg)) FROM tracks tt JOIN libraries tl ON tl.id=tt.library_id, jsonb_array_elements_text(coalesce(tt.metadata->'tags','[]'::jsonb)) tg WHERE NOT tt.trashed AND tl.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.displayed AND a.library_id=tl.id AND a.user_id=$1)) AND ($3='' OR tl.id=$3) AND tt.metadata->>'album_id'=d.id AND ($8 OR tt.metadata->>'status'='available') AND btrim(tg)<>''),'[]'::jsonb)
-		) FROM (`+listing+`) d
-         LEFT JOIN music_album_metadata am ON am.album_id=d.id AND am.library_id=d.document->>'library_id'
-         WHERE d.id=$10`, append(args, id)...).Scan(&item)
+		err = s.db.QueryRow(r.Context(), ctes+`, album_page AS (
+			SELECT id,document FROM (`+listing+`) d WHERE id=$10
+		)`+albumFacets+` SELECT `+albumDocument+` || jsonb_build_object(
+			'description',coalesce(am.description,''),'metadata_version',coalesce(am.version,0))
+		FROM album_page a LEFT JOIN facets f ON f.id=a.id
+		LEFT JOIN music_album_metadata am ON am.album_id=a.id AND am.library_id=a.document->>'library_id'`, append(args, id)...).Scan(&item)
 	} else {
 		err = s.db.QueryRow(r.Context(), ctes+` SELECT document FROM (`+listing+`) d WHERE id=$10`, append(args, id)...).Scan(&item)
 	}

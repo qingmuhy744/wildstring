@@ -43,7 +43,7 @@ var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema 
 	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
 	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
 	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema +
-	mainParitySchema + readerSchema + sqliteMusicExtrasSchema
+	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema
 
 type server struct {
 	db                *pgxpool.Pool

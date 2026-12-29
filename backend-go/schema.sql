@@ -219,5 +219,3 @@ CREATE TABLE IF NOT EXISTS media_sharing_history (
     kind text NOT NULL, library_id text NOT NULL, actor_id text NOT NULL,
     action text NOT NULL, target_id text NOT NULL, detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
-
-ALTER TABLE podcast_episodes ADD COLUMN IF NOT EXISTS media_bytes bigint;

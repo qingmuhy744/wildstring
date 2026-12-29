@@ -315,7 +315,7 @@ func (s *server) spaceStorage(w http.ResponseWriter, r *http.Request, u user) er
  SELECT FROM drive_book_libraries d WHERE d.library_id=b.library_id) GROUP BY library_id,path
  ) files GROUP BY library_id
  UNION ALL SELECT 'podcast',library_id,coalesce(sum(bytes),0) FROM (
- SELECT p.library_id,e.relative_path,max(coalesce(e.media_bytes,d.file_size)) AS bytes
+ SELECT p.library_id,e.relative_path,max(coalesce(e.file_size,d.file_size)) AS bytes
  FROM podcast_episodes e JOIN podcast_library_shows p ON p.show_id=e.show_id
  LEFT JOIN drive_podcast_files d ON d.episode_id=e.id WHERE e.relative_path<>'' GROUP BY p.library_id,e.relative_path
  ) files GROUP BY library_id`)
@@ -353,7 +353,7 @@ func (s *server) backfillMediaSizes(ctx context.Context) {
 	rows, err := s.db.Query(ctx, `SELECT library_id,array_agg(DISTINCT path) FROM books b
  WHERE b.ebook_bytes IS NULL AND b.path<>'' AND NOT EXISTS(SELECT FROM drive_book_libraries d WHERE d.library_id=b.library_id) GROUP BY b.library_id
  UNION ALL SELECT NULL,array_agg(DISTINCT relative_path) FROM podcast_episodes
- WHERE media_bytes IS NULL AND relative_path<>'' AND relative_path NOT LIKE 'gdrive/%'`)
+ WHERE file_size IS NULL AND relative_path<>'' AND relative_path NOT LIKE 'gdrive/%'`)
 	if err != nil {
 		log.Printf("media size lookup: %v", err)
 		return
@@ -391,8 +391,8 @@ func (s *server) backfillMediaSizes(ctx context.Context) {
 			continue
 		}
 		if g.Library == nil {
-			_, err = s.db.Exec(ctx, `UPDATE podcast_episodes SET media_bytes=f.size FROM unnest($1::text[],$2::bigint[]) f(path,size)
- WHERE relative_path=f.path AND media_bytes IS NULL`, paths, sizes)
+			_, err = s.db.Exec(ctx, `UPDATE podcast_episodes SET file_size=f.size FROM unnest($1::text[],$2::bigint[]) f(path,size)
+ WHERE relative_path=f.path AND file_size IS NULL`, paths, sizes)
 		} else {
 			_, err = s.db.Exec(ctx, `UPDATE books b SET ebook_bytes=f.size FROM unnest($1::text[],$2::bigint[]) f(path,size)
  WHERE b.path=f.path AND b.library_id=$3 AND b.ebook_bytes IS NULL`, paths, sizes, *g.Library)

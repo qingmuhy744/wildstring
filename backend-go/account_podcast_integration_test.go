@@ -231,3 +231,72 @@ func TestLyricScanQuality(t *testing.T) {
 		t.Fatalf("quality %v", q)
 	}
 }
+
+func TestPodcastResourcePageAndSizeUpgrade(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	// Simulate a multi-library installation with the old size name. The fixture
+	// has no files on disk, so listing it must not depend on filesystem access.
+	if _, err := s.db.Exec(ctx, `
+ ALTER TABLE podcast_episodes RENAME COLUMN file_size TO media_bytes;
+ DROP INDEX podcast_follows_show,playlist_tracks_track,book_listening_user;
+ INSERT INTO users(id,username,password_hash,profile) VALUES('a','a','','owner'),('b','b','','user');
+ INSERT INTO podcast_shows(id,title,metadata) VALUES('s','Programme','{}');
+ INSERT INTO podcast_episodes(id,show_id,relative_path,metadata,published_at,media_bytes) VALUES
+  ('a','s','one.mp3','{}',now(),123),('b','s','one.mp3','{"title":"Second"}',now(),123),
+  ('c','s','two.mp3','{}',now(),45),('not-downloaded','s','','{}',now(),NULL);
+ INSERT INTO podcast_saved_episodes VALUES('a','b'),('b','b');
+ INSERT INTO podcast_automatic_saves VALUES('a','b');
+ INSERT INTO podcast_favorites(user_id,episode_id) VALUES('a','b');
+ INSERT INTO podcast_resource_leases VALUES('active','b',now()+interval '1 hour');
+ INSERT INTO podcast_resource_state(episode_id,protected,version) VALUES('b',true,3);
+ `); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runMigrations(ctx, s.db); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(ctx, performanceSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Include the partial and reverse-lookup indexes. PKs with the same
+	// trailing columns do not suffice for lookups by the trailing column alone.
+	names := strings.Fields(`listening_recent listening_user_recent listening_track
+ podcast_follows_show podcast_favorites_episode podcast_saved_episode podcast_auto_episode
+ podcast_cache_episode podcast_resume_recent books_library_recent book_reading_user book_listening_user
+ track_state_track playlist_tracks_track sessions_user sessions_expiry recommendation_feedback_scope`)
+	var missing []string
+	if err := s.db.QueryRow(ctx, `SELECT ARRAY(SELECT n FROM unnest($1::text[]) n WHERE NOT EXISTS(
+ SELECT FROM pg_index WHERE indexrelid=to_regclass(n) AND indisvalid))`, names).Scan(&missing); err != nil || len(missing) != 0 {
+		t.Fatalf("missing indexes %v: %v", missing, err)
+	}
+	for _, offset := range []int{1, 4} {
+		r := httptest.NewRequest("GET", fmt.Sprintf("/api/v1/podcasts/resources?limit=1&offset=%d", offset), nil)
+		w := httptest.NewRecorder()
+		if err := s.listPodcastResources(w, r, user{ID: "a", Profile: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		var page struct {
+			Items []podcastResource `json:"items"`
+			Total int               `json:"total"`
+			Size  int               `json:"total_bytes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Total != 3 || page.Size != 168 || page.Items == nil {
+			t.Fatalf("%s: %v", w.Body, err)
+		}
+		if offset == 4 {
+			if len(page.Items) != 0 {
+				t.Fatal("expected empty page")
+			}
+			continue
+		}
+		if len(page.Items) != 1 {
+			t.Fatal(w.Body)
+		}
+		b := page.Items[0]
+		if b.ID != "b" || b.ShowID != "s" || b.Size != 123 || b.Title != "Second" || !b.Protected || b.Version != 3 || b.References != 2 || b.Favorites != 1 || !b.Active || b.Status != "downloaded" {
+			t.Fatalf("%+v", b)
+		}
+	}
+}
