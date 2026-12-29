@@ -130,7 +130,6 @@ export function SharingDialog({
   busy?: boolean;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => openModalDialog(dialog.current), []);
   return (

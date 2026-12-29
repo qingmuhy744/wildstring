@@ -57,7 +57,7 @@ internal fun drawJetStrokePaths(
 }
 
 /** Jetpack Ink paths shared by the page and the resizable note canvas. */
-internal open class InkStrokeRenderer(protected val aspect: Float) {
+internal class InkStrokeRenderer(private val aspect: Float) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val scratchPath = Path()
     private val transform = Matrix()
@@ -74,7 +74,7 @@ internal open class InkStrokeRenderer(protected val aspect: Float) {
         drawPaths(canvas, paper, cached, dx, dy)
     }
 
-    protected fun drawPaths(canvas: Canvas, paper: RectF, cached: CachedJetInk, dx: Float = 0f, dy: Float = 0f) {
+    internal fun drawPaths(canvas: Canvas, paper: RectF, cached: CachedJetInk, dx: Float = 0f, dy: Float = 0f) {
         transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
         transform.postTranslate(paper.left + dx * paper.width(), paper.top + dy * paper.height())
         // Draw PartitionedMesh outlines via Skia Path instead of Canvas.drawMesh to avoid FP16 UByte3 unpacking artifacts.
@@ -90,7 +90,9 @@ internal open class InkStrokeRenderer(protected val aspect: Float) {
 }
 
 /** Draw on the page frame itself. A separate Ink surface can outlive a rapidly detached page. */
-internal class PdfJetInk(aspect: Float) : InkStrokeRenderer(aspect) {
+internal class PdfJetInk(private val aspect: Float) {
+    // Compose emits $stable on both superclass and subclass, so compose instead of inheriting (CodeQL alert 468).
+    private val renderer = InkStrokeRenderer(aspect)
     private val stroke by lazy(LazyThreadSafetyMode.NONE) { InProgressStroke() }
     private var sent = 0
     private var liveBatch: MutableStrokeInputBatch? = null
@@ -178,10 +180,18 @@ internal class PdfJetInk(aspect: Float) : InkStrokeRenderer(aspect) {
         stroke.enqueueInputs(delta, predictions)
     }
 
+    fun retain(strokes: List<PdfStroke>) = renderer.retain(strokes)
+
+    fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float = 0f, dy: Float = 0f) =
+        renderer.draw(canvas, paper, stroke, dx, dy)
+
+    fun drawPreview(canvas: Canvas, paper: RectF, pen: PdfBrush, samples: List<InkSample>) =
+        renderer.drawPreview(canvas, paper, pen, samples)
+
     fun drawLive(canvas: Canvas, paper: RectF) {
         if (liveBatch == null) return
         stroke.updateShape()
-        drawPaths(canvas, paper, extractJetStrokePaths(stroke.toImmutable()))
+        renderer.drawPaths(canvas, paper, extractJetStrokePaths(stroke.toImmutable()))
     }
 
     fun buildLiveStroke(): PdfStroke? {

@@ -40,9 +40,11 @@ data class QueueRow(val entryId: String, val trackId: String, val title: String,
 enum class SessionRestore { Idle, Checking, Unreachable }
 
 sealed interface CollectionRequest {
-    data object PlayAll : CollectionRequest
+    // A data object generates equals() that checkcasts and discards the value.
+    // CodeQL reports that temporary as an unread local (alert 461).
+    object PlayAll : CollectionRequest
     data class PlayTrack(val id: String) : CollectionRequest
-    data object Download : CollectionRequest
+    object Download : CollectionRequest
 }
 
 internal enum class MusicPlayMode(val repeatMode: Int, val label: Int) {
