@@ -474,7 +474,9 @@ test('选择只读来源，新账号只加入勾选的音乐库，创建后清�
   await save.click();
   await expect(panel.getByRole('status')).toContainText('音乐库已保存');
   await manageTab(page, '用户');
-  const form = page.getByRole('form', { name: '创建账号' });
+  const newUser = page.getByRole('button', { name: '创建账号', exact: true });
+  await newUser.click();
+  const form = page.getByRole('dialog', { name: '创建账号' });
   const grant = form.getByRole('checkbox', { name: second.name, exact: true });
   await expect(grant).not.toBeChecked();
   await expect(form.getByRole('checkbox', { name: primary.name, exact: true })).not.toBeChecked();
@@ -510,7 +512,11 @@ test('选择只读来源，新账号只加入勾选的音乐库，创建后清�
     const response = await created;
     expect(response.status()).toBe(201);
     expect(response.request().postDataJSON().library_ids).toEqual(selected ? [second.id] : []);
-    await expect(form.getByLabel('用户名', { exact: true })).toHaveValue('');
+    await expect(form).toHaveCount(0);
+    if (selected) {
+      await newUser.click();
+      await expect(form.getByLabel('用户名', { exact: true })).toHaveValue('');
+    }
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,

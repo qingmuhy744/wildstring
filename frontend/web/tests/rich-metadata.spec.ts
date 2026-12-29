@@ -658,7 +658,10 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
   }
   await page.keyboard.press('Escape');
   await manageTab(page, '用户');
-  const role = page.locator('.account-list select').first();
+  await page.getByRole('button', { name: '创建账号', exact: true }).click();
+  const role = page
+    .getByRole('dialog', { name: '创建账号' })
+    .getByRole('combobox', { name: '角色' });
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);

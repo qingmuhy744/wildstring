@@ -177,7 +177,7 @@
   min-width: 0;
   max-width: 100%;
 }
-.settings-content .account-form:not(.management-card, .account-ai-access) {
+.settings-content .account-form:not(.management-card, .scroll-dialog-body) {
   margin: 0;
   border: 0;
   padding: 0;

@@ -81,16 +81,12 @@ export function ContentDisplay() {
         const items = spaces.filter((space) => space.kind === kind);
         return (
           items.length > 0 && (
-            <section key={kind} className="sharing-stack">
+            <section key={kind} className="space-group">
               <h3>{t('sharing.' + kind)}</h3>
               {items.map((space) => (
-                <label className="sharing-line sharing-row space-switch" key={space.id}>
+                <label className="space-switch" key={space.id}>
                   <SpaceArtwork space={space} />
                   <strong>{space.name}</strong>
-                  {!space.displayed && <small className="muted">{t('sharing.hiddenHere')}</small>}
-                  {space.require_confirmation && (
-                    <small className="muted">{t('sharing.approvalRequired')}</small>
-                  )}
                   <input
                     aria-label={space.name}
                     type="checkbox"
