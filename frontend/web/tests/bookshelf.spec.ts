@@ -1599,7 +1599,9 @@ test('服务端托管外部阅读字体上传、应用与删除', async ({ page 
       path: info.outputPath('reader-fonts-dialog-light.png'),
       animations: 'disabled',
     });
-    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(reader.getByRole('button', { name: '管理字体', exact: true })).toBeFocused();
     const fontSelect = reader.getByRole('combobox', { name: '字体' });
     await expect(fontSelect.locator('option', { hasText: '测试书宋' })).toHaveCount(1);
     await reader.getByRole('button', { name: '管理字体', exact: true }).click();

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { Icon } from './icons';
 import './import-folder-dialog.css';
@@ -132,14 +132,13 @@ export function ImportFolderDialog({
         onClose();
       }}
     >
-      <header className="import-folder-heading">
-        <div>
-          {!file && <span className="eyebrow">{t('importFolderDialog.eyebrow')}</span>}
-          <h2>{t(file ? 'musicRebind.choose' : 'importFolderDialog.title')}</h2>
-          {!file && <p>{t('importFolderDialog.description')}</p>}
-        </div>
-        <DialogCloseButton aria-label={t('importFolderDialog.closeAria')} onClick={onClose} />
-      </header>
+      <DialogTitleBar
+        title={t(file ? 'musicRebind.choose' : 'importFolderDialog.title')}
+        closeLabel={t('importFolderDialog.closeAria')}
+        onClose={onClose}
+      />
+
+      {!file && <p className="import-folder-heading">{t('importFolderDialog.description')}</p>}
       <div className="import-folder-location">
         <label>
           {t('importFolderDialog.sourceLabel')}

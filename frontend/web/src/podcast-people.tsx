@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import {
   PODCAST_TRANSCRIPTION_EVENT,
@@ -443,18 +443,22 @@ function PeopleDialog({
     <dialog
       ref={dialog}
       className="modal-dialog scroll-dialog people-dialog"
-      aria-labelledby="people-title"
+      aria-labelledby={profile ? 'person-name' : 'people-title'}
       onCancel={(e) => {
         e.preventDefault();
         e.stopPropagation();
         if (!pending) onClose();
       }}
     >
-      <header className="scroll-dialog-header editor-heading">
-        <h2 id="people-title">{profile?.name ?? t('podcastPeople.title')}</h2>
-        <DialogCloseButton disabled={pending} aria-label={t('common.close')} onClick={onClose} />
-      </header>
+      <DialogTitleBar
+        title={t(profile ? 'podcastPeople.profile' : 'podcastPeople.title')}
+        titleId="people-title"
+        onClose={onClose}
+        disabled={pending}
+      />
+
       <div className="scroll-dialog-body">
+        {profile && <h3 id="person-name">{profile.name}</h3>}
         <audio ref={audio} preload="none" onPause={() => setPlaying('')} />
         <fieldset disabled={pending || denied} aria-busy={pending}>
           {!data && !error && <p role="status">{t('podcastPeople.loading')}</p>}

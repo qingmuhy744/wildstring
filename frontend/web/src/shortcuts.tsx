@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
+import { openModalDialog } from './modal-dialog';
 import './shortcuts.css';
 
 export function DesktopDialog({
@@ -17,17 +18,7 @@ export function DesktopDialog({
   busy?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    const trigger = document.activeElement;
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
-    return () => {
-      dialog.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected)
-        trigger.focus({ preventScroll: true });
-    };
-  }, []);
+  useLayoutEffect(() => openModalDialog(ref.current), []);
   return (
     <dialog
       ref={ref}
@@ -44,6 +35,7 @@ export function DesktopDialog({
         if (e.target === e.currentTarget && !busy) close();
       }}
     >
+      <DialogTitleBar title={title} onClose={close} disabled={busy} />
       <div className="desktop-content">{children}</div>
     </dialog>
   );
@@ -104,12 +96,6 @@ export function ShortcutHelp({ close }: { close: () => void }) {
   ];
   return (
     <DesktopDialog title={t('commands.help')} close={close} className="shortcut-help">
-      <header>
-        <h2 tabIndex={-1} data-initial-focus>
-          {t('commands.help')}
-        </h2>
-        <DialogCloseButton aria-label={t('common.close')} onClick={close} />
-      </header>
       <div className="shortcut-help-body">
         {columns.map((column, columnIndex) => (
           <div key={columnIndex} className="shortcut-help-column">

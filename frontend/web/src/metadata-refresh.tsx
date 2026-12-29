@@ -3,7 +3,7 @@ import { hints } from './help-content';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnostics';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 
 export type RefreshTarget = {
@@ -172,14 +172,13 @@ export function MetadataRefreshDialog({
         if (!busy) onClose();
       }}
     >
-      <header className="scroll-dialog-header">
-        <h2>{t('metadataRefresh.heading')}</h2>
-        <DialogCloseButton
-          aria-label={t('metadataRefresh.closeAria')}
-          disabled={busy}
-          onClick={onClose}
-        />
-      </header>
+      <DialogTitleBar
+        title={t('metadataRefresh.heading')}
+        closeLabel={t('metadataRefresh.closeAria')}
+        onClose={onClose}
+        disabled={busy}
+      />
+
       <div className="scroll-dialog-body">
         <p>{target.label}</p>
         {!done ? (

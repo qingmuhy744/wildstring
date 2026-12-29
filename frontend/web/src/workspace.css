@@ -2152,14 +2152,6 @@ dialog.book-note-picker[data-many='true'] {
   margin-block-start: 10dvh;
   max-height: 80dvh;
 }
-.book-note-picker .editor-heading {
-  align-items: center;
-  margin: 0 0 12px;
-}
-.book-note-picker .editor-heading h2 {
-  margin: 0;
-  font-size: 1.25rem;
-}
 .book-note-filters,
 .book-note-picker .scroll-dialog-footer {
   display: flex;

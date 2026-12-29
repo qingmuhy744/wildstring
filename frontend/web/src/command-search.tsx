@@ -135,9 +135,6 @@ export function CommandSearch({
             }
           }}
         />
-        <button onClick={close} aria-label={t('common.close')}>
-          <kbd>Esc</kbd>
-        </button>
       </header>
       {term &&
         (error ? (

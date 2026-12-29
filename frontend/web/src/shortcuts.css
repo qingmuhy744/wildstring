@@ -1,5 +1,8 @@
 .desktop-dialog {
   width: min(700px, 94vw);
+  max-height: 88dvh;
+  overflow: hidden;
+  box-shadow: var(--modal-shadow);
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -21,10 +24,11 @@
     }
   }
 }
+.desktop-dialog[open],
 .desktop-content {
   display: flex;
   flex-direction: column;
-  max-height: 82vh;
+  min-height: 0;
 }
 .desktop-content > header,
 .desktop-content > footer,
@@ -38,10 +42,6 @@
 .desktop-content > header,
 .shortcut-help dl > div:not(:last-child) {
   border-bottom: 1px solid var(--border);
-}
-.desktop-content h2 {
-  font: 600 24px var(--font-display);
-  margin: 0;
 }
 .desktop-content > header,
 .shortcut-help dl > div {
@@ -215,7 +215,6 @@
 .continuous-content:focus:has([data-key-selected]) {
   outline: none;
 }
-.desktop-content h2:focus-visible,
 .continuous-content:focus [data-key-selected] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
+import { openModalDialog } from './modal-dialog';
 import './podcast-search.css';
 
 export interface OpmlFeed {
@@ -54,22 +55,14 @@ export function PodcastOpmlImportDialog({
   const [done, setDone] = useState(0);
   const [results, setResults] = useState<OpmlImportResult[] | null>(null);
   const cancelled = useRef(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !importing) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [importing, onClose]);
-  useEffect(() => {
-    const opener = document.activeElement;
     cancelled.current = false;
-    fileInput.current?.focus();
+    const close = openModalDialog(dialog.current);
     return () => {
       cancelled.current = true;
-      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+      close();
     };
   }, []);
 
@@ -150,28 +143,32 @@ export function PodcastOpmlImportDialog({
   const failed = results?.filter((item) => item.status === 'failed').length ?? 0;
 
   return (
-    <div className="podcasts-modal-backdrop" onClick={importing ? undefined : onClose}>
-      <div
-        className="podcasts-modal podcast-search-modal podcast-opml-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="podcast-opml-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="podcasts-modal-header">
-          <h3 id="podcast-opml-title">{t('podcastOpml.dialogTitle')}</h3>
-          <DialogCloseButton
-            className="modal-close-btn"
-            aria-label={t('podcastOpml.closeDialog')}
-            disabled={importing}
-            onClick={onClose}
-          />
-        </div>
+    <dialog
+      ref={dialog}
+      className="podcasts-modal podcast-opml-modal scroll-dialog"
+      aria-labelledby="podcast-opml-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!importing) onClose();
+      }}
+      onClick={(event) => {
+        if (!importing && event.target === event.currentTarget) onClose();
+      }}
+    >
+      <DialogTitleBar
+        title={t('podcastOpml.dialogTitle')}
+        titleId="podcast-opml-title"
+        closeLabel={t('podcastOpml.closeDialog')}
+        onClose={onClose}
+        disabled={importing}
+      />
+      <div className="scroll-dialog-body">
+        {' '}
         <p className="podcast-search-hint">{t('podcastOpml.dialogHint')}</p>
         <label className="podcast-opml-file">
           <span>{t('podcastOpml.selectFile')}</span>
           <input
-            ref={fileInput}
+            data-initial-focus
             type="file"
             accept=".opml,.xml,text/x-opml,text/xml,application/xml"
             disabled={parsing || importing}
@@ -276,25 +273,25 @@ export function PodcastOpmlImportDialog({
             </ul>
           </section>
         )}
-        <div className="modal-actions">
-          {results && !importing ? (
-            <button type="button" className="modal-submit-btn primary" onClick={onClose}>
-              {t('podcastOpml.done')}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="modal-submit-btn primary"
-              disabled={!parsed || importing || chosen.length === 0}
-              onClick={() => void runImport()}
-            >
-              {importing
-                ? t('podcastOpml.importing')
-                : t('podcastOpml.importSelected', { count: chosen.length })}
-            </button>
-          )}
-        </div>
       </div>
-    </div>
+      <footer className="modal-actions scroll-dialog-footer">
+        {results && !importing ? (
+          <button type="button" className="modal-submit-btn primary" onClick={onClose}>
+            {t('podcastOpml.done')}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="modal-submit-btn primary"
+            disabled={!parsed || importing || chosen.length === 0}
+            onClick={() => void runImport()}
+          >
+            {importing
+              ? t('podcastOpml.importing')
+              : t('podcastOpml.importSelected', { count: chosen.length })}
+          </button>
+        )}
+      </footer>
+    </dialog>
   );
 }

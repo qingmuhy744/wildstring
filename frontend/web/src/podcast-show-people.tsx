@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { PodcastPeople } from './podcast-people';
 
@@ -75,11 +75,12 @@ export function ShowPeople({
         onClose();
       }}
     >
-      <header className="scroll-dialog-header">
-        <div className="editor-heading">
-          <h2 id="show-people-title">{t('podcastPeople.directory')}</h2>
-          <DialogCloseButton aria-label={t('common.close')} onClick={onClose} />
-        </div>
+      <DialogTitleBar
+        title={t('podcastPeople.directory')}
+        titleId="show-people-title"
+        onClose={onClose}
+      />
+      <div className="scroll-dialog-header">
         <p className="muted">{title}</p>
         <div className="show-people-filters" role="group" aria-label={t('podcastPeople.directory')}>
           {(['people', 'pending', 'recurring', 'automatic'] as const).map((key) => {
@@ -106,7 +107,7 @@ export function ShowPeople({
             );
           })}
         </div>
-      </header>
+      </div>
       <div ref={body} className="scroll-dialog-body">
         {error ? (
           <div role="alert">

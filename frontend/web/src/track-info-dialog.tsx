@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Track } from './api';
 import { Cover } from './cover';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 
 export type TrackFilter = 'tag' | 'genre' | 'label';
@@ -63,10 +63,13 @@ export function TrackInfoDialog({
         onClose();
       }}
     >
-      <header className="scroll-dialog-header editor-heading">
-        <h2 id={title}>{t('trackInfo.title')}</h2>
-        <DialogCloseButton aria-label={t('trackInfo.close')} onClick={onClose} />
-      </header>
+      <DialogTitleBar
+        title={t('trackInfo.title')}
+        titleId={title}
+        closeLabel={t('trackInfo.close')}
+        onClose={onClose}
+      />
+
       <div className="scroll-dialog-body track-info-content">
         <div className="track-info-heading">
           <Cover trackId={track.id} title={track.title} source={track.cover_url} />

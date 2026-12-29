@@ -4,6 +4,7 @@ import { Icon } from './icons';
 import { BookNotes } from './assistant-book-notes';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api, ApiError } from './api';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import type {
   AssistantContext,
@@ -716,7 +717,7 @@ export function Assistant({
             </button>
             <button
               type="button"
-              className="dialog-close"
+              className="panel-close"
               onClick={reader.close}
               aria-label={t('common.close')}
             >
@@ -1236,16 +1237,21 @@ function ConversationActionDialog({
   return (
     <dialog
       ref={dialog}
-      className="playlist-editor"
+      className="playlist-editor scroll-dialog"
       aria-label={rename ? t('assistant.dialogRename') : t('assistant.dialogDelete')}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
       }}
     >
-      <h2>{rename ? t('assistant.dialogRename') : t('assistant.dialogDeleteQuestion')}</h2>
+      <DialogTitleBar
+        title={rename ? t('assistant.dialogRename') : t('assistant.dialogDeleteQuestion')}
+        onClose={onClose}
+        disabled={busy}
+      />
+
       <form
-        className="account-form"
+        className="scroll-dialog-frame"
         onSubmit={(event) => {
           event.preventDefault();
           if (busy || (rename && !title.trim())) return;
@@ -1256,24 +1262,26 @@ function ConversationActionDialog({
             .finally(() => setBusy(false));
         }}
       >
-        {rename ? (
-          <label>
-            {t('assistant.dialogName')}
-            <input
-              autoFocus
-              data-initial-focus
-              required
-              maxLength={200}
-              value={title}
-              disabled={busy}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </label>
-        ) : (
-          <p>{t('assistant.dialogDeleteBody', { title: action.session.title })}</p>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <div className="workspace-actions">
+        <div className="account-form scroll-dialog-body">
+          {rename ? (
+            <label>
+              {t('assistant.dialogName')}
+              <input
+                autoFocus
+                data-initial-focus
+                required
+                maxLength={200}
+                value={title}
+                disabled={busy}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
+          ) : (
+            <p>{t('assistant.dialogDeleteBody', { title: action.session.title })}</p>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </div>
+        <div className="workspace-actions scroll-dialog-footer">
           <button type="button" disabled={busy} onClick={onClose}>
             {t('assistant.cancel')}
           </button>

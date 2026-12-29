@@ -426,6 +426,7 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
     await openInfo(table(page));
     await infoDialog(page).getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
     const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+    await editor.locator('summary').filter({ hasText: '发行与标签' }).click();
     for (const [field, value] of [
       ['标签', '录音室\n深夜'],
       ['厂牌', '北窗唱片'],

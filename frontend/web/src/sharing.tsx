@@ -10,7 +10,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
 import { api } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import './sharing.css';
 
@@ -144,10 +144,8 @@ export function SharingDialog({
         if (!busy) onClose();
       }}
     >
-      <header className="scroll-dialog-header editor-heading">
-        <h2>{title}</h2>
-        <DialogCloseButton aria-label={t('common.close')} disabled={busy} onClick={onClose} />
-      </header>
+      <DialogTitleBar title={title} onClose={onClose} disabled={busy} />
+
       <div className="scroll-dialog-body sharing-stack">{children}</div>
       {footer && <footer className="scroll-dialog-footer sharing-line">{footer}</footer>}
     </dialog>

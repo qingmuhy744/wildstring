@@ -68,8 +68,8 @@ test('歌曲历史按开窗版本恢复，冲突时重新核对，保留播放�
     await expect(dialog.getByRole('button', { name: '恢复到修改前' })).toBeDisabled();
     await dialog.getByRole('button', { name: '歌词', exact: true }).click();
     await expect(dialog.getByLabel('歌词内容')).toHaveValue('未保存的草稿');
-    page.once('dialog', (prompt) => prompt.accept());
     await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: '放弃修改', exact: true }).click();
     await trackEditor(page);
     await history.click();
     await dialog.getByRole('button', { name: '下一页' }).click();

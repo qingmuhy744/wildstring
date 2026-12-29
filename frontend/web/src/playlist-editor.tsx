@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Playlist, type SmartDefinition } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { useTranslation } from 'react-i18next';
 
@@ -180,17 +180,13 @@ export function PlaylistEditor({
         if (!saving) onClose();
       }}
     >
+      <DialogTitleBar
+        title={initial ? t('playlistEditor.editTitle') : t('playlistEditor.newTitle')}
+        closeLabel={t('playlistEditor.closeAria')}
+        onClose={onClose}
+        disabled={saving}
+      />
       <form className="scroll-dialog-frame" onSubmit={(event) => void save(event)}>
-        <div className="editor-heading scroll-dialog-header">
-          <div>
-            <h2>{initial ? t('playlistEditor.editTitle') : t('playlistEditor.newTitle')}</h2>
-          </div>
-          <DialogCloseButton
-            onClick={onClose}
-            disabled={saving}
-            aria-label={t('playlistEditor.closeAria')}
-          />
-        </div>
         <div className="scroll-dialog-body">
           <label>
             {t('playlistEditor.nameLabel')}

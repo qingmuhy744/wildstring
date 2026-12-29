@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, type Page } from '@playwright/test';
 import {
   captureThemes,
@@ -358,6 +358,68 @@ test('移除只影响当前歌单或我喜欢，最后一处移除后清理失�
     await page.request.delete(path + '?version=' + version, { headers });
     await page.request.delete('/api/v1/libraries/' + id, { headers });
   }
+});
+
+test('添加音乐递归配对同目录歌词封面，取消和失败重试不重发成功曲目', async ({ page }, info) => {
+  await login(page);
+  const folder = info.outputPath('精选');
+  for (const dir of ['A', 'B']) {
+    await mkdir(folder + '/' + dir, { recursive: true });
+    await writeFile(folder + '/' + dir + (dir === 'A' ? '/海边.mp3' : '/海边.MP3'), dir);
+  }
+  await writeFile(folder + '/A/海边.LRC', '潮水');
+  await writeFile(folder + '/A/FOLDER.PNG', '浪花');
+  await writeFile(folder + '/B/无关.txt', 'private');
+  const calls: string[] = [];
+  let unblock!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  await page.route('**/api/v1/manage/library/upload?*', async (route) => {
+    const r = route.request();
+    expect(new URL(r.url()).searchParams.get('library_id')).toBe('main');
+    expect(r.headers()['x-wildstring-library']).toBe('main');
+    const body = r.postDataBuffer()!.toString();
+    expect(body).not.toMatch(/无关|relative_path|精选/);
+    expect(body).toMatch(/name="intent"\r\n\r\nadd/);
+    const which = body.includes('filename="海边.mp3"') ? 'A' : 'B';
+    expect(body.includes('filename="海边.LRC"')).toBe(which === 'A');
+    expect(body.includes('filename="FOLDER.PNG"')).toBe(which === 'A');
+    calls.push(which);
+    if (calls.length === 2) {
+      await waiting;
+      return route.abort();
+    }
+    if (calls.length === 3)
+      return route.fulfill({ status: 503, json: { detail: 'upload_failed' } });
+    return route.fulfill({ json: { status: calls.length === 1 ? 'imported' : 'duplicate' } });
+  });
+  await section(page, '全部歌曲');
+  await page.getByRole('button', { name: '添加音乐', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '添加音乐' });
+  await dialog.getByLabel('上传目标').selectOption('main');
+  const chooser = page.waitForEvent('filechooser');
+  await dialog.getByRole('button', { name: '选择文件夹' }).click();
+  await (await chooser).setFiles(folder);
+  await expect(dialog.getByText(/2 首 ·/)).toBeVisible();
+  await expect(dialog.getByText(/歌词 · 封面/)).toHaveCount(1);
+  await captureWindows(page, info, 'upload-ready');
+  const start = dialog.getByRole('button', { name: '开始上传' });
+  await start.click();
+  await expect.poll(() => calls.length).toBe(2);
+  await dialog.getByRole('button', { name: '取消上传' }).click();
+  await expect(dialog.getByText(/已停止上传/)).toBeVisible();
+  unblock();
+  await start.click();
+  const retry = dialog.getByRole('button', { name: /重试失败项/ });
+  await expect(retry).toBeEnabled();
+  await captureThemes(page, dialog, info, 'upload-retry');
+  await retry.click();
+  await expect(dialog.getByText('重复跳过', { exact: true })).toBeVisible();
+  expect(calls).toEqual([calls[0], calls[1], calls[1], calls[1]]);
+  expect(new Set(calls).size).toBe(2);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('推荐页临时浏览音乐库，浏览器返回后恢复合并；内容显示按账号保存', async ({ page }, info) => {

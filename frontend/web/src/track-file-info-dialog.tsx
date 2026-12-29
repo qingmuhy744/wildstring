@@ -2,7 +2,7 @@ import { copyTextToClipboard } from './clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Track } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { TrackSourceRebind } from './music-rebind';
 
@@ -133,16 +133,17 @@ export function TrackFileInfoDialog({
         onClose();
       }}
     >
-      <header className="file-info-header scroll-dialog-header">
-        <div className="file-info-title-group">
-          <h3 id="file-info-title">{t('trackFileInfoDialog.title')}</h3>
-          <p className="file-info-track-name ellipsis">
-            {track.title} · {artist(track)}
-          </p>
-        </div>
-        <DialogCloseButton aria-label={t('trackFileInfoDialog.close')} onClick={onClose} />
-      </header>
+      <DialogTitleBar
+        title={t('trackFileInfoDialog.title')}
+        titleId="file-info-title"
+        closeLabel={t('trackFileInfoDialog.close')}
+        onClose={onClose}
+      />
+
       <div className="file-info-content scroll-dialog-body">
+        <p className="file-info-track-name">
+          {track.title} · {artist(track)}
+        </p>
         {loading ? (
           <div className="file-info-loading" role="status">
             {t('trackFileInfoDialog.loading')}

@@ -194,12 +194,10 @@ test('歌曲编辑里的在线匹配展开收起后保留编辑器', async ({ pa
   await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
   const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
   const matcher = editor.locator('.online-metadata-matcher');
-  await matcher.getByRole('button', { name: '查找网络元数据 ↗', exact: true }).click();
+  await editor.getByRole('button', { name: '联网匹配', exact: true }).click();
   await expect(matcher.getByRole('button', { name: '重新联网检索', exact: true })).toBeVisible();
-  await matcher.getByRole('button', { name: '收起在线匹配', exact: true }).click();
-  await expect(
-    matcher.getByRole('button', { name: '查找网络元数据 ↗', exact: true }),
-  ).toBeVisible();
+  await editor.getByRole('button', { name: '返回编辑', exact: true }).click();
+  await expect(editor.getByRole('button', { name: '联网匹配', exact: true })).toBeVisible();
   await expect(editor).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);

@@ -31,8 +31,8 @@ function findHelp(target: EventTarget | null, fieldHelp = false): Target | null 
     };
   const button = target.closest<HTMLElement>('button[aria-label],summary[aria-label]');
   // Give icon-only controls the same readable name they already expose to assistive technology.
-  // Full-area dismiss layers are not controls worth labelling on hover.
-  if (button?.matches('.fullscreen-queue-scrim,.queue-dismiss-scrim')) return null;
+  // The window close control already has a native tooltip. A popover would consume Esc.
+  if (button?.matches('.fullscreen-queue-scrim,.queue-dismiss-scrim,.dialog-close')) return null;
   if (button && !/[\p{L}]/u.test(button.textContent || '') && button.getAttribute('aria-label'))
     return {
       source: button,

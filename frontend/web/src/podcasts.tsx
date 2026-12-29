@@ -27,7 +27,7 @@ import {
 import { BatchMonitor } from './podcast-batches';
 import { EpisodeBatchBar, type EpisodeSelection } from './podcast-episode-batch';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import React, {
   useCallback,
@@ -401,6 +401,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [episodeScope, setEpisodeScope] = useState<EpisodeScope>(() => readEpisodeScope(userId));
   const [searchQuery, setSearchQuery] = useState('');
 
+  const playbackDialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement | null>(null);
   const previousCompleted = useRef<string | null>(null);
   const completedRevision =
@@ -1095,16 +1096,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSettingsPodcast(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, []);
+    if (showPlaybackSettings) return openModalDialog(playbackDialog.current);
+  }, [showPlaybackSettings]);
 
   const closeSubscribe = () => {
     setExploring(false);
@@ -2305,16 +2298,28 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       )}
 
       {showPlaybackSettings && playbackSettings && (
-        <div className="podcasts-modal-backdrop" onClick={() => setShowPlaybackSettings(false)}>
-          <div className="podcasts-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="podcasts-modal-header">
-              <h3>{t('podcasts.playbackSettingsTitle')}</h3>
-              <DialogCloseButton
-                className="modal-close-btn"
-                aria-label={t('podcasts.closePlaybackSettings')}
-                onClick={() => setShowPlaybackSettings(false)}
-              />
-            </div>
+        <dialog
+          className="podcasts-modal scroll-dialog"
+          ref={playbackDialog}
+          aria-labelledby="podcast-playback-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!savingPlaybackSettings) setShowPlaybackSettings(false);
+          }}
+          onClick={(event) => {
+            if (!savingPlaybackSettings && event.target === event.currentTarget)
+              setShowPlaybackSettings(false);
+          }}
+        >
+          <DialogTitleBar
+            title={t('podcasts.playbackSettingsTitle')}
+            titleId="podcast-playback-title"
+            closeLabel={t('podcasts.closePlaybackSettings')}
+            onClose={() => setShowPlaybackSettings(false)}
+            disabled={savingPlaybackSettings}
+          />
+          <div className="scroll-dialog-body">
+            {' '}
             <div className="podcast-settings-section">
               <label className="podcast-checkbox-label">
                 <input
@@ -2383,25 +2388,26 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 {playbackSettingsError}
               </p>
             )}
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="modal-cancel-btn"
-                onClick={() => setShowPlaybackSettings(false)}
-              >
-                {t('podcasts.cancel')}
-              </button>
-              <button
-                type="button"
-                className="modal-submit-btn"
-                disabled={savingPlaybackSettings}
-                onClick={() => void savePlaybackSettings()}
-              >
-                {savingPlaybackSettings ? t('podcasts.saving') : t('podcasts.saveSettings')}
-              </button>
-            </div>
           </div>
-        </div>
+          <footer className="modal-actions scroll-dialog-footer">
+            <button
+              type="button"
+              className="modal-cancel-btn"
+              disabled={savingPlaybackSettings}
+              onClick={() => setShowPlaybackSettings(false)}
+            >
+              {t('podcasts.cancel')}
+            </button>
+            <button
+              type="button"
+              className="modal-submit-btn"
+              disabled={savingPlaybackSettings}
+              onClick={() => void savePlaybackSettings()}
+            >
+              {savingPlaybackSettings ? t('podcasts.saving') : t('podcasts.saveSettings')}
+            </button>
+          </footer>
+        </dialog>
       )}
 
       {personalDownload && (
@@ -2436,17 +2442,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             if (event.target === event.currentTarget) setSettingsPodcast(null);
           }}
         >
-          <header className="podcasts-modal-header">
-            <div>
-              <p className="storage-podcast-name">{settingsPodcast.title}</p>
-              <h3 id="podcast-storage-title">{t('podcasts.storageDialogTitle')}</h3>
-            </div>
-            <DialogCloseButton
-              className="modal-close-btn"
-              aria-label={t('podcasts.closeStorageDialog')}
-              onClick={() => setSettingsPodcast(null)}
-            />
-          </header>
+          <DialogTitleBar
+            title={t('podcasts.storageDialogTitle')}
+            titleId="podcast-storage-title"
+            closeLabel={t('podcasts.closeStorageDialog')}
+            onClose={() => setSettingsPodcast(null)}
+          />
           <form
             className="podcast-storage-form"
             onSubmit={(event) => {
@@ -2455,6 +2456,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             }}
           >
             <div className="podcast-storage-body">
+              <p className="storage-podcast-name">{settingsPodcast.title}</p>
               <section className="storage-overview" aria-label={t('podcasts.storageOverview')}>
                 {storageInfo ? (
                   <>

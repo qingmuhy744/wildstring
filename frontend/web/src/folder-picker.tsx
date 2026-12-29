@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import { Icon } from './icons';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 
 export type FolderPickerPurpose = 'music_source' | 'music_managed' | 'book_source' | 'book_managed';
@@ -160,17 +160,13 @@ export function FolderPicker({
         if (!creating && event.target === event.currentTarget) onClose();
       }}
     >
-      <header>
-        <div>
-          <span className="eyebrow">{t('folderPicker.eyebrow')}</span>
-          <h2>{title}</h2>
-        </div>
-        <DialogCloseButton
-          aria-label={t('folderPicker.closeAria')}
-          disabled={creating}
-          onClick={onClose}
-        />
-      </header>
+      <DialogTitleBar
+        title={title}
+        closeLabel={t('folderPicker.closeAria')}
+        onClose={onClose}
+        disabled={creating}
+      />
+
       <div className="folder-picker-body">
         <p className="muted">{t('folderPicker.description')}</p>
         <div className="folder-path-entry">

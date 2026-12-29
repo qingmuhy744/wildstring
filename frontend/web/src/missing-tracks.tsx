@@ -71,7 +71,7 @@ export function MissingTracks({
   const busy = removing || loading;
   return (
     <section
-      className="management-card sharing-stack"
+      className="management-card sharing-stack missing-tracks"
       aria-label={t('sharing.missing')}
       aria-busy={busy}
     >
@@ -83,17 +83,16 @@ export function MissingTracks({
           <div>
             <strong>{item.title}</strong>
             <p className="muted tnum">
-              {[
-                item.artists.join(' / '),
-                item.album,
-                time(item.duration_ms / 1000),
-                t('sharing.history', {
+              {[item.artists.join(' / '), item.album, time(item.duration_ms / 1000)]
+                .filter(Boolean)
+                .join(' · ')}{' '}
+              <span className="missing-history">
+                ·{' '}
+                {t('sharing.history', {
                   count: item.play_count,
                   duration: listeningTime(item.listened_ms),
-                }),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+                })}
+              </span>
             </p>
           </div>
           <div className="sharing-line">

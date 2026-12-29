@@ -2,7 +2,7 @@ import { PodcastCover } from './podcast-cover';
 import { PodcastTranscript, useEpisodeTranscript } from './podcast-transcript';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { Icon } from './icons';
 import { renderPodcastDescription, useEpisodeDescription } from './podcast-description';
@@ -65,6 +65,11 @@ export function PodcastEpisodeDialog({
         }
       }}
     >
+      <DialogTitleBar
+        title={t('podcastEpisodeDialog.title')}
+        closeLabel={t('podcastEpisodeDialog.closeDetails')}
+        onClose={onClose}
+      />
       <header className="episode-dialog-header">
         <div className="episode-dialog-identity">
           <div className="episode-dialog-cover" aria-hidden="true">
@@ -75,7 +80,6 @@ export function PodcastEpisodeDialog({
             <h2 id="podcast-episode-heading">{episode.title}</h2>
           </div>
         </div>
-        <DialogCloseButton aria-label={t('podcastEpisodeDialog.closeDetails')} onClick={onClose} />
         <div className="episode-dialog-meta">
           {date && <span>{t('podcastEpisodeDialog.publishedAt', { date })}</span>}
           {duration && <span>{t('podcastEpisodeDialog.duration', { duration })}</span>}

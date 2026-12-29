@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import type { PodcastDetail, PodcastSummary } from './podcasts';
 
@@ -137,14 +137,14 @@ export function PublisherEditor({
         else onClose();
       }}
     >
-      <header className="podcasts-modal-header scroll-dialog-header">
-        <h3 id="publisher-editor-title">{t('podcastPublishers.dialogTitle')}</h3>
-        <DialogCloseButton
-          aria-label={t('podcastPublishers.closeDialog')}
-          disabled={busy}
-          onClick={onClose}
-        />
-      </header>
+      <DialogTitleBar
+        title={t('podcastPublishers.dialogTitle')}
+        titleId="publisher-editor-title"
+        closeLabel={t('podcastPublishers.closeDialog')}
+        onClose={onClose}
+        disabled={busy}
+      />
+
       <form
         className="scroll-dialog-frame"
         onSubmit={(event) => {

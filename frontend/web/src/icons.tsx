@@ -1,6 +1,13 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  compact: <path d="M4 6h16M4 12h16M4 18h10" />,
+  compare: <path d="M3 5h18v14H3zM12 5v14" />,
+  undo: <path d="M9 5 3 11l6 6M4 11h10a6 6 0 0 1 6 6v2" />,
+  microphone: (
+    <path d="M12 3a4 4 0 0 0-4 4v4a4 4 0 0 0 8 0V7a4 4 0 0 0-4-4M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6" />
+  ),
+  tag: <path d="M3 4v8l9 9 9-9-9-9H4a1 1 0 0 0-1 1ZM8 7a1 1 0 1 0 .01 0" />,
   light: (
     <>
       <circle cx="12" cy="12" r="4" />

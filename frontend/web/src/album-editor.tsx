@@ -3,7 +3,7 @@ import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
 import { EditHistory } from './edit-history';
 import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { splitMultiValue } from './metadata-parser';
 import { useTranslation } from 'react-i18next';
@@ -495,20 +495,17 @@ export function AlbumEditor({
         closeEditor();
       }}
     >
-      <div className="editor-heading scroll-dialog-header">
-        <div>
-          <h2>{t('albumEditor.title')}</h2>
-          <p className="muted ellipsis" title={initialTitle || record?.primary_title}>
-            {initialTitle || record?.primary_title || albumId}
-          </p>
-        </div>
-        <DialogCloseButton
-          disabled={saving}
-          aria-label={t('albumEditor.closeAria')}
-          onClick={closeEditor}
-        />
+      <DialogTitleBar
+        title={t('albumEditor.title')}
+        closeLabel={t('albumEditor.closeAria')}
+        onClose={closeEditor}
+        disabled={saving}
+      />
+      <div className="scroll-dialog-header">
+        <p className="ellipsis" title={initialTitle || record?.primary_title}>
+          {initialTitle || record?.primary_title || albumId}
+        </p>
       </div>
-
       <div className="scroll-dialog-body">
         <nav className="management-tabs" aria-label={t('editHistory.albumTabs')}>
           <button disabled={saving} aria-pressed={!history} onClick={() => setHistory(false)}>

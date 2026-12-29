@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 
 type Resource = {
@@ -75,24 +75,21 @@ export function PodcastCleanupCandidatesDialog({
         }
       }}
     >
-      <header className="podcast-cleanup-dialog-header">
-        <div className="podcast-cleanup-dialog-title-wrap">
-          <h2 id="podcast-cleanup-dialog-title">{t('podcastResources.dialogTitle')}</h2>
-          <span className="podcast-cleanup-dialog-badge">
-            {t('podcastResources.dialogBadge', {
-              count: preview.candidate_count,
-              size: size(preview.candidate_bytes),
-            })}
-          </span>
-        </div>
-        <DialogCloseButton
-          aria-label={t('podcastResources.closeDialog')}
-          disabled={busy}
-          onClick={onClose}
-        />
-      </header>
+      <DialogTitleBar
+        title={t('podcastResources.dialogTitle')}
+        titleId="podcast-cleanup-dialog-title"
+        closeLabel={t('podcastResources.closeDialog')}
+        onClose={onClose}
+        disabled={busy}
+      />
 
       <div className="podcast-cleanup-dialog-body">
+        <span className="podcast-cleanup-dialog-badge">
+          {t('podcastResources.dialogBadge', {
+            count: preview.candidate_count,
+            size: size(preview.candidate_bytes),
+          })}
+        </span>
         <p className="podcast-cleanup-dialog-desc">{t('podcastResources.dialogDesc')}</p>
 
         {candidates.length > 0 ? (

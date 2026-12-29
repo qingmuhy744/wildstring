@@ -35,6 +35,61 @@ const statusKeys: Record<string, string> = {
   failed: 'libraryStorage.statusFailed',
 };
 
+type CopyProbe = {
+  sources: { source_id: string; reflink: 'available' | 'fallback' | 'unknown' }[];
+};
+
+export function StorageCheck({
+  kind,
+  library,
+}: {
+  kind: 'music' | 'book';
+  library: Pick<MusicLibrary, 'id' | 'sources'>;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<CopyProbe>();
+  const [error, setError] = useState('');
+  if (!library.sources?.length) return null;
+  async function probe() {
+    setBusy(true);
+    setError('');
+    setResult(undefined);
+    try {
+      setResult(
+        await api<CopyProbe>(`/sharing/${kind}/${encodeURIComponent(library.id)}/storage/check`, {
+          method: 'POST',
+        }),
+      );
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="copy-probe">
+      <button type="button" disabled={busy} onClick={() => void probe()}>
+        {t(busy ? 'common.loading' : 'libraryStorage.probe')}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <div role="status">
+          {library.sources.map(({ id, root }) => {
+            const state =
+              result.sources.find((source) => source.source_id === id)?.reflink ?? 'unknown';
+            return (
+              <p key={id}>
+                <bdi>{root}</bdi> · {t(`libraryStorage.${state}`)}
+              </p>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function LibraryStorage({
   library,
   onChanged,
@@ -291,6 +346,7 @@ export function LibraryStorage({
           {t('bookshelf.export')}
         </button>
       </div>
+      <StorageCheck key={library.version} kind="music" library={library} />
       <p className="muted">{t('libraryStorage.managedDirHint')}</p>
       <form
         onSubmit={(event) => {

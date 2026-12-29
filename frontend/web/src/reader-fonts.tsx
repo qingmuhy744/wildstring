@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { errorFeedback } from './workspace-ui';
 
@@ -243,26 +244,18 @@ export function ReaderFontsDialog({
   return (
     <dialog
       ref={dialog}
-      className="playlist-editor reader-fonts-dialog"
+      className="playlist-editor scroll-dialog reader-fonts-dialog"
       aria-label={t('readerFonts.title')}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
     >
-      <div className="reader-fonts-dialog-head">
-        <h2>{t('readerFonts.title')}</h2>
-        <button
-          type="button"
-          className="dialog-close"
-          onClick={onClose}
-          aria-label={t('common.close')}
-        >
-          ×
-        </button>
+      <DialogTitleBar title={t('readerFonts.title')} onClose={onClose} />
+      <div className="scroll-dialog-body">
+        <p className="muted">{t('readerFonts.description')}</p>
+        <ReaderFontsManager compact onChanged={onChanged} />
       </div>
-      <p className="muted">{t('readerFonts.description')}</p>
-      <ReaderFontsManager compact onChanged={onChanged} />
     </dialog>
   );
 }

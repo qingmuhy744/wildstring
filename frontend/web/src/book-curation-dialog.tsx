@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentConnection, AgentDraft, BookCurationRun } from './agent-api';
 import { api, ApiError, eventId } from './api';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { BookCurationDraftPreview } from './book-curation-draft';
 import { connectionLabel, useModelConnections } from './model-connection';
@@ -168,14 +169,14 @@ function BookCurationDialog({
         if (!saving) onClose();
       }}
     >
-      <header className="book-chapter-dialog-header">
-        <h2 id={titleId} tabIndex={-1} ref={previewHeading}>
-          {t('bookCuration.open')}
-        </h2>
-        <button type="button" disabled={saving} onClick={onClose}>
-          {t('common.close')}
-        </button>
-      </header>
+      <DialogTitleBar
+        title={t('bookCuration.open')}
+        titleId={titleId}
+        titleRef={previewHeading}
+        onClose={onClose}
+        disabled={saving}
+      />
+
       <form
         onSubmit={(event) => {
           event.preventDefault();

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
-import { DialogCloseButton } from './dialog-close';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 
 export type TranscriptPreview = {
@@ -75,10 +75,13 @@ export function BatchConfirmation({
         if (!pending) onClose();
       }}
     >
-      <header className="scroll-dialog-header editor-heading">
-        <h2 id="episode-confirm-title">{title}</h2>
-        <DialogCloseButton aria-label={t('common.close')} disabled={pending} onClick={onClose} />
-      </header>
+      <DialogTitleBar
+        title={title}
+        titleId="episode-confirm-title"
+        onClose={onClose}
+        disabled={pending}
+      />
+
       <div className="scroll-dialog-body">
         {children}
         {error && <p role="alert">{error}</p>}

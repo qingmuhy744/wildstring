@@ -937,46 +937,9 @@
 }
 
 /* Modal */
-.podcasts-modal-backdrop {
-  position: fixed;
-  inset: 0;
+.podcasts-modal::backdrop {
   background: var(--modal-backdrop);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
   backdrop-filter: blur(4px);
-}
-
-.podcasts-modal {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  width: 90%;
-  max-width: 500px;
-  padding: 1.5rem;
-  box-shadow: var(--modal-shadow);
-}
-
-.podcasts-modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1.25rem;
-}
-
-.podcasts-modal-header h3 {
-  margin: 0;
-  font-size: 1.15rem;
-  color: var(--text);
-}
-
-.modal-close-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  font-size: 1.1rem;
-  cursor: pointer;
 }
 
 .modal-field {
@@ -1601,20 +1564,14 @@
   color: var(--on-accent-container);
 }
 
-/* Playback settings share the podcast desk palette. The legacy modal used
-   undefined global text tokens, which made its light theme nearly unreadable. */
-.podcasts-page .podcasts-modal-backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
-}
-
 .podcasts-page .podcasts-modal {
   --modal-ink: var(--podcast-ink);
   --modal-muted: var(--podcast-subtle);
   --modal-line: var(--podcast-line);
   --modal-surface: var(--podcast-panel);
   width: min(500px, calc(100% - 32px));
-  padding: 24px;
+  max-height: min(86dvh, 820px);
+  padding: 0;
   border: 1px solid var(--modal-line);
   border-radius: 16px;
   background: var(--modal-surface);
@@ -1622,12 +1579,6 @@
   box-shadow: var(--modal-shadow);
 }
 
-.podcasts-page .podcasts-modal-header {
-  padding-bottom: 15px;
-  border-bottom: 1px solid var(--modal-line);
-}
-
-.podcasts-page .podcasts-modal-header h3,
 .podcasts-page .podcast-settings-title {
   color: var(--modal-ink);
 }
@@ -1853,32 +1804,6 @@
   }
 }
 
-.podcasts-page .modal-close-btn {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0;
-  line-height: 1;
-  border: 1px solid var(--modal-line, var(--border));
-  border-radius: 50%;
-  color: var(--modal-muted);
-}
-
-.podcasts-page .modal-close-btn svg {
-  display: block;
-  width: 20px;
-  height: 20px;
-}
-
-.podcasts-page .modal-close-btn:hover {
-  border-color: var(--modal-line);
-  background: var(--podcast-panel-hover);
-  color: var(--modal-ink);
-}
-
 .podcasts-page .podcast-settings-section + .podcast-settings-section {
   padding-top: 16px;
   border-top: 1px solid var(--modal-line);
@@ -1936,34 +1861,10 @@
   flex-direction: column;
 }
 
-.podcast-storage-modal::backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
-}
-
-.podcasts-page .podcast-storage-modal .podcasts-modal-header {
-  flex-shrink: 0;
-  gap: 16px;
-  padding: 22px 24px 18px;
-  margin: 0;
-}
-
-.podcast-storage-modal .podcasts-modal-header > div {
-  min-width: 0;
-}
-
-.podcast-storage-modal .podcasts-modal-header h3 {
-  font-size: 1.35rem;
-  line-height: 1.4;
-}
-
 .storage-podcast-name {
-  margin: 0 0 5px;
-  color: var(--modal-muted);
-  font-size: 0.8rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 0 0 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .podcast-storage-form {
@@ -2266,7 +2167,6 @@
     width: calc(100vw - 24px);
     max-height: calc(100dvh - 24px);
   }
-  .podcasts-page .podcast-storage-modal .podcasts-modal-header,
   .podcast-storage-body,
   .storage-settings-footer {
     padding: 16px;
@@ -2341,22 +2241,17 @@
   box-shadow: var(--modal-shadow);
 }
 
-.podcast-publisher-editor .scroll-dialog-header {
-  margin: 0;
-  padding: 14px 24px;
-}
-
 .podcast-publisher-editor .publisher-form-actions {
   padding: 14px 24px;
-}
-
-.podcast-publisher-editor::backdrop {
-  background: var(--modal-backdrop);
 }
 
 .podcast-publisher-form {
   display: grid;
   gap: 16px;
+}
+
+.podcast-publisher-form > p {
+  margin: 0;
 }
 
 .podcast-publisher-form label,
@@ -2538,32 +2433,9 @@
   backdrop-filter: blur(4px);
 }
 
-.podcast-cleanup-dialog-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 22px 24px 18px;
-  border-bottom: 1px solid var(--podcast-line);
-  flex-shrink: 0;
-}
-
-.podcast-cleanup-dialog-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.podcast-cleanup-dialog-title-wrap h2 {
-  font-size: 1.25rem;
-  font-family: var(--font-display);
-  font-weight: 600;
-  margin: 0;
-  color: var(--podcast-ink);
-}
-
 .podcast-cleanup-dialog-badge {
+  display: inline-block;
+  margin-bottom: 12px;
   font-size: 0.78rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2910,9 +2782,12 @@
 }
 .desktop-dialog.podcast-inbox-dialog {
   width: min(500px, calc(100% - 32px));
-  border: 0;
 }
 .podcasts-page .podcast-inbox {
+  padding: 16px 20px;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
   width: 100%;
   overflow-y: auto;
   display: flex;
@@ -3228,7 +3103,6 @@
   text-overflow: ellipsis;
 }
 
-.podcast-inbox-header h3,
 .podcast-inbox-section-header h4 {
   margin: 0;
   color: var(--podcast-ink);

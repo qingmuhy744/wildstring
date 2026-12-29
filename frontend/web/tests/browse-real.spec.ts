@@ -359,17 +359,39 @@ test('曲目资料仅滚动正文，关闭最后一个模态窗口后恢复原�
   }
 
   expect(await body.evaluate((el) => el.scrollHeight === el.clientHeight)).toBe(true);
-  for (const target of [
-    body,
-    dialog.locator('header'),
-    dialog.getByRole('button', { name: '关闭曲目资料' }),
-    dialog.locator('footer'),
-  ]) {
-    await target.hover();
+  const close = dialog.getByRole('button', { name: '关闭曲目资料' });
+  const heading = dialog.getByRole('heading', { name: '曲目资料', exact: true });
+  const icon = close.locator('svg');
+  const frame = (await dialog.boundingBox())!;
+  const title = (await heading.boundingBox())!;
+  const hit = (await close.boundingBox())!;
+  const dot = (await icon.boundingBox())!;
+  expect(title.x + title.width / 2).toBeCloseTo(frame.x + frame.width / 2, 0);
+  expect(title.y + title.height / 2).toBeCloseTo(dot.y + dot.height / 2, 0);
+  expect(dot.width).toBe(12);
+  expect(dot.height).toBe(12);
+  expect(dot.x - frame.x).toBeLessThanOrEqual(17);
+  expect(Math.min(hit.width, hit.height)).toBeGreaterThanOrEqual(32);
+  await expect(icon).toHaveCSS('opacity', '0');
+  await close.hover();
+  await expect(icon).toHaveCSS('opacity', '1');
+  await page.mouse.move(12, 12);
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await expect(icon).toHaveCSS('opacity', '1');
+  await expect(close).toHaveCSS('outline-style', 'solid');
+
+  async function wheelOutsideBody() {
+    for (const target of [heading, close, dialog.locator('footer')]) {
+      await target.hover();
+      await wheelLocked(160);
+    }
+    await page.mouse.move(12, 12);
     await wheelLocked(160);
   }
-  await page.mouse.move(12, 12);
+  await body.hover();
   await wheelLocked(160);
+  await wheelOutsideBody();
 
   // Expand the same fixture without changing the user's library.
   await body.evaluate((el) => {
@@ -380,6 +402,8 @@ test('曲目资料仅滚动正文，关闭最后一个模态窗口后恢复原�
   await body.hover();
   await page.mouse.wheel(0, 160);
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await wheelOutsideBody();
+  await body.hover();
   for (const delta of [160, -160]) {
     await body.evaluate((el, down) => (el.scrollTop = down ? el.scrollHeight : 0), delta > 0);
     await wheelLocked(delta);

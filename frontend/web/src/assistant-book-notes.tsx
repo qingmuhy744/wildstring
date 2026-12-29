@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AssistantContext } from './agent-api';
-import { Icon } from './icons';
+import { DialogTitleBar } from './dialog-title-bar';
 import { openModalDialog } from './modal-dialog';
 import { useWorkspaceResource } from './workspace-ui';
 
@@ -97,18 +97,8 @@ function NotePicker({
       aria-label={t('companion.choose')}
       onCancel={onClose}
     >
-      <header className="scroll-dialog-header">
-        <div className="editor-heading">
-          <h2>{t('companion.choose')}</h2>
-          <button
-            type="button"
-            className="dialog-close"
-            aria-label={t('common.close')}
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
+      <DialogTitleBar title={t('companion.choose')} onClose={onClose} />
+      <div className="scroll-dialog-header">
         <div className="book-note-filters">
           <input
             type="search"
@@ -142,7 +132,7 @@ function NotePicker({
             {t('companion.selectedOnly')}
           </button>
         </div>
-      </header>
+      </div>
       <div className="scroll-dialog-body" key={JSON.stringify([query, chapter, selectedOnly])}>
         {!visible.length && (
           <p role="status" className="muted">

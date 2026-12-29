@@ -61,6 +61,7 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
             match: { score: 0.98 },
             fields: {
               title: '晴天（录音室版）',
+              composers: ['合成作曲'],
               artists: ['周杰伦'],
               album: '叶惠美',
               release_date: '2003-07-31',
@@ -131,7 +132,7 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
   const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
   const matcher = editor.locator('.online-metadata-matcher');
 
-  await matcher.getByRole('button', { name: '查找网络元数据 ↗', exact: true }).click();
+  await editor.getByRole('button', { name: '联网匹配', exact: true }).click();
   await expect(matcher).toContainText('匹配度 98%');
   await expect(matcher).not.toContainText('匹配度 1%');
 
@@ -162,6 +163,9 @@ test('单曲在线歌词与元数据匹配支持按来源筛选与关键词检�
   });
   await expect(matcher.getByRole('button', { name: '重新联网检索', exact: true })).toBeEnabled();
 
+  await matcher.getByRole('button', { name: '填入表单', exact: true }).first().click();
+  await expect(editor.getByLabel('歌名', { exact: true })).toHaveValue('晴天（录音室版）');
+  await expect(editor.getByRole('textbox', { name: '作曲', exact: true })).toHaveValue('合成作曲');
   await editor.getByRole('button', { name: '歌词', exact: true }).click();
   const lyricsSection = editor.locator('.online-lyrics');
   const lyricSources = lyricsSection.getByRole('group', { name: '选择歌词来源', exact: true });

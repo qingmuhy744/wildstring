@@ -14,6 +14,7 @@ import {
   useBookCurationBatch,
 } from './book-curation-batch';
 import { useModelConnections } from './model-connection';
+import { StorageCheck } from './library-storage';
 import { BookLibraryRules } from './book-library-rules';
 import { BookIntakeQueue } from './book-intake';
 import { FolderPicker, parentFolder } from './folder-picker';
@@ -981,6 +982,13 @@ export function BookLibraryManager({
               </>
             )}
           </dl>
+          {canOwner && selected.storage_backend !== 'gdrive' && (
+            <StorageCheck
+              key={'probe-' + selected.id + '-' + selected.version}
+              kind="book"
+              library={selected}
+            />
+          )}
           {selected.role === 'manager' && (
             <BookLibraryRules
               key={selected.id}
