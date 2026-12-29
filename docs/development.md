@@ -32,6 +32,11 @@ curl --fail http://127.0.0.1:18791/health/ready
 
 按照 [Go 启动说明](../backend-go/README.md#从源码启动)准备数据库连接、首次管理员密码与媒体目录。`make setup` 安装锁定依赖和 Git 钩子。`make dev` 启动 Go 服务，另开终端执行 `make dev-web` 可启用前端热更新。服务使用 18791，前端开发服务器使用 18781。
 
+### HTTP 响应与缓存
+
+Web 构建产物 `/assets/` 使用带指纹的文件名，一年内可复用。入口文档、Service Worker 和应用清单每次重验。代理应保留 `Vary: Accept-Encoding` 和封面的私有缓存策略。支持 gzip 的客户端可收到压缩的文本和 JSON，未满 1 KiB 的小响应、媒体、范围请求和事件流不压缩。
+
+
 ## 导入与扫描
 
 容器内的 `/music` 为只读来源。在管理中心创建音乐库，选择可读取的来源并发起导入。也可通过 `make docker-import LIBRARY=<库标识> SOURCE=/music` 导入。书籍来源与音乐来源分别挂载，托管目录和导入目录分开。
