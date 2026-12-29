@@ -20,11 +20,13 @@
 
 每个账号保留一个“♥ 我喜欢”歌单，统一展示当前可见范围内的收藏。心形对应登录用户的 `user_track_state.loved`；重复设置幂等。该歌单不能删除、改名或手动增删曲目。`PUT /api/v1/tracks/{id}/favorite` 接收 `{loved: true|false}`，`GET /api/v1/favorites/ids` 仅返回当前可见范围内的真实曲目 ID。
 
-普通歌单归个人所有，可跨获授权库保存真实曲目 ID 与顺序，支持创建、改名、单曲/整页加入、移除与排序。加入重复曲目保留原顺序，每个普通歌单最多 5000 项，计入失效条目。隐藏库、撤销授权和文件暂时缺失均保留引用与位置，恢复可见性和可用性后重新出现。查看暂时缺失或不可读的文件见[曲目可用状态](track-availability.md)。
+普通歌单归个人所有，可跨获授权库保存真实曲目 ID 与顺序，支持创建、改名、单曲、多选或整单加入、移除与排序。加入重复曲目保留原顺序，每个普通歌单最多 5000 项，计入失效条目。隐藏库、撤销授权和文件暂时缺失均保留引用与位置，恢复可见性和可用性后重新出现。查看暂时缺失或不可读的文件见[曲目可用状态](track-availability.md)。
 
-- `GET/POST /api/v1/playlists`：分页检索/创建；创建体为 `{name, kind: "manual"|"smart", definition}`。
+- `GET/POST /api/v1/playlists`：分页检索/创建；创建体为 `{name, kind: "manual"|"smart", definition}`。新建普通歌单可同时提交 `track_ids` 或 `source_playlist_id` 与 `source_version`，建单和加入同一事务完成。
 - `GET/PUT/DELETE /api/v1/playlists/{id}`：详情/修改/删除。修改携带 `version`；删除通过查询参数携带版本。类型创建后不可转换。
-- `GET/POST /api/v1/playlists/{id}/tracks`：分页读取/追加 `{version, track_ids}`。
+- `GET/POST /api/v1/playlists/{id}/tracks`：分页读取/追加。追加使用 `{version, track_ids}` 或 `{version, source_playlist_id, source_version}`，两种来源互斥。
+- 整单加入仅接受本人其他歌单。服务端在事务内检查来源与目标版本，普通歌单按原顺序读取当前获授权且可用的曲目，「我喜欢」和规则歌单按请求时的完整结果及顺序读取。搜索词和客户端已加载页数不影响加入范围。保留目标已有位置，按来源顺序追加新曲目。来源与目标相同、来源没有可用歌曲或去重后超出上限均返回 422，不截断。
+- `DELETE /api/v1/playlists/{id}/tracks` 提交 `{version, track_ids}`，一次移除多首。任一 ID 不在本人可见的歌单条目中，返回 404 并整体回滚。
 - `DELETE /api/v1/playlists/{id}/tracks/{track_id}?version=...`：移除。
 - `PUT /api/v1/playlists/{id}/order`：提交 `{version, track_ids}`，接受全部当前可见的真实 ID 集合，或全部当前可用 ID 集合。传全部可用 ID 时只替换原可用位置，缺失/不可读引用与原位置保持不变；不能仅提交某一页、遗漏可用 ID、重复 ID、混入未知 ID，不能借排序增删。全部曲目不可用时可传空数组，保留所有引用。版本仍在事务内核对，集合不符或版本过期返回 409。
 
@@ -32,6 +34,8 @@
 - `POST /api/v1/playlists/{id}/move`：提交 `{version, track_id, direction: -1|1}`，可跨页移动。
 
 写操作检查目标曲目真实所属库的权限，事务内核对版本并递增；版本过期返回 409，失效 ID 返回 404。批量加入中任一 ID 无效会整体回滚。只操作页面内存的播放队列与持久歌单分别管理。
+
+Web 在普通歌单点「添加歌曲」可搜索曲库，跨关键词保留选择。更多菜单提供添加到其他歌单、整理顺序和编辑歌单。目标仅列出本人其他普通歌单，也可直接新建。全部歌曲、专辑、艺人、歌单、我喜欢和收听记录支持多选，Ctrl 或 ⌘ 单击切换，Shift 单击从上次选定的位置连续选择。表头全选限已加载歌曲。行尾更多与右键共用操作和权限，命中已选行时作用于所选歌曲，命中其他行时仅操作该曲。播放队列不因选择发生变化。
 
 ## 永久删库和失效歌曲
 
