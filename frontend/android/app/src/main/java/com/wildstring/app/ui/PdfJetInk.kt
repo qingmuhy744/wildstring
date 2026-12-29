@@ -6,12 +6,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
-import android.widget.FrameLayout
-import androidx.ink.authoring.InProgressStrokeId
-import androidx.ink.authoring.InProgressStrokesFinishedListener
-import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.InputToolType
 import androidx.ink.geometry.outlinesToPath
+import androidx.ink.strokes.InProgressStroke
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
@@ -64,7 +61,7 @@ internal open class InkStrokeRenderer(protected val aspect: Float) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val scratchPath = Path()
     private val transform = Matrix()
-    protected var rendered = IdentityHashMap<PdfStroke, CachedJetInk>()
+    private var rendered = IdentityHashMap<PdfStroke, CachedJetInk>()
 
     fun retain(strokes: List<PdfStroke>) {
         val next = IdentityHashMap<PdfStroke, CachedJetInk>()
@@ -72,8 +69,12 @@ internal open class InkStrokeRenderer(protected val aspect: Float) {
         rendered = next
     }
 
-    open fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float = 0f, dy: Float = 0f) {
+    fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float = 0f, dy: Float = 0f) {
         val cached = rendered.getOrPut(stroke) { extractJetStrokePaths(InkCodec.toJetStroke(stroke)) }
+        drawPaths(canvas, paper, cached, dx, dy)
+    }
+
+    protected fun drawPaths(canvas: Canvas, paper: RectF, cached: CachedJetInk, dx: Float = 0f, dy: Float = 0f) {
         transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
         transform.postTranslate(paper.left + dx * paper.width(), paper.top + dy * paper.height())
         // Draw PartitionedMesh outlines via Skia Path instead of Canvas.drawMesh to avoid FP16 UByte3 unpacking artifacts.
@@ -84,18 +85,13 @@ internal open class InkStrokeRenderer(protected val aspect: Float) {
         if (samples.isEmpty()) return
         val batch = InkCodec.buildBatch(samples, aspect)
         val preview = Stroke(pen.toJetBrush(), batch)
-        transform.setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
-        transform.postTranslate(paper.left, paper.top)
-        drawJetStrokePaths(canvas, extractJetStrokePaths(preview), transform, fillPaint, scratchPath)
+        drawPaths(canvas, paper, extractJetStrokePaths(preview))
     }
 }
 
-/** Page drawing also uses a low-latency front layer until each stroke is handed off. */
-internal class PdfJetInk(private val host: FrameLayout, aspect: Float) : InkStrokeRenderer(aspect) {
-    private val front = InProgressStrokesView(host.context)
-    private val frontPaper = RectF()
-    private val pending = mutableMapOf<InProgressStrokeId, PdfStroke>()
-    private var id: InProgressStrokeId? = null
+/** Draw on the page frame itself. A separate Ink surface can outlive a rapidly detached page. */
+internal class PdfJetInk(aspect: Float) : InkStrokeRenderer(aspect) {
+    private val stroke by lazy(LazyThreadSafetyMode.NONE) { InProgressStroke() }
     private var sent = 0
     private var liveBatch: MutableStrokeInputBatch? = null
     private var activePen: PdfBrush? = null
@@ -123,21 +119,6 @@ internal class PdfJetInk(private val host: FrameLayout, aspect: Float) : InkStro
         }
     }
 
-    init {
-        host.addView(front, FrameLayout.LayoutParams(-1, -1))
-        front.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
-            override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
-                // Transfer ownership from front layer to committed canvas in a single frame.
-                for ((key, stroke) in strokes) {
-                    val saved = pending.remove(key) ?: continue
-                    rendered[saved] = extractJetStrokePaths(stroke)
-                }
-                front.removeFinishedStrokes(strokes.keys)
-                host.invalidate()
-            }
-        })
-    }
-
     private fun input(sample: InkSample, elapsedMs: Long, tilt: Float = 0f, orientation: Float = 0f) =
         StrokeInput().apply {
             // libink requires consistent tilt/orientation presence across a batch, tilt in [0, pi/2], orientation in [0, 2*pi).
@@ -161,25 +142,17 @@ internal class PdfJetInk(private val host: FrameLayout, aspect: Float) : InkStro
         paper: RectF,
     ) {
         if (samples.isEmpty() || !paper.width().isFinite() || paper.width() <= 0f || !aspect.isFinite() || aspect <= 0f) return
-        val key = id ?: run {
+        val batch = liveBatch ?: run {
             startTimeMs = samples.first().timeMs
             lastElapsedMs = 0L
+            lastX = Float.NaN
+            lastY = Float.NaN
             strokeHasTilt = tilt.isFinite() && tilt > 0f
             activePen = pen
-            sent = 1
-            val firstInput = input(samples.first(), 0L, tilt, orientation)
-            lastX = firstInput.x
-            lastY = firstInput.y
-            val batch = MutableStrokeInputBatch().apply { add(firstInput) }
-            liveBatch = batch
-            val matrix = Matrix().apply {
-                setScale(paper.width() / INK_STROKE_SPACE, paper.width() / INK_STROKE_SPACE)
-                postTranslate(paper.left, paper.top)
-            }
-            frontPaper.set(paper)
-            front.startStroke(firstInput, pen.toJetBrush(), matrix).also { id = it }
+            sent = 0
+            stroke.start(pen.toJetBrush())
+            MutableStrokeInputBatch().also { liveBatch = it }
         }
-        val batch = liveBatch ?: return
         val delta = MutableStrokeInputBatch()
         if (samples.size > sent) {
             for (i in sent..samples.lastIndex) {
@@ -196,15 +169,19 @@ internal class PdfJetInk(private val host: FrameLayout, aspect: Float) : InkStro
             }
             sent = samples.size
         }
-        val predBatch = if (prediction != null && prediction.x.isFinite() && prediction.y.isFinite()) {
-            val predElapsed = maxOf(lastElapsedMs + 1L, prediction.timeMs - startTimeMs)
-            MutableStrokeInputBatch().apply { add(input(prediction, predElapsed, tilt, orientation)) }
-        } else null
-        when {
-            !delta.isEmpty() && predBatch != null -> front.addToStroke(delta, key, predBatch)
-            !delta.isEmpty() -> front.addToStroke(delta, key)
-            predBatch != null -> front.addToStroke(MutableStrokeInputBatch(), key, predBatch)
+        val predictions = MutableStrokeInputBatch()
+        if (prediction != null && prediction.x.isFinite() && prediction.y.isFinite()) {
+            val elapsed = maxOf(lastElapsedMs + 1L, prediction.timeMs - startTimeMs)
+            predictions.add(input(prediction, elapsed, tilt, orientation))
         }
+        // Predictions affect the live shape only. Persist just the measured samples in batch.
+        stroke.enqueueInputs(delta, predictions)
+    }
+
+    fun drawLive(canvas: Canvas, paper: RectF) {
+        if (liveBatch == null) return
+        stroke.updateShape()
+        drawPaths(canvas, paper, extractJetStrokePaths(stroke.toImmutable()))
     }
 
     fun buildLiveStroke(): PdfStroke? {
@@ -222,50 +199,8 @@ internal class PdfJetInk(private val host: FrameLayout, aspect: Float) : InkStro
         )
     }
 
-    fun finish(stroke: PdfStroke, lastSample: InkSample, tilt: Float = 0f, orientation: Float = 0f) {
-        val key = id ?: return
-        var elapsed = maxOf(lastElapsedMs, lastSample.timeMs - startTimeMs)
-        var si = input(lastSample, elapsed, tilt, orientation)
-        if (si.x == lastX && si.y == lastY && elapsed <= lastElapsedMs) {
-            elapsed = lastElapsedMs + 1L
-            si = input(lastSample, elapsed, tilt, orientation)
-        }
-        pending[key] = stroke
-        front.finishStroke(si, key)
-        id = null
-        liveBatch = null
-        activePen = null
-        sent = 0
-        lastElapsedMs = 0L
-        lastX = Float.NaN
-        lastY = Float.NaN
-        strokeHasTilt = false
-    }
-
     fun cancel() {
-        id?.let { front.cancelStroke(it) }
-        id = null
         liveBatch = null
         activePen = null
-        sent = 0
-        lastElapsedMs = 0L
-        lastX = Float.NaN
-        lastY = Float.NaN
-        strokeHasTilt = false
-    }
-
-    fun hideFront() {
-        cancel()
-        front.visibility = android.view.View.GONE
-    }
-
-    fun dispose() {
-        hideFront()
-        host.removeView(front)
-    }
-
-    override fun draw(canvas: Canvas, paper: RectF, stroke: PdfStroke, dx: Float, dy: Float) {
-        if (canvas.isHardwareAccelerated && frontPaper == paper && pending.values.any { it === stroke }) return
-        super.draw(canvas, paper, stroke, dx, dy)
     }
 }

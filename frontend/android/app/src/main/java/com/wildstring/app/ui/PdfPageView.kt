@@ -13,8 +13,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.MotionPredictor
 import android.view.ScaleGestureDetector
+import android.view.View
 import android.view.ViewConfiguration
-import android.widget.FrameLayout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.core.graphics.withClip
@@ -43,8 +43,7 @@ internal class PdfPageView(
     private val ink: PdfInkState,
     private var enterAtBottom: Boolean,
     private val magnified: Boolean = false,
-) : FrameLayout(context) {
-    init { setWillNotDraw(false) }
+) : View(context) {
 
     var pageKeysEnabled = false
         set(value) {
@@ -64,10 +63,8 @@ internal class PdfPageView(
         return true
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent) = true
-
     private val aspect = bitmap.height.toFloat() / bitmap.width
-    private val jet = PdfJetInk(this, aspect)
+    private val jet = PdfJetInk(aspect)
 
     private var window: WritingWindow? = null
     private var focus: Rect? = null
@@ -420,16 +417,12 @@ internal class PdfPageView(
         }
     }
 
-    fun prepareDetach() {
-        jet.hideFront()
-    }
-
     override fun onDetachedFromWindow() {
         removeCallbacks(refine)
         removeCallbacks(hold)
         cancelTap()
         motion?.cancel()
-        jet.dispose()
+        jet.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -492,9 +485,9 @@ internal class PdfPageView(
                 }
             }
             brush?.let { active ->
-                straight?.let { shape ->
-                    jet.drawPreview(canvas, paper, active, shape)
-                }
+                val shape = straight
+                if (shape != null) jet.drawPreview(canvas, paper, active, shape)
+                else jet.drawLive(canvas, paper)
             }
             if (!magnified) focus?.let { box ->
                 rectScratch.set(
@@ -894,8 +887,7 @@ internal class PdfPageView(
                         )
                         ink.edit(strokes + stroke)
                         display(ink.strokes)
-                        if (ink.full) jet.cancel()
-                        else jet.finish(stroke, live.last(), lastTilt, lastOrientation)
+                        jet.cancel()
                     }
                     straight = null
                     live.clear()

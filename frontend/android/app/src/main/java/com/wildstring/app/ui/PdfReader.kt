@@ -985,7 +985,6 @@ private fun ColumnScope.PdfPage(
                         val active = index == page
                         val item = loaded.getValue(index)
                         view.pageKeysEnabled = active && keysEnabled
-                        if (closing) view.prepareDetach()
                         view.lens(if (active) lens else null)
                         view.onPaper = { item.paper = it }
                         view.placeSticky = if (placing) ({ x, y, stylus -> stickies.place(index, x, y, stylus) }) else null
