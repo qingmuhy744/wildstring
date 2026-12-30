@@ -85,6 +85,11 @@ function useAccountConnections() {
     : [];
   return { items, models, backgroundModels, access, setAccess, loading, error, reload };
 }
+export function activeModelChoice(models: AgentConnection[], selected: string) {
+  if (!models.length) return '';
+  return models.some((item) => item.id === selected) ? selected : 'auto';
+}
+
 export function connectionLabel(item: AgentConnection) {
   return `${item.name} · ${item.model}`;
 }
@@ -115,7 +120,7 @@ export function ModelConnectionChoice({
   const budgetHint =
     value === 'local'
       ? t('modelConnection.localHint')
-      : selected
+      : selected || value === 'auto'
         ? [
             t('modelConnection.used', { count: access.used_today }),
             access.remaining == null
@@ -135,7 +140,9 @@ export function ModelConnectionChoice({
             disabled={disabled}
             onValueChange={onChange}
             items={[
-              ...(!modelsOnly ? [{ value: 'local', label: t('modelConnection.local') }] : []),
+              modelsOnly
+                ? { value: 'auto', label: t('modelRoles.auto') }
+                : { value: 'local', label: t('modelConnection.local') },
               ...items
                 .filter((item) => item.enabled || item.id === value)
                 .map((item) => ({
@@ -143,13 +150,13 @@ export function ModelConnectionChoice({
                   label: `${connectionLabel(item)}${item.enabled ? '' : t('modelConnection.disabled')}`,
                   disabled: !item.enabled,
                 })),
-              ...(value !== 'local' && !selected
+              ...(value !== 'local' && value !== 'auto' && !selected
                 ? [{ value: value, label: t('modelConnection.unavailable'), disabled: true }]
                 : []),
             ]}
           />
         </label>
-        {compact && selected && access.remaining != null && (
+        {compact && (selected || value === 'auto') && access.remaining != null && (
           <span
             className="model-budget-chip"
             title={budgetHint}

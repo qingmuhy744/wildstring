@@ -66,6 +66,14 @@
 .management .settings-content {
   container: management / inline-size;
 }
+.model-roles .workspace-form {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.model-roles {
+  display: grid;
+  gap: 10px;
+}
 .ai-service .workspace-row-main,
 .management .management-card h2,
 .management .management-metrics strong {

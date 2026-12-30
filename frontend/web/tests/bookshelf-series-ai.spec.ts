@@ -278,6 +278,9 @@ test('同库批量 AI 整理和整批草案连续审阅', async ({ page }) => {
     await otherBook.click();
     await secondBook.click();
     await open.click();
+    const model = dialog.getByRole('combobox', { name: 'AI 连接' });
+    await expect(model).toHaveAttribute('data-value', 'auto');
+    await chooseOption(model, connectionId);
     await expect(dialog.getByLabel('模型轮数上限（1–24）')).toBeHidden();
     await dialog.getByLabel('整理说明（可选）').fill('统一书目署名');
     await capture(page, 'selection-dialog');
@@ -348,7 +351,6 @@ test('书库规则扫描先完成，按需跳过干净增量或打开已生成�
       expect(route.request().postDataJSON()).toEqual({
         mode: 'scan',
         seed_book_ids: seed,
-        connection_id: connectionId,
         max_calls: 8,
         locale: 'zh-CN',
       });

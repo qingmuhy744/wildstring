@@ -1,4 +1,4 @@
-import { ControlRow } from './ui/controls';
+import { Button, ControlRow } from './ui/controls';
 import { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, eventId, time, type Track } from './api';
@@ -69,22 +69,26 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
       });
     return () => controller.abort();
   }, [path, attempt]);
-  async function accept(value: AgentDraft) {
+  async function update(value: AgentDraft, action: 'accept' | 'revert') {
     const signal = request.current!.signal;
     setSaving(true);
     try {
-      const updated = await api<AgentDraft>(path + '/accept', {
+      const updated = await api<AgentDraft>(path + '/' + action, {
         method: 'POST',
         signal,
-        body: JSON.stringify({
-          version: value.version,
-          idempotency_key: (key.current ||= eventId()),
-          preview_digest: value.preview_digest || undefined,
-        }),
+        body: JSON.stringify(
+          action === 'revert'
+            ? { version: value.version }
+            : {
+                version: value.version,
+                idempotency_key: (key.current ||= eventId()),
+                preview_digest: value.preview_digest || undefined,
+              },
+        ),
       });
       if (signal.aborted) return;
       setDraft(updated);
-      if (updated.status === 'applied') actions.onApplied();
+      if (updated.status === 'applied' || updated.status === 'reverted') actions.onApplied();
     } catch (reason) {
       if (!signal.aborted) failed(reason);
     } finally {
@@ -105,7 +109,16 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
     </button>
   );
   const detail = <button onClick={() => actions.onDraft(id)}>{t('assistant.viewDraft')}</button>;
-  if (draft && draft.kind !== 'playlist') return detail;
+  if (draft && draft.kind !== 'playlist')
+    return (
+      <section className="reply-draft">
+        <strong>{draft.title}</strong>
+        <ControlRow size="sm" className="companion-actions">
+          <StateBadge state={draft.status} />
+          <Button onClick={() => actions.onDraft(id)}>{t('quickAI.review')}</Button>
+        </ControlRow>
+      </section>
+    );
   return (
     <section className="reply-draft">
       {!draft && !error && <span role="status">{t('common.loading')}</span>}
@@ -142,7 +155,7 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
                 {!!available.length && (
                   <>
                     <button className="primary" onClick={() => actions.play(available)}>
-                      {patch ? t('companion.preview') : t('library.playAll')}
+                      {patch ? t('companion.preview') : t('companion.listen')}
                     </button>
                     <button onClick={() => actions.append(available)}>
                       {t('companion.append')}
@@ -150,11 +163,25 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
                   </>
                 )}
                 {['pending', 'approved'].includes(draft.status) ? (
-                  <button disabled={saving || !!error} onClick={() => void accept(draft)}>
+                  <button disabled={saving || !!error} onClick={() => void update(draft, 'accept')}>
                     {draft.payload.playlist_id ? t('companion.accept') : t('companion.save')}
                   </button>
                 ) : draft.status === 'applied' ? (
-                  <strong>{t('companion.saved')}</strong>
+                  <>
+                    <strong role="status">{t('companion.saved')}</strong>
+                    {draft.revertible && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <Button
+                          variant="ghost"
+                          disabled={saving || !!error}
+                          onClick={() => void update(draft, 'revert')}
+                        >
+                          {t('companion.undo')}
+                        </Button>
+                      </>
+                    )}
+                  </>
                 ) : (
                   <StateBadge state={draft.status} />
                 )}

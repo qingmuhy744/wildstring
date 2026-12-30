@@ -363,6 +363,7 @@ function BookMetadataForm({
 
 export function Bookshelf({
   onAsk,
+  renderQuick,
   renderAssistant,
   owner,
   audioSession,
@@ -386,6 +387,7 @@ export function Bookshelf({
   onConnections?: () => void;
   onNotice: (message: string) => void;
   onAsk?: (context: AssistantContext) => void;
+  renderQuick?: (book: Book) => ReactNode;
   renderAssistant: (reader: ReaderChat) => ReactNode;
   onOpenDrafts?: OpenDrafts;
   onOpenBookIntake?: (libraryId?: string) => void;
@@ -2212,6 +2214,7 @@ export function Bookshelf({
               )}
             </div>
           </DetailHeroShell>
+          {renderQuick?.(selected)}
           {canManage && selectedLibrary?.storage_backend !== 'gdrive' && (
             <BookIntakeQueue
               key={selected.id}

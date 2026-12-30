@@ -14,7 +14,7 @@ import {
   parseBookCurationMaxCalls,
   useBookCurationBatch,
 } from './book-curation-batch';
-import { useModelConnections } from './model-connection';
+import { activeModelChoice, useModelConnections } from './model-connection';
 import { StorageActions } from './library-storage';
 import { BookLibraryRules } from './book-library-rules';
 import { BookIntakeQueue } from './book-intake';
@@ -152,10 +152,7 @@ export function BookLibraryManager({
   const [scanConnection, setScanConnection] = useState('');
   const [scanMaxCalls, setScanMaxCalls] = useState(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
   const { backgroundModels: enabledConnections } = useModelConnections();
-  const connectionId =
-    enabledConnections.find((item) => item.id === scanConnection)?.id ??
-    enabledConnections[0]?.id ??
-    '';
+  const connectionId = activeModelChoice(enabledConnections, scanConnection);
   const scanCuration = useBookCurationBatch();
   const curationLibrary = useRef<string | null>(null);
   const scanLimit = parseBookCurationMaxCalls(scanMaxCalls);

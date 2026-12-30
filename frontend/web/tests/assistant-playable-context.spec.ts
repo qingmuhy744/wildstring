@@ -84,7 +84,7 @@ for (const patch of [false, true])
       await input(page).press('Control+Enter');
       const card = page.locator('.reply-draft');
       const button = (name: string) => card.getByRole('button', { name, exact: true });
-      await expect(button(patch ? '试听新增' : '播放全部')).toBeVisible();
+      await expect(button(patch ? '试听新增' : '试听播放')).toBeVisible();
       if (patch) {
         await expect(card).toContainText('+3 首加入 / -1 首移除');
         await expect(card).toContainText('无权访问或不可用');
@@ -96,13 +96,13 @@ for (const patch of [false, true])
         await button('收起').click();
       }
       await captureExperience(page, patch ? 'playlist-patch' : 'playlist-full');
-      await button(patch ? '试听新增' : '播放全部').click();
+      await button(patch ? '试听新增' : '试听播放').click();
       await button('接到队尾').click();
       await expect(page.getByText('已接到队尾', { exact: true }).first()).toBeVisible();
       await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
       await expect(page.locator('.queue-panel li')).toHaveCount(patch ? 4 : 12);
       await page.keyboard.press('Escape');
-      const save = button(patch ? '接受更改' : '保存为歌单');
+      const save = button(patch ? '接受更改' : '一键保存歌单');
       await save.click();
       if (patch) {
         await expect(card.getByRole('alert')).toContainText('版本已变化');
@@ -235,6 +235,18 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
       .locator('.bookshelf-grid')
       .getByRole('button', { name: /海边来信/ })
       .click();
+    const quick = page.getByRole('region', { name: 'AI 快捷' });
+    for (const task of ['全书导览', '阅读计划']) {
+      const request = page.waitForRequest('**/agent/conversations/companion/messages');
+      await quick.getByRole('button', { name: task }).click();
+      const body = (await request).postDataJSON();
+      expect(body.model_role).toBe('deep');
+      expect(body.connection_id).toBeUndefined();
+      expect(body.content).toContain('book_id=' + id);
+      expect(body.content).not.toMatch(/秘密正文|私密批注|未选择的原文/);
+      await expect(quick).toContainText('fake-song');
+    }
+    sent.length = 0;
     const choose = page.getByRole('button', { name: '选择批注', exact: true });
     await expect(choose).toHaveCount(0);
     await page.getByRole('button', { name: /问 AI 助手/ }).click();
@@ -277,6 +289,89 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
   } finally {
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
+});
+
+test('专辑快捷操作用真实歌单草案试听、保存、撤销，简介仅交给整理台', async ({ page }) => {
+  await mockAssistantModel(page);
+  await login(page);
+  const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
+  const title = '快捷试听' + Date.now();
+  const created = await page.request.post('/api/v1/agent/drafts', {
+    headers: { 'X-Wildstring-Client': 'web' },
+    data: {
+      kind: 'playlist',
+      title,
+      payload: { name: title, track_ids: tracks.map((item: { id: string }) => item.id) },
+    },
+  });
+  expect(created.ok()).toBe(true);
+  const playlist = await created.json();
+  const status = async () =>
+    (await (await page.request.get('/api/v1/agent/drafts/' + playlist.id)).json()).status;
+  const summary = { ...playlist, id: 'summary', title: '合成专辑介绍', kind: 'album_metadata' };
+  await page.route('**/api/v1/agent/drafts/summary', (r) => r.fulfill({ json: summary }));
+  const session = {
+    id: 'quick',
+    title: '快捷试听',
+    runs: [] as unknown[],
+    messages: [] as unknown[],
+  };
+  await page.route('**/api/v1/agent/conversations', (r) => r.fulfill({ json: session }));
+  await page.route('**/api/v1/agent/conversations/quick', (r) => r.fulfill({ json: session }));
+  const requests: Record<string, string>[] = [];
+  await page.route('**/api/v1/agent/conversations/quick/messages', (r) => {
+    const data = r.request().postDataJSON();
+    requests.push(data);
+    const draft = data.model_role === 'chat' ? playlist : summary;
+    session.runs = [
+      { id: 'r', status: 'succeeded', connection_id: 'fixture', draft_ids: [draft.id] },
+    ];
+    session.messages = [
+      {
+        id: 'a',
+        role: 'assistant',
+        content: '请查看' + draft.title,
+        run_id: 'r',
+        created_at: new Date().toISOString(),
+      },
+    ];
+    return r.fulfill({
+      json: { ...session, model_role: data.model_role, connection_id: 'fixture' },
+    });
+  });
+  await section(page, '专辑');
+  await page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true }).click();
+  const quick = page.getByRole('region', { name: 'AI 快捷' });
+  const click = (name: string) => quick.getByRole('button', { name, exact: true }).click();
+  await click('相似歌单');
+  await expect(quick).toContainText(title);
+  expect(requests[0]).toMatchObject({
+    model_role: 'chat',
+    content: expect.stringContaining('album_id=' + tracks[0].album_id),
+  });
+  expect(requests[0].connection_id).toBeUndefined();
+  await click('试听播放');
+  expect(await status()).toBe('pending');
+  await click('一键保存歌单');
+  await expect(quick).toContainText('已保存');
+  expect(await status()).toBe('applied');
+  await captureExperience(page, 'quick-album');
+  await click('撤销');
+  await expect(quick).toContainText('已撤销');
+  expect(await status()).toBe('reverted');
+  await click('补全专辑简介草案');
+  await expect(quick.getByRole('button', { name: '去整理台核对' })).toBeVisible();
+  expect(requests[1]).toMatchObject({
+    model_role: 'deep',
+    content: expect.stringContaining('album_metadata'),
+  });
+  await expect(quick.getByRole('button', { name: /保存|接受|撤销/ })).toHaveCount(0);
+  await click('在助手中继续聊');
+  await expect(page.locator('article.assistant')).toContainText('请查看合成专辑介绍');
+  await expect(page.getByRole('combobox', { name: '助手模型' })).toHaveAttribute(
+    'data-value',
+    'auto',
+  );
 });
 
 test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async ({ page }) => {

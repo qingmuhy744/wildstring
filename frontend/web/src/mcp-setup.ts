@@ -1,5 +1,5 @@
 /** Client templates contain only secret references/placeholders, never actual tokens. */
-import i18n from './i18n';
+import i18n from './i18n.ts';
 
 function t(key: string, options?: Record<string, unknown>): string {
   const lng = typeof window === 'undefined' ? 'zh' : undefined;
@@ -87,5 +87,14 @@ export function mcpSetup(client: McpClient, rawName: string, rawUrl: string, all
     ? `${t('mcpSetup.promptConfigSnippet')}\n\`\`\`${client === 'codex' ? 'toml' : 'json'}\n${config}\n\`\`\``
     : t('mcpSetup.promptGenericSnippet');
   const prompt = `${t('mcpSetup.promptConnect', { client: clientLabel })}\n${t('mcpSetup.promptConnectionName', { name })}\n${t('mcpSetup.promptMcpUrl', { url })}\n\n${instructions}\n\n${t('mcpSetup.promptCheckExisting')}\n${t('mcpSetup.promptTokenNote')}\n${t('mcpSetup.promptVerify')}\n${t('mcpSetup.promptReport')}\n${httpNote}${snippet}`;
-  return { config, prompt, instructions, variable };
+  const server = url.replace(/\/mcp\/?$/, '').replaceAll("'", "'\\''");
+  const cli = [
+    "export WILDSTRING_URL='" + server + "'",
+    'export WILDSTRING_TOKEN="$' + variable + '"',
+    ...(parsed.protocol === 'http:' ? ['export WILDSTRING_ALLOW_HTTP=true'] : []),
+    'ws --json auth status',
+    'ws --json upload cover ./cover.jpg',
+  ].join('\n');
+  const skill = t('mcpSetup.mediaSkill');
+  return { config, prompt, instructions, variable, cli, skill };
 }

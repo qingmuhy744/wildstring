@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
 import type { BookAudioSession } from './book-session';
-import { ModelConnectionChoice, useModelConnections } from './model-connection';
+import { ModelConnectionChoice, activeModelChoice, useModelConnections } from './model-connection';
 import { errorFeedback } from './workspace-ui';
 
 type Recap = {
@@ -25,8 +25,8 @@ export function ListeningRecap({
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
   const exhausted = connections.access?.remaining === 0;
-  const [chosen, setModel] = useState('');
-  const model = connections.models.find((m) => m.id === chosen)?.id ?? connections.models[0]?.id;
+  const [chosen, setModel] = useState('auto');
+  const model = activeModelChoice(connections.models, chosen);
   const [question, setQuestion] = useState('');
   const [snapshot, setSnapshot] = useState<{ ms: number; data?: Recap; error?: ReactNode }>();
   const request = useRef<AbortController | null>(null);
@@ -62,7 +62,7 @@ export function ListeningRecap({
         body: JSON.stringify({
           chapter_index: session.index,
           position_ms: ms,
-          connection_id: model,
+          ...(model === 'auto' ? { model_role: 'chat' } : { connection_id: model }),
           question: question.trim(),
           locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
         }),

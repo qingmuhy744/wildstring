@@ -1,11 +1,12 @@
-import { ControlRow, Select } from './ui/controls';
+import { ControlRow } from './ui/controls';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentConnection, AgentDraft, BookCurationRun } from './agent-api';
 import { api, ApiError, eventId } from './api';
 import { ModalShell } from './ui/overlays';
 import { BookCurationDraftPreview } from './book-curation-draft';
-import { connectionLabel, useModelConnections } from './model-connection';
+import { BookCurationConnectionField } from './book-curation-batch';
+import { activeModelChoice, useModelConnections } from './model-connection';
 import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
 import './book-chapters-editor.css';
@@ -64,7 +65,8 @@ function BookCurationDialog({
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const request = useRef<AbortController | null>(null);
   const key = useRef(eventId());
-  const [connection, setConnection] = useState(connections[0].id);
+  const [chosen, setConnection] = useState('auto');
+  const connection = activeModelChoice(connections, chosen);
   const [instructions, setInstructions] = useState('');
   const [run, setRun] = useState<BookCurationRun | null>(null);
   const [busy, setBusy] = useState<'generate' | 'accept' | 'reject' | null>(null);
@@ -92,7 +94,7 @@ function BookCurationDialog({
           signal: controller.signal,
           timeoutMs: 155000,
           body: JSON.stringify({
-            connection_id: connection,
+            connection_id: connection === 'auto' ? undefined : connection,
             instructions: instructions.trim(),
             locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
           }),
@@ -175,19 +177,12 @@ function BookCurationDialog({
             <BookCurationDraftPreview draft={draft} />
           ) : (
             <>
-              <label>
-                {t('modelConnection.defaultLabel')}
-                <Select
-                  aria-label={t('modelConnection.defaultLabel')}
-                  value={connection}
-                  disabled={Boolean(busy)}
-                  onValueChange={setConnection}
-                  items={connections.map((item) => ({
-                    value: item.id,
-                    label: connectionLabel(item),
-                  }))}
-                />
-              </label>
+              <BookCurationConnectionField
+                connections={connections}
+                connectionId={connection}
+                disabled={Boolean(busy)}
+                onConnection={setConnection}
+              />
               <label>
                 {t('bookCuration.instructions')}
                 <textarea

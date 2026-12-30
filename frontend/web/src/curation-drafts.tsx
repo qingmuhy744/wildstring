@@ -230,29 +230,52 @@ export function CurationDraftPreview({
   const [failed, setFailed] = useState(false);
   if (draft.kind === 'cover') {
     const reuseSource = draft.before?.provider === 'album_track';
+    const uploaded = Boolean(draft.payload.upload_asset_id);
+    const {
+      book_id: book,
+      podcast_id: podcast,
+      library_id: library,
+      album_id: album,
+    } = draft.payload;
+    const current = book
+      ? `books/${encodeURIComponent(String(book))}/cover`
+      : podcast
+        ? `podcasts/${encodeURIComponent(String(podcast))}/cover?library_id=${encodeURIComponent(String(library))}`
+        : draft.before?.track_id
+          ? `tracks/${encodeURIComponent(String(draft.before.track_id))}/cover?size=320`
+          : undefined;
+    const label = book
+      ? t('curationDrafts.book')
+      : podcast
+        ? t('curationDrafts.show')
+        : album
+          ? t('curationDrafts.album')
+          : t('curationDrafts.song');
     const targetItems = Array.isArray(draft.before?.items)
       ? (draft.before.items as CoverBeforeItem[])
       : [];
     return (
       <div className="cover-draft-preview" key={`${draft.id}:${draft.version}`}>
         <p>
-          {reuseSource
-            ? t('curationDrafts.reuseTrackInfo', {
-                source: String(draft.before?.source_title || draft.before?.source_track_id || ''),
-                count: targetItems.length,
+          {uploaded
+            ? t('curationDrafts.uploaded', {
+                label,
+                title: String(draft.before?.title || draft.title),
               })
-            : t('curationDrafts.trackInfo', {
-                title: String(draft.before?.title || ''),
-                provider: String(draft.before?.provider || ''),
-              })}
+            : reuseSource
+              ? t('curationDrafts.reuseTrackInfo', {
+                  source: String(draft.before?.source_title || draft.before?.source_track_id || ''),
+                  count: targetItems.length,
+                })
+              : t('curationDrafts.trackInfo', {
+                  title: String(draft.before?.title || ''),
+                  provider: String(draft.before?.provider || ''),
+                })}
         </p>
         <div className="cover-draft-images">
-          {draft.before?.has_cover === true && (!reuseSource || targetItems.length <= 1) && (
+          {current && draft.before?.has_cover === true && targetItems.length <= 1 && (
             <figure>
-              <img
-                src={`/api/v1/tracks/${encodeURIComponent(String(draft.before.track_id))}/cover?size=320`}
-                alt={t('curationDrafts.currentCoverAlt')}
-              />
+              <img src={`/api/v1/${current}`} alt={t('curationDrafts.currentCoverAlt')} />
               <figcaption>{t('curationDrafts.currentCoverRealtime')}</figcaption>
             </figure>
           )}
@@ -272,7 +295,7 @@ export function CurationDraftPreview({
             <figcaption>{t('curationDrafts.targetCover')}</figcaption>
           </figure>
         </div>
-        {reuseSource && targetItems.length > 0 && (
+        {(reuseSource || uploaded) && targetItems.length > 0 && (
           <details open={targetItems.length <= 10}>
             <summary>
               {t('curationDrafts.reuseTargetsLabel', { count: targetItems.length })}
@@ -287,7 +310,9 @@ export function CurationDraftPreview({
           </details>
         )}
         {failed && <p role="alert">{t('curationDrafts.coverLoadFailed')}</p>}
-        <p className="muted">{t('curationDrafts.coverNote')}</p>
+        <p className="muted">
+          {uploaded ? t('curationDrafts.uploadNote') : t('curationDrafts.coverNote')}
+        </p>
       </div>
     );
   }

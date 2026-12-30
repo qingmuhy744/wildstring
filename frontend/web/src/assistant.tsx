@@ -20,7 +20,7 @@ import type {
   Conversation,
   ConversationMessage,
 } from './agent-api';
-import { ModelConnectionChoice, useModelConnections } from './model-connection';
+import { ModelConnectionChoice, activeModelChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
 import { useAssistantSendMode } from './assistant-send-mode';
 import { AssistantMarkdown } from './assistant-markdown';
@@ -50,12 +50,14 @@ const messageLimit = 8000;
 
 export function Assistant({
   initialContext,
+  initialConversationId,
   reader,
   onOpenDrafts,
   sessions,
   ...actions
 }: DraftActions & {
   initialContext?: AssistantContext;
+  initialConversationId?: string;
   reader?: ReaderChat;
   onOpenDrafts?: OpenDrafts;
   sessions: ReturnType<typeof useWorkspaceResource<AgentPage<Conversation>>>;
@@ -88,7 +90,7 @@ export function Assistant({
     : '';
   const sendMode = useAssistantSendMode();
   const connections = useModelConnections();
-  const [selected, setSelected] = useState<string | null>(null),
+  const [selected, setSelected] = useState<string | null>(initialConversationId ?? null),
     [conversation, setConversation] = useState<Conversation | null>(null),
     [historyOpen, setHistoryOpen] = useState(
       () => !reader && !matchMedia('(max-width: 640px)').matches,
@@ -96,15 +98,14 @@ export function Assistant({
     [ephemeral, setEphemeral] = useState(false),
     [ephemeralMessages, setEphemeralMessages] = useState<ConversationMessage[]>([]),
     [content, setContent] = useState(''),
-    [selectedModel, setConnection] = useState(''),
+    [selectedModel, setConnection] = useState('auto'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<React.ReactNode>(''),
     [readError, setReadError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   const resumedBook = useRef<string | null>(null),
     userCleared = useRef(false);
-  const connection =
-    connections.models.find((item) => item.id === selectedModel)?.id ?? connections.models[0]?.id;
+  const connection = activeModelChoice(connections.models, selectedModel);
   const text = prefix + content.trim();
   const overLimit =
     text.length + (quote?.text.length || 0) > messageLimit &&
@@ -136,7 +137,7 @@ export function Assistant({
     resumedBook.current = reader.book_id;
     const latest = sessions.value.items?.[0];
     if (!latest) return;
-    setConnection(latest.connection_id || '');
+    setConnection(latest.model_role ? 'auto' : latest.connection_id || 'auto');
     setSelected(latest.id);
   }, [reader?.book_id, ephemeral, selected, conversation, sessions.value]);
   useEffect(() => {
@@ -155,7 +156,8 @@ export function Assistant({
     void api<Conversation>(`/agent/conversations/${selected}`, { signal: controller.signal })
       .then((value) => {
         if (controller.signal.aborted) return;
-        if (conversation?.id !== selected) setConnection(value.connection_id || '');
+        if (conversation?.id !== selected)
+          setConnection(value.model_role ? 'auto' : value.connection_id || 'auto');
         setConversation(value);
         setReadError('');
       })
@@ -371,7 +373,10 @@ export function Assistant({
       };
     }
     if (!connection) return;
-    const model = connection;
+    const model =
+      connection === 'auto'
+        ? { model_role: conversation?.model_role || 'auto' }
+        : { connection_id: connection };
     const epoch = ++sequence.current;
     request.current?.abort();
     setBusy(true);
@@ -392,7 +397,7 @@ export function Assistant({
           body: JSON.stringify({
             content: text,
             reader: scope,
-            connection_id: model,
+            ...model,
             locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
             history: turns,
           }),
@@ -445,7 +450,7 @@ export function Assistant({
           method: 'POST',
           body: JSON.stringify({
             title: [name, content.trim()].filter(Boolean).join(' · ').slice(0, 80),
-            connection_id: model,
+            ...model,
             ...(reader ? { scope: 'book', book_id: reader.book_id } : {}),
           }),
           signal: controller.signal,
@@ -462,7 +467,7 @@ export function Assistant({
           body: JSON.stringify({
             ...(retry ? {} : { content: text }),
             reader: scope,
-            connection_id: model,
+            ...model,
             locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
           }),
           signal: controller.signal,
@@ -517,7 +522,7 @@ export function Assistant({
                 {
                   id: event.run_id,
                   status: 'running',
-                  connection_id: model,
+                  connection_id: event.connection_id ?? model.connection_id ?? null,
                   created_at: event.started_at,
                   trace_id: event.trace_id,
                   error_code: null,
@@ -639,6 +644,7 @@ export function Assistant({
       disabled={busy}
       onClick={() => {
         userCleared.current = true;
+        setConnection('auto');
         setEphemeral(false);
         setEphemeralMessages([]);
         setContext(undefined);
@@ -690,7 +696,8 @@ export function Assistant({
               setEphemeral(false);
               setEphemeralMessages([]);
               setContext(undefined);
-              if (selected !== session.id) setConnection(session.connection_id || '');
+              if (selected !== session.id && (session.model_role || session.connection_id))
+                setConnection(session.model_role ? 'auto' : session.connection_id!);
               setSelected(session.id);
               if (reader || matchMedia('(max-width: 640px)').matches) setHistoryOpen(false);
             }}
@@ -928,6 +935,9 @@ export function Assistant({
                         ? legacyRun
                         : undefined
                     : undefined;
+                const usedModel = connections.models.find(
+                  (model) => model.id === run?.connection_id,
+                );
                 const failed = run?.status === 'failed' || run?.status === 'interrupted';
                 return (
                   <article className={`workspace-message ${message.role}`} key={message.id}>
@@ -936,6 +946,7 @@ export function Assistant({
                         ? t('assistant.you')
                         : t(reader ? 'assistant.brand' : 'views.assistant')}{' '}
                       · {localDate(message.created_at)}
+                      {usedModel && ' · ' + usedModel.name}
                     </small>
                     {message.partial && (
                       <small className="assistant-generating">{t('assistant.generating')}</small>

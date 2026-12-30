@@ -184,6 +184,9 @@ export function OAuthAuthorize({
                 {selected.includes('lyrics:review') && (
                   <p className="muted">{t('lyricsRevision.disclosure')}</p>
                 )}
+                {selected.includes('media:upload') && (
+                  <p className="muted">{t('agentSettings.mediaDisclosure')}</p>
+                )}
                 {selected.includes('library:manage') && (
                   <p className="muted">{t('transcriptReview.disclosure')}</p>
                 )}

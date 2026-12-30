@@ -121,7 +121,7 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     let attempts = 0;
     await page.route(`**/api/v1/agent/books/${book.id}/curation-draft`, async (route) => {
       const { connection_id } = route.request().postDataJSON();
-      expect(connection_id).toBe(connectionId);
+      expect(connection_id).toBeUndefined();
       attempts++;
       if (attempts === 1) {
         await new Promise<void>((resolve) => {
@@ -170,7 +170,7 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: 'AI 整理' });
     const generate = dialog.getByRole('button', { name: '生成整理草案' });
-    await expect(dialog.getByLabel('AI 连接')).toBeVisible();
+    await expect(dialog.getByLabel('AI 连接')).toHaveAttribute('data-value', 'auto');
     await dialog.getByLabel('整理说明（选填）').fill('保留真实章节内容，不补写未见信息。');
     await generate.click();
     await expect(dialog.getByRole('status')).toHaveText('正在核对书目和章节…');

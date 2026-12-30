@@ -709,6 +709,41 @@ test('Telegram 目标需显式验证，未验证无测试入口，未知投递�
   });
 });
 
+test('场景默认模型仅可选已启用连接，过期修改须重新加载', async ({ page }) => {
+  await fixture(page);
+  const items = [
+    { id: 'live', name: '共享模型', model: 'text', enabled: true },
+    { id: 'off', name: '已停用', model: 'old', enabled: false },
+  ];
+  await page.route('**/api/v1/agent/connections?*', (r) => r.fulfill({ json: list(items) }));
+  let roles = { chat: null as string | null, deep: null, vision: null, version: 1 };
+  await page.route('**/api/v1/agent/model-roles', (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: roles });
+    const data = r.request().postDataJSON();
+    if (data.version !== roles.version)
+      return r.fulfill({ status: 409, json: { detail: 'ai_model_roles_version_conflict' } });
+    roles = { ...data, version: roles.version + 1 };
+    return r.fulfill({ json: roles });
+  });
+  await login(page);
+  await manageTab(page, 'AI 服务');
+  const panel = page.getByRole('region', { name: '场景默认模型' });
+  const chat = panel.getByRole('combobox', { name: '日常对话与歌单' });
+  await expect(panel.getByRole('combobox')).toHaveCount(3);
+  await inspectOptions(chat, async (items) => {
+    await expect(items).toHaveCount(2);
+    await expect(items.filter({ hasText: '已停用' })).toHaveCount(0);
+  });
+  await chooseOption(chat, 'live');
+  await expect(chat).toHaveAttribute('data-value', 'live');
+  expect(roles).toEqual({ chat: 'live', deep: null, vision: null, version: 2 });
+  roles = { ...roles, version: 3, chat: null };
+  await chooseOption(chat, 'auto');
+  await expect(panel.getByRole('alert')).toContainText('场景默认模型已变更');
+  await panel.getByRole('button', { name: '刷新' }).click();
+  await expect(chat).toHaveAttribute('data-value', 'auto');
+});
+
 test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销', async ({ page }, info) => {
   await fixture(page);
   let connection: any = {
@@ -787,6 +822,13 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   );
   const setup = page.getByRole('region', { name: '外部 AI 接入配置' });
   await setup.getByLabel('MCP 地址', { exact: true }).fill('https://music.example.test/base/mcp');
+  await setup.getByText('用 ws 上传媒体与配置 Agent Skill').click();
+  await expect(setup.getByRole('textbox', { name: 'ws 命令', exact: true })).toHaveValue(
+    /ws --json auth status/,
+  );
+  await expect(setup.getByRole('textbox', { name: 'Agent Skill', exact: true })).toHaveValue(
+    /upload_asset_id/,
+  );
   await setup.getByText('查看配置与提示词', { exact: true }).click();
   for (const client of ['codex', 'cursor', 'antigravity', 'opencode', 'generic']) {
     await chooseOption(setup.getByRole('combobox', { name: 'AI 客户端', exact: true }), client);
@@ -1357,6 +1399,7 @@ test('站外安全详情链接登录后打开本人草案，发消息只使用�
   await page.goto('/#agent/drafts/deep-draft');
   await expect(page.getByRole('article', { name: '草案详情' })).toContainText('站外通知详情');
   await section(page, 'AI 助手');
+  await chooseOption(page.getByRole('combobox', { name: '助手模型' }), 'paid');
   await page.getByLabel('给助手的消息', { exact: true }).fill('找歌');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => chosen).toBe('paid');
@@ -2045,7 +2088,7 @@ test('没有可用模型时隐藏助手与提问，设置仍可用，停用最�
   await link.click();
   await expect(page.getByRole('combobox', { name: '助手模型' })).toHaveAttribute(
     'data-value',
-    'available',
+    'auto',
   );
   await page.route('**/api/v1/agent/access', (route) =>
     route.fulfill({
