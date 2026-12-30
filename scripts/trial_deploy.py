@@ -66,6 +66,7 @@ def request(base, path, *, size=None):
             if not isinstance(build, dict) or type(build.get("build_number")) is not int:
                 raise TrialError("体验服务没有返回有效的 build_number。")
             return build
+        return None
     except (OSError, http.client.HTTPException, ValueError):
         raise TrialError(f"{method} {path} 失败，请检查地址与响应。") from None
     finally:
@@ -327,11 +328,12 @@ def main(argv=None):
             if not args.skip_apk:
                 print(f"将校验并发布 WildString-Dev-{args.build_number}.apk。")
             return
+        apk = None
         if not args.skip_apk:
             apk = build_apk(args, previous, build)
         if not args.skip_server:
             deploy_server(args.trial_dir.expanduser().resolve(strict=True), args.server_url, build)
-        if not args.skip_apk:
+        if apk is not None:
             publish(apk, directory, args.build_number, args.downloads_url)
     except TrialError as error:
         parser.exit(1, f"{error}\n")

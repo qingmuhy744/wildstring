@@ -92,6 +92,9 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "scripts/uv.lock"
+      - name: Install audio and media tools
+        if: needs.changes.outputs.backend == 'true'
+        run: scripts/install_audio_deps.sh
       - name: Test development and release tools
         if: needs.changes.outputs.backend == 'true'
         run: |
