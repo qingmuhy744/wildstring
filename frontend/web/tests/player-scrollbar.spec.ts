@@ -27,6 +27,15 @@ test('滚动条出现和消失时目录不跳动，短页播放栏贴齐右缘',
   expect(long.right).toBe(short.right - long.gutter);
   expect(long.width).toBeCloseTo(short.width);
   expect(long.play).toBeCloseTo(short.play);
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: '搜索音乐' });
+  await expect(search).toBeVisible();
+  const locked = await measure();
+  expect(locked.width).toBeCloseTo(long.width);
+  expect(locked.play).toBeCloseTo(long.play);
+  await page.keyboard.press('Escape');
+  await expect(search).toBeHidden();
+  expect(await measure()).toEqual(long);
   await page.evaluate(() => {
     document.body.style.minHeight = '';
   });

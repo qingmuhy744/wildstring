@@ -2,7 +2,7 @@
   .ws-kit {
     max-inline-size: 1140px;
     margin: 0 auto;
-    padding: clamp(16px, 3vw, 40px);
+    padding: clamp(16px, 3%, 40px);
     font-size: var(--text-sm);
   }
   .ws-kit-heading {

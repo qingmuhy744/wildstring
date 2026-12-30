@@ -2,7 +2,6 @@
   --sidebar-width: 232px;
   --player-min-height: 92px;
   font-family: var(--font-sans);
-  scrollbar-gutter: stable;
   scroll-padding-block-start: 8px;
   scroll-padding-block-end: calc(var(--player-bar-height, 0px) + 8px);
   font-synthesis: none;
@@ -12,7 +11,7 @@
 }
 body {
   margin: 0;
-  min-width: min(320px, 100%);
+  min-width: 320px;
 }
 button,
 input {
@@ -810,10 +809,15 @@ dialog > .dialog-title-bar > h2 {
 @media (min-width: 761px) {
   /* Let classic scrollbars consume trailing padding without shifting the catalog. */
   .app-shell > .library {
-    padding-right: max(0px, calc(var(--library-gutter) + 100% - 100vw));
+    padding-right: max(0px, calc(var(--library-gutter) - var(--modal-gutter, calc(100vw - 100%))));
   }
   .library {
     --shell-top-pad: 20px;
+    /* Absolute actions use the library padding box, excluding the sidebar. */
+    --shell-action-inset: max(
+      0px,
+      calc(var(--library-gutter) - var(--modal-gutter, calc(100vw - 100% - var(--sidebar-width))))
+    );
     --shell-header-height: 44px;
     container-type: inline-size;
     position: relative;
@@ -873,7 +877,7 @@ dialog > .dialog-title-bar > h2 {
   .topbar-music-overview .notification-popover-wrap {
     position: absolute;
     top: var(--shell-top-pad);
-    right: var(--library-gutter);
+    right: var(--shell-action-inset);
   }
 }
 .collection-heading .muted {
@@ -1273,7 +1277,7 @@ dialog > .dialog-title-bar > h2 {
   align-items: center;
   --player-gutter: 30px;
   padding: 10px var(--player-gutter) calc(10px + env(safe-area-inset-bottom));
-  padding-right: max(0px, calc(var(--player-gutter) + 100% - 100vw));
+  padding-right: max(0px, calc(var(--player-gutter) - var(--modal-gutter, calc(100vw - 100%))));
 }
 .now-playing {
   display: flex;
