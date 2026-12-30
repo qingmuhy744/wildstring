@@ -87,7 +87,7 @@ func (s *server) listTrackHistory(w http.ResponseWriter, r *http.Request, u user
 	if err := s.db.QueryRow(r.Context(), `SELECT count(*) FROM track_edit_history WHERE track_id=$1 AND ($2='' OR action=$2)`, trackID, kind).Scan(&total); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT h.id,h.track_id,h.actor_id,coalesce(u.username,''),h.action,h.note,h.before_state,h.after_state,h.created_at
+	rows, err := s.db.Query(r.Context(), `SELECT h.id,h.track_id,h.actor_id,coalesce(u.username,''),h.action,h.note,h.before_state #- '{cover,path}',h.after_state #- '{cover,path}',h.created_at
 		FROM track_edit_history h LEFT JOIN users u ON u.id=h.actor_id
 		WHERE h.track_id=$1 AND ($4='' OR h.action=$4) ORDER BY h.created_at DESC,h.id DESC LIMIT $2 OFFSET $3`, trackID, limit, offset, kind)
 	if err != nil {
@@ -120,7 +120,7 @@ func (s *server) getTrackHistoryEntry(w http.ResponseWriter, r *http.Request, u 
 	var id, tid, actorID, username, action, note string
 	var beforeRaw, afterRaw json.RawMessage
 	var createdAt time.Time
-	err := s.db.QueryRow(r.Context(), `SELECT h.id,h.track_id,h.actor_id,coalesce(u.username,''),h.action,h.note,h.before_state,h.after_state,h.created_at
+	err := s.db.QueryRow(r.Context(), `SELECT h.id,h.track_id,h.actor_id,coalesce(u.username,''),h.action,h.note,h.before_state #- '{cover,path}',h.after_state #- '{cover,path}',h.created_at
 		FROM track_edit_history h LEFT JOIN users u ON u.id=h.actor_id
 		WHERE h.track_id=$1 AND h.id=$2`, trackID, entryID).
 		Scan(&id, &tid, &actorID, &username, &action, &note, &beforeRaw, &afterRaw, &createdAt)
@@ -181,9 +181,7 @@ func (s *server) restoreTrackHistoryEntry(w http.ResponseWriter, r *http.Request
 		}
 		return s.writeLyricsEdit(w, r, u, trackID, t, body.Version, body.FileVersion, snapshot, entryID)
 	}
-	var snapshot struct {
-		Overrides map[string]any `json:"overrides"`
-	}
+	var snapshot reviewState
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.UseNumber()
 	if err = decoder.Decode(&snapshot); err != nil || snapshot.Overrides == nil {
@@ -197,7 +195,12 @@ func (s *server) restoreTrackHistoryEntry(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	defer tx.Rollback(ctx)
-	doc, err := saveMetadataWithHistory(ctx, tx, trackID, body.Version, snapshot.Overrides, t, u.ID, "restore", entryID)
+	var doc object
+	if snapshot.Origins != nil {
+		doc, err = s.restoreReviewState(ctx, tx, trackID, t, u.ID, entryID, body.Version, snapshot)
+	} else {
+		doc, err = saveMetadataWithHistory(ctx, tx, trackID, body.Version, snapshot.Overrides, t, u.ID, "restore", entryID)
+	}
 	if err != nil {
 		return err
 	}

@@ -49,9 +49,8 @@ func (s *server) runProviders(ctx context.Context) {
 		case <-hour.C:
 			_, _ = s.db.Exec(ctx, `DELETE FROM music_provider_cache WHERE expires_at<now();
 			 DELETE FROM go_lastfm_state WHERE expires_at<now();
-			 DELETE FROM go_lastfm_outbox WHERE status NOT IN ('queued','sending') AND updated_at<now()-interval '30 days';
-			 DELETE FROM music_provider_jobs j WHERE j.updated_at<now()-interval '30 days' AND j.status NOT IN ('queued','running')
-			  AND j.acknowledged_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM music_provider_suggestions s WHERE s.job_id=j.id AND s.status='pending')`)
+			 DELETE FROM go_lastfm_outbox WHERE status NOT IN ('queued','sending') AND updated_at<now()-interval '30 days'`)
+			_, _ = s.db.Exec(ctx, clearProviderHistory, nil, nil)
 		case <-tick.C:
 			cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
 			if err != nil || !cfg.Enabled {
@@ -138,8 +137,9 @@ func (s *server) processProviderJob(ctx context.Context, cfg providerSettings, c
 	}
 	defer tx.Rollback(ctx)
 	var version int
-	err = tx.QueryRow(ctx, `SELECT coalesce(m.version,1) FROM tracks t LEFT JOIN music_metadata m ON m.track_id=t.id
-	 WHERE t.id=$1 FOR UPDATE OF t`, job.Track).Scan(&version)
+	var current object
+	err = tx.QueryRow(ctx, `SELECT coalesce(m.version,1),t.metadata FROM tracks t LEFT JOIN music_metadata m ON m.track_id=t.id
+	 WHERE t.id=$1 FOR UPDATE OF t`, job.Track).Scan(&version, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -150,21 +150,8 @@ func (s *server) processProviderJob(ctx context.Context, cfg providerSettings, c
 		status, reason = "stale", "metadata_version_conflict"
 	}
 	if status == "completed" {
-		if _, err = tx.Exec(ctx, `UPDATE music_provider_suggestions SET status='stale' WHERE track_id=$1 AND status='pending'
-		 AND (metadata_version<>$2 OR provider=ANY($3::text[]) OR $3::text[] IS NULL)`, job.Track, version, job.Options.Sources); err != nil {
+		if err = saveProviderCandidates(ctx, tx, job, current, items); err != nil {
 			return err
-		}
-		for _, item := range items {
-			id, err := agentID()
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, `INSERT INTO music_provider_suggestions(id,job_id,track_id,metadata_version,provider,source_url,cover_url,fields,match)
-			 SELECT $1,$2,t.id,$4,$5,$6,s.cover_url,s.fields,$9 FROM tracks t
- CROSS JOIN (VALUES (nullif($7,''),$8::jsonb)) s(cover_url,fields)
- WHERE t.id=$3 AND `+providerHasChanges, id, job.ID, job.Track, version, item.Provider, item.URL, item.Cover, item.Fields, item.Match); err != nil {
-				return err
-			}
 		}
 	}
 	if _, err = tx.Exec(ctx, `UPDATE music_provider_jobs SET status=$2,error=nullif($3,''),warnings=$4::jsonb,attempts=attempts+1,
@@ -193,6 +180,87 @@ func (s *server) processProviderJob(ctx context.Context, cfg providerSettings, c
 		return err
 	}
 	s.diagnosticEmit(ctx, "INFO", "provider.task.finished", "outbound", object{"stage": status, "code": reason}, nil)
+	return nil
+}
+
+func saveProviderCandidates(ctx context.Context, tx pgx.Tx, job providerJob, current object, items []providerCandidate) error {
+	if _, err := tx.Exec(ctx, `UPDATE music_provider_suggestions SET status='stale' WHERE track_id=$1 AND status='pending'
+	 AND (metadata_version<>$2 OR provider=ANY($3::text[]) OR $3::text[] IS NULL)`, job.Track, job.Version, job.Options.Sources); err != nil {
+		return err
+	}
+	rejected := map[string]bool{}
+	if !job.Options.Force {
+		rows, err := tx.Query(ctx, `SELECT id,content_hash,provider,coalesce(cover_url,''),CASE WHEN content_hash='' THEN fields END,match->'cover_providers'
+		 FROM music_provider_suggestions WHERE track_id=$1 AND status='rejected' AND match->>'input_fingerprint'=$2`,
+			job.Track, agentLookupFingerprint(current))
+		if err != nil {
+			return err
+		}
+		history, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+			ID, Hash, Provider, Cover string
+			Fields                    object
+			CoverProviders            []string
+		}])
+		if err != nil {
+			return err
+		}
+		for _, old := range history {
+			if old.Hash == "" {
+				// Pre-upgrade candidates included unchanged fields. Compare the
+				// same effective changes and persist the key on first lookup.
+				_, _, keys := providerDiff(current, old.Fields)
+				old.Hash = providerContentHash(old.Provider, keys, old.Cover)
+				if _, err = tx.Exec(ctx, "UPDATE music_provider_suggestions SET content_hash=$2 WHERE id=$1", old.ID, old.Hash); err != nil {
+					return err
+				}
+			}
+			rejected[old.Hash] = true
+			// Cover-only duplicates share one stored URL. Remember each of
+			// those sources even when the next scan returns a different order.
+			for _, provider := range old.CoverProviders {
+				rejected[providerContentHash(provider, map[string]string{}, old.Cover)] = true
+			}
+		}
+	}
+	type proposal struct {
+		providerCandidate
+		hash string
+	}
+	var pending []proposal
+	covers := map[string][]string{}
+	for _, item := range items {
+		changed, _, keys := providerDiff(current, item.Fields)
+		hash := providerContentHash(item.Provider, keys, item.Cover)
+		if rejected[hash] {
+			continue
+		}
+		if item.Cover != "" && !slices.Contains(covers[item.Cover], item.Provider) {
+			covers[item.Cover] = append(covers[item.Cover], item.Provider)
+		}
+		item.Fields = changed
+		pending = append(pending, proposal{item, hash})
+	}
+	for _, item := range pending {
+		if item.Cover != "" {
+			if providers := covers[item.Cover]; len(providers) > 0 {
+				item.Match["cover_providers"] = providers
+				delete(covers, item.Cover)
+			} else {
+				item.Cover = ""
+			}
+		}
+		if len(item.Fields) == 0 && item.Cover == "" {
+			continue
+		}
+		id, err := agentID()
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO music_provider_suggestions(id,job_id,track_id,metadata_version,provider,source_url,cover_url,fields,match,content_hash)
+		 VALUES($1,$2,$3,$4,$5,$6,nullif($7,''),$8,$9,$10)`, id, job.ID, job.Track, job.Version, item.Provider, item.URL, item.Cover, item.Fields, item.Match, item.hash); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -237,6 +305,7 @@ func (s *server) lookupProviderCandidates(ctx context.Context, cfg providerSetti
 	items := []providerCandidate{}
 	warnings := []string{}
 	retry := false
+	fingerprint := agentLookupFingerprint(current)
 	for _, source := range sources {
 		if job.Options.Sources != nil && !slices.Contains(job.Options.Sources, source.ID) {
 			continue
@@ -260,15 +329,17 @@ func (s *server) lookupProviderCandidates(ctx context.Context, cfg providerSetti
 			s.diagnosticEmit(ctx, "WARNING", "provider.lookup.failed", "outbound", object{"service": source.ID, "code": remote.Code, "http_status": remote.Status}, nil)
 		}
 		for _, item := range found {
-			item.Match["input_fingerprint"] = agentLookupFingerprint(current)
-			for key, value := range item.Fields {
-				_, overridden := manual[key]
-				if !providerFieldPresent(value) || (job.Options.Mode == "missing" && (overridden || providerFieldPresent(current[key]))) {
-					delete(item.Fields, key)
+			item.Match["input_fingerprint"] = fingerprint
+			if job.Options.Mode == "missing" {
+				for key := range item.Fields {
+					_, existing := providerValue(current[key])
+					if _, overridden := manual[key]; overridden || existing != "" {
+						delete(item.Fields, key)
+					}
 				}
-			}
-			if job.Options.Mode == "missing" && t.CoverPath != nil {
-				item.Cover = ""
+				if t.CoverPath != nil {
+					item.Cover = ""
+				}
 			}
 			if len(item.Fields) > 0 || item.Cover != "" {
 				items = append(items, item)
@@ -276,23 +347,6 @@ func (s *server) lookupProviderCandidates(ctx context.Context, cfg providerSetti
 		}
 	}
 	return items, warnings, retry, nil
-}
-
-func providerFieldPresent(value any) bool {
-	switch value := value.(type) {
-	case nil:
-		return false
-	case []any:
-		return len(value) > 0
-	case []string:
-		return len(value) > 0
-	case string:
-		return strings.TrimSpace(value) != ""
-	case float64:
-		return value != 0
-	default:
-		return true
-	}
 }
 
 var musicBrainzID = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
@@ -609,6 +663,18 @@ func providerCoverURL(raw string) (*url.URL, error) {
 }
 
 func (s *server) fetchProviderCover(ctx context.Context, cfg providerSettings, creds providerCredentials, raw string, size int) ([]byte, error) {
+	rawBytes, err := s.downloadProviderCover(ctx, cfg, creds, raw)
+	if err != nil {
+		return nil, err
+	}
+	data, err := normalizedPicture(rawBytes, size, false)
+	if err != nil {
+		return nil, providerRemoteError{"image_decode_failed", http.StatusOK, false}
+	}
+	return data, nil
+}
+
+func (s *server) downloadProviderCover(ctx context.Context, cfg providerSettings, creds providerCredentials, raw string) ([]byte, error) {
 	u, err := providerCoverURL(raw)
 	if err != nil {
 		return nil, err
@@ -647,9 +713,5 @@ func (s *server) fetchProviderCover(ctx context.Context, cfg providerSettings, c
 	if err != nil || len(rawBytes) > 8<<20 {
 		return nil, providerRemoteError{"image_download_failed", res.StatusCode, false}
 	}
-	data, err := normalizedPicture(rawBytes, size, false)
-	if err != nil {
-		return nil, providerRemoteError{"image_decode_failed", res.StatusCode, false}
-	}
-	return data, nil
+	return rawBytes, nil
 }

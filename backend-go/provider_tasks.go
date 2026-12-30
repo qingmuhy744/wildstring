@@ -28,9 +28,13 @@ CREATE TABLE IF NOT EXISTS music_provider_batch_members (
  batch_id text NOT NULL REFERENCES music_provider_batches ON DELETE CASCADE, job_id text NOT NULL, track_id text NOT NULL,
  title text NOT NULL, position integer NOT NULL, PRIMARY KEY(batch_id,track_id));
 CREATE TABLE IF NOT EXISTS music_provider_suggestions (
- id text PRIMARY KEY, job_id text NOT NULL REFERENCES music_provider_jobs ON DELETE CASCADE, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
+ id text PRIMARY KEY, job_id text REFERENCES music_provider_jobs ON DELETE CASCADE, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
  metadata_version integer NOT NULL, provider text NOT NULL, source_url text NOT NULL, cover_url text,
  fields jsonb NOT NULL, match jsonb NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'pending', created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE music_provider_suggestions
+ ALTER COLUMN job_id DROP NOT NULL,
+ ADD COLUMN IF NOT EXISTS content_hash text NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS cover_invalid boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS music_provider_suggestions_track ON music_provider_suggestions(track_id,created_at DESC);
 `
 
@@ -353,39 +357,59 @@ func (s *server) providerProgress(w http.ResponseWriter, r *http.Request, u user
 	return nil
 }
 
-// Merge at the top level: artist order and exact external IDs matter, unlike jsonb containment.
-const providerHasChanges = `(coalesce(s.cover_url,'')<>'' OR (t.metadata || s.fields)<>t.metadata)`
+func (s *server) pendingProviderCounts(ctx context.Context, args []any, visibility string) (map[string]int, error) {
+	ids, err := pendingProviderIDs(ctx, s.db, args, visibility)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(ids))
+	for id, suggestions := range ids {
+		counts[id] = len(suggestions)
+	}
+	return counts, nil
+}
 
 // Check the same Go lookup fingerprint as acceptance. Group before decoding so a
 // track's lookup data is read and hashed just once, even with multiple sources.
-func (s *server) pendingProviderCounts(ctx context.Context, args []any, visibility string) (map[string]int, error) {
-	rows, err := s.db.Query(ctx, `SELECT t.id,t.metadata,array_agg(coalesce(s.match->>'input_fingerprint',''))
+func pendingProviderIDs(ctx context.Context, db musicQueryRows, args []any, visibility string) (map[string][]string, error) {
+	rows, err := db.Query(ctx, `SELECT t.id,t.metadata,jsonb_agg(jsonb_build_object(
+   'id',s.id,'fingerprint',s.match->>'input_fingerprint','fields',s.fields,'cover',NOT s.cover_invalid AND coalesce(trim(s.cover_url),'')<>''))
   FROM tracks t JOIN libraries l ON l.id=t.library_id
   JOIN music_provider_suggestions s ON s.track_id=t.id AND s.status='pending'
   LEFT JOIN music_metadata m ON m.track_id=t.id
   WHERE `+visibility+` AND `+canEditMusic+` AND ($3='' OR l.id=$3) AND NOT t.trashed
-  AND t.metadata->>'status'='available' AND s.metadata_version=coalesce(m.version,1)
-  AND `+providerHasChanges+` GROUP BY t.id`, args...)
+  AND t.metadata->>'status'='available' AND s.metadata_version=coalesce(m.version,1) GROUP BY t.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	counts := map[string]int{}
+	ids := map[string][]string{}
 	for rows.Next() {
 		var id string
 		var metadata object
-		var fingerprints []string
-		if err = rows.Scan(&id, &metadata, &fingerprints); err != nil {
+		var suggestions []struct {
+			ID          string
+			Fingerprint string
+			Fields      object
+			Cover       bool
+		}
+		if err = rows.Scan(&id, &metadata, &suggestions); err != nil {
 			return nil, err
 		}
 		current := agentLookupFingerprint(metadata)
-		for _, fp := range fingerprints {
-			if fp == current {
-				counts[id]++
+		for _, item := range suggestions {
+			if item.Fingerprint != current {
+				continue
 			}
+			if !item.Cover {
+				if changed, _, _ := providerDiff(metadata, item.Fields); len(changed) == 0 {
+					continue
+				}
+			}
+			ids[id] = append(ids[id], item.ID)
 		}
 	}
-	return counts, rows.Err()
+	return ids, rows.Err()
 }
 
 const providerTaskRows = `SELECT j.id,t.id track_id,t.metadata->>'title' title,j.status,j.error,j.warnings::text warnings,
@@ -447,6 +471,20 @@ func (s *server) providerTasks(w http.ResponseWriter, r *http.Request, u user) e
 	return nil
 }
 
+// A rejected suggestion belongs to its track even after its job is cleared.
+// Detach those rows before the job's ON DELETE CASCADE removes other history.
+const clearProviderHistory = `
+ WITH expired AS (
+   SELECT j.id FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id
+   WHERE ($1::text IS NULL OR t.library_id=$1) AND j.updated_at<=coalesce(to_timestamp($2),now()-interval '30 days')
+    AND j.status NOT IN ('queued','running')
+    AND (j.acknowledged_at IS NOT NULL OR ($1 IS NOT NULL AND j.status<>'failed' AND j.warnings='[]'))
+    AND NOT EXISTS(SELECT FROM music_provider_suggestions s WHERE s.job_id=j.id AND s.status='pending')
+ ), retained AS (
+   UPDATE music_provider_suggestions s SET job_id=NULL FROM expired e WHERE s.job_id=e.id AND s.status='rejected'
+ )
+ DELETE FROM music_provider_jobs j USING expired e WHERE j.id=e.id`
+
 func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user) error {
 	ctx := r.Context()
 	lib := selectedLibrary(r)
@@ -502,10 +540,7 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 		}
 		rows = tag.RowsAffected()
 	case strings.HasSuffix(r.URL.Path, "/history/clear"):
-		tag, err := s.db.Exec(ctx, `DELETE FROM music_provider_jobs j USING tracks t WHERE j.track_id=t.id AND t.library_id=$1
-		 AND j.updated_at<=to_timestamp($2) AND j.status NOT IN ('queued','running')
-		 AND (j.acknowledged_at IS NOT NULL OR (j.status<>'failed' AND j.warnings='[]' AND NOT EXISTS
-		   (SELECT 1 FROM music_provider_suggestions s WHERE s.job_id=j.id AND s.status='pending')))`, lib, body.Through)
+		tag, err := s.db.Exec(ctx, clearProviderHistory, lib, body.Through)
 		if err != nil {
 			return err
 		}
@@ -527,7 +562,8 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 func (s *server) providerResults(w http.ResponseWriter, r *http.Request, u user) error {
 	ctx := r.Context()
 	id := r.PathValue("track")
-	if _, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
+	track, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), id)
+	if err != nil {
 		return err
 	}
 	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
@@ -544,18 +580,43 @@ func (s *server) providerResults(w http.ResponseWriter, r *http.Request, u user)
 		names[source.ID] = source.Name
 		priority = append(priority, source.ID)
 	}
-	var suggestions, jobs json.RawMessage
+	var suggestions []object
+	var jobs json.RawMessage
+	current := providerMetadata(track.Metadata)
 	err = s.db.QueryRow(ctx, `SELECT
-	 (SELECT coalesce(jsonb_agg(to_jsonb(s)-'job_id'),'[]') FROM (
-	   SELECT * FROM music_provider_suggestions WHERE track_id=$1 ORDER BY array_position($2::text[],provider) NULLS LAST,
-	    coalesce((match->>'score')::numeric,0) DESC,created_at DESC LIMIT 30) s),
+	 (SELECT coalesce(jsonb_agg(to_jsonb(s)),'[]') FROM (
+	   SELECT s.id,s.track_id,s.metadata_version,s.provider,s.source_url,s.fields,s.match,s.status,s.created_at,
+	    CASE WHEN NOT s.cover_invalid THEN nullif(trim(s.cover_url),'') END cover_url
+	   FROM music_provider_suggestions s LEFT JOIN music_metadata m ON m.track_id=s.track_id
+	   WHERE s.track_id=$1 AND s.status='pending' AND s.metadata_version=coalesce(m.version,1) AND s.match->>'input_fingerprint'=$3
+	    AND $4='available'
+	   ORDER BY array_position($2::text[],s.provider) NULLS LAST,coalesce((s.match->>'score')::numeric,0) DESC,s.created_at DESC,s.id) s),
 	 (SELECT coalesce(jsonb_agg(to_jsonb(j)),'[]') FROM (
 	   SELECT id,status,error,warnings::text warnings,extract(epoch from updated_at) updated_at FROM music_provider_jobs WHERE track_id=$1 ORDER BY created_at DESC LIMIT 10) j)`,
-		id, priority).Scan(&suggestions, &jobs)
+		id, priority, agentLookupFingerprint(current), track.Status).Scan(&suggestions, &jobs)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"suggestions": suggestions, "jobs": jobs, "provider_names": names, "available_sources": sources})
+	visible := suggestions[:0]
+	for _, item := range suggestions {
+		changed, _, _ := providerDiff(current, remoteObject(item["fields"]))
+		if len(changed) == 0 && item["cover_url"] == nil {
+			continue
+		}
+		display := object{}
+		for _, key := range []string{"title", "artists", "album"} {
+			display[key] = current[key]
+			if value, ok := changed[key]; ok {
+				display[key] = value
+			}
+		}
+		item["display"], item["fields"] = display, changed
+		visible = append(visible, item)
+		if len(visible) == 30 {
+			break
+		}
+	}
+	writeJSON(w, 200, object{"suggestions": visible, "jobs": jobs, "provider_names": names, "available_sources": sources})
 	return nil
 }
 
@@ -576,14 +637,14 @@ func (s *server) providerApply(w http.ResponseWriter, r *http.Request, u user) e
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var id, provider, release string
+	var id, provider, release, fingerprint string
 	var version int
 	var snapshot []byte
 	var sourceURL string
 	suggestion := r.PathValue("suggestion")
-	err = tx.QueryRow(ctx, `SELECT track_id,metadata_version,fields,provider,source_url,coalesce(match->>'release_id','')
+	err = tx.QueryRow(ctx, `SELECT track_id,metadata_version,fields,provider,source_url,coalesce(match->>'release_id',''),coalesce(match->>'input_fingerprint','')
 		FROM music_provider_suggestions WHERE id=$1 AND status='pending' FOR UPDATE`,
-		suggestion).Scan(&id, &version, &snapshot, &provider, &sourceURL, &release)
+		suggestion).Scan(&id, &version, &snapshot, &provider, &sourceURL, &release, &fingerprint)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "suggestion_not_found")
 	}
@@ -597,12 +658,15 @@ func (s *server) providerApply(w http.ResponseWriter, r *http.Request, u user) e
 	if err != nil {
 		return err
 	}
-	var fields map[string]any
-	decoder := json.NewDecoder(strings.NewReader(string(snapshot)))
-	decoder.UseNumber()
-	if err = decoder.Decode(&fields); err != nil {
+	current := providerMetadata(track.Metadata)
+	if track.Status != "available" || agentLookupFingerprint(current) != fingerprint {
+		return failure(409, "metadata_candidate_changed")
+	}
+	fields, err := agentDecodeObject(snapshot)
+	if err != nil {
 		return err
 	}
+	fields, _, _ = providerDiff(current, fields)
 	_, _, overrides, err := loadMetadataEdit(ctx, tx, id)
 	if err != nil {
 		return err

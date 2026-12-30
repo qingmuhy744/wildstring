@@ -88,6 +88,8 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "mcp-onboarding": ["mcp-oauth.spec.ts", "mcp-drafts.spec.ts"],
     "mcp-setup": ["mcp-oauth.spec.ts", "mcp-drafts.spec.ts"],
     "metadata-parser": ["metadata-review.spec.ts"],
+    "metadata-review-covers": ["metadata-review.spec.ts"],
+    "metadata-review-lyrics": ["metadata-review.spec.ts"],
     "modal-dialog": ["player-focus.spec.ts", "ui-refinements.spec.ts"],
     "model-connection": ["assistant-research.spec.ts", "agent-platform.spec.ts"],
     "music-uploader": ["management.spec.ts", "sharing.spec.ts", "gdrive-storage.spec.ts"],

@@ -70,7 +70,7 @@ func (s *server) agentProviderSuggestions(r *http.Request, u user, raw json.RawM
 	rows, err := s.db.Query(ctx, `SELECT s.id,s.track_id,s.metadata_version,s.provider,s.source_url,s.cover_url,
  s.fields,s.match,s.status,s.created_at,coalesce(m.version,1)
  FROM music_provider_suggestions s LEFT JOIN music_metadata m ON m.track_id=s.track_id WHERE s.track_id=$1
- AND (NOT $2 OR (s.cover_url IS NOT NULL AND s.status<>'ignored')) ORDER BY s.created_at DESC,s.id LIMIT 30`, args.Track, cover)
+ AND (NOT $2 OR (s.cover_url IS NOT NULL AND NOT s.cover_invalid AND s.status='pending')) ORDER BY s.created_at DESC,s.id LIMIT 30`, args.Track, cover)
 	if err != nil {
 		return nil, err
 	}
@@ -176,14 +176,10 @@ func (s *server) agentProviderCover(r *http.Request, u user, raw json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	config, creds, _, err := s.loadProviders(ctx, s.db, false)
+	image, err := s.providerPreview(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
-	image, err := s.fetchProviderCover(ctx, config, creds, candidate.URL, 350)
-	if err != nil {
-		return nil, failure(502, providerRequestError(err).Code)
-	}
 	return object{"suggestion_id": args.ID, "metadata_version": candidate.Version,
-		"image": object{"mime_type": "image/jpeg", "data": base64.StdEncoding.EncodeToString(image)}}, nil
+		"image": object{"mime_type": "image/jpeg", "data": base64.StdEncoding.EncodeToString(image.thumbnail)}}, nil
 }

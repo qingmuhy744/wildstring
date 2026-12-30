@@ -438,7 +438,7 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 	if err := tx.QueryRow(ctx, "SELECT library_id,metadata FROM tracks WHERE id=$1 FOR UPDATE", id).Scan(&library, &current); err != nil {
 		return nil, err
 	}
-	version, obs, _, err := loadMetadataEdit(ctx, tx, id)
+	version, obs, previousOverrides, err := loadMetadataEdit(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -450,6 +450,13 @@ func saveMetadataEdit(ctx context.Context, tx pgx.Tx, id string, expected int, o
 		return nil, err
 	}
 	merged := maps.Clone(previous)
+	// A provider can fill a field absent from the source tags. Restoring its
+	// original absence must also remove it from the effective metadata.
+	for key := range previousOverrides {
+		if _, exists := obs[key]; !exists {
+			delete(merged, key)
+		}
+	}
 	for k := range metadataArrays {
 		if v, ok := obs[k]; ok {
 			merged[k] = v

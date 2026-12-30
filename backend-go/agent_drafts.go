@@ -324,7 +324,7 @@ func (s *server) agentCreateDraftHTTP(w http.ResponseWriter, r *http.Request, u 
 		return nil
 	}
 	if kind.Kind == "cover" {
-		doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/metadata-review/cover", string(raw), nil, nil)
+		doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/drafts", string(raw), nil, nil)
 		if err != nil {
 			return err
 		}

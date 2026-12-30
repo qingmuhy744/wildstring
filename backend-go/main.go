@@ -54,6 +54,7 @@ type server struct {
 	dummyHash         string
 	podcastHTTP       *http.Client
 	providerTransport http.RoundTripper
+	providerPreviews  providerPreviewCache
 	agentTransport    http.RoundTripper
 	diagnostics       *diagnosticState
 	transcoding       *transcodeCache

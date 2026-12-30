@@ -147,22 +147,32 @@ func providerReleaseConflict(ctx context.Context, tx pgx.Tx, trackID, provider, 
 type providerCoverSuggestion struct {
 	ID, Track, URL, Provider, Release string
 	Version                           int
+	Library                           string
+	CoverPath                         *string
 }
 
 func (s *server) loadProviderCover(ctx context.Context, r *http.Request, u user, id string) (providerCoverSuggestion, error) {
 	var candidate providerCoverSuggestion
 	candidate.ID = id
-	err := s.db.QueryRow(ctx, `SELECT track_id,cover_url,provider,coalesce(match->>'release_id',''),metadata_version
+	var invalid bool
+	err := s.db.QueryRow(ctx, `SELECT track_id,cover_url,provider,coalesce(match->>'release_id',''),metadata_version,cover_invalid
 	 FROM music_provider_suggestions WHERE id=$1 AND cover_url IS NOT NULL`, id).
-		Scan(&candidate.Track, &candidate.URL, &candidate.Provider, &candidate.Release, &candidate.Version)
+		Scan(&candidate.Track, &candidate.URL, &candidate.Provider, &candidate.Release, &candidate.Version, &invalid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return candidate, failure(404, "suggestion_not_found")
 	}
 	if err != nil {
 		return candidate, err
 	}
-	_, err = findEditableTrack(ctx, s.db, catalogArgs(r, u), candidate.Track)
-	return candidate, err
+	track, err := findEditableTrack(ctx, s.db, catalogArgs(r, u), candidate.Track)
+	if err != nil {
+		return candidate, err
+	}
+	if invalid {
+		return candidate, errProviderCoverGone
+	}
+	candidate.Library, candidate.CoverPath = track.LibraryID, track.CoverPath
+	return candidate, nil
 }
 
 func (s *server) providerCoverPreview(w http.ResponseWriter, r *http.Request, u user) error {
@@ -171,30 +181,29 @@ func (s *server) providerCoverPreview(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
-	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
+	image, err := s.providerPreview(ctx, candidate)
 	if err != nil {
 		return err
 	}
-	image, err := s.fetchProviderCover(ctx, cfg, creds, candidate.URL, 350)
-	if err != nil {
-		return failure(502, providerRequestError(err).Code)
+	data := image.thumbnail
+	if r.URL.Query().Get("size") == "original" {
+		data = image.original
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, err = w.Write(image)
-	return err
+	w.Header().Set("X-Cover-SHA256", image.sha)
+	privateJPEG(w, r, data, "private, no-store")
+	return nil
 }
 
 func (s *server) prepareProviderCover(ctx context.Context, candidate providerCoverSuggestion) (string, error) {
-	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
+	image, err := s.providerPreview(ctx, candidate)
 	if err != nil {
 		return "", err
 	}
-	image, err := s.fetchProviderCover(ctx, cfg, creds, candidate.URL, 1200)
-	if err != nil {
-		return "", failure(502, providerRequestError(err).Code)
-	}
-	if err = s.media.MkdirAll("provider-covers", 0700); err != nil {
+	return s.saveProviderCover(image.original)
+}
+
+func (s *server) saveProviderCover(image []byte) (string, error) {
+	if err := s.media.MkdirAll("provider-covers", 0700); err != nil {
 		return "", err
 	}
 	id, err := agentID()
