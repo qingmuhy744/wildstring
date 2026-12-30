@@ -27,12 +27,13 @@ import { AssistantSteps } from './assistant-steps';
 import { runRequest, subscribeRunEvents } from './agent-stream';
 import type { RunEvent } from './agent-stream';
 import {
+  AssistantLoading,
   DiagnosticId,
   errorFeedback,
   localDate,
   RefreshWorkspace,
   StateBadge,
-  useWorkspaceResource,
+  type useWorkspaceResource,
   WorkspaceHeader,
   WorkspaceNotice,
 } from './workspace-ui';
@@ -51,11 +52,13 @@ export function Assistant({
   initialContext,
   reader,
   onOpenDrafts,
+  sessions,
   ...actions
 }: DraftActions & {
   initialContext?: AssistantContext;
   reader?: ReaderChat;
   onOpenDrafts?: OpenDrafts;
+  sessions: ReturnType<typeof useWorkspaceResource<AgentPage<Conversation>>>;
 }) {
   const { t, i18n } = useTranslation();
   const { onDraft } = actions;
@@ -84,12 +87,7 @@ export function Assistant({
       ].join('\n') + '\n\n'
     : '';
   const sendMode = useAssistantSendMode();
-  const sessions = useWorkspaceResource<AgentPage<Conversation>>(
-      reader
-        ? `/agent/conversations?scope=book&book_id=${encodeURIComponent(reader.book_id)}&limit=100`
-        : '/agent/conversations?limit=100',
-    ),
-    connections = useModelConnections();
+  const connections = useModelConnections();
   const [selected, setSelected] = useState<string | null>(null),
     [conversation, setConversation] = useState<Conversation | null>(null),
     [historyOpen, setHistoryOpen] = useState(!reader),
@@ -302,6 +300,8 @@ export function Assistant({
       active?.abort();
     };
   }, [selected, busy, runningId]);
+  // Keep a draft usable if history failed on entry and is being retried.
+  const opening = !reader && sessions.loading && !sessions.value && !content && !selected && !busy;
   useLayoutEffect(() => {
     const node = textarea.current;
     if (!node || CSS.supports('field-sizing', 'content')) return;
@@ -318,7 +318,7 @@ export function Assistant({
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [content]);
+  }, [content, opening]);
 
   useLayoutEffect(() => {
     const node = messages.current;
@@ -333,6 +333,8 @@ export function Assistant({
       node.scrollTop = node.scrollHeight;
     }
   }, [conversation, content, running]);
+
+  if (opening) return <AssistantLoading />;
 
   const exhausted = connections.access?.remaining === 0;
   async function send(retry?: AgentRun) {
@@ -740,7 +742,7 @@ export function Assistant({
         </WorkspaceHeader>
       )}
       <WorkspaceNotice
-        error={error || readError || sessions.error || connections.error}
+        error={error || readError || (reader && sessions.error) || connections.error}
         notice={running ? '' : notice}
         unavailable={sessions.unsupported}
       />
@@ -839,6 +841,7 @@ export function Assistant({
                 </button>
               )}
             </div>
+            {!reader && <WorkspaceNotice error={sessions.error} />}
             <div
               className="assistant-messages"
               ref={messages}
