@@ -3,12 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/net/http/httpproxy"
 )
 
 var invalidPodcastURL = errors.New("invalid podcast URL")
@@ -110,4 +115,65 @@ func podcastHTTP() *http.Client {
 			return validatePodcastURL(r.URL)
 		},
 	}
+}
+
+// Direct connections (including NO_PROXY) always use the public-address dialer.
+// Only a configured proxy may resolve the remote host on our behalf.
+type podcastTransport struct {
+	direct http.RoundTripper
+	proxy  atomic.Pointer[http.Transport]
+}
+
+func (s *server) initPodcastHTTP(ctx context.Context) {
+	s.podcastHTTP = podcastHTTP()
+	s.podcastRoutes.direct = s.podcastHTTP.Transport
+	s.podcastHTTP.Transport = &s.podcastRoutes
+	settings, creds, _, err := s.loadProviders(ctx, s.db, false)
+	if err != nil {
+		log.Print("podcast network policy unavailable, remote requests disabled until settings are saved")
+	}
+	s.podcastRoutes.configure(settings.ProxyMode, creds.ProxyURL)
+}
+
+func (t *podcastTransport) configure(mode, raw string) {
+	var next *http.Transport
+	if mode != "direct" {
+		next = http.DefaultTransport.(*http.Transport).Clone()
+		next.ResponseHeaderTimeout = 15 * time.Second
+		if mode == "environment" {
+			env := httpproxy.FromEnvironment()
+			all := environment("ALL_PROXY", os.Getenv("all_proxy"))
+			if env.HTTPProxy == "" {
+				env.HTTPProxy = all
+			}
+			if env.HTTPSProxy == "" {
+				env.HTTPSProxy = all
+			}
+			resolve := env.ProxyFunc()
+			next.Proxy = func(r *http.Request) (*url.URL, error) { return resolve(r.URL) }
+		} else {
+			proxy, err := parseProviderProxy(raw)
+			if err != nil || proxy == nil {
+				next.Proxy = func(*http.Request) (*url.URL, error) { return nil, errors.New("podcast proxy unavailable") }
+			} else {
+				next.Proxy = http.ProxyURL(proxy)
+			}
+		}
+	}
+	if old := t.proxy.Swap(next); old != nil {
+		old.CloseIdleConnections()
+	}
+}
+
+func (t *podcastTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if p := t.proxy.Load(); p != nil {
+		proxy, err := p.Proxy(r)
+		if err != nil {
+			return nil, err
+		}
+		if proxy != nil {
+			return p.RoundTrip(r)
+		}
+	}
+	return t.direct.RoundTrip(r)
 }

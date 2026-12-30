@@ -53,6 +53,8 @@ type server struct {
 	secureCookie      bool
 	dummyHash         string
 	podcastHTTP       *http.Client
+	podcastRoutes     podcastTransport
+	artworkJobs       chan string
 	providerTransport http.RoundTripper
 	providerPreviews  providerPreviewCache
 	agentTransport    http.RoundTripper
@@ -235,7 +237,8 @@ func run() error {
 	if _, err := os.Stat(webDir + "/index.html"); err != nil {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
-	s := &server{db: db, media: media, dataDir: dataDir, podcastHTTP: podcastHTTP(), catalogCache: newCatalogCache()}
+	s := &server{db: db, media: media, dataDir: dataDir, catalogCache: newCatalogCache()}
+	s.initPodcastHTTP(setup)
 	switch strings.ToLower(os.Getenv("WILDSTRING_COOKIE_SECURE")) {
 	case "1", "true", "t", "yes", "y", "on":
 		s.secureCookie = true
@@ -294,6 +297,8 @@ func run() error {
 	}
 	startWorker(s.backfillMediaSizes)
 	startWorker(s.runPodcastJobs)
+	s.artworkJobs = make(chan string, 64)
+	startWorker(s.runPodcastArtwork)
 	startWorker(s.runPodcastRefresh)
 	startWorker(s.processPodcastCleanup)
 	startWorker(s.runPodcastBackfill)

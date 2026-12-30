@@ -525,3 +525,148 @@ func TestPodcastQueueVisibility(t *testing.T) {
 		t.Fatal("loading the queue did not remove a revoked episode")
 	}
 }
+
+func TestPodcastNetworkPolicy(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	var calls atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Host != "feeds.example" {
+			t.Errorf("unexpected proxy target %s", r.URL.Host)
+			w.WriteHeader(400)
+			return
+		}
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "http://127.0.0.1/private", 302)
+			return
+		}
+		fmt.Fprint(w, `<rss><channel><title>network</title><item><guid>a</guid><enclosure url="https://feeds.example/a.mp3"/></item></channel></rss>`)
+	}))
+	defer proxy.Close()
+	for _, key := range []string{"http_proxy", "no_proxy", "all_proxy", "REQUEST_METHOD"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "local.example")
+	s.initPodcastHTTP(ctx)
+	feed, _ := feedURL("http://feeds.example/feed")
+	check := func(want int32) {
+		t.Helper()
+		if got, err := s.loadRSS(ctx, feed); err != nil || got.title != "network" || calls.Load() != want {
+			t.Fatalf("bad proxied fetch: calls=%d err=%v", calls.Load(), err)
+		}
+	}
+	check(1)
+	save := func(body string) {
+		t.Helper()
+		if err := s.saveProviderConfig(httptest.NewRecorder(), httptest.NewRequest("PUT", "/", strings.NewReader(body)), user{Profile: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Replace the guarded dialer with a deterministic offline network.
+	s.podcastRoutes.direct = contractTransport(func(*http.Request) (*http.Response, error) { return nil, io.EOF })
+	noProxy, _ := feedURL("http://local.example/feed")
+	if _, err := s.loadRSS(ctx, noProxy); err != failure(502, "podcast_feed_fetch_failed") || calls.Load() != 1 {
+		t.Fatal("NO_PROXY ignored", err)
+	}
+	save(`{"version":1,"proxy_mode":"direct"}`)
+	if _, err := s.loadRSS(ctx, feed); err != failure(502, "podcast_feed_fetch_failed") || calls.Load() != 1 {
+		t.Fatal("direct ignored", err)
+	}
+	save(fmt.Sprintf(`{"version":2,"proxy_mode":"custom","proxy_url":%q}`, proxy.URL))
+	check(2)
+	redirect, _ := feedURL("http://feeds.example/redirect")
+	if _, err := s.loadRSS(ctx, redirect); err != failure(422, "podcast_feed_invalid") || calls.Load() != 3 {
+		t.Fatal("unsafe redirect reached proxy", err)
+	}
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("ALL_PROXY", "")
+	restarted := &server{db: s.db, media: s.media}
+	restarted.initPodcastHTTP(ctx)
+	s = restarted
+	check(4)
+}
+
+func TestPodcastArtworkOfflineAndRefresh(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if err := bootstrapOwner(ctx, s.db, "synthetic-cover-password"); err != nil {
+		t.Fatal(err)
+	}
+	var owner user
+	if err := s.db.QueryRow(ctx, "SELECT id FROM users WHERE profile='owner'").Scan(&owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	const feed = "https://shows.example/feed"
+	const imageURL = "https://images.example/album.jpg"
+	const listing = `{"results":[{"collectionId":123,"collectionName":"Sample","feedUrl":"https://shows.example/feed","artworkUrl600":"https://images.example/album.jpg"}]}`
+	picture := makeTestJPEG(t, 60, 60)
+	if _, err := s.db.Exec(ctx, "INSERT INTO podcast_directory_cache VALUES('search:sample',$1,now()+interval '10 minutes')", listing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, "INSERT INTO podcast_artwork_sources VALUES($1,$2,$3,now()+interval '1 hour')", tokenHash(imageURL), imageURL, picture); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	s.podcastHTTP = &http.Client{Transport: contractTransport(func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		return nil, io.EOF
+	})}
+	item := loadedFeed{url: feed, input: feed, title: "Sample", cover: "https://blocked.example/show.jpg"}
+	item.verifiedID, item.directoryCover = s.verifiedDirectoryItem(ctx, "123", feed)
+	if item.directoryCover != imageURL || requests.Load() != 0 {
+		t.Fatal("cached Apple identity not reused")
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	id, err := storeRSSFeed(ctx, tx, item, "", feedInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family',$1)", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, "DELETE FROM podcast_artwork_sources; UPDATE podcast_show_artwork SET fetched_at=now()-interval '8 days'"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []byte {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.SetPathValue("show", id)
+		w := httptest.NewRecorder()
+		if err := s.programmeCover(w, r, owner); err != nil {
+			t.Fatal(err)
+		}
+		return w.Body.Bytes()
+	}
+	if !bytes.Equal(read(), picture) || requests.Load() != 0 {
+		t.Fatal("stale art waited for network")
+	}
+	if err := s.refreshPodcastArtwork(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := requests.Load(); n != 2 || !bytes.Equal(read(), picture) || requests.Load() != n {
+		t.Fatalf("offline refresh lost the saved cover, requests=%d", n)
+	}
+	replacement := makeTestJPEG(t, 100, 75)
+	s.podcastHTTP.Transport = contractTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != imageURL {
+			return nil, io.EOF
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(replacement))}, nil
+	})
+	if err := s.refreshPodcastArtwork(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if v := read(); bytes.Equal(v, picture) || !validMusicCover(v) {
+		t.Fatal("verified fallback not refreshed")
+	}
+	if _, art := s.verifiedDirectoryItem(ctx, "123", "https://other.example/feed"); art != "" {
+		t.Fatal("mismatched RSS borrowed cover")
+	}
+}
