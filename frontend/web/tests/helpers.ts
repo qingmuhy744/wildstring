@@ -386,9 +386,16 @@ export async function captureExperience(page: Page, name: string, widths = [1360
   await page.emulateMedia({ colorScheme: null });
 }
 
-export async function expectContrast(label: Locator) {
+export async function expectRenderedTheme(page: Page, theme: 'light' | 'dark') {
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme', theme);
+  await expect(root).toHaveCSS('color-scheme', theme);
+  await expectContrast(root, theme);
+}
+
+export async function expectContrast(label: Locator, theme?: 'light' | 'dark') {
   await expect(label).toBeVisible();
-  const ratio = await label.evaluate(async (element) => {
+  const { ratio, light } = await label.evaluate(async (element) => {
     function rgba(color: string) {
       const channels = color.match(/-?[\d.]+/g)!.map(Number);
       const scale = color.startsWith('color(srgb') ? 255 : 1;
@@ -437,9 +444,13 @@ export async function expectContrast(label: Locator) {
     const background = layers.reduce((behind, color) => over(color, behind));
     const ink = luminance(over(rgba(getComputedStyle(element).color), background));
     const surface = luminance(background);
-    return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
+    return {
+      ratio: (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05),
+      light: surface > ink,
+    };
   });
-  expect(ratio, `contrast for ${await label.innerText()}`).toBeGreaterThanOrEqual(4.5);
+  if (theme) expect(light ? 'light' : 'dark', '实际前景与底色').toBe(theme);
+  expect(ratio, `contrast for ${theme ?? (await label.innerText())}`).toBeGreaterThanOrEqual(4.5);
 }
 
 export async function mockAssistantModel(page: Page) {
@@ -525,7 +536,9 @@ export async function assertLayoutInvariants(page: Page) {
     const controls = visible(
       '[data-control], [data-control-row] > button:not(.icon-button,.play-button,.transport-button), [data-control-row] > input:is([type=text],[type=search],:not([type]))',
     );
-    const popups = visible('[role=menu],[role=listbox],[role=tooltip]');
+    const popups = visible(
+      '[role=menu],[role=listbox],[role=tooltip],.ws-action-popover:popover-open',
+    );
     if (document.documentElement.scrollWidth > innerWidth) errors.add('页面横向溢出');
     for (const row of rows) {
       const group = controls.filter((c) => c.closest('[data-control-row]') === row);
@@ -565,6 +578,8 @@ export async function assertLayoutInvariants(page: Page) {
         menu.id &&
         document.querySelector(
           '[aria-controls="' +
+            CSS.escape(menu.id) +
+            '"],[popovertarget="' +
             CSS.escape(menu.id) +
             '"],[aria-describedby~="' +
             CSS.escape(menu.id) +

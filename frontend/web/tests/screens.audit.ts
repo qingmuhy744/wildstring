@@ -2,6 +2,11 @@ import { expect } from '@playwright/test';
 import {
   test,
   assertLayoutInvariants,
+  expectRenderedTheme,
+  expectSelectArrow,
+  chooseOption,
+  expectSidebarAligned,
+  waitForEntrance,
   login,
   section,
   readingModel,
@@ -10,6 +15,23 @@ import {
   leaveSettings,
   manageTab,
 } from './helpers';
+
+test('手机登录时外观选择器显示当前值和箭头', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const appearance = page.getByRole('combobox', { name: '外观模式' });
+  for (const theme of ['dark', 'light'] as const) {
+    await expectSelectArrow(appearance);
+    await chooseOption(appearance, theme);
+    await expectRenderedTheme(page, theme);
+    await expect(appearance).toHaveAttribute('data-value', theme);
+    await assertLayoutInvariants(page);
+    await page.screenshot({
+      path: info.outputPath(`login-390-${theme}.png`),
+      animations: 'disabled',
+    });
+  }
+});
 
 test('合成库逐页检查可见工具栏与页面边界', async ({ page }, info) => {
   await login(page);
@@ -31,24 +53,47 @@ test('合成库逐页检查可见工具栏与页面边界', async ({ page }, inf
   async function review(name: string) {
     await test.step(name, async () => {
       await expect(page.locator('.app-shell')).toBeVisible();
-      await expect(
-        page.locator('main [role=status]:visible').filter({ hasText: /^正在(加载|打开|读取)/ }),
-      ).toHaveCount(0);
+      await expect(page.getByRole('main')).toBeVisible();
+      const pending = page.locator('main [role=status]:visible').filter({
+        hasText: /^(?:正在)?(?:加载|打开|读取|载入|拉取)/,
+      });
+      await expect(pending).toHaveCount(0);
       await expect(
         page.locator(
-          '.bookshelf-loading:visible,.podcasts-loading:visible,.assistant-page[aria-busy=true]:visible',
+          'main [aria-busy=true]:visible,.bookshelf-loading:visible,.podcasts-loading:visible,.home-loading:visible,.album-view-skeleton:visible',
         ),
       ).toHaveCount(0);
+      if (name === '书架')
+        await expect(page.getByText('海边来信', { exact: true }).first()).toBeVisible();
+      if (name === '助手') await expect(page.locator('.assistant-composer')).toBeVisible();
       for (const width of [1440, 930]) {
         await page.setViewportSize({ width, height: 850 });
         for (const theme of ['light', 'dark'] as const) {
           await page.emulateMedia({ colorScheme: theme });
-          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await expectRenderedTheme(page, theme);
+          await expectSidebarAligned(page);
+          await expect(pending).toHaveCount(0);
+          await assertLayoutInvariants(page);
           await page.screenshot({
             path: info.outputPath(name + '-' + width + '-' + theme + '.png'),
             animations: 'disabled',
           });
+        }
+        if (name === '全部歌曲') {
+          const row = page.getByRole('table', { name: '歌曲列表' }).getByRole('row').nth(1);
+          const more = row.locator('.track-more');
+          const before = await row.boundingBox();
+          await more.press('Enter');
+          const popup = row.locator('.track-popover');
+          const actions = popup.getByRole('button', { disabled: false });
+          await expect(actions.first()).toBeFocused();
+          await waitForEntrance(popup);
           await assertLayoutInvariants(page);
+          await page.keyboard.press('End');
+          await expect(actions.last()).toBeFocused();
+          await page.keyboard.press('Escape');
+          await expect(more).toBeFocused();
+          expect(await row.boundingBox()).toEqual(before);
         }
       }
     });

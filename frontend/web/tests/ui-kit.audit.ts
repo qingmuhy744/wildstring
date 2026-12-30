@@ -1,12 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { assertLayoutInvariants, waitForEntrance } from './helpers';
+import { assertLayoutInvariants, expectRenderedTheme, waitForEntrance } from './helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test('控件、键盘与临界位置的菜单 · ' + theme, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: theme });
     await page.goto('/__ui-kit/');
     await expect(page.getByRole('heading', { name: '界面组件' })).toBeVisible();
-    for (const width of [1360, 930]) {
+    await expectRenderedTheme(page, theme);
+    await expect(
+      page.getByRole('tab', { name: theme === 'dark' ? '深色' : '浅色' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    for (const width of [1440, 930]) {
       await page.setViewportSize({ width, height: 800 });
       await assertLayoutInvariants(page);
       expect(
@@ -14,8 +18,33 @@ for (const theme of ['light', 'dark'] as const) {
           .locator('input[type=search]')
           .evaluateAll((items) => items.map((i) => i.getBoundingClientRect().height)),
       ).toEqual([32, 38, 44]);
-      await page.screenshot({ path: info.outputPath('kit-' + width + '.png') });
+      const controls = await page.locator('[data-control]').evaluateAll((items) =>
+        items.map((el) => {
+          const { height, width } = el.getBoundingClientRect();
+          const { fontSize, borderRadius } = getComputedStyle(el);
+          return {
+            size: el.getAttribute('data-size'),
+            height,
+            fontSize,
+            borderRadius,
+            square: !el.hasAttribute('data-icon-only') || width === height,
+          };
+        }),
+      );
+      const sizes = { sm: [32, '12px'], md: [38, '13px'], lg: [44, '14px'] };
+      for (const { size, height, fontSize, borderRadius, square } of controls) {
+        expect([height, fontSize]).toEqual(sizes[size as keyof typeof sizes]);
+        expect(borderRadius).toBe(controls[0].borderRadius);
+        expect(square).toBeTruthy();
+      }
+      await page.screenshot({ path: info.outputPath('kit-' + width + '-' + theme + '.png') });
     }
+    const autoplay = page.getByRole('switch', { name: '自动播放' });
+    await autoplay.press('Space');
+    await expect(autoplay).not.toBeChecked();
+    await autoplay.press('Space');
+    await expect(autoplay).toBeChecked();
+    await expect(page.getByRole('button', { name: '同步中' })).toBeDisabled();
     const select = page.getByRole('combobox', { name: '音乐库 md' });
     await select.press('Enter');
     const list = page.getByRole('listbox');
@@ -121,10 +150,14 @@ for (const reduced of [false, true]) {
     const open = page.getByRole('button', { name: '打开待播' });
     const frames = await open.evaluate(async (btn, reduced) => {
       const values: number[] = [];
+      const anchor = btn.getBoundingClientRect();
+      let drift = 0;
       const sample = async () => {
         const start = performance.now();
         do {
           await new Promise(requestAnimationFrame);
+          const box = btn.getBoundingClientRect();
+          drift = Math.max(drift, Math.abs(box.left - anchor.left), Math.abs(box.top - anchor.top));
           values.push(document.querySelector('dialog')?.getBoundingClientRect().x ?? innerWidth);
         } while (performance.now() - start < (reduced ? 120 : 480));
       };
@@ -133,9 +166,12 @@ for (const reduced of [false, true]) {
       const enter = values.splice(0);
       (document.querySelector('.dialog-close') as HTMLButtonElement).click();
       await sample();
-      return [enter, values];
+      return { edges: [enter, values], drift, right: innerWidth };
     }, reduced);
-    for (const [i, v] of frames.entries()) {
+    expect(frames.drift).toBeLessThan(0.5);
+    expect(frames.edges[0].at(-1)).toBeLessThan(frames.right);
+    expect(frames.edges[1].at(-1)).toBe(frames.right);
+    for (const [i, v] of frames.edges.entries()) {
       expect(v.length).toBeGreaterThan(2);
       expect(v.slice(-3).every((x) => Math.abs(x - v.at(-1)!) < 0.5)).toBeTruthy();
       expect(v.every((x, j) => !j || (x - v[j - 1]) * (i ? 1 : -1) >= -0.5)).toBeTruthy();

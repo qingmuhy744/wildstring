@@ -345,7 +345,7 @@ shots: ## Capture screenshots through scripts/agent_shot.sh
 dependency-audit: ## Audit complete Web and provider npm lockfiles, including build dependencies
 	$(PYTHON) scripts/audit_web_dependencies.py
 
-ci: check dependency-audit test test-ui test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
+ci: check dependency-audit test test-ui audit-ui test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
 	$(UV) lock --check --project scripts
 
 health: ## Check the local Go API
