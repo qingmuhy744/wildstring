@@ -104,7 +104,18 @@ class BookPlayerLayoutTest {
                         val color = frame.getPixel(x, sampleY)
                         return (rect.top.toInt() - 1..sampleY).first { frame.getPixel(x, it) == color }.toFloat()
                     }
-                    val coverTop = edge(bounds, bounds.center.x.toInt(), (bounds.top + bounds.height * 0.35f).toInt())
+                    val coverX = bounds.center.x.toInt()
+                    val bg = frame.getPixel(coverX, (bounds.top.toInt() - 4).coerceAtLeast(0))
+                    val bgR = android.graphics.Color.red(bg)
+                    val bgG = android.graphics.Color.green(bg)
+                    val bgB = android.graphics.Color.blue(bg)
+                    fun differsFromBg(pixel: Int): Boolean = maxOf(
+                        kotlin.math.abs(android.graphics.Color.red(pixel) - bgR),
+                        kotlin.math.abs(android.graphics.Color.green(pixel) - bgG),
+                        kotlin.math.abs(android.graphics.Color.blue(pixel) - bgB),
+                    ) >= 8
+                    val coverTop = ((bounds.top.toInt() - 2).coerceAtLeast(0)..(bounds.bottom.toInt() + smallPull.toInt()).coerceAtMost(frame.height - 1))
+                        .first { differsFromBg(frame.getPixel(coverX, it)) }.toFloat()
                     val playTop = edge(play, (play.left + play.width * 0.25f).toInt(), (play.top + play.height * 0.65f).toInt())
                     frame.recycle()
                     return coverTop to playTop

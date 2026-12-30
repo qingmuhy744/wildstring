@@ -41,15 +41,22 @@ internal fun bookActions(book: BookSummary): List<AssistantShortcut> {
 @Composable
 internal fun AssistantQuickActions(
     vm: MusicViewModel, title: String, actions: List<AssistantShortcut>, onAsk: (AssistantEntry) -> Unit,
+    compact: Boolean = false,
 ) {
     val exhausted = LocalAiAccess.current?.remaining == 0L
     var open by remember { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf<Int?>(null) }
     Box {
-        TextButton({ open = true }, Modifier.testTag("assistant-quick")) {
-            Icon(Icons.Default.AutoAwesome, null)
-            Spacer(Modifier.width(WildStringSpacing.inline))
-            Text(stringResource(R.string.ai_quick))
+        if (compact) {
+            IconButton({ open = true }, Modifier.testTag("assistant-quick")) {
+                Icon(Icons.Default.AutoAwesome, stringResource(R.string.ai_quick), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            TextButton({ open = true }, Modifier.testTag("assistant-quick")) {
+                Icon(Icons.Default.AutoAwesome, null)
+                Spacer(Modifier.width(WildStringSpacing.inline))
+                Text(stringResource(R.string.ai_quick))
+            }
         }
         DropdownMenu(open, { open = false }) {
             if (exhausted) DropdownMenuItem(text = { Text(stringResource(R.string.ai_limit_reached)) }, onClick = {}, enabled = false)
