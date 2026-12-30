@@ -1,4 +1,4 @@
-import { Select } from './ui/controls';
+import { Button, PageHeader, Select, TwoPaneSplitShell } from './ui';
 import { useEffect, useRef, type ReactNode, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
@@ -36,41 +36,44 @@ export function SettingsLayout({
   }, [selected]);
   return (
     <section className="settings-center" aria-label={title}>
-      <header className="settings-page-header">
-        <button className="text-button settings-back" onClick={onBack}>
+      <PageHeader className="settings-page-heading">
+        <Button variant="ghost" className="settings-back" onClick={onBack}>
           <span aria-hidden="true">←</span> {t('settings.backWorkspace')}
-        </button>
-        <div className="settings-page-heading">
-          <h1 ref={heading} tabIndex={-1}>
-            {title}
-          </h1>
+        </Button>
+        <h1 ref={heading} tabIndex={-1}>
+          {title}
+        </h1>
+        <div className="settings-category-picker">
           <Select
-            className="settings-category-picker"
             aria-label={t('settings.categories')}
             value={category.id}
             onValueChange={onSelect}
             items={categories.map((item) => ({ value: item.id, label: item.label }))}
           />
         </div>
-      </header>
-      <div className="settings-columns">
-        <nav className="settings-category-nav" aria-label={t('settings.categories')}>
-          {categories.map((item) => (
-            <button
-              key={item.id}
-              title={item.description}
-              aria-current={selected === item.id ? 'page' : undefined}
-              onClick={() => onSelect(item.id)}
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </nav>
+      </PageHeader>
+      <TwoPaneSplitShell
+        className="settings-columns"
+        sidebar={
+          <nav className="settings-category-nav" aria-label={t('settings.categories')}>
+            {categories.map((item) => (
+              <button
+                key={item.id}
+                title={item.description}
+                aria-current={selected === item.id ? 'page' : undefined}
+                onClick={() => onSelect(item.id)}
+              >
+                <Icon name={item.icon} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        }
+      >
         <section className="settings-content" aria-label={category.label}>
           {children}
         </section>
-      </div>
+      </TwoPaneSplitShell>
     </section>
   );
 }

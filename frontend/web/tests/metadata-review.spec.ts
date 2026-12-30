@@ -147,7 +147,7 @@ async function fixture(
   });
   await login(page);
   if (options.fromReview) {
-    await section(page, '待确认');
+    await section(page, '待核对资料');
     await page.getByRole('button', { name: '核对歌曲资料', exact: true }).click();
   } else {
     await section(page, '管理');

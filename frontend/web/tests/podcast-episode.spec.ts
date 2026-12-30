@@ -495,7 +495,7 @@ test('多选读取失败可重试，缺少节点只提示配置，关闭后保�
   const trigger = bar.getByRole('button', { name: '生成逐字稿' });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '生成逐字稿' });
-  await expect(dialog.getByRole('status')).toContainText('管理中心 → 算力节点');
+  await expect(dialog.getByRole('status')).toContainText('管理中心 → 算力与任务 → 算力节点');
   await expect(dialog.getByRole('combobox', { name: '转写模式' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: '加入转写队列' })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -519,7 +519,7 @@ test('资料编辑能改节目与筛选后的原稿段落，不显示管理任�
   ).toBeTruthy();
   await page.reload();
   await section(page, '播客');
-  await page.getByRole('button', { name: '播客库', exact: true }).click();
+  await page.getByRole('tab', { name: '播客库', exact: true }).click();
   await expect(page.getByText('午后广播测试', { exact: true })).toBeVisible();
   await captureThemes(page, page.locator('.podcasts-overview'), info, 'library-browse', {
     viewport: true,

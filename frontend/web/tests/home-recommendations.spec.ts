@@ -86,13 +86,13 @@ test('推荐直接续播和阅读，专辑、书籍与助手返回后仍在推�
     },
   });
   expect(progress.ok()).toBeTruthy();
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   const before = await audio(page);
-  await section(page, '推荐');
-  const home = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const home = page.getByRole('region', { name: '主页', exact: true });
   const resume = home.getByRole('region', { name: '继续体验' });
   await expect(resume.getByRole('button')).toHaveCount(3);
   await expect(home.getByRole('heading', { name: '关注的播客更新' })).toBeVisible();
@@ -117,7 +117,7 @@ test('推荐直接续播和阅读，专辑、书籍与助手返回后仍在推�
   await expect(page.getByRole('dialog', { name: title }).getByRole('article')).toContainText(
     '山里落了雪。',
   );
-  await page.getByRole('button', { name: /返回 推荐/ }).click();
+  await page.getByRole('button', { name: /返回 主页/ }).click();
   await expect(home).toBeVisible();
   await expect(home.getByRole('heading', { name: '最近加入的书籍' })).toBeVisible();
   await home.locator('.home-additions').scrollIntoViewIfNeeded();
@@ -128,11 +128,11 @@ test('推荐直接续播和阅读，专辑、书籍与助手返回后仍在推�
     .getByRole('button', { name: /冬日旅行笔记/ })
     .click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
-  await page.getByRole('button', { name: /返回 推荐/ }).click();
+  await page.getByRole('button', { name: /返回 主页/ }).click();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
   await home.getByRole('button', { name: /合成测试专辑/ }).click();
   await expect(page.getByRole('heading', { name: '合成测试专辑' })).toBeVisible();
-  await page.getByRole('button', { name: /返回 推荐/ }).click();
+  await page.getByRole('button', { name: /返回 主页/ }).click();
   await home.getByRole('button', { name: /问助手/ }).click();
   await expect(page.getByLabel('给助手的消息', { exact: true })).toBeVisible();
   await page.goBack();
@@ -155,8 +155,8 @@ test('推荐加载失败可独立重试，隐藏音乐库后仍有关注播客�
     },
     { times: 1 },
   );
-  await section(page, '推荐');
-  const home = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const home = page.getByRole('region', { name: '主页', exact: true });
   await expect(home.getByRole('button', { name: '播放推荐' })).toBeEnabled();
   await captureThemes(page, home, info, 'loading');
   release();
@@ -181,7 +181,7 @@ test('推荐加载失败可独立重试，隐藏音乐库后仍有关注播客�
     });
   });
 
-  await section(page, '推荐');
+  await section(page, '主页');
   await expect(home.getByRole('heading', { name: '关注的播客更新' })).toBeVisible();
   await expect(home.getByRole('button', { name: '播放推荐' })).toHaveCount(0);
   await expect(home.getByRole('heading', { name: /最近加入|继续体验/ })).toHaveCount(0);

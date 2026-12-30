@@ -346,6 +346,13 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
   await expect(grid).toContainText('听至 48%');
   await expect(grid.getByRole('group', { name: '江南往事' }).getByRole('button')).toHaveCount(2);
   await expect(grid.getByRole('group', { name: '冬日来信' })).toHaveCount(0);
+  const covers = grid.locator('.ws-book-cover');
+  await expect(covers).toHaveCount(items.length);
+  for (const cover of await covers.all()) {
+    const bounds = (await cover.boundingBox())!;
+    expect(Math.abs(bounds.height - bounds.width * 1.5)).toBeLessThan(1);
+  }
+  await expect(grid.locator('.ws-book-title').filter({ hasText: '冬日来信' })).toBeVisible();
   await captureExperience(page, 'book-cards');
   await grid.locator('[data-book-id="' + id + '"]').click();
   await page.getByRole('button', { name: '编辑书籍' }).click();
@@ -661,6 +668,11 @@ test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMob
     await expect(card).toContainText('读至 第一章');
     await expect(card).toContainText('听至 第二章 · 0:00');
     const quick = page.getByRole('group', { name: title, exact: true });
+    const single = page.locator('.shelf-volumes[data-sparse]');
+    await expect(single).toBeVisible();
+    const cover = (await card.locator('.ws-book-cover').boundingBox())!;
+    const description = (await card.locator('.bookshelf-card-body').boundingBox())!;
+    expect(cover.x + cover.width).toBeLessThan(description.x);
     await expect(quick.getByRole('button', { name: '继续收听' })).toHaveClass(/primary/);
     await expect(quick.getByRole('button', { name: '继续阅读' })).toBeVisible();
     await card.click();
@@ -795,7 +807,7 @@ test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMob
       animations: 'disabled',
     });
     await setPaper('深色阅读');
-    await expect(mark).toHaveCSS('color', 'rgb(243, 243, 243)');
+    await expect(mark).toHaveCSS('color', 'rgb(244, 241, 236)');
     await page.screenshot({
       path: info.outputPath('custom-mark-dark.png'),
       animations: 'disabled',
@@ -1288,7 +1300,9 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
   await chooseOption(status, 'in_progress');
   await expect(page.getByRole('button', { name: title, exact: false })).toBeVisible();
   await chooseOption(status, 'all');
-  const resume = page.getByRole('button', { name: `继续阅读《${title}》`, exact: true });
+  const resume = page
+    .getByRole('group', { name: title, exact: true })
+    .getByRole('button', { name: '继续阅读', exact: true });
   await expect(resume).toBeVisible();
   await expect(
     page
@@ -1764,7 +1778,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
     expect(scanReads).toBe(reads + 1);
   }
 
-  await manageTab(page, '元数据来源');
+  await manageTab(page, '书目来源');
   const sourcesPanel = page.getByRole('region', { name: '元数据来源', exact: true });
   await expect(sourcesPanel.getByRole('checkbox', { name: 'Apple iTunes' })).toBeChecked();
   await expect(sourcesPanel.getByRole('checkbox', { name: 'Open Library' })).toBeChecked();
@@ -1902,7 +1916,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await page.getByRole('button', { name: '返回书架', exact: true }).click();
 
     // The system session follows the active player without needing a pause.
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     await page.getByRole('button', { name: '播放全部', exact: true }).click();
     await expect
       .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title))
@@ -1935,9 +1949,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect
       .poll(() => page.evaluate(() => navigator.mediaSession.playbackState))
       .toBe('playing');
-    if (info.project.name === 'mobile')
-      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'tracks');
-    else await page.locator('.sidebar').getByRole('button', { name: '歌曲' }).first().click();
+    await section(page, '歌曲');
     await expect(playerBar).toContainText(audioBook.title);
     await expect(page.locator('.book-audio-dock')).toHaveCount(0);
     await playerBar.getByRole('button', { name: '展开有声书播放器' }).click();
@@ -1954,7 +1966,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await page.setViewportSize({ width: 1360, height: 900 });
     await playerBar.getByRole('button', { name: audioBook.title, exact: true }).first().click();
     await expect(page.getByRole('heading', { name: audioBook.title })).toBeVisible();
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     await page.getByRole('button', { name: '播放全部', exact: true }).click();
     await expect(playerBar).not.toContainText(audioBook.title);
     await expect(page.locator('audio[src*="/audiobook/"]')).toHaveCount(0);

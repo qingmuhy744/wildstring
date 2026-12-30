@@ -110,9 +110,9 @@ test('error codes are translated for English', async ({ page }) => {
 
 test('recommendation page, preferences and charts are translated', async ({ page }, info) => {
   await signIn(page);
-  await section(page, 'For you');
-  const panel = page.getByRole('region', { name: 'For you', exact: true });
-  await expect(panel.getByRole('heading', { name: 'For you' })).toBeVisible();
+  await section(page, 'Home');
+  const panel = page.getByRole('region', { name: 'Home', exact: true });
+  await expect(panel.getByRole('heading', { name: 'Home' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Play picks', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'New batch', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Select tracks', exact: true })).toBeVisible();
@@ -172,7 +172,7 @@ test('online recommendation reasons are translated without labeling ListenBrainz
       },
     }),
   );
-  await section(page, 'For you');
+  await section(page, 'Home');
   const summary = page.locator('.daily-hero-copy');
   await expect(summary).toContainText('Apple Music regional charts');
   await expect(summary).toContainText('ListenBrainz similar artists');
@@ -192,7 +192,7 @@ test('assistant chat uses English labels and the selected model', async ({ page 
   await signIn(page);
   const remove = await readingModel(page);
   try {
-    await section(page, 'Assistant');
+    await section(page, 'AI assistant');
     const panel = page.getByRole('region', { name: 'WildString Assistant', exact: true });
     await expect(
       panel.getByRole('heading', { name: 'WildString Assistant', level: 1 }),
@@ -225,8 +225,8 @@ test('AI find uses English fallback titles', async ({ page }) => {
   await page.route('**/api/v1/ai/discover', (route) =>
     route.fulfill({ json: { title: '曲库里的发现', items: [], mode: 'local' } }),
   );
-  await section(page, 'For you');
-  const panel = page.getByRole('region', { name: 'For you', exact: true });
+  await section(page, 'Home');
+  const panel = page.getByRole('region', { name: 'Home', exact: true });
   await panel.locator('.ai-discover > summary').click();
   await panel.getByLabel('Find tracks or build a playlist').fill('calm');
   await panel.getByRole('button', { name: 'Generate picks', exact: true }).click();
@@ -265,7 +265,7 @@ test('assistant compact quota explains the remaining daily calls in English', as
     }),
   );
   await signIn(page);
-  await page.locator('.sidebar').getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.locator('.sidebar').getByRole('button', { name: 'AI assistant', exact: true }).click();
   await chooseOption(
     page.locator('.assistant-page .model-connection-choice .ws-select'),
     'quota-test',

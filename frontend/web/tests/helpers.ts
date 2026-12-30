@@ -98,8 +98,16 @@ export async function section(page: Page, name: string) {
     }
     return;
   }
-  const workbench = name === '待确认' || name === '曲库检查';
-  const entry = workbench ? '整理' : name;
+  const workbench = [
+    '待核对资料',
+    '待审 AI 草案',
+    '目录整理与补全',
+    '待确认文件',
+    '曲库检查',
+  ].includes(name);
+  const music = ['歌曲', '专辑', '艺人', '歌单', '我喜欢'].includes(name);
+  const footprint = ['最近收听', '收听统计', '离线保存'].includes(name);
+  const entry = workbench ? '整理台' : music ? '音乐' : footprint ? '个人足迹' : name;
   const mobileSection = page.locator('.ws-select.mobile-section');
   if (await mobileSection.isVisible()) {
     await chooseOption(mobileSection, { label: entry });
@@ -109,12 +117,18 @@ export async function section(page: Page, name: string) {
       .getByRole('button', { name: new RegExp(`^${entry}(?: |$)`) })
       .click();
   }
-  if (workbench) {
-    await page
-      .getByRole('navigation', { name: '整理', exact: true })
-      .getByRole('button', { name, exact: true })
-      .click();
+  if (music || workbench) {
+    const tab = name === '我喜欢' ? '歌单' : name;
+    const tabs = page.getByRole('tablist', { name: music ? '音乐视图' : '整理台', exact: true });
+    await tabs.getByRole('tab', { name: tab, exact: true }).click();
+    if (name === '我喜欢')
+      await page.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();
   }
+  if (footprint)
+    await page
+      .locator('.ws-footprint')
+      .getByRole('button', { name: new RegExp(name + '$') })
+      .click();
 }
 
 export async function login(page: Page, options: { automaticSync?: boolean } = {}) {
@@ -197,38 +211,41 @@ export async function personalSettings(page: Page, category: string) {
   return personalCategory(page, category);
 }
 export async function manageTab(page: Page, tab: string) {
+  const mediaTypes: Record<string, string> = {
+    概览: 'music',
+    歌曲信息: 'music',
+    导入与整理: 'music',
+    存储与曲库: 'music',
+    当前音乐库设置: 'music',
+    书目: 'book',
+    书库与存储: 'book',
+    书库回收站: 'book',
+    节目管理: 'podcast',
+    重复节目: 'podcast',
+    共享音频管理: 'podcast',
+    下载管理: 'podcast',
+  };
   const categories: Record<string, string> = {
-    概览: '音乐库与导入',
-    歌曲信息: '音乐库与导入',
-    导入与整理: '音乐库与导入',
-    存储与曲库: '音乐库与导入',
-    当前音乐库设置: '音乐库与导入',
-    节目管理: '播客',
-    书目: '书架',
-    目录搜索: '播客',
-    重复节目: '播客',
-    共享音频管理: '播客',
-    算力节点: '算力节点',
-    下载管理: '播客',
-    书库与存储: '书架',
-    元数据来源: '书架',
-    数据源: '数据源与模型',
-    'AI 服务': '数据源与模型',
-    库成员: '用户与权限',
-    入库审核: '用户与权限',
-    书库回收站: '书架',
-    用户: '用户与权限',
-    存储与成员: '用户与权限',
-    任务记录: '任务与诊断',
-    诊断: '任务与诊断',
-    服务状态: '任务与诊断',
+    'AI 服务': 'AI 与数据源',
+    音乐数据源: 'AI 与数据源',
+    书目来源: 'AI 与数据源',
+    播客目录搜索: 'AI 与数据源',
+    算力节点: '算力与任务',
+    任务记录: '算力与任务',
+    诊断: '算力与任务',
+    服务状态: '算力与任务',
+    库成员: '成员与权限',
+    入库审核: '成员与权限',
+    用户: '成员与权限',
+    存储与成员: '成员与权限',
     转码与缓存: '服务器',
     访问设置: '服务器',
   };
   const root = page.locator('.management');
   if (!(await root.isVisible())) await section(page, '管理中心');
   await expect(root).toBeVisible();
-  const category = categories[tab];
+  const media = mediaTypes[tab];
+  const category = media ? '媒体库' : categories[tab];
   const picker = root.getByRole('combobox', { name: '设置分类' });
   if (await picker.isVisible()) {
     await chooseOption(picker, { label: category });
@@ -238,11 +255,15 @@ export async function manageTab(page: Page, tab: string) {
       .getByRole('button', { name: category, exact: true })
       .click();
   }
-  if (tab === '算力节点') return;
-  await root
-    .getByRole('navigation', { name: '管理分类' })
-    .getByRole('button', { name: tab === '下载管理' ? /^下载管理/ : tab, exact: true })
-    .click();
+  const type = root.getByRole('combobox', { name: '管理内容', exact: true });
+  if (media && (await type.isVisible()) && (await type.getAttribute('data-value')) !== media) {
+    await chooseOption(type, media);
+  }
+  const target = root
+    .getByRole('tablist', { name: '管理分类' })
+    .getByRole('tab', { name: tab === '下载管理' ? /^下载管理/ : tab, exact: true });
+  await target.click();
+  await expect(target).toHaveAttribute('aria-selected', 'true');
 }
 
 /** Measure from the first painted frame after activation, including the focused field. */
@@ -391,6 +412,17 @@ export async function expectRenderedTheme(page: Page, theme: 'light' | 'dark') {
   await expect(root).toHaveAttribute('data-theme', theme);
   await expect(root).toHaveCSS('color-scheme', theme);
   await expectContrast(root, theme);
+}
+
+export async function tokenColor(target: Locator, token: string) {
+  return target.evaluate((element, cssVar) => {
+    const sample = document.createElement('span');
+    sample.style.color = getComputedStyle(element).getPropertyValue(cssVar);
+    element.append(sample);
+    const resolved = getComputedStyle(sample).color;
+    sample.remove();
+    return resolved;
+  }, token);
 }
 
 export async function expectContrast(label: Locator, theme?: 'light' | 'dark') {

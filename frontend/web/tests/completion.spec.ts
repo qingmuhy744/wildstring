@@ -15,8 +15,8 @@ async function persisted(page: Page) {
 async function downloadFirst(page: Page) {
   await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '保存离线', exact: true }).click();
-  await section(page, '离线音乐');
-  await expect(page.getByLabel('离线音乐', { exact: true })).toContainText('已离线保存');
+  await section(page, '离线保存');
+  await expect(page.getByLabel('离线保存', { exact: true })).toContainText('已离线保存');
 }
 async function downloads(page: Page) {
   return page.evaluate(async () => {
@@ -43,7 +43,7 @@ async function offline(context: BrowserContext, page: Page) {
   });
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole('heading', { name: '离线音乐' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '离线保存' })).toBeVisible();
 }
 
 test('短列表收齐跨页歌曲，读取失败或列表变化保留已有播放', async ({ page }) => {
@@ -147,8 +147,8 @@ test('模式、睡眠与账号播放恢复，恢复时暂停', async ({ page }) 
 
 test('每日推荐、偏好、本地AI回退、预览确认才保存歌单', async ({ page }, info) => {
   await login(page);
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await expect(panel.getByRole('button', { name: '播放推荐', exact: true })).toBeEnabled();
   await panel.getByText('推荐偏好', { exact: true }).click();
   const count = panel.getByLabel('每日首数', { exact: true });
@@ -280,7 +280,7 @@ test('在线撤权清离线内容，迟到下载不能在同账号重登后复�
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
   await page.getByRole('button', { name: '进入曲库' }).click();
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   const source = (await allTracks(page))[0];
   let release!: () => void;
   const gate = new Promise<void>((r) => {
@@ -346,10 +346,10 @@ test('离线暂停、Range续传、容量失败与重试', async ({ page }) => {
   );
   await page.getByRole('button', { name: '继续下载', exact: true }).click();
   await ranged;
-  await expect(page.getByLabel('离线音乐', { exact: true })).toContainText('已离线保存');
+  await expect(page.getByLabel('离线保存', { exact: true })).toContainText('已离线保存');
   await page.getByRole('button', { name: '删除离线 晴天测试曲', exact: true }).click();
   await expect.poll(() => downloads(page)).toBe(0);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   let release!: () => void;
   const gate = new Promise<void>((r) => {
     release = r;
@@ -364,16 +364,16 @@ test('离线暂停、Range续传、容量失败与重试', async ({ page }) => {
   });
   await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '保存离线', exact: true }).click();
-  await section(page, '离线音乐');
-  await expect(page.getByLabel('离线音乐', { exact: true })).toContainText('下载中');
+  await section(page, '离线保存');
+  await expect(page.getByLabel('离线保存', { exact: true })).toContainText('下载中');
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   release();
-  await expect(page.getByLabel('离线音乐', { exact: true })).toContainText('已暂停');
+  await expect(page.getByLabel('离线保存', { exact: true })).toContainText('已暂停');
   await page.unroute(`**/api/v1/tracks/${source.id}/stream`);
   await page.getByRole('button', { name: '下载设置' }).click();
   await page.getByLabel('离线容量上限', { exact: true }).fill('100');
   await page.getByLabel('离线容量上限', { exact: true }).blur();
-  await section(page, '离线音乐');
+  await section(page, '离线保存');
   await page.route(`**/api/v1/tracks/${source.id}/stream`, (route) =>
     route.fulfill({
       status: 200,
@@ -382,16 +382,16 @@ test('离线暂停、Range续传、容量失败与重试', async ({ page }) => {
     }),
   );
   await page.getByRole('button', { name: '继续下载', exact: true }).click();
-  await expect(page.getByLabel('离线音乐', { exact: true })).toContainText('达到离线容量上限');
+  await expect(page.getByLabel('离线保存', { exact: true })).toContainText('达到离线容量上限');
   await page.unroute(`**/api/v1/tracks/${source.id}/stream`);
   await page.getByRole('button', { name: '重试', exact: true }).click();
-  await expect(page.getByLabel('离线音乐', { exact: true })).toContainText('已离线保存');
+  await expect(page.getByLabel('离线保存', { exact: true })).toContainText('已离线保存');
 });
 
 test('并行推荐反馈失败只恢复失败曲目', async ({ page }) => {
   await login(page);
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await expect(panel.locator('.discovery-track')).toHaveCount(2);
   const titles = await panel.locator('.discovery-track strong').allTextContents();
   let release!: () => void;
@@ -445,7 +445,7 @@ test('网卡在线但服务不可达仍可离线重开及播放，5xx不绕过',
   });
   await page.route('**/api/**', (route) => route.abort('failed'));
   await page.reload();
-  await expect(page.getByRole('heading', { name: '离线音乐' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '离线保存' })).toBeVisible();
   expect(await page.evaluate(() => navigator.onLine)).toBe(true);
   await page.getByRole('button', { name: '离线播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source.startsWith('blob:')).toBe(true);
@@ -528,7 +528,7 @@ test('注销网络黑洞2秒后清本机，迟到清cookie不覆盖重新登录'
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
   await page.getByRole('button', { name: '进入曲库' }).click();
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
   release();
   await page.waitForTimeout(100);

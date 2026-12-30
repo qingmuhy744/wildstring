@@ -481,23 +481,12 @@
     grid-template-columns: minmax(0, 1fr) 42px;
     gap: 10px;
   }
-  .library:not(.is-album) .topbar-actions {
+  .library .topbar-actions {
     display: contents;
   }
-  .library.is-album .topbar-actions {
+  .topbar-brand {
+    grid-column: 1/-1;
     min-width: 0;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .library.is-album .topbar-actions > .search {
-    flex: 1;
-  }
-  .topbar-brand,
-  .topbar-heading,
-  .topbar-actions > :not(.notification-popover-wrap) {
-    grid-column: 1 / -1;
-    min-width: 0;
-    max-width: none;
   }
   .topbar-actions > .notification-popover-wrap {
     grid-area: 2 / 2;

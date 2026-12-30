@@ -43,7 +43,7 @@ test('助手切换会话失败后刷新恢复对应连接，后续刷新保留�
     return r.fulfill({ json: sessions[1] });
   });
   await login(page);
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   const panel = page.locator('.assistant-page');
   const choice = panel.getByRole('combobox', { name: '助手模型' });
   await panel.getByRole('button', { name: '会话 a', exact: true }).click();
@@ -114,7 +114,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
     route.fulfill({ json: conversation }),
   );
 
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await page.getByRole('button', { name: '曲库核对', exact: true }).click();
   const panel = page.locator('.assistant-page');
   await panel.getByRole('textbox', { name: '给助手的消息' }).fill('核对曲库中的录音');
@@ -254,7 +254,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
   }
   await capture('collapsed');
   await page.reload();
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await page.getByRole('button', { name: '曲库核对', exact: true }).click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
@@ -270,7 +270,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
   run.steps![2] = { ...tool, status: 'error', error_code: 'timeout', elapsed_ms: 310 };
   conversation.messages[1].content = '模型服务响应超时。请缩小问题后重试，或切换模型连接。';
   await page.reload();
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await page.getByRole('button', { name: '曲库核对', exact: true }).click();
   await toggle.click();
   const diagnostic = page.getByRole('button', { name: '复制诊断编号' });
@@ -324,16 +324,16 @@ test('opening a running chat tries SSE before polling when the stream fails', as
     chat.messages![0].partial = false;
     return route.fulfill({ status: 503, json: { detail: 'network_unavailable' } });
   });
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await page.getByRole('button', { name: '恢复运行', exact: true }).click();
   await expect(page.locator('.assistant-markdown')).toHaveText('已从轮询恢复回答。');
   expect(requests).toEqual(['conversation', 'events', 'conversation']);
 
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
   const source = (await audio(page)).source;
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await page.getByRole('button', { name: '恢复运行', exact: true }).click();
   await expect(page.locator('.assistant-markdown')).toHaveText('已从轮询恢复回答。');
   expect((await audio(page)).source).toBe(source);

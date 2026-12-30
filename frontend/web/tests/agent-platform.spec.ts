@@ -39,7 +39,7 @@ test('从离线音乐进入助手，历史返回时输入框与模型不换位',
       };
     });
   for (const items of [history, []]) {
-    await section(page, '离线音乐');
+    await section(page, '离线保存');
     const response = page.waitForRequest('**/api/v1/agent/conversations?*');
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -51,7 +51,7 @@ test('从离线音乐进入助手，历史返回时输入框与模型不换位',
       },
       { times: 1 },
     );
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     await response;
     await expect(page.locator('.assistant-workspace')).toBeVisible();
     const pending = await measure();
@@ -103,7 +103,7 @@ test('历史逐条改名和删除，失败保留对话，删除其他历史不�
     return route.fulfill({ json: item });
   });
   await login(page);
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   const panel = page.getByRole('region', { name: '撒野助手' });
   await panel.getByRole('button', { name: '另一段对话', exact: true }).click();
   await expect(panel).toContainText('保留内容 b');
@@ -304,7 +304,7 @@ test('草案接受即应用，网络重试沿用幂等键且保留诊断编号',
     return r.fulfill({ json: draft });
   });
   await login(page);
-  await section(page, '待确认');
+  await section(page, '待审 AI 草案');
   await page.getByRole('button', { name: '查看草案 待确认歌单', exact: true }).click();
   await page.getByRole('button', { name: '接受并应用', exact: true }).click();
   expect(approves).toBe(0);
@@ -501,9 +501,9 @@ test('旧服务端不支持新接口时明确降级，通知不误报成功', as
     '当前服务端尚未提供这项功能',
   );
   await expect(
-    page.locator('.sidebar').getByRole('button', { name: '助手', exact: true }),
+    page.locator('.sidebar').getByRole('button', { name: 'AI 助手', exact: true }),
   ).toHaveCount(0);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
 });
 
@@ -580,7 +580,7 @@ test('多轮助手保留中文组合输入，失败不丢草稿，成功展示�
     return r.fulfill({ json: conversation });
   });
   await login(page);
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   const box = page.getByRole('textbox', { name: '给助手的消息' });
   await box.fill('找出许嵩的歌曲，先生成草案');
   await box.dispatchEvent('compositionstart');
@@ -1278,7 +1278,7 @@ test('工作台视觉验收：前台入口、通知与错误草案在浅色深�
       localStorage.setItem('wildstring-theme', value);
       window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
     }, color);
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     await page.screenshot({
       path: `../../artifacts/agent-workspace-${info.project.name}-${color}.png`,
       fullPage: true,
@@ -1298,7 +1298,7 @@ test('工作台视觉验收：前台入口、通知与错误草案在浅色深�
       path: `../../artifacts/agent-notifications-${info.project.name}-${color}.png`,
       fullPage: true,
     });
-    await section(page, '待确认');
+    await section(page, '待审 AI 草案');
     await page.getByRole('button', { name: '查看草案 把明天留给摇滚', exact: true }).click();
     await page.getByRole('button', { name: '接受并应用', exact: true }).click();
     const conflict = page.getByRole('alert');
@@ -1356,7 +1356,7 @@ test('站外安全详情链接登录后打开本人草案，发消息只使用�
   await login(page);
   await page.goto('/#agent/drafts/deep-draft');
   await expect(page.getByRole('article', { name: '草案详情' })).toContainText('站外通知详情');
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await page.getByLabel('给助手的消息', { exact: true }).fill('找歌');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => chosen).toBe('paid');
@@ -1679,7 +1679,7 @@ test('助手发送快捷键即时生效、保护组合输入并在刷新后保�
       await captureThemes(page, settings, info, `assistant-shortcut-settings-${width}`);
     }
     await page.setViewportSize(desktop);
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
     const box = page.getByRole('textbox', { name: '给助手的消息' });
     await box.fill('晴天测试曲');
@@ -1693,7 +1693,7 @@ test('助手发送快捷键即时生效、保护组合输入并在刷新后保�
     await box.press('Control+Enter');
     await expect(page.locator('.workspace-message.assistant')).toContainText('Synthetic response');
     await page.reload();
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
     await section(page, '助手设置');
     await page.getByRole('button', { name: '对话历史', exact: true }).click();
@@ -1810,7 +1810,7 @@ for (const { width, height } of [
         await route.fulfill({ json: conversation });
       },
     );
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     const panel = page.getByRole('region', { name: '撒野助手' });
     const box = panel.getByRole('textbox', { name: '给助手的消息' });
     const composer = panel.locator('.assistant-composer');
@@ -2017,10 +2017,10 @@ for (const { width, height } of [
       await captureThemes(page, panel, info, 'assistant-1360-permission', { viewport: true });
     }
 
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     await page.getByRole('button', { name: '播放全部', exact: true }).click();
     await expect(page.locator('.player')).toContainText('晴天测试曲');
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     await checkViewport();
   });
 }
@@ -2034,7 +2034,7 @@ test('没有可用模型时隐藏助手与提问，设置仍可用，停用最�
   );
   await login(page);
   await page.goto('/?view=assistant');
-  const link = page.locator('.sidebar').getByRole('button', { name: '助手', exact: true });
+  const link = page.locator('.sidebar').getByRole('button', { name: 'AI 助手', exact: true });
   await expect(page.locator('.app-shell')).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get('view')).not.toBe('assistant');
   await expect(link).toHaveCount(0);

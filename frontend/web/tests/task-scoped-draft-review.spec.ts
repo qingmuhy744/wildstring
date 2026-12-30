@@ -86,7 +86,7 @@ test('同一轮按顺序处理，跳过暂留、继续、总结和退出均限�
     }),
   );
   await login(page);
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   const input = page.getByRole('textbox', { name: '给助手的消息' });
   await input.fill('按时间整理歌单');
   await input.press('Control+Enter');

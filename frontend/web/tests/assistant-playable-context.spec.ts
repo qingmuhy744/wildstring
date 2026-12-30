@@ -79,7 +79,7 @@ for (const patch of [false, true])
           json: { ...draft, status: 'applied', result: { playlist_id: 'night' } },
         });
       });
-      await section(page, '助手');
+      await section(page, 'AI 助手');
       await input(page).fill('整理一份歌单');
       await input(page).press('Control+Enter');
       const card = page.locator('.reply-draft');
@@ -122,7 +122,7 @@ test('歌曲上下文只填空输入，移除后纯文本不产生播放动作',
   await mockAssistantModel(page);
   await login(page);
   const sent = await chat(page, []);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await page
     .getByRole('button', { name: /^歌曲操作 / })
     .first()
@@ -292,7 +292,7 @@ test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async
   expect(sent[0]).toContain('专辑《合成测试专辑》');
   await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
   await section(page, '歌单');
-  await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+  await page.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();
   await page.getByLabel('集合更多操作').click();
   await page.getByRole('button', { name: '问 AI 助手' }).click();
   await input(page).fill('还没写完');
@@ -324,7 +324,7 @@ test('草案失权与重试，纯移除不提供试听，切换会话取消在�
       },
     });
   });
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   await input(page).fill('清理歌单');
   await input(page).press('Control+Enter');
   const card = page.locator('.reply-draft');
@@ -555,7 +555,7 @@ test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', asyn
 
     // Wait for the global history to load before checking the book is absent.
     await page.goto('/');
-    await section(page, '助手');
+    await section(page, 'AI 助手');
     const history = page.getByRole('complementary', { name: '最近对话' });
     await expect(history.getByRole('button', { name: globalTitle, exact: true })).toBeVisible();
     await expect(history).not.toContainText('记录一条本书对话');

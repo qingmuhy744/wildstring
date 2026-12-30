@@ -2688,7 +2688,7 @@ test.describe('播客投放书签', () => {
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await pauseLocalEpisode(page, compact, 'radio-5');
 
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲' }).click();
     await page.getByRole('button', { name: '将 晴天测试曲 加入队列', exact: true }).click();
     await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
@@ -3100,7 +3100,7 @@ test.describe('播客投放书签', () => {
 
   test('R4 P1-02 延迟读取 B 期间改选音乐时取消旧播客准备且不被覆盖', async ({ page }) => {
     const { compact, commands, writes, state } = await setup(page);
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -3301,7 +3301,7 @@ test.describe('播客投放书签', () => {
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await pauseLocalEpisode(page, compact, 'radio-5');
 
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲' }).click();
     await page.getByRole('button', { name: '将 晴天测试曲 加入队列', exact: true }).click();
     await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
@@ -4025,7 +4025,7 @@ test.describe('播客投放书签', () => {
     try {
       await login(page);
       await podcastCatalog(page);
-      await section(page, '全部歌曲');
+      await section(page, '歌曲');
       const search = page.getByRole('searchbox', { name: '搜索曲库' });
       const table = page.getByRole('table', { name: '歌曲列表' });
       await search.fill('晴天测试曲');
@@ -4870,7 +4870,7 @@ test.describe('播客投放书签', () => {
     try {
       await login(page);
       await podcastCatalog(page);
-      await section(page, '全部歌曲');
+      await section(page, '歌曲');
       const search = page.getByRole('searchbox', { name: '搜索曲库' });
       const table = page.getByRole('table', { name: '歌曲列表' });
       await search.fill('晴天测试曲');
@@ -5273,7 +5273,7 @@ test.describe('播客投放书签', () => {
         await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
         if (takeover === 'music') {
-          await section(page, '全部歌曲');
+          await section(page, '歌曲');
           await expect(
             page.getByRole('button', { name: '播放 晴天测试曲', exact: true }),
           ).toBeVisible();
@@ -7193,7 +7193,7 @@ test('有声书按章交接、定位、跳过隐藏章、系列连播和进度�
   expect(saves).toHaveLength(count);
   await play.click();
   await expect(pause).toBeVisible();
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await expect(compact).not.toHaveClass(/book-player-bar/);
   await expect.poll(() => commands.at(-1)?.track_ids?.[0]).toMatch(/^(?!book_ch_).+/);

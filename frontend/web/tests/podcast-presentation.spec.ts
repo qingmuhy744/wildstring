@@ -31,7 +31,7 @@ test('节目封面失效时保留图标和节目入口，可从菜单原位重�
   await podcastCatalog(page);
   await failed;
   const card = page.locator('.podcast-card').filter({ hasText: '午后广播测试' });
-  const icon = card.locator('.podcast-card-cover > .ui-icon');
+  const icon = card.locator('.podcast-card-cover > .ws-art-podcast');
   await expect(icon).toBeVisible();
   const trigger = card.locator('.podcast-card-menu-btn');
   const retry = async () => {

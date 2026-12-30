@@ -92,10 +92,15 @@ test('书架按范围显示提醒并直达书库待确认文件，整理可切�
   );
   if (!isMobile) {
     const sidebar = page.locator('.sidebar-navigation');
-    await expect(sidebar.locator('.sidebar-group-label')).toHaveText(['发现', '我的音乐', '工具']);
-    await expect(sidebar.getByRole('group', { name: '工具' }).getByRole('button')).toHaveText([
-      '助手',
-      '整理',
+    await expect(sidebar.getByRole('group', { name: '内容' }).getByRole('button')).toHaveText([
+      '主页',
+      '音乐',
+      '播客',
+      '书架',
+    ]);
+    await expect(sidebar.getByRole('group', { name: '工作区' }).getByRole('button')).toHaveText([
+      'AI 助手',
+      '整理台',
     ]);
   }
   await section(page, '书架');
@@ -121,14 +126,14 @@ test('书架按范围显示提醒并直达书库待确认文件，整理可切�
   await evidence(page, info, 'pending-music');
   await page.unroute('**/api/v1/book-libraries');
   await page.route('**/api/v1/book-libraries', (route) => route.fulfill({ json: { items: [] } }));
-  await section(page, '推荐');
+  await section(page, '主页');
   await section(page, '书架');
   await expect(page.getByRole('button', { name: '去处理' })).toHaveCount(0);
-  await section(page, '推荐');
-  await section(page, '整理');
+  await section(page, '主页');
+  await section(page, '整理台');
   await page
-    .getByRole('navigation', { name: '整理', exact: true })
-    .getByRole('button', { name: '待确认文件' })
+    .getByRole('tablist', { name: '整理台', exact: true })
+    .getByRole('tab', { name: '待确认文件' })
     .click();
   await box.getByRole('button', { name: /^书库/ }).click();
   await expect(page.getByRole('button', { name: '前往管理书库' })).toBeVisible();
@@ -171,15 +176,15 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
   );
   await openBookLibrary(page, localBook.id);
   await expect(page.getByText('有 2 个扫描跳过的待确认文件')).toBeVisible();
-  await expect(page.getByRole('searchbox', { name: '查找书籍' })).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: '查找书籍' })).toBeVisible();
   await captureThemes(page, page.locator('.bookshelf'), info, 'empty-shelf-scope');
   await page.getByRole('button', { name: '去处理' }).click();
   const box = page.getByRole('region', { name: '待确认文件', exact: true });
   const library = box.getByRole('combobox', { name: '书库', exact: true });
   await expect(library).toHaveAttribute('data-value', localBook.id);
   await page
-    .getByRole('navigation', { name: '整理', exact: true })
-    .getByRole('button', { name: '待确认', exact: true })
+    .getByRole('tablist', { name: '整理台', exact: true })
+    .getByRole('tab', { name: '待审 AI 草案', exact: true })
     .click();
   await page.goBack();
   await expect(library).toHaveAttribute('data-value', localBook.id);
@@ -218,7 +223,7 @@ test('零音乐库的所有者可以去管理，推荐页不发出每日歌曲�
     if (/\/api\/v1\/recommendations\/(daily|preferences)/.test(request.url()))
       requests.push(request.url());
   });
-  await section(page, '推荐');
+  await section(page, '主页');
   await expect(page.getByRole('button', { name: '前往管理音乐库' })).toBeVisible();
   await expect(page.locator('.daily-hero, .ai-discover, #recommendation-preferences')).toHaveCount(
     0,
@@ -272,11 +277,14 @@ for (const role of ['manager', 'viewer']) {
     await expect(page.locator('.bookshelf-upload-btn')).toHaveCount(0);
     await expect(page.getByText(/暂无可上传的书库/)).toBeVisible();
     await evidence(page, info, 'books-upload-unavailable');
-    await section(page, '推荐');
+    await section(page, '主页');
     await expect(page.getByRole('button', { name: '前往我的播客' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '前往管理音乐库' })).toHaveCount(0);
-    await section(page, '整理');
-    await expect(page.getByRole('button', { name: '待确认文件', exact: true })).toHaveCount(
+    await expect(page.locator('.sidebar').getByRole('button', { name: '整理台' })).toHaveCount(
+      role === 'manager' ? 1 : 0,
+    );
+    if (role === 'manager') await section(page, '整理台');
+    await expect(page.getByRole('tab', { name: '待确认文件', exact: true })).toHaveCount(
       role === 'manager' ? 1 : 0,
     );
   });

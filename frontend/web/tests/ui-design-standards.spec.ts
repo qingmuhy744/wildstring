@@ -3,6 +3,7 @@ import {
   chooseOption,
   captureExperience,
   assertLayoutInvariants,
+  tokenColor,
   expectContrast,
   expectSidebarAligned,
   login,
@@ -33,17 +34,6 @@ async function expectReadableText(label: Locator, minimumSize: number) {
   await expect(label).toBeVisible();
   const size = await label.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
   expect(size, `font size for ${await label.innerText()}`).toBeGreaterThanOrEqual(minimumSize);
-}
-
-async function tokenColor(target: Locator, token: string) {
-  return target.evaluate((element, cssVar) => {
-    const sample = document.createElement('span');
-    sample.style.color = getComputedStyle(element).getPropertyValue(cssVar);
-    element.append(sample);
-    const resolved = getComputedStyle(sample).color;
-    sample.remove();
-    return resolved;
-  }, token);
 }
 
 async function expectBottomPlayButton(page: Page, isMobile: boolean) {
@@ -177,7 +167,7 @@ test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推�
     ':scope > button:not(.icon-button),.catalog-sort-control button',
   );
   await section(page, '播客');
-  await inspect('.podcasts-header .podcasts-actions', '.podcasts-action-btn');
+  await inspect('.podcast-browse .podcasts-actions', '.podcasts-action-btn');
   let release!: () => void;
   const wait = new Promise<void>((resolve) => {
     release = resolve;
@@ -195,8 +185,9 @@ test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推�
   await expect(page.locator('.book-upload-target')).toBeVisible();
   expect(await search.boundingBox()).toEqual(before);
   await inspect('.bookshelf-heading-actions', 'button');
-  await inspect('.bookshelf-filter-bar', 'button,input[type="search"]');
-  await section(page, '整理');
+  await inspect('.bookshelf-filter-bar', '.ws-filter-pill');
+  await inspect('.bookshelf-filter-bar', '.ws-tab');
+  await section(page, '待审 AI 草案');
   await inspect('.organize-toolbar', ':scope > button');
   await personalSettings(page, 'playback');
   await inspect('.cast-settings-form', 'input,button');
@@ -208,6 +199,17 @@ test('窄窗口切换音乐与播客时通知位置稳定，搜索框不越界',
   const bell = page.locator('.notification-entry');
   await expect(bell).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('search')).toBeInViewport({ ratio: 1 });
+  const toolbar = page.locator('.library-toolbar');
+  const actions = toolbar.locator('.toolbar-actions');
+  const modes = (await toolbar.locator('.music-modes').boundingBox())!;
+  const play = (await actions.locator('.collection-play').boundingBox())!;
+  const refresh = (await toolbar.locator('.library-refresh').boundingBox())!;
+  expect(play.y).toBeGreaterThanOrEqual(modes.y + modes.height);
+  expect(play.x + play.width).toBeLessThan(refresh.x);
+  expect(await actions.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(
+    await actions.evaluate((node) => node.clientWidth),
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const anchor = await bell.boundingBox();
   await chooseOption(page.locator('.ws-select.mobile-section'), 'podcasts');
   await expect(page.locator('.podcasts-page')).toBeVisible();
@@ -230,7 +232,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     ? page.getByRole('combobox', { name: '浏览方式' })
     : page
         .getByRole('navigation', { name: '主导航' })
-        .getByRole('button', { name: '全部歌曲', exact: true });
+        .getByRole('button', { name: '音乐', exact: true });
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectBottomPlayButton(page, isMobile);
@@ -263,7 +265,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     await expectReadableText(player.getByRole('button', { name: '播放队列' }).locator('small'), 11);
     await expectContrast(title);
     await expectContrast(track.locator('time'));
-    if (isMobile) await expect(selectedView).toHaveAttribute('data-value', 'tracks');
+    if (isMobile) await expect(selectedView).toHaveAttribute('data-value', 'music');
     else await expect(selectedView).toHaveAttribute('aria-current', 'page');
     await selectedView.hover();
     await expectContrast(selectedView);
@@ -273,7 +275,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
       await expectReadableText(page.getByRole('button', { name: /刷新曲库/ }), 12);
       await expectReadableText(page.getByRole('button', { name: '播放全部', exact: true }), 12);
     } else {
-      await expectReadableText(page.locator('.sidebar-group-label').first(), 11);
+      await expectReadableText(page.locator('.sidebar-group .nav-label').first(), 12);
       await expectReadableText(track.locator('.format'), 11);
       await expectContrast(track.locator('.album-column'));
     }

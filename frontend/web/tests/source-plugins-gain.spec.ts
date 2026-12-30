@@ -10,7 +10,7 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
   if (info.project.name === 'mobile')
     await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
-  await manageTab(page, '数据源');
+  await manageTab(page, '音乐数据源');
   const panel = page.locator('.source-plugins');
   await expect(panel).toContainText('服务器支持插件协议 ABI v3');
   await expect(panel.locator('.source-plugin-card')).toHaveCount(0);
@@ -168,7 +168,7 @@ async function pluginFixture(page: import('@playwright/test').Page, project: str
   if (project === 'mobile')
     await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
-  await manageTab(page, '数据源');
+  await manageTab(page, '音乐数据源');
   const panel = page.locator('.source-plugins');
   await expect(panel.locator('.source-plugin-card')).toHaveCount(3);
   return {

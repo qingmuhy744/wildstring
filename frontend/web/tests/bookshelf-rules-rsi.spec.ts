@@ -337,7 +337,7 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
           await expect(
             member.locator('.sidebar').getByRole('button', { name: '管理中心' }),
           ).toHaveCount(0);
-          await section(member, '待确认');
+          await section(member, '待审 AI 草案');
           await expect(member.getByRole('button', { name: '接受并应用' })).toHaveCount(0);
           await expect(member.getByRole('region', { name: '系列识别规则' })).toHaveCount(0);
           expect((await member.request.get(url + '/rules')).status()).toBe(403);

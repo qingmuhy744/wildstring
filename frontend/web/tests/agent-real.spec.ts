@@ -17,7 +17,7 @@ test('真实后端：草案确认后应用一次，歌单和通知可从网页�
   });
   expect(created.ok()).toBe(true);
   const draft = await created.json();
-  await section(page, '待确认');
+  await section(page, '待审 AI 草案');
   await page.getByRole('button', { name: `查看草案 ${title}`, exact: true }).click();
   const detail = page.getByRole('article', { name: '草案详情' });
   await expect(detail).toContainText('晴天测试曲');
@@ -131,7 +131,16 @@ test('只读成员可查看个人草案，不请求资料编辑的专辑审核',
   page.on('request', (request) => {
     if (request.url().includes('/agent/metadata-review/')) requests.push(request.url());
   });
-  await section(page, '待确认');
+  await section(page, '通知中心');
+  const inbox = page.getByRole('region', { name: '通知中心', exact: true });
+  const result = page.waitForResponse('**/api/v1/agent/drafts?*');
+  await inbox.getByRole('button', { name: '个人草案', exact: true }).click();
+  expect((await result).ok()).toBe(true);
+  await expect(inbox).toBeHidden();
+  await expect(page.getByRole('heading', { name: '个人草案', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '整理台', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: '整理台', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '管理中心', exact: true })).toHaveCount(0);
   const drafts = page.getByRole('region', { name: '资料核对' });
   await expect(drafts).toContainText('暂无待确认的建议');
   await expect(drafts.getByRole('alert')).toHaveCount(0);

@@ -1,4 +1,17 @@
-import { ControlRow, Select } from './ui/controls';
+import {
+  AmbientGlow,
+  ArtworkPlaceholder,
+  BrowseShell,
+  Button,
+  ControlRow,
+  ControlStrip,
+  DetailHeroShell,
+  FilterPill,
+  MediaCard,
+  PageHeader,
+  SegmentedControl,
+  Select,
+} from './ui';
 import { ActionLabel } from './action-label';
 import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
@@ -36,13 +49,11 @@ import {
 import {
   api,
   ApiError,
-  listeningTime,
   time,
   type Album,
   type AlbumPage,
   type Artist,
   type ArtistPage,
-  type ListeningSummary,
   type Playlist,
   type PlaylistPage,
   type Track,
@@ -68,7 +79,7 @@ import { QueuePanel } from './queue-panel';
 import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
 import { useModelConnections } from './model-connection';
-import { useSidebarGroups } from './sidebar-preferences';
+import { PersonalFootprint } from './personal-footprint';
 import { lastPersonalSection, PersonalSettings, type PersonalSection } from './personal-settings';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { MetadataEditor } from './metadata-editor';
@@ -139,6 +150,12 @@ function AssistantEntry(props: Omit<ComponentProps<typeof Assistant>, 'sessions'
   return reader ? chat : <Suspense fallback={<AssistantLoading />}>{chat}</Suspense>;
 }
 
+const MetadataQueue = lazy(() =>
+  import('./agent-workbench').then((module) => ({ default: module.MetadataQueue })),
+);
+const FolderMetadataEditor = lazy(() =>
+  import('./folder-metadata').then((module) => ({ default: module.FolderMetadataEditor })),
+);
 const AgentTasks = lazy(() =>
   import('./agent-workbench').then((module) => ({ default: module.AgentTasks })),
 );
@@ -146,11 +163,14 @@ const Drafts = lazy(() =>
   import('./agent-workbench').then((module) => ({ default: module.Drafts })),
 );
 
+const musicTabs = ['albums', 'artists', 'tracks', 'playlists'] as const;
+type MusicTab = (typeof musicTabs)[number];
+type OrganizeView = 'review' | 'drafts' | 'folders' | 'intake' | 'tasks';
+
 type View =
-  | 'tracks'
-  | 'albums'
-  | 'artists'
-  | 'playlists'
+  | MusicTab
+  | 'profile'
+  | 'stats'
   | 'favorites'
   | 'listening'
   | 'discover'
@@ -159,9 +179,7 @@ type View =
   | 'offline'
   | 'devices'
   | 'assistant'
-  | 'drafts'
-  | 'intake'
-  | 'tasks'
+  | OrganizeView
   | 'notifications'
   | 'assistant-settings';
 type Result =
@@ -194,7 +212,11 @@ const labels: Record<View, string> = {
   artists: 'views.artists',
   playlists: 'views.playlists',
   favorites: 'views.favorites',
+  profile: 'views.profile',
+  stats: 'views.stats',
   listening: 'views.listening',
+  review: 'views.review',
+  folders: 'views.folders',
   discover: 'views.discover',
   podcasts: 'views.podcasts',
   books: 'views.books',
@@ -207,43 +229,19 @@ const labels: Record<View, string> = {
   notifications: 'views.notifications',
   'assistant-settings': 'views.assistant-settings',
 };
-const viewIcons: Record<
-  View,
-  | 'music'
-  | 'album'
-  | 'artist'
-  | 'playlist'
-  | 'heart'
-  | 'history'
-  | 'assistant'
-  | 'compass'
-  | 'podcast'
-  | 'book'
-  | 'download'
-  | 'refresh'
-  | 'draft'
-  | 'task'
-  | 'bell'
-  | 'settings'
-> = {
-  tracks: 'music',
-  albums: 'album',
-  artists: 'artist',
-  playlists: 'playlist',
-  favorites: 'heart',
-  listening: 'history',
-  discover: 'compass',
-  podcasts: 'podcast',
-  books: 'book',
-  offline: 'download',
-  devices: 'refresh',
-  assistant: 'assistant',
-  drafts: 'draft',
-  intake: 'task',
-  tasks: 'task',
-  notifications: 'bell',
-  'assistant-settings': 'settings',
-};
+const primaryEntries = ['discover', 'music', 'podcasts', 'books'] as const;
+const navigationEntries = {
+  discover: { icon: 'home', label: 'views.discover' },
+  music: { icon: 'music', label: 'views.music' },
+  podcasts: { icon: 'podcast', label: 'views.podcasts' },
+  books: { icon: 'book', label: 'views.books' },
+  assistant: { icon: 'assistant', label: 'nav.assistant' },
+  organize: { icon: 'task', label: 'nav.organize' },
+  manage: { icon: 'compute', label: 'nav.manage' },
+  profile: { icon: null, label: 'views.profile' },
+  account: { icon: 'settings', label: 'nav.account' },
+} as const;
+type Entry = keyof typeof navigationEntries;
 
 type CatalogLocation = {
   entryId?: number;
@@ -407,6 +405,11 @@ export function Library({
   const canManageTrack = (track: Track) => musicRole(track) === 'manager';
   const canImport = spaces.some((item) => item.kind !== 'podcast' && item.role === 'manager');
   const canManage = owner || spaces.some((item) => item.role === 'manager');
+  const canOrganize = spaces.some((item) => hasRole(item.role, 'editor'));
+  const editableMusic = spaces.filter(
+    (item) => item.kind === 'music' && hasRole(item.role, 'editor'),
+  );
+  const canReview = !!editableMusic.length;
   const offlineStart = usingOfflineAccess() || !navigator.onLine;
   const [manageOpen, setManageOpen] = useState(
     () =>
@@ -478,35 +481,43 @@ export function Library({
     const workspace = new URLSearchParams(location.search).get('view');
     if (requestedSettings) return 'tracks';
     if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
-    try {
-      const saved = readPreference('wildstring:active_view');
-      if (saved && Object.hasOwn(labels, saved)) {
-        return ['devices', 'assistant-settings', 'notifications'].includes(saved)
-          ? 'tracks'
-          : (saved as View);
-      }
-    } catch {
-      // 忽略
+    const saved = readPreference('wildstring:active_view');
+    if (saved && Object.hasOwn(labels, saved)) {
+      return ['devices', 'assistant-settings', 'notifications'].includes(saved)
+        ? 'tracks'
+        : (saved as View);
     }
     return 'tracks';
   });
   useEffect(() => {
     if (view === 'assistant' && !connections.loading && !hasAI) setView('tracks');
   }, [view, connections.loading, hasAI]);
-  const specialView = [
-    'discover',
-    'podcasts',
-    'books',
-    'offline',
-    'devices',
-    'assistant',
-    'drafts',
-    'intake',
-    'tasks',
-    'notifications',
-    'assistant-settings',
-  ].includes(view);
-  const organizing = view === 'drafts' || view === 'intake' || view === 'tasks';
+  const music =
+    view === 'albums' ||
+    view === 'artists' ||
+    view === 'tracks' ||
+    view === 'playlists' ||
+    view === 'favorites';
+  const specialView = !music && view !== 'listening';
+  const organizing =
+    view === 'review' ||
+    view === 'folders' ||
+    view === 'drafts' ||
+    view === 'intake' ||
+    view === 'tasks';
+  const footprint =
+    view === 'profile' || view === 'stats' || view === 'listening' || view === 'offline';
+  const organizeViews: OrganizeView[] = [];
+  if (canReview) organizeViews.push('review');
+  organizeViews.push('drafts');
+  if (canReview) organizeViews.push('folders');
+  if (canImport) organizeViews.push('intake');
+  if (canOrganize) organizeViews.push('tasks');
+  const folderSpace =
+    editableMusic.find((item) => item.id === selectedLibrary()) ?? editableMusic[0];
+  useLayoutEffect(() => {
+    if (view === 'folders' && !manageOpen && !accountOpen) selectLibrary(folderSpace?.id ?? '');
+  }, [view, manageOpen, accountOpen, folderSpace?.id]);
   const [intakeLocation, setIntakeLocation] = useState<IntakeLocation>({});
   const inbox = useNotifications(currentUser.id);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -544,6 +555,7 @@ export function Library({
         batchId?: string;
       }
     | { type: 'submission'; id: string }
+    | { type: 'job'; id: string }
     | null
   >(null);
   const [reviewScope, setReviewScope] = useState<DraftReviewScope>();
@@ -572,7 +584,7 @@ export function Library({
     if (action.target === 'metadata-center' || action.target === 'metadata-review') {
       const batchId = action.params?.batch_id;
       if (batchId && action.count !== 0) {
-        openOrganize('drafts', {}, 'pending');
+        openOrganize('review');
         setMetadataReviewBatch(batchId);
         return;
       }
@@ -692,8 +704,6 @@ export function Library({
   const [catalog, setCatalog] = useState<Playlist[]>([]);
   const [collectionsLoading, setCollectionsLoading] = useState(true);
   const [collectionRevision, setCollectionRevision] = useState(0);
-  const [stats, setStats] = useState<ListeningSummary | null>(null);
-  const [listeningRevision, setListeningRevision] = useState(0);
   const [draft, setDraft] = useState(''),
     [query, setQuery] = useState('');
   const [revision, setRevision] = useState(0);
@@ -851,22 +861,6 @@ export function Library({
       });
     return () => controller.abort();
   }, [revision, collectionRevision, favorites.change]);
-
-  useEffect(() => {
-    const changed = () => setListeningRevision((value) => value + 1);
-    window.addEventListener('wildstring:listening-updated', changed);
-    return () => window.removeEventListener('wildstring:listening-updated', changed);
-  }, []);
-  useEffect(() => {
-    if (view !== 'listening') return;
-    const controller = new AbortController();
-    api<ListeningSummary>('/listening/summary', { signal: controller.signal })
-      .then(setStats)
-      .catch(() => {
-        if (!controller.signal.aborted) setNotice(t('library.listeningLoadFailed'));
-      });
-    return () => controller.abort();
-  }, [view, revision, listeningRevision, favorites.change]);
 
   const parameters = new URLSearchParams({ q: album ? '' : query, include_unavailable: 'true' });
   let browsePath = '/tracks';
@@ -1265,11 +1259,7 @@ export function Library({
       selectLibrary('');
     }
     setAccountOpen(false);
-    try {
-      writePreference('wildstring:active_view', target);
-    } catch {
-      // 忽略
-    }
+    writePreference('wildstring:active_view', target);
     collectionRequest.current?.abort();
     collectionRequest.current = null;
     setCollectionBusy(false);
@@ -1704,10 +1694,15 @@ export function Library({
       ← {space.name}
     </button>
   );
-  const filterKind = view === 'tracks' && !album ? 'music' : view === 'books' ? 'book' : null;
+  const filterKind =
+    music && view !== 'favorites' && view !== 'playlists' && !album && !selectedArtist
+      ? 'music'
+      : view === 'books'
+        ? 'book'
+        : null;
   const displayedLibraries = spaces.filter((item) => item.displayed && item.kind === filterKind);
   const libraryFilter = filterKind && displayedLibraries.length > 1 && (
-    <Select
+    <FilterPill
       className="library-filter"
       aria-label={t(filterKind === 'music' ? 'sharing.filterMusic' : 'sharing.filterBook')}
       value={space?.id ?? ''}
@@ -1724,20 +1719,15 @@ export function Library({
       ]}
     />
   );
-  const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
+  const isMusicOverview = music && !album && !selectedArtist && !playlist && view !== 'favorites';
   const collectionCount = t(`collection.count.${kind}`, {
     count: visible?.total ?? 0,
     value: visible?.total ?? '—',
   });
   const title =
     album?.title ||
-    activePlaylist?.name ||
     selectedArtist?.name ||
-    (query
-      ? t('collection.searchResults')
-      : view === 'tracks'
-        ? t('collection.tracks')
-        : t(`views.${view}`));
+    (view === 'favorites' ? t('views.favorites') : activePlaylist?.name);
   const albumMeta = [album?.release_date?.slice(0, 4), album?.label, album?.genres?.join(' / ')]
     .filter(Boolean)
     .join(' · ');
@@ -1786,14 +1776,15 @@ export function Library({
     setTemporary({ kind: item.kind, id: item.id });
   }
   function openOrganize(
-    target: 'drafts' | 'intake' | 'tasks',
+    target: OrganizeView,
     location: IntakeLocation = {},
     draftsFilter?: 'pending',
   ) {
     setSelectedAgentItem(null);
     setIntakeLocation(location);
     setOrganizeDraftsFilter(draftsFilter);
-    switchView(target === 'intake' && !canImport ? 'drafts' : target);
+    switchView(target);
+    if (target === 'folders') selectLibrary(folderSpace?.id ?? '');
   }
   function openPodcastShow(id: string) {
     setLyricsOpen(false);
@@ -1819,24 +1810,66 @@ export function Library({
       onDraft={(id) => openAgentItem('drafts', id)}
     />
   );
-  const sidebarGroups = useSidebarGroups();
-  const nav = (target: View) => (
-    <button
-      key={target}
-      className={`nav-button ${view === target && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
-      aria-current={view === target && !manageOpen && !accountOpen ? 'page' : undefined}
-      onClick={() => switchView(target)}
-    >
-      <span className="nav-icon" aria-hidden="true">
-        <Icon name={viewIcons[target]} />
-      </span>
-      <span className="nav-label">{t(`views.${target}`)}</span>
-      {target === 'notifications' && inbox.unread > 0 ? (
-        <small className="notification-count" aria-label={t('nav.unread', { count: inbox.unread })}>
-          {inbox.unread > 99 ? '99+' : inbox.unread}
-        </small>
-      ) : null}
-    </button>
+  const activeEntry = music ? 'music' : footprint ? 'profile' : organizing ? 'organize' : view;
+  const organizerTitle = canOrganize
+    ? t('nav.organize')
+    : view === 'drafts'
+      ? t('nav.personalDrafts')
+      : t(labels[view]);
+  const workspaceEntries: Array<'assistant' | 'organize'> = [];
+  if (hasAI) workspaceEntries.push('assistant');
+  if (canOrganize) workspaceEntries.push('organize');
+  function enter(entry: Entry) {
+    if (entry === 'account') return openPersonalSettings();
+    if (entry === 'manage') return openManagement();
+    if (entry === 'organize') return openOrganize(organizeViews[0]);
+    switchView(entry === 'music' ? 'albums' : entry);
+  }
+  const nav = (target: Entry) => {
+    const { icon, label } = navigationEntries[target];
+    const current = target === (manageOpen ? 'manage' : accountOpen ? 'account' : activeEntry);
+    return (
+      <button
+        key={target}
+        className={`nav-button ${target}-entry ${current ? 'nav-current' : ''}`}
+        aria-current={current ? 'page' : undefined}
+        onClick={() => enter(target)}
+      >
+        <span className="nav-icon" aria-hidden="true">
+          {icon ? <Icon name={icon} /> : <AccountAvatar user={currentUser} />}
+        </span>
+        <span className="nav-label">{t(label)}</span>
+      </button>
+    );
+  };
+  const searchField = (
+    <form className="search" onSubmit={search} role="search" autoComplete="off">
+      <label className="sr-only" htmlFor="search">
+        {t('nav.searchLabel')}
+      </label>
+      <input
+        id="search"
+        type="search"
+        name="wildstring-library-query"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={
+          artistGrid
+            ? t('nav.searchArtists')
+            : playlistGrid
+              ? t('nav.searchPlaylists')
+              : selectedArtist
+                ? t('nav.searchInArtist', { name: selectedArtist.name })
+                : t('nav.searchAll')
+        }
+        maxLength={256}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <button type="submit" aria-label={t('nav.search')}>
+        <Icon name="search" />
+      </button>
+    </form>
   );
   const headingCover =
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
@@ -2043,10 +2076,7 @@ export function Library({
             aria-keyshortcuts="Control+k Meta+k"
           >
             <span className="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="10" cy="10" r="7" />
-                <path d="m15 15 6 6" />
-              </svg>
+              <Icon name="search" />
             </span>
             <span className="nav-label">{t('commands.search')}</span>
             <kbd>{searchKey}</kbd>
@@ -2085,67 +2115,20 @@ export function Library({
             </nav>
           )}
           <nav aria-label={t('nav.main')} className="sidebar-navigation" hidden={!!draggedTrack}>
-            {sidebarGroups.map(({ name, items }) => {
-              const visible = items.filter(
-                (item) => item.visible && (hasAI || item.id !== 'assistant'),
-              );
-              return (
-                visible.length > 0 && (
-                  <div
-                    key={name}
-                    className="sidebar-group"
-                    role="group"
-                    aria-label={t('nav.' + name)}
-                  >
-                    <p className="sidebar-group-label">{t('nav.' + name)}</p>
-                    {visible.map(({ id }) =>
-                      id === 'organize' ? (
-                        <button
-                          key={id}
-                          className={`nav-button ${organizing && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
-                          aria-current={
-                            organizing && !manageOpen && !accountOpen ? 'page' : undefined
-                          }
-                          onClick={() => openOrganize('drafts')}
-                        >
-                          <span className="nav-icon" aria-hidden="true">
-                            <Icon name={viewIcons.tasks} />
-                          </span>
-                          <span className="nav-label">{t('nav.organize')}</span>
-                        </button>
-                      ) : (
-                        nav(id)
-                      ),
-                    )}
-                  </div>
-                )
-              );
-            })}
+            <div className="sidebar-group" role="group" aria-label={t('nav.content')}>
+              {primaryEntries.map(nav)}
+            </div>
+            {workspaceEntries.length > 0 && (
+              <div className="sidebar-group" role="group" aria-label={t('nav.workspace')}>
+                {workspaceEntries.map(nav)}
+              </div>
+            )}
           </nav>
           <div className="sidebar-bottom">
-            {canManage && (
-              <button
-                aria-current={manageOpen ? 'page' : undefined}
-                className={`nav-button manage-entry ${manageOpen ? 'nav-current' : ''}`}
-                onClick={() => openManagement()}
-              >
-                <span className="nav-icon" aria-hidden="true">
-                  <Icon name="settings" />
-                </span>
-                <span className="nav-label">{t('nav.manage')}</span>
-              </button>
-            )}
+            {canManage && nav('manage')}
+            {nav('profile')}
             <div className="sidebar-account">
-              <button
-                aria-current={accountOpen ? 'page' : undefined}
-                className={`nav-button account-entry ${accountOpen ? 'nav-current' : ''}`}
-                onClick={() => openPersonalSettings()}
-              >
-                <span className="nav-icon" aria-hidden="true">
-                  <AccountAvatar user={currentUser} />
-                </span>
-                <span className="nav-label">{t('nav.account')}</span>
-              </button>
+              {nav('account')}
               <button
                 type="button"
                 className="nav-button shortcut-help-entry"
@@ -2241,14 +2224,18 @@ export function Library({
           />
         )}
         <main
-          className={`library ${album ? 'is-album' : ''} ${specialView ? 'library-context' : ''}`}
+          className={`library library-context ${album ? 'is-album' : ''}`}
           hidden={manageOpen || accountOpen}
         >
-          <header
-            className={`topbar ${specialView ? 'topbar-context' : isMusicOverview ? 'topbar-music-overview' : ''}`}
-          >
+          <header className="topbar topbar-context">
             <div className="topbar-brand">
-              <span className="mobile-brand">{t('nav.mobileBrand')}</span>
+              {footprint && view !== 'profile' ? (
+                <button className="text-button" onClick={() => switchView('profile')}>
+                  ← {t('views.profile')}
+                </button>
+              ) : (
+                <span className="mobile-brand">{t('nav.mobileBrand')}</span>
+              )}
               <button className="mobile-logout text-button" onClick={logout}>
                 {t('nav.logout')}
               </button>
@@ -2256,68 +2243,18 @@ export function Library({
             <Select
               className="mobile-section"
               aria-label={t('nav.browseMode')}
-              value={organizing ? 'drafts' : view}
-              onValueChange={(selectedValue) =>
-                selectedValue === 'manage'
-                  ? openManagement()
-                  : selectedValue === 'account'
-                    ? openPersonalSettings()
-                    : selectedValue === 'drafts'
-                      ? openOrganize('drafts')
-                      : switchView(selectedValue as View)
-              }
+              value={organizing && !canOrganize ? null : activeEntry}
+              placeholder={organizerTitle}
+              onValueChange={(entry) => enter(entry as Entry)}
               items={[
-                ...(Object.keys(labels) as View[])
-                  .filter(
-                    (target) =>
-                      (hasAI || target !== 'assistant') &&
-                      ![
-                        'devices',
-                        'assistant-settings',
-                        'intake',
-                        'tasks',
-                        'notifications',
-                      ].includes(target),
-                  )
-                  .map((target) => ({
-                    value: target,
-                    label: target === 'drafts' ? t('nav.organize') : t(`views.${target}`),
-                  })),
-                ...(canManage ? [{ value: 'manage', label: t('nav.manage') }] : []),
-                { value: 'account', label: t('nav.account') },
-              ]}
+                ...primaryEntries,
+                ...workspaceEntries,
+                ...(canManage ? ['manage' as const] : []),
+                'profile' as const,
+                'account' as const,
+              ].map((entry) => ({ value: entry, label: t(navigationEntries[entry].label) }))}
             />
             <ControlRow size="lg" className="topbar-actions">
-              {!specialView && (
-                <form className="search" onSubmit={search} role="search" autoComplete="off">
-                  <label className="sr-only" htmlFor="search">
-                    {t('nav.searchLabel')}
-                  </label>
-                  <span aria-hidden="true">⌕</span>
-                  <input
-                    id="search"
-                    type="search"
-                    name="wildstring-library-query"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={
-                      artistGrid
-                        ? t('nav.searchArtists')
-                        : playlistGrid
-                          ? t('nav.searchPlaylists')
-                          : selectedArtist
-                            ? t('nav.searchInArtist', { name: selectedArtist.name })
-                            : t('nav.searchAll')
-                    }
-                    maxLength={256}
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
-                  />
-                  <button type="submit" aria-label={t('nav.search')}>
-                    ↵
-                  </button>
-                </form>
-              )}
               <div className="notification-popover-wrap" ref={notificationWrapRef}>
                 <button
                   ref={notificationTriggerRef}
@@ -2342,6 +2279,7 @@ export function Library({
                 </button>
                 {notificationsOpen && (
                   <Notifications
+                    showPersonalDrafts={!!sharing.data && !canOrganize}
                     onOpenDrafts={openDrafts}
                     inbox={inbox}
                     onOpen={openNotificationAction}
@@ -2358,18 +2296,10 @@ export function Library({
                 )}
               </div>
             </ControlRow>
-            {isMusicOverview && (
-              <div className="topbar-heading">
-                <h1>{title}</h1>
-                {!activePlaylist && !compactHistory && (
-                  <span className="collection-stat">{collectionCount}</span>
-                )}
-                {subtitle && !compactHistory && <p className="muted">{subtitle}</p>}
-              </div>
-            )}
           </header>
           <BookAudioElement session={bookAudio} />
           {space?.kind === 'music' && !album && !selectedArtist && !playlist && spaceBack}
+          {(view === 'discover' || isMusicOverview || view === 'listening') && <AmbientGlow />}
           <Discover
             key={JSON.stringify([
               currentUser.id,
@@ -2411,6 +2341,15 @@ export function Library({
               setNotice(t('library.savedName', { name: list.name }));
             }}
           />
+          {(view === 'profile' || view === 'stats') && (
+            <PersonalFootprint
+              user={currentUser}
+              view={view}
+              onOpen={switchView}
+              player={player}
+              favorites={favorites}
+            />
+          )}
           {view === 'offline' && (
             <OfflinePanel
               player={player}
@@ -2478,25 +2417,62 @@ export function Library({
               />
             )}
             {view === 'assistant' && hasAI && renderAssistant()}
-            {organizing && (
-              <div className="workspace-page">
-                <header className="workspace-heading organize-heading">
-                  <h1>{t('nav.organize')}</h1>
-                </header>
-                <nav className="workspace-tabs" aria-label={t('nav.organize')}>
-                  {(['drafts', ...(canImport ? (['intake'] as const) : []), 'tasks'] as const).map(
-                    (target) => (
-                      <button
-                        key={target}
-                        aria-pressed={view === target}
-                        onClick={() => openOrganize(target)}
-                      >
-                        {t(`views.${target}`)}
-                      </button>
-                    ),
-                  )}
-                </nav>
-                {view === 'drafts' || (view === 'intake' && !canImport) ? (
+            {organizing && !accountOpen && !manageOpen && (
+              <BrowseShell
+                className="workspace-page"
+                header={<PageHeader className="organize-heading" title={organizerTitle} />}
+              >
+                {canOrganize && (
+                  <ControlStrip>
+                    <SegmentedControl<OrganizeView>
+                      label={t('nav.organize')}
+                      value={view}
+                      onValueChange={(target) => openOrganize(target)}
+                      items={organizeViews.map((target) => ({
+                        value: target,
+                        label: t(labels[target]),
+                      }))}
+                    />
+                  </ControlStrip>
+                )}
+                {view === 'review' && canReview && (
+                  <MetadataQueue
+                    onChanged={() => {
+                      refreshLibrary();
+                      void inbox.refresh();
+                    }}
+                  />
+                )}
+                {view === 'folders' && folderSpace && (
+                  <>
+                    {editableMusic.length > 1 && (
+                      <FilterPill
+                        aria-label={t('manageScope.music')}
+                        value={folderSpace.id}
+                        onValueChange={selectLibrary}
+                        items={editableMusic.map((item) => ({ value: item.id, label: item.name }))}
+                      />
+                    )}
+                    <FolderMetadataEditor
+                      key={folderSpace.id}
+                      local={
+                        folderSpace.role === 'manager' && folderSpace.storage_backend === 'local'
+                      }
+                      onChanged={refreshLibrary}
+                      onOpenAlbums={() => {
+                        rememberLocation();
+                        switchView('albums', false);
+                        setTemporary({ kind: 'music', id: folderSpace.id });
+                      }}
+                      onViewJob={(id) => {
+                        writePreference('wildstring:management-library:music', folderSpace.id);
+                        setManagementAction({ type: 'job', id });
+                        openManagement('jobs');
+                      }}
+                    />
+                  </>
+                )}
+                {view === 'drafts' && (
                   <Drafts
                     reviewScope={reviewScope}
                     onExitScope={() => openDrafts()}
@@ -2511,7 +2487,8 @@ export function Library({
                       void inbox.refresh();
                     }}
                   />
-                ) : view === 'intake' ? (
+                )}
+                {view === 'intake' && canImport && (
                   <OrganizeIntake
                     location={intakeLocation}
                     owner={profile === 'owner'}
@@ -2522,7 +2499,8 @@ export function Library({
                     }}
                     onMusicLibraries={() => openManagement('libraries')}
                   />
-                ) : (
+                )}
+                {view === 'tasks' && (
                   <AgentTasks
                     onDraft={(id) => openAgentItem('drafts', id)}
                     onAlbum={(track, id) => {
@@ -2534,41 +2512,69 @@ export function Library({
                     }
                   />
                 )}
-              </div>
+                {!organizeViews.includes(view) &&
+                  view !== 'tasks' &&
+                  (sharing.feedback ?? <p role="alert">{t('metadataReview.permissionError')}</p>)}
+              </BrowseShell>
             )}
           </Suspense>
+          {!specialView && (
+            <PageHeader
+              className="topbar-music-overview"
+              title={
+                isMusicOverview
+                  ? t('views.music')
+                  : view === 'listening'
+                    ? t('views.listening')
+                    : undefined
+              }
+              search={searchField}
+              action={
+                playlistGrid && (
+                  <Button onClick={() => setEditor({ initial: null })}>
+                    <Icon name="add" /> {t('library.newPlaylist')}
+                  </Button>
+                )
+              }
+            />
+          )}
           <div hidden={specialView} className={album ? 'album-layout' : undefined}>
-            {!specialView && !isMusicOverview && (
-              <section
+            {music && !isMusicOverview && (
+              <DetailHeroShell
                 className={`collection-heading ${album ? 'album-detail' : ''} ${album || selectedArtist ? 'album-heading' : ''}`}
               >
                 <div className="collection-heading-main">
                   <div>
-                    {(album || selectedArtist || playlist) && (
-                      <button className="back-button text-button" onClick={backToLocation}>
-                        ←{' '}
-                        {navigation.at(-1)?.playerOpen
-                          ? t('library.backToPlayer')
-                          : navigation.at(-1)?.manageOpen
-                            ? t('library.backToName', { name: t('nav.manage') })
-                            : navigation.at(-1)?.accountOpen
-                              ? t('library.backToName', { name: t('nav.account') })
-                              : navigation.at(-1)?.view === 'discover'
-                                ? t('library.backToName', { name: t('views.discover') })
-                                : album
-                                  ? selectedArtist
-                                    ? t('library.backToName', { name: selectedArtist.name })
-                                    : t('library.backToAlbum')
-                                  : selectedArtist
-                                    ? t('library.backToArtists')
-                                    : t('library.backToPlaylists')}
-                      </button>
-                    )}
+                    <button className="back-button text-button" onClick={backToLocation}>
+                      ←{' '}
+                      {navigation.at(-1)?.playerOpen
+                        ? t('library.backToPlayer')
+                        : navigation.at(-1)?.manageOpen
+                          ? t('library.backToName', { name: t('nav.manage') })
+                          : navigation.at(-1)?.accountOpen
+                            ? t('library.backToName', { name: t('nav.account') })
+                            : navigation.at(-1)?.view === 'discover'
+                              ? t('library.backToName', { name: t('views.discover') })
+                              : album
+                                ? selectedArtist
+                                  ? t('library.backToName', { name: selectedArtist.name })
+                                  : t('library.backToAlbum')
+                                : selectedArtist
+                                  ? t('library.backToArtists')
+                                  : t('library.backToPlaylists')}
+                    </button>
                     <h1>{title}</h1>
                     {subtitle && <p className="muted">{subtitle}</p>}
                     {albumMeta && <p className="muted album-meta">{albumMeta}</p>}
                   </div>
-                  {headingCover && (
+                  {view === 'favorites' || !headingCover ? (
+                    <span className="cover album-heading-cover">
+                      <ArtworkPlaceholder
+                        kind={view === 'favorites' ? 'favorite' : 'music'}
+                        title={title}
+                      />
+                    </span>
+                  ) : (
                     <Cover
                       key={`${headingCover}-${revision}`}
                       trackId={headingCover}
@@ -2578,9 +2584,6 @@ export function Library({
                     />
                   )}
                 </div>
-                {!album && !selectedArtist && !activePlaylist && (
-                  <div className="collection-stat">{collectionCount}</div>
-                )}
                 {album && (
                   <ControlRow className="album-actions">
                     {playCollection}
@@ -2588,29 +2591,9 @@ export function Library({
                   </ControlRow>
                 )}
                 {album?.description && <AlbumDescription key={album.id} text={album.description} />}
-              </section>
+              </DetailHeroShell>
             )}
             <div className={album ? 'album-songs' : undefined}>
-              {view === 'listening' && !compactHistory && (
-                <div className="listening-summary" aria-label={t('library.listeningStatsAria')}>
-                  <div>
-                    <strong>{stats?.play_count ?? 0}</strong>
-                    <span data-help={t('library.playCountHelp')}>{t('library.playCount')}</span>
-                  </div>
-                  <div>
-                    <strong>{listeningTime(stats?.listened_ms || 0)}</strong>
-                    <span>{t('library.totalListening')}</span>
-                  </div>
-                  <div>
-                    <strong>{stats?.tracks_played ?? 0}</strong>
-                    <span>{t('library.tracksPlayed')}</span>
-                  </div>
-                  <div>
-                    <strong>{stats?.favorites ?? 0}</strong>
-                    <span>{t('library.favoriteTracks')}</span>
-                  </div>
-                </div>
-              )}
               {hasTrackFilter && (
                 <ControlRow className="track-filter-bar">
                   {(['tag', 'genre', 'label'] as const).map((key) => {
@@ -2639,6 +2622,19 @@ export function Library({
                 </ControlRow>
               )}
               <ControlRow size="lg" className="library-toolbar">
+                {isMusicOverview && (
+                  <ControlStrip className="music-modes" filters={libraryFilter}>
+                    <SegmentedControl<MusicTab>
+                      label={t('nav.musicViews')}
+                      value={view}
+                      items={musicTabs.map((tab) => ({ value: tab, label: t(labels[tab]) }))}
+                      onValueChange={(tab) => switchView(tab, tab === 'playlists')}
+                    />
+                    <span className="collection-stat tnum">{collectionCount}</span>
+                    {query && <span className="music-search-term muted">{subtitle}</span>}
+                  </ControlStrip>
+                )}
+
                 {album && <h2 className="album-track-heading">{t('library.tabTracks')}</h2>}
                 <ControlRow size="lg" className="toolbar-actions">
                   {selectedArtist && !album && (
@@ -2664,7 +2660,7 @@ export function Library({
                   {view === 'artists' && !album && (
                     <label className="artist-role">
                       <span className="sr-only">{t('library.roleLabel')}</span>
-                      <Select
+                      <FilterPill
                         aria-label={t('library.roleSelectAria')}
                         value={artistRole}
                         onValueChange={(selectedValue) => {
@@ -2685,7 +2681,6 @@ export function Library({
                       />
                     </label>
                   )}
-                  {libraryFilter}
                   {!album && !compactHistory && playCollection}
                   {activePlaylist?.kind === 'manual' && (
                     <button
@@ -2712,11 +2707,6 @@ export function Library({
                     </button>
                   )}
                   {!album && (!compactHistory || (activePlaylist && hasAI)) && moreCollection}
-                  {playlistGrid && (
-                    <button className="primary" onClick={() => setEditor({ initial: null })}>
-                      {t('library.newPlaylist')}
-                    </button>
-                  )}
                   {view === 'tracks' && !album && !hasTrackFilter && (
                     <AddMusic onChanged={refreshLibrary} />
                   )}
@@ -2860,33 +2850,34 @@ export function Library({
                   {kind === 'artists' ? (
                     <div className="artist-grid" aria-label={t('library.artistsGridAria')}>
                       {(visible as ArtistPage).items.map((item) => (
-                        <button
-                          className="artist-card"
-                          key={item.id}
-                          data-browse-id={item.id}
-                          aria-label={t('library.viewArtistAria', { name: item.name })}
-                          onClick={() => openArtist(item)}
-                        >
-                          <Cover trackId={item.cover_track_id} title={item.name} size={320} />
-                          <strong>{item.name}</strong>
-                          <small>
-                            {t('library.artistCardStats', {
-                              albums: item.album_count,
-                              tracks: item.track_count,
-                            })}
-                          </small>
-                        </button>
+                        <MediaCard key={item.id} data-browse-id={item.id}>
+                          <button
+                            className="artist-card"
+                            aria-label={t('library.viewArtistAria', { name: item.name })}
+                            onClick={() => openArtist(item)}
+                          >
+                            <Cover trackId={item.cover_track_id} title={item.name} size={320} />
+                            <strong>{item.name}</strong>
+                            <small>
+                              {t('library.artistCardStats', {
+                                albums: item.album_count,
+                                tracks: item.track_count,
+                              })}
+                            </small>
+                          </button>
+                        </MediaCard>
                       ))}
                     </div>
                   ) : kind === 'playlists' ? (
                     <div className="playlist-grid" aria-label={t('library.playlistsGridAria')}>
                       {(visible as PlaylistPage).items.map((item) => (
-                        <div className="playlist-tile" key={item.id}>
+                        <MediaCard className="playlist-tile" key={item.id}>
                           <button
                             className={`playlist-card ${item.kind}`}
-                            key={item.id}
                             data-browse-id={item.id}
-                            aria-label={t('library.openPlaylistAria', { name: item.name })}
+                            aria-label={t('library.openPlaylistAria', {
+                              name: item.kind === 'favorites' ? t('views.favorites') : item.name,
+                            })}
                             onClick={() => openPlaylist(item)}
                             onContextMenu={(event) => {
                               if (keepNativeContextMenu(event.target)) return;
@@ -2898,18 +2889,19 @@ export function Library({
                               });
                             }}
                           >
-                            {item.kind === 'favorites' ? (
-                              <span className="playlist-art favorites-art" aria-hidden="true">
-                                ♥
-                              </span>
-                            ) : item.cover_track_id ? (
+                            {item.kind !== 'favorites' && item.cover_track_id ? (
                               <Cover trackId={item.cover_track_id} title={item.name} size={320} />
                             ) : (
-                              <span className="playlist-art" aria-hidden="true">
-                                {item.kind === 'smart' ? '✦' : '♫'}
+                              <span className="playlist-art">
+                                <ArtworkPlaceholder
+                                  kind={item.kind === 'favorites' ? 'favorite' : 'music'}
+                                  title={item.name}
+                                />
                               </span>
                             )}
-                            <strong>{item.name}</strong>
+                            <strong>
+                              {item.kind === 'favorites' ? t('views.favorites') : item.name}
+                            </strong>
                             <span>
                               {item.kind === 'favorites'
                                 ? t('library.kindFavorites')
@@ -2930,13 +2922,13 @@ export function Library({
                           >
                             <Icon name="more" />
                           </button>
-                        </div>
+                        </MediaCard>
                       ))}
                     </div>
                   ) : kind === 'albums' ? (
                     <div className="album-grid" aria-label={t('library.albumsGridAria')}>
                       {(visible as AlbumPage).items.map((item) => (
-                        <div
+                        <MediaCard
                           className="album-card"
                           key={item.id}
                           data-browse-id={item.id}
@@ -3009,7 +3001,7 @@ export function Library({
                                 ))
                               : t('library.unknownArtist')}
                           </span>
-                        </div>
+                        </MediaCard>
                       ))}
                     </div>
                   ) : (

@@ -25,11 +25,8 @@ async function clean(page: Page, prefix: string) {
         headers,
       });
 }
-async function tab(page: Page, name: string) {
-  await section(page, name === '歌曲' ? '全部歌曲' : name);
-}
 async function create(page: Page, name: string, smart = false) {
-  await tab(page, '歌单');
+  await section(page, '歌单');
   await page.getByRole('button', { name: '新建歌单' }).click();
   const editor = page.getByRole('dialog', { name: '新建歌单', exact: true });
   await editor.getByLabel('歌单名称', { exact: true }).fill(name);
@@ -39,7 +36,7 @@ async function create(page: Page, name: string, smart = false) {
 
 test('艺人入口、歌曲与专辑交集、播放和手机布局', async ({ page }, info) => {
   await login(page);
-  await tab(page, '艺人');
+  await section(page, '艺人');
   const card = page.getByRole('button', { name: '查看艺人 客席测试', exact: true });
   await expect(card).toContainText('1 张专辑 · 1 首歌曲');
   await card.click();
@@ -64,6 +61,45 @@ test('艺人入口、歌曲与专辑交集、播放和手机布局', async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('个人足迹按真实统计显示，读取失败可以重试，窄窗仍能返回足迹和音乐', async ({ page }) => {
+  await login(page);
+  await page.route(
+    '**/api/v1/listening/summary',
+    (route) => route.fulfill({ status: 503, json: { detail: 'unavailable' } }),
+    { times: 1 },
+  );
+  const profile = page
+    .locator('.sidebar-bottom')
+    .getByRole('button', { name: '个人足迹', exact: true });
+  await profile.locator('.user-avatar').click();
+  await expect(profile).toHaveAttribute('aria-current', 'page');
+  const card = page.locator('.ws-footprint');
+  const recent = card.getByRole('button', { name: /最近收听/ });
+  await expect(card.getByRole('button')).toHaveCount(3);
+  await expect(card.locator('button span')).toHaveText(['最近收听', '离线保存', '收听统计']);
+  await expect(card.locator('.user-avatar')).toBeVisible();
+  await expect(recent.locator('strong')).toHaveText('—');
+  const summary = page.waitForResponse('**/api/v1/listening/summary');
+  await page.getByRole('alert').getByRole('button', { name: '重试加载' }).click();
+  await expect(recent.locator('strong')).toHaveText(
+    String((await (await summary).json()).tracks_played),
+  );
+  await expect(
+    page.locator('main').getByRole('button', { name: /歌单|我喜欢|登录设备/ }),
+  ).toHaveCount(0);
+  await recent.click();
+  await expect(page.getByRole('heading', { name: '最近收听' })).toBeVisible();
+  await page.goBack();
+  await expect(card).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.getByRole('button', { name: /离线保存/ }).click();
+  await expect(page.getByRole('heading', { name: '离线保存' })).toBeVisible();
+  await page.getByRole('button', { name: /个人足迹/ }).click();
+  await expect(card).toBeVisible();
+  await section(page, '歌曲');
+  await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
+});
+
 test('我喜欢重连分别恢复歌单目录和歌曲分页', async ({ page }, info) => {
   let lists = 0,
     pages = 0;
@@ -74,7 +110,7 @@ test('我喜欢重连分别恢复歌单目录和歌曲分页', async ({ page }, 
     ++pages === 1 ? r.fulfill({ status: 503, json: { detail: 'unavailable' } }) : r.continue(),
   );
   await login(page);
-  await tab(page, '我喜欢');
+  await section(page, '我喜欢');
   const retry = page.getByRole('button', { name: '重新连接', exact: true });
   await expect(retry).toBeVisible();
   expect([lists, pages]).toEqual([1, 0]);
@@ -82,7 +118,7 @@ test('我喜欢重连分别恢复歌单目录和歌曲分页', async ({ page }, 
   await retry.click();
   await expect.poll(() => [lists, pages]).toEqual([2, 1]);
   await retry.click();
-  await expect(page.getByRole('heading', { name: '♥ 我喜欢', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '我喜欢', exact: true })).toBeVisible();
   await expect(retry).toHaveCount(0);
   await expect(
     page.getByText('「我喜欢」暂无可播放的歌曲').or(page.getByRole('table', { name: '歌曲列表' })),
@@ -105,17 +141,19 @@ test('默认我喜欢歌单、心形状态与刷新后持久化', async ({ page 
   await expect(
     page.getByRole('table').getByRole('button', { name: '取消喜欢 晴天测试曲', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await tab(page, '歌单');
-  await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '♥ 我喜欢', exact: true })).toBeVisible();
+  await section(page, '歌单');
+  const first = page.locator('.playlist-grid article').first();
+  await expect(first.locator('.ws-art-favorite svg')).toBeVisible();
+  await first.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '我喜欢', exact: true })).toBeVisible();
   await expect(page.getByRole('table')).toContainText('晴天测试曲');
   await page.getByLabel('集合更多操作').press('Enter');
   await expect(page.getByRole('button', { name: '删除歌单', exact: true })).toHaveCount(0);
   await page.reload();
-  await tab(page, '歌曲');
+  await section(page, '歌曲');
   await expect(page.getByRole('table')).toBeVisible();
-  await tab(page, '歌单');
-  await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+  await section(page, '歌单');
+  await page.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();
   await page
     .getByRole('table')
     .getByRole('button', { name: '取消喜欢 晴天测试曲', exact: true })
@@ -212,7 +250,7 @@ test('普通歌单创建、单曲与多选加入、排序移除和持久化', as
     await expect(more).toBeFocused();
     await expect(remove).toHaveCount(0);
     await expect(page.getByRole('heading', { name: prefix, exact: true })).toBeVisible();
-    await tab(page, '歌曲');
+    await section(page, '歌曲');
     await expect(page.locator('.track-popover button')).toHaveCount(0);
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).press('Enter');
     const picker = page.getByRole('dialog', { name: '加入歌单', exact: true });
@@ -242,7 +280,7 @@ test('普通歌单创建、单曲与多选加入、排序移除和持久化', as
     await picker.getByRole('button', { name: prefix, exact: true }).click();
     await expect(bar).toHaveCount(0);
     expect(await rows.first().boundingBox()).toEqual(before);
-    await tab(page, '歌单');
+    await section(page, '歌单');
     await page.getByRole('button', { name: `打开歌单 ${prefix}`, exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
     await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('晴天测试曲');
@@ -253,9 +291,9 @@ test('普通歌单创建、单曲与多选加入、排序移除和持久化', as
       '已调整歌单顺序',
     );
     await page.reload();
-    await tab(page, '歌曲');
+    await section(page, '歌曲');
     await expect(page.getByRole('table')).toBeVisible();
-    await tab(page, '歌单');
+    await section(page, '歌单');
     await page.getByRole('button', { name: `打开歌单 ${prefix}`, exact: true }).click();
     await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('夜晚测试曲');
     await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
@@ -486,14 +524,16 @@ test('实际收听累计、一次计数、暂停跳转不增加与收听视图',
   const after = await (await page.request.get(`/api/v1/tracks/${target.id}`)).json();
   expect(after.listened_ms).toBe(heard.listened_ms);
   expect(after.play_count).toBe(heard.play_count);
-  await section(page, '收听记录');
-  await expect(page.getByRole('heading', { name: '收听记录', exact: true })).toBeVisible();
+  await section(page, '最近收听');
+  await expect(page.getByRole('heading', { name: '最近收听', exact: true })).toBeVisible();
   await expect(page.getByRole('table')).toContainText('夜晚测试曲');
+  await section(page, '收听统计');
+  await expect(page.getByRole('heading', { name: '收听统计' })).toBeVisible();
   await expect(page.getByLabel('收听统计')).toBeVisible();
   await page.screenshot({ path: `../../artifacts/listening-${info.project.name}.png` });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Replaying the final queue entry must create a new listening session.
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   const lastRow = page.locator('.track-row').last();
   await expect(lastRow).toBeVisible();
   const finalID = (await lastRow.getAttribute('data-browse-id'))!;

@@ -2,6 +2,7 @@ import { expect, type Locator } from '@playwright/test';
 import packageInfo from '../package.json' with { type: 'json' };
 import {
   chooseOption,
+  inspectOptions,
   audio,
   captureThemes,
   login,
@@ -54,18 +55,43 @@ test('管理中心首次直达概览，跨窗口宽度保留子页并一次返�
   const picker = center.getByRole('combobox', { name: '设置分类' });
   const back = center.getByRole('button', { name: '返回', exact: true });
   await expect(center.getByRole('region', { name: '曲库概览' })).toBeVisible();
-  await expect(categories.getByRole('button', { name: '音乐库与导入' })).toHaveAttribute(
+  await expect(categories.getByRole('button')).toHaveText([
+    '媒体库',
+    'AI 与数据源',
+    '算力与任务',
+    '成员与权限',
+    '服务器',
+  ]);
+  const media = center.getByRole('combobox', { name: '管理内容' });
+  await expect(media).toHaveAttribute('data-value', 'music');
+  await inspectOptions(media, async (options) => {
+    await expect(options).toHaveText(['音乐库与导入', '书架与回收站', '播客库与下载资源']);
+  });
+  await expect(categories.getByRole('button', { name: '媒体库' })).toHaveAttribute(
     'aria-current',
     'page',
   );
   await captureThemes(page, center.locator('header').first(), info, '管理概览', { viewport: true });
-  const sources = categories.getByRole('button', { name: '数据源与模型' });
+  const tabs = center.getByRole('tablist', { name: '管理分类' });
+  await tabs.getByRole('tab', { name: '概览' }).press('End');
+  const last = tabs.getByRole('tab', { name: '当前音乐库设置', selected: true });
+  for (const width of [820, 390, 1360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(last).toBeInViewport({ ratio: 1 });
+  }
+  const sources = categories.getByRole('button', { name: 'AI 与数据源' });
   const checkDesktop = await sampleNavigation(sources);
   await sources.focus();
   await page.keyboard.press('Enter');
   await expect(sources).toHaveAttribute('aria-current', 'page');
   await expect(sources).toBeFocused();
-  await center.getByRole('button', { name: 'AI 服务', exact: true }).click();
+  await expect(tabs.getByRole('tab')).toHaveText([
+    'AI 服务',
+    '音乐数据源',
+    '书目来源',
+    '播客目录搜索',
+  ]);
+  await center.getByRole('tab', { name: 'AI 服务', exact: true }).click();
   const models = center.getByRole('heading', { name: '模型连接', exact: true });
   await expect(models).toBeVisible();
   await checkDesktop();
@@ -81,25 +107,27 @@ test('管理中心首次直达概览，跨窗口宽度保留子页并一次返�
   await expect(picker).toHaveAttribute('data-value', 'sources');
   const checkNarrow = await sampleNavigation(picker);
   await picker.press('Enter');
-  await expect(page.getByRole('option', { name: '数据源与模型' })).toBeFocused();
+  await expect(page.getByRole('option', { name: 'AI 与数据源' })).toBeFocused();
   await page.keyboard.press('Home');
-  await expect(page.getByRole('option', { name: '音乐库与导入' })).toBeFocused();
+  await expect(page.getByRole('option', { name: '媒体库' })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(picker).toHaveAttribute('data-value', 'library');
+  await expect(picker).toHaveAttribute('data-value', 'media');
   await expect(picker).toBeFocused();
   await expect(center.getByRole('region', { name: '曲库概览' })).toBeVisible();
   await checkNarrow();
-  await chooseOption(picker, { label: '数据源与模型' });
-  await center.getByRole('button', { name: 'AI 服务', exact: true }).click();
+  await chooseOption(picker, { label: 'AI 与数据源' });
+  await center.getByRole('tab', { name: 'AI 服务', exact: true }).click();
   await back.click();
   await expect(center).toBeHidden();
   await page.setViewportSize({ width: 1360, height: 900 });
-  await expect(current).toHaveAccessibleName('专辑');
+  await expect(current).toHaveAccessibleName('音乐');
+  await expect(page.getByRole('tab', { name: '专辑', selected: true, exact: true })).toBeVisible();
   await page.reload();
   await section(page, '管理中心');
   await expect(models).toBeVisible();
   await page.goBack();
-  await expect(current).toHaveAccessibleName('专辑');
+  await expect(current).toHaveAccessibleName('音乐');
+  await expect(page.getByRole('tab', { name: '专辑', selected: true, exact: true })).toBeVisible();
   await page.goForward();
   await expect(models).toBeVisible();
 });
@@ -116,7 +144,12 @@ test('管理权限收回后从已记住的子页回到可用内容', async ({ pa
   });
   await page.reload();
   await expect(page.getByRole('region', { name: '曲库概览' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '数据源与模型' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'AI 与数据源' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '服务器', exact: true })).toHaveCount(0);
+  await manageTab(page, '任务记录');
+  await expect(page.getByRole('tablist', { name: '管理分类' }).getByRole('tab')).toHaveText([
+    '任务记录',
+  ]);
   await page.route('**/api/v1/sharing', async (route) => {
     const response = await route.fetch();
     const sharing = await response.json();
@@ -130,7 +163,7 @@ test('管理权限收回后从已记住的子页回到可用内容', async ({ pa
 
 test('个人设置直达分类、窄屏切换、记忆位置与一次返回', async ({ page }, info) => {
   await login(page);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await section(page, '个人设置');
   const current = page.locator('.sidebar [aria-current="page"]');
   await expect(current).toHaveAccessibleName('个人设置');
@@ -167,7 +200,8 @@ test('个人设置直达分类、窄屏切换、记忆位置与一次返回', as
   await narrow();
   await leaveSettings(page);
   await page.setViewportSize({ width: 1360, height: 900 });
-  await expect(current).toHaveAccessibleName('全部歌曲');
+  await expect(current).toHaveAccessibleName('音乐');
+  await expect(page.getByRole('tab', { name: '歌曲', selected: true, exact: true })).toBeVisible();
   await section(page, '个人设置');
   await expect(categories.getByRole('button', { name: '外观与语言' })).toHaveAttribute(
     'aria-current',
@@ -176,7 +210,8 @@ test('个人设置直达分类、窄屏切换、记忆位置与一次返回', as
   await page.reload();
   await expect(center.getByRole('combobox', { name: '歌曲列表大小' })).toBeVisible();
   await page.goBack();
-  await expect(current).toHaveAccessibleName('全部歌曲');
+  await expect(current).toHaveAccessibleName('音乐');
+  await expect(page.getByRole('tab', { name: '歌曲', selected: true, exact: true })).toBeVisible();
   await page.goForward();
   await expect(center.getByRole('combobox', { name: '歌曲列表大小' })).toBeVisible();
 });

@@ -14,9 +14,6 @@ async function choose(page: Page, value: string) {
   await chooseOption(dialog.getByRole('combobox', { name: '歌曲列表大小', exact: true }), value);
   await leaveSettings(page);
 }
-async function tab(page: Page, name: string) {
-  await section(page, name === '歌曲' ? '全部歌曲' : name);
-}
 async function geometry(page: Page) {
   return page
     .locator('.track-row')
@@ -119,7 +116,7 @@ test('字号复用于专辑、艺人和歌单歌曲，专辑网格及全屏播�
     data: { loved: false },
   });
   await page.getByRole('button', { name: '刷新曲库', exact: false }).click();
-  await tab(page, '专辑');
+  await section(page, '专辑');
   const card = page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true });
   const gridBefore = await card.boundingBox();
   await choose(page, 'large');
@@ -139,7 +136,7 @@ test('字号复用于专辑、艺人和歌单歌曲，专辑网格及全屏播�
     songs.filter({ hasText: '晴天测试曲' }).getByRole('button', { name: '客席测试' }),
   ).toBeVisible();
   await page.getByRole('button', { name: '返回专辑', exact: false }).click();
-  await tab(page, '艺人');
+  await section(page, '艺人');
   await page.getByRole('button', { name: '查看艺人 客席测试', exact: true }).click();
   await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'large');
   expect((await geometry(page)).height).toBe(80);
@@ -147,8 +144,8 @@ test('字号复用于专辑、艺人和歌单歌曲，专辑网格及全屏播�
     .getByRole('table')
     .getByRole('button', { name: '喜欢 晴天测试曲', exact: true })
     .click();
-  await tab(page, '歌单');
-  await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+  await section(page, '歌单');
+  await page.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();
   await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'large');
   expect((await geometry(page)).height).toBe(80);
   await page.getByRole('button', { name: '播放歌单', exact: true }).click();
@@ -190,7 +187,7 @@ test('字号复用于专辑、艺人和歌单歌曲，专辑网格及全屏播�
     })
   ).json();
   try {
-    await tab(page, '歌单');
+    await section(page, '歌单');
     await page.getByRole('button', { name: '刷新曲库', exact: false }).click();
     await page.getByRole('button', { name: `打开歌单 ${created.name}`, exact: true }).click();
     await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'small');
@@ -210,11 +207,11 @@ test('多个网页同步歌曲列表大小，非法值和清除偏好回到中�
     await expect(other.getByRole('table')).toHaveAttribute('data-list-size', 'medium');
     await choose(page, 'large');
     await expect(other.getByRole('table')).toHaveAttribute('data-list-size', 'large');
-    await tab(page, '专辑');
+    await section(page, '专辑');
     await expect(page.locator('.album-grid')).toBeVisible();
     await expect(page.locator('.track-list')).toHaveCount(0);
     await choose(other, 'small');
-    await tab(page, '歌曲');
+    await section(page, '歌曲');
     await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'small');
     await other.evaluate((key) => localStorage.setItem(key, 'unsupported-size'), KEY);
     await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'medium');

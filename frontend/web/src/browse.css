@@ -174,26 +174,6 @@
     font-size: 25px;
     margin: 0;
   }
-  .library.is-album .topbar > .topbar-brand {
-    display: none;
-  }
-  .library.is-album .topbar {
-    display: grid;
-    grid-template-columns: 104px minmax(0, 1fr);
-    align-items: start;
-    gap: 8px;
-  }
-  .library.is-album .mobile-section {
-    padding: 10px;
-  }
-  .library.is-album .search {
-    padding-left: 8px;
-    gap: 4px;
-  }
-  .library.is-album .search input {
-    min-width: 0;
-    font-size: var(--text-sm);
-  }
   .library.is-album .collection-heading {
     padding-block: 12px;
   }
@@ -211,6 +191,12 @@
     padding-bottom: 10px;
     padding-right: 24px;
     align-items: start;
+  }
+  .library-toolbar:has(.music-modes) {
+    padding-inline-end: 0;
+  }
+  .music-modes:has(+ .toolbar-actions:not(:empty)) {
+    flex-basis: 100%;
   }
   .library-toolbar .toolbar-actions {
     gap: 8px;
@@ -553,6 +539,7 @@
     margin: 0;
   }
   .album-layout .album-detail .album-heading-cover {
+    order: 0;
     grid-row: 2;
   }
   .album-layout .album-detail .album-heading-cover,

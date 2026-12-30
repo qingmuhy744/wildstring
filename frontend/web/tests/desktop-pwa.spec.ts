@@ -156,8 +156,8 @@ test('离线保存按需申请持久化存储，失败或拒绝不阻塞下载',
   await page.getByRole('button', { name: '保存离线', exact: true }).click();
   await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
   await page.getByRole('button', { name: '保存离线', exact: true }).click();
-  await section(page, '离线音乐');
-  const offline = page.getByLabel('离线音乐', { exact: true });
+  await section(page, '离线保存');
+  const offline = page.getByLabel('离线保存', { exact: true });
   await expect(offline.getByText('已离线保存')).toHaveCount(2);
   expect(
     await page.evaluate(() => (window as unknown as { __persistCalls?: number }).__persistCalls),
@@ -179,8 +179,8 @@ test('离线保存按需申请持久化存储，失败或拒绝不阻塞下载',
     await login(rejectedPage);
     await rejectedPage.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
     await rejectedPage.getByRole('button', { name: '保存离线', exact: true }).click();
-    await section(rejectedPage, '离线音乐');
-    await expect(rejectedPage.getByLabel('离线音乐', { exact: true })).toContainText('已离线保存');
+    await section(rejectedPage, '离线保存');
+    await expect(rejectedPage.getByLabel('离线保存', { exact: true })).toContainText('已离线保存');
   } finally {
     await rejectedContext.close();
   }

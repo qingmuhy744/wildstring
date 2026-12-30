@@ -39,6 +39,11 @@ export function bindPreferences(userId: string | null) {
   if (account === userId) return;
   if (userId) {
     try {
+      // The four permanent destinations replace the old custom sidebar.
+      localStorage.removeItem('wildstring:sidebar');
+      localStorage.removeItem(
+        `wildstring:user-preferences:${encodeURIComponent(userId)}:wildstring:sidebar`,
+      );
       if (!localStorage.getItem(legacyOwner)) {
         for (const key of legacyKeys) {
           const value = localStorage.getItem(key);

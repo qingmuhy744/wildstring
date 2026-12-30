@@ -223,11 +223,11 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     await item.hover();
     await expect(item).toHaveCSS(
       'color',
-      theme === 'light' ? 'rgb(32, 32, 32)' : 'rgb(243, 243, 243)',
+      theme === 'light' ? 'rgb(34, 32, 29)' : 'rgb(244, 241, 236)',
     );
     await expect(item).toHaveCSS(
       'background-color',
-      theme === 'light' ? 'rgb(237, 237, 235)' : 'rgb(49, 49, 49)',
+      theme === 'light' ? 'rgb(235, 230, 222)' : 'rgb(48, 44, 39)',
     );
     const contrast = await item.evaluate((element) => {
       const style = getComputedStyle(element);
@@ -322,7 +322,7 @@ test('单集首次显示服务器已有，切换全部后跨页面和刷新保�
   );
   await scope.getByRole('button', { name: '全部单集 7' }).click();
   await expect(page.locator('.podcast-episode-row')).toHaveCount(7);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await podcastCatalog(page);
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
   await expect(scope.getByRole('button', { name: '全部单集 7' })).toHaveAttribute(
@@ -824,7 +824,7 @@ test('昼夜主题、进度和音量、时间码跳转、断点进度与屏幕�
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expect(page.locator('.fullscreen-player')).toHaveCSS(
       'background-color',
-      theme === 'light' ? 'rgb(250, 250, 250)' : 'rgb(18, 18, 18)',
+      theme === 'light' ? 'rgb(248, 246, 242)' : 'rgb(20, 19, 17)',
     );
     const cover = (await page.locator('.episode-artwork').boundingBox())!;
     expect(Math.abs(cover.width - cover.height)).toBeLessThan(1);
@@ -864,7 +864,7 @@ test('倍速即时生效、切集刷新保留，音乐正常速度且播客偏�
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1.5);
   expect((await audio(page)).paused).toBe(true);
   await page.getByRole('button', { name: '收起全屏播放' }).click();
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
@@ -1828,7 +1828,7 @@ test('761px 播客页头含待播项时保持居中，读取单集失败不提�
     await page.evaluate(() => new Promise(requestAnimationFrame));
     await page.setViewportSize({ width: 761, height: 720 });
     const frames = await page
-      .locator('.podcasts-header :is(h1,button):visible')
+      .locator('.podcasts-header :is(h1,button,input):visible, .podcast-browse button:visible')
       .evaluateAll(async (items) => {
         const samples = [];
         for (let i = 0; i < 16; i++) {
@@ -1847,7 +1847,7 @@ test('761px 播客页头含待播项时保持居中，读取单集失败不提�
   }
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const bell = (await page.getByRole('button', { name: '通知中心', exact: true }).boundingBox())!;
-  const offsets = await page.locator('.podcasts-header :is(h1,button):visible').evaluateAll(
+  const offsets = await page.locator('.podcasts-header :is(h1,button,input):visible').evaluateAll(
     (items, center) =>
       items.map((item) => {
         const box = item.getBoundingClientRect();
@@ -1863,7 +1863,7 @@ test('761px 播客页头含待播项时保持居中，读取单集失败不提�
   await captureExperience(page, 'podcast', [1360, 900, 761]);
   try {
     await play.click();
-    await expect(page.locator('.podcasts-header [aria-busy=true]')).toBeDisabled();
+    await expect(page.locator('.podcast-browse [aria-busy=true]')).toBeDisabled();
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
     await captureExperience(page, 'queue-loading');
   } finally {

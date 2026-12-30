@@ -127,7 +127,7 @@ test('专辑菜单、普通队列与助手示例保留键盘上下文', async ({
   ]) {
     await page.setViewportSize({ width, height });
     const nav = page.getByRole('navigation', { name: '主导航' });
-    await expect(nav.getByRole('button', { name: '助手', exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'AI 助手', exact: true })).toBeVisible();
     expect(await nav.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
   }
   await page.setViewportSize({ width: 1360, height: 900 });
@@ -161,7 +161,7 @@ test('专辑菜单、普通队列与助手示例保留键盘上下文', async ({
   await page.keyboard.press('Escape');
   await expect(queue).toBeFocused();
   await captureExperience(page, 'albums');
-  await section(page, '助手');
+  await section(page, 'AI 助手');
   const example = page.locator('.workspace-prompts button').first();
   await captureExperience(page, 'assistant');
   await example.click();

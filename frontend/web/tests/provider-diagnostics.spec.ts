@@ -8,7 +8,7 @@ async function management(page: Page) {
 }
 async function settings(page: Page) {
   await management(page);
-  await manageTab(page, '数据源');
+  await manageTab(page, '音乐数据源');
 }
 async function refreshTrack(page: Page) {
   await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
@@ -61,7 +61,7 @@ test('真实后端：管理员允许联网来源，个人分别保存本库和�
     await save.click();
     expect((await updated).ok()).toBe(true);
     const loading = page.waitForResponse('**' + prefs);
-    await section(page, '推荐');
+    await section(page, '主页');
     const loaded = await loading;
     const { source_capabilities: _caps, ...before } = await loaded.json();
     const library = loaded.request().headers()['x-wildstring-library'];

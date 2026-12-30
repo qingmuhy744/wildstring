@@ -99,9 +99,9 @@ export function OfflinePanel({
     </details>
   );
   return (
-    <section className="completion-page offline-page" aria-label={t('offlinePanel.ariaLabel')}>
+    <section className="completion-page offline-page" aria-label={t('views.offline')}>
       <header className="offline-heading">
-        <h1>{t('offlinePanel.title')}</h1>
+        <h1>{t('views.offline')}</h1>
         <button className="offline-settings-trigger" onClick={onSettings}>
           <Icon name="sliders" />
           {t('offlinePanel.downloadSettings')}

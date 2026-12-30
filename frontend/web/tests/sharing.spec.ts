@@ -463,7 +463,7 @@ test('添加音乐递归配对同目录歌词封面，取消和失败重试不�
       return route.fulfill({ status: 503, json: { detail: 'upload_failed' } });
     return route.fulfill({ json: { status: calls.length === 1 ? 'imported' : 'duplicate' } });
   });
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await page.getByRole('button', { name: '添加音乐', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '添加音乐' });
   await chooseOption(dialog.getByRole('combobox', { name: '上传目标' }), 'main');
@@ -506,7 +506,7 @@ test('书架可以从空库清除筛选，浏览器返回后恢复合并范围',
   expect(upload.status()).toBe(201);
   await openBookLibrary(page, bookLibrary);
   const filter = page.getByRole('combobox', { name: '筛选书库' });
-  const card = page.locator('.bookshelf-grid').getByText(title, { exact: true });
+  const card = page.locator('.bookshelf-card-body').getByText(title, { exact: true });
   await expect(card).toBeVisible();
   for (const width of [1360, 900]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
@@ -537,7 +537,7 @@ test('全部歌曲临时筛选音乐库，浏览器返回后恢复合并；内�
   const { id } = await created.json();
   try {
     await page.reload();
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     const filter = page.getByRole('combobox', { name: '筛选音乐库' });
     await expect(filter).toHaveAttribute('data-value', '');
     for (const width of [1360, 900]) {
@@ -566,7 +566,7 @@ test('全部歌曲临时筛选音乐库，浏览器返回后恢复合并；内�
     await expect(toggle.locator('..')).toHaveText(name);
     await captureWindows(page, info, 'display');
     await page.reload();
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     await expect(filter).toHaveCount(0);
     await personalSettings(page, 'display');
     await expect(toggle).not.toBeChecked();
@@ -635,12 +635,12 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     await expect(other.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
     await manageTab(other, '库成员');
     const center = other.locator('.management');
-    await expect(
-      center.getByRole('button', {
-        name: /^(用户|数据源与模型|算力节点|服务器|存储与成员|存储与曲库|访问设置|AI 服务)$/,
-      }),
-    ).toHaveCount(0);
-    await expect(center.getByRole('button', { name: '入库审核' })).toBeVisible();
+    await expect(center.getByRole('button', { name: /^(AI 与数据源|服务器)$/ })).toHaveCount(0);
+    await expect(center.getByRole('tablist', { name: '管理分类' }).getByRole('tab')).toHaveText([
+      '库成员',
+      '入库审核',
+    ]);
+    await expect(center.getByRole('tab', { name: '入库审核' })).toBeVisible();
     await expect(center.locator('.storage-space')).toHaveCount(1);
     const panel = other.getByRole('region', { name, exact: true });
     await panel.getByRole('button', { name: '库成员' }).click();
@@ -653,7 +653,7 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     await expect(panel.getByRole('button', { name: '移除' })).toHaveCount(0);
     await expect(panel.getByLabel('他人新增内容需管理员确认')).toHaveCount(0);
     await captureWindows(other, info, 'manager');
-    await section(other, '全部歌曲');
+    await section(other, '歌曲');
     const add = other.getByRole('button', { name: '添加音乐', exact: true });
     await add.click();
     const dialog = other.getByRole('dialog', { name: '添加音乐' });
@@ -672,9 +672,9 @@ test('指定首位库管理员不授予所有者内容权限，管理员只能�
     const toggle = other.getByRole('switch', { name });
     await toggle.click();
     await expect(toggle).not.toBeChecked();
-    await section(other, '推荐');
+    await section(other, '主页');
     await expect(other.getByRole('button', { name: '播放推荐' })).toHaveCount(0);
-    const empty = other.getByRole('region', { name: '推荐' }).getByText(/可在「内容显示」中选择/);
+    const empty = other.getByRole('region', { name: '主页' }).getByText(/可在「内容显示」中选择/);
     await expect(empty).toBeVisible();
     await captureThemes(other, empty, info, 'nothing-displayed', { viewport: true });
     await other.getByRole('button', { name: '内容显示', exact: true }).click();

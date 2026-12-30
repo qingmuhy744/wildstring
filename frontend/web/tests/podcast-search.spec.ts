@@ -103,7 +103,7 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   });
   await login(page);
   await podcastCatalog(page);
-  await page.getByRole('button', { name: '探索播客', exact: true }).click();
+  await page.getByRole('tab', { name: '探索播客', exact: true }).click();
   const panel = page.getByRole('region', { name: '探索播客', exact: true });
   const cards = panel.locator('.podcast-search-card');
   await expect(cards).toHaveCount(24);
@@ -152,7 +152,7 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
     'tw',
   );
   expect(additions).toBe(0);
-  await page.getByRole('button', { name: '我的关注', exact: true }).click();
+  await page.getByRole('tab', { name: '我的关注', exact: true }).click();
   await expect(panel).toHaveCount(0);
 });
 
@@ -185,7 +185,7 @@ test('探索榜单超时可原地重试，也可重新点击热门探索刷新',
   });
   await login(page);
   await podcastCatalog(page);
-  await page.getByRole('button', { name: '探索播客', exact: true }).click();
+  await page.getByRole('tab', { name: '探索播客', exact: true }).click();
   const panel = page.getByRole('region', { name: '探索播客', exact: true });
   await expect(panel.getByRole('alert')).toContainText('热门榜单暂时无法加载');
   await panel.getByRole('button', { name: '重新加载', exact: true }).click();
@@ -359,7 +359,7 @@ test('切换目标库重读预览，已关注的节目也能向其他库提交�
       });
       await listener.goto('/');
       await section(listener, '播客');
-      await listener.getByRole('button', { name: '播客库', exact: true }).click();
+      await listener.getByRole('tab', { name: '播客库', exact: true }).click();
       const filter = listener.getByRole('combobox', { name: '筛选', exact: true });
       await expect(filter).toHaveAttribute('data-value', '');
       const sync = listener.getByRole('button', { name: '同步活跃节目' });
@@ -399,7 +399,7 @@ test('切换目标库重读预览，已关注的节目也能向其他库提交�
       await manageTab(listener, '节目管理');
       const scope = listener.getByRole('region', { name: '节目管理' });
       await expect(scope.getByText('午后广播测试')).toBeVisible();
-      await expect(listener.getByRole('button', { name: '共享音频管理' })).toHaveCount(0);
+      await expect(listener.getByRole('tab', { name: '共享音频管理' })).toHaveCount(0);
       await scope.getByRole('button', { name: '午后广播测试的更多操作' }).click();
       await expect(listener.getByRole('menuitem', { name: '从库中移除' })).toBeVisible();
       await expect(listener.getByRole('menuitem', { name: '清理零引用缓存' })).toHaveCount(0);

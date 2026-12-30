@@ -20,7 +20,7 @@ test('元数据来源可拖动或用键盘排序，保存后保留且密钥不�
   } = original;
   try {
     await management(page, info.project.name === 'mobile');
-    await manageTab(page, '数据源');
+    await manageTab(page, '音乐数据源');
     const list = page.getByRole('list', { name: '元数据来源优先级' });
     const grip = page.getByRole('button', { name: '拖动 Last.fm 优先级', exact: true });
     await grip.focus();

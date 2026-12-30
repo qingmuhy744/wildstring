@@ -1,4 +1,4 @@
-import { ControlRow } from './ui/controls';
+import { ControlRow, ControlStrip, FilterPill, SegmentedControl } from './ui';
 import { SharingAccess, SpaceAccess } from './sharing-access';
 import { SharingSubmissions, BookTrash } from './sharing-submissions';
 import { AiServices } from './assistant-settings';
@@ -356,9 +356,18 @@ type ManagementActions = {
   onOpenDrafts?: OpenDrafts;
   canEditTrack: (track: Track) => boolean;
   initialAction?:
-    { type: 'metadata-center'; batchId?: string } | { type: 'submission'; id: string } | null;
+    | { type: 'metadata-center'; batchId?: string }
+    | { type: 'submission'; id: string }
+    | { type: 'job'; id: string }
+    | null;
   onTabChanged: (tab: ManagementTab) => void;
 };
+
+type TabItem = { value: ManagementTab; label: string };
+
+function visibleTabs(...tabs: (TabItem | false)[]) {
+  return tabs.filter((item) => item !== false);
+}
 
 const musicTabs: ManagementTab[] = ['overview', 'tracks', 'intake', 'jobs', 'library-settings'];
 
@@ -374,11 +383,10 @@ export function Management({
 }) {
   const canOwner = profile === 'owner';
   const spaces = useSpaces();
-  const canImport = spaces.some((space) => space.kind === 'music' && space.role === 'manager');
   const managed = spaces.filter((space) => space.role === 'manager');
-  const canManageBooks = spaces.some((space) => space.kind === 'book' && space.role === 'manager');
-  const canPodcastAdmin =
-    canOwner || spaces.some((space) => space.kind === 'podcast' && space.role === 'manager');
+  const canImport = managed.some((space) => space.kind === 'music');
+  const canManageBooks = managed.some((space) => space.kind === 'book');
+  const canPodcastAdmin = canOwner || managed.some((space) => space.kind === 'podcast');
   const { t } = useTranslation();
   const [downloadScope, setDownloadScope] = useState(
     () => readPreference('wildstring:management-library:podcast') ?? '',
@@ -388,152 +396,112 @@ export function Management({
     failed_count: number;
   } | null>(null);
   const downloadPending = downloadQueue?.total_pending ?? 0;
-  const groups: (SettingsCategory & { tabs: { id: ManagementTab; label: string }[] })[] = [
-    ...(canOwner || canImport
-      ? [
-          {
-            id: 'library',
-            label: t('management.groupLibrary'),
-            description: t('management.groupLibraryDescription'),
-            icon: 'album' as const,
-            tabs: [
-              ...(canImport || canOwner
-                ? [{ id: 'overview' as const, label: t('management.tabOverview') }]
-                : []),
-              { id: 'tracks' as const, label: t('management.tabTracks') },
-              ...(canImport ? [{ id: 'intake' as const, label: t('management.tabIntake') }] : []),
-              ...(canOwner
-                ? [
-                    { id: 'libraries' as const, label: t('management.tabLibraries') },
-                    { id: 'library-settings' as const, label: t('management.tabLibrarySettings') },
-                  ]
-                : []),
-            ],
-          },
-        ]
-      : []),
-    ...(canPodcastAdmin
-      ? [
-          {
-            id: 'podcasts',
-            label: t('management.groupPodcasts'),
-            description: t('management.groupPodcastsDescription'),
-            icon: 'podcast' as const,
-            tabs: [
-              {
-                id: 'programmes' as const,
-                label: t('management.tabProgrammes'),
-              },
-              {
-                id: 'downloads' as const,
-                label:
-                  downloadPending > 0
-                    ? t('management.tabDownloadsPending', { pending: downloadPending })
-                    : downloadQueue && downloadQueue.failed_count > 0
-                      ? t('management.tabDownloadsFailed', { failed: downloadQueue.failed_count })
-                      : t('management.tabDownloads'),
-              },
-              ...(canOwner
-                ? [
-                    { id: 'search' as const, label: t('management.tabSearch') },
-                    { id: 'identity' as const, label: t('management.tabIdentity') },
-                    { id: 'resources' as const, label: t('management.tabResources') },
-                  ]
-                : []),
-            ],
-          },
-        ]
-      : []),
-    ...(canOwner || canManageBooks
-      ? [
-          {
-            id: 'bookshelf',
-            label: t('management.groupBookshelf'),
-            description: t('management.groupBookshelfDescription'),
-            icon: 'book' as const,
-            tabs: [
-              { id: 'book-catalog' as const, label: t('manageScope.catalog') },
-              { id: 'book-libraries' as const, label: t('management.tabBookLibraries') },
-              ...(canManageBooks ? [{ id: 'book-trash' as const, label: t('sharing.trash') }] : []),
-              ...(canOwner
-                ? [{ id: 'book-metadata' as const, label: t('management.tabBookMetadata') }]
-                : []),
-            ],
-          },
-        ]
-      : []),
-    ...(canOwner
-      ? [
-          {
-            id: 'workers',
-            label: t('management.tabTranscription'),
-            description: t('management.groupWorkersDescription'),
-            icon: 'compute' as const,
-            tabs: [{ id: 'transcription' as const, label: t('management.tabTranscription') }],
-          },
-          {
-            id: 'sources',
-            label: t('management.groupSources'),
-            description: t('management.groupSourcesDescription'),
-            icon: 'assistant' as const,
-            tabs: [
-              { id: 'providers' as const, label: t('management.tabProviders') },
-              { id: 'models' as const, label: t('management.tabModels') },
-            ],
-          },
-        ]
-      : []),
-    {
-      id: 'users',
-      label: t('management.groupUsers'),
-      description: t('management.groupUsersDescription'),
-      icon: 'artist',
+  const mediaTypes: { value: string; label: string; tabs: TabItem[] }[] = [];
+  if (canOwner || canImport)
+    mediaTypes.push({
+      value: 'music',
+      label: t('management.mediaMusic'),
+      tabs: visibleTabs(
+        { value: 'overview', label: t('management.tabOverview') },
+        { value: 'tracks', label: t('management.tabTracks') },
+        canImport && { value: 'intake', label: t('management.tabIntake') },
+        canOwner && { value: 'libraries', label: t('management.tabLibraries') },
+        canOwner && { value: 'library-settings', label: t('management.tabLibrarySettings') },
+      ),
+    });
+  if (canOwner || canManageBooks)
+    mediaTypes.push({
+      value: 'book',
+      label: t('management.mediaBooks'),
+      tabs: visibleTabs(
+        { value: 'book-catalog', label: t('manageScope.catalog') },
+        { value: 'book-libraries', label: t('management.tabBookLibraries') },
+        canManageBooks && { value: 'book-trash', label: t('sharing.trash') },
+      ),
+    });
+  if (canPodcastAdmin)
+    mediaTypes.push({
+      value: 'podcast',
+      label: t('management.mediaPodcasts'),
+      tabs: visibleTabs(
+        { value: 'programmes', label: t('management.tabProgrammes') },
+        {
+          value: 'downloads',
+          label:
+            downloadPending > 0
+              ? t('management.tabDownloadsPending', { pending: downloadPending })
+              : downloadQueue && downloadQueue.failed_count > 0
+                ? t('management.tabDownloadsFailed', { failed: downloadQueue.failed_count })
+                : t('management.tabDownloads'),
+        },
+        canOwner && { value: 'identity', label: t('management.tabIdentity') },
+        canOwner && { value: 'resources', label: t('management.tabResources') },
+      ),
+    });
+  const groups: (SettingsCategory & { tabs: TabItem[] })[] = [];
+  if (mediaTypes.length)
+    groups.push({
+      id: 'media',
+      label: t('management.groupMedia'),
+      description: t('management.groupMediaDescription'),
+      icon: 'album',
+      tabs: mediaTypes.flatMap((type) => type.tabs),
+    });
+  if (canOwner)
+    groups.push({
+      id: 'sources',
+      label: t('management.groupSources'),
+      description: t('management.groupSourcesDescription'),
+      icon: 'assistant',
       tabs: [
-        ...(canOwner ? [{ id: 'users' as const, label: t('management.tabUsers') }] : []),
-        { id: 'sharing', label: t(canOwner ? 'sharing.access' : 'sharing.member') },
-        ...(managed.length ? [{ id: 'reviews' as const, label: t('sharing.reviewQueue') }] : []),
+        { value: 'models', label: t('management.tabModels') },
+        { value: 'providers', label: t('management.tabProviders') },
+        { value: 'book-metadata', label: t('management.tabBookMetadata') },
+        { value: 'search', label: t('management.tabSearch') },
       ],
-    },
-    ...(canOwner || canImport
-      ? [
-          {
-            id: 'operations',
-            label: t('management.groupOperations'),
-            description: t('management.groupOperationsDescription'),
-            icon: 'task' as const,
-            tabs: [
-              { id: 'jobs' as const, label: t('management.tabJobs') },
-              ...(canOwner
-                ? [
-                    { id: 'diagnostics' as const, label: t('management.tabDiagnostics') },
-                    { id: 'status' as const, label: t('management.tabStatus') },
-                  ]
-                : []),
-            ],
-          },
-        ]
-      : []),
-    ...(canOwner
-      ? [
-          {
-            id: 'server',
-            label: t('management.groupServer'),
-            description: t('management.groupServerDescription'),
-            icon: 'settings' as const,
-            tabs: [
-              { id: 'transcoding' as const, label: t('management.tabTranscoding') },
-              { id: 'access' as const, label: t('management.tabAccess') },
-            ],
-          },
-        ]
-      : []),
-  ];
+    });
+  if (canOwner || canImport)
+    groups.push({
+      id: 'operations',
+      label: t('management.groupOperations'),
+      description: t('management.groupOperationsDescription'),
+      icon: 'compute',
+      tabs: visibleTabs(
+        canOwner && { value: 'transcription', label: t('management.tabTranscription') },
+        { value: 'jobs', label: t('management.tabJobs') },
+        canOwner && { value: 'diagnostics', label: t('management.tabDiagnostics') },
+        canOwner && { value: 'status', label: t('management.tabStatus') },
+      ),
+    });
+  groups.push({
+    id: 'users',
+    label: t('management.groupUsers'),
+    description: t('management.groupUsersDescription'),
+    icon: 'artist',
+    tabs: visibleTabs(
+      canOwner && { value: 'users', label: t('management.tabUsers') },
+      { value: 'sharing', label: t(canOwner ? 'sharing.access' : 'sharing.member') },
+      managed.length > 0 && { value: 'reviews', label: t('sharing.reviewQueue') },
+    ),
+  });
+  if (canOwner)
+    groups.push({
+      id: 'server',
+      label: t('management.groupServer'),
+      description: t('management.groupServerDescription'),
+      icon: 'settings',
+      tabs: [
+        { value: 'transcoding', label: t('management.tabTranscoding') },
+        { value: 'access', label: t('management.tabAccess') },
+      ],
+    });
   const group =
-    groups.find((group) => group.tabs.some((item) => item.id === requestedTab)) ?? groups[0];
-  const tab = group.tabs.find((item) => item.id === requestedTab)?.id ?? group.tabs[0].id;
+    groups.find((group) => group.tabs.some((item) => item.value === requestedTab)) ?? groups[0];
+  const tab = (group.tabs.find((item) => item.value === requestedTab) ?? group.tabs[0]).value;
+  const media = mediaTypes.find((type) => type.tabs.some((item) => item.value === tab));
   useVisiblePoll(
     canPodcastAdmin ? 'downloads:' + downloadScope : null,
-    downloadPending ? 5000 : group.id === 'podcasts' ? 12000 : null,
+    downloadPending ? 5000 : media?.value === 'podcast' ? 12000 : null,
     async (signal) => {
       try {
         const queue = await api<{ total_pending: number; failed_count: number }>(
@@ -620,23 +588,29 @@ export function Management({
         selected={group.id}
         onSelect={(id) => {
           const next = groups.find((item) => item.id === id);
-          if (next && next !== group) actions.onTabChanged(next.tabs[0].id);
+          if (next && next !== group) actions.onTabChanged(next.tabs[0].value);
         }}
         onBack={onBack}
       >
-        {group.id !== 'workers' && (
-          <nav className="settings-tabs" aria-label={t('management.categoryNav')}>
-            {group.tabs.map((item) => (
-              <button
-                key={item.id}
-                aria-pressed={tab === item.id}
-                onClick={() => actions.onTabChanged(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        )}
+        <ControlStrip className="management-sections">
+          {media && mediaTypes.length > 1 && (
+            <FilterPill
+              aria-label={t('management.mediaType')}
+              items={mediaTypes}
+              value={media.value}
+              onValueChange={(value) => {
+                const next = mediaTypes.find((type) => type.value === value);
+                if (next && next !== media) actions.onTabChanged(next.tabs[0].value);
+              }}
+            />
+          )}
+          <SegmentedControl
+            label={t('management.categoryNav')}
+            items={media?.tabs ?? group.tabs}
+            value={tab}
+            onValueChange={actions.onTabChanged}
+          />
+        </ControlStrip>
         <Spaces.Provider value={canOwner ? spaces : managed}>
           {scopeKind ? (
             <ManagementRange
@@ -690,7 +664,8 @@ function ManagementContent({
   const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
   useEffect(() => {
     if (tab !== 'jobs') setFocusedJobId(null);
-  }, [tab]);
+    else if (initialAction?.type === 'job') viewJob(initialAction.id);
+  }, [tab, initialAction]);
   const focusedJob = useWorkspaceResource<Job>(
     tab === 'jobs' && focusedJobId ? `/manage/jobs/${encodeURIComponent(focusedJobId)}` : null,
   );
