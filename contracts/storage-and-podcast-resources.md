@@ -32,7 +32,7 @@
 
 每个库的 `storage_backend` 为 `local` 或 `gdrive`。服务端通过独立绑定记录保存账号、Drive 根目录、变更游标和缓存配额。本地库继续按 `storage_mode` 使用 `copy` 或 `hardlink`。Google Drive 库的本地目录服务于派生资产，绑定与本地目录迁移分别管理。
 
-在「管理中心 → 音乐库与导入 → 存储与曲库」添加自建 Google Cloud Web OAuth 客户端，启用 Drive API，并登记界面显示的回调地址 `/api/v1/remote-storage/callback`。推荐 `drive.file` 托管上传，留空目录 ID 可创建专用目录，填已有 ID 时需要该 OAuth 客户端已有权限。已有文件目录使用 `drive.readonly`，填入文件夹 ID，并将 OAuth 同意屏幕发布到 In Production 以避免 Testing 模式下的短期刷新令牌。权限类别见 [Google Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。
+在「管理中心 → 媒体库 → 音乐库与导入 → 存储与曲库」添加自建 Google Cloud Web OAuth 客户端，启用 Drive API，并登记界面显示的回调地址 `/api/v1/remote-storage/callback`。推荐 `drive.file` 托管上传，留空目录 ID 可创建专用目录，填已有 ID 时需要该 OAuth 客户端已有权限。已有文件目录使用 `drive.readonly`，填入文件夹 ID，并将 OAuth 同意屏幕发布到 In Production 以避免 Testing 模式下的短期刷新令牌。权限类别见 [Google Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。
 
 账号配置、授权、测试、解除绑定、建库、同步及缓存维护由所有者操作。写请求使用客户端标头。所有 Google 请求使用固定官方 HTTPS 地址和管理中心的「联网代理」配置。回调落地页在同源提交一次性授权结果，服务端验证发起授权的所有者会话、有效期、随机 state 和由服务端计算的回调地址。OAuth Client Secret、访问令牌及刷新令牌存放在 `storage-secrets/` 下权限为 `0600` 的文件内，SQLite 只保存文件引用。备份和恢复时应配套保留数据库及该目录的权限。
 

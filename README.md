@@ -48,7 +48,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 数据源插件
 
-从[独立插件发布页](https://github.com/qingmuhy744/wildstring-plugin/releases)获取 WASM v3 ZIP。所有者在 Web 管理中心的「服务设置 → 数据源插件」导入并启用。网易云、酷狗和 QQ 音乐三个包均从 0.1.0 起独立计数，与接口和服务端版本分开。
+从[独立插件发布页](https://github.com/qingmuhy744/wildstring-plugin/releases)获取 WASM v3 ZIP。所有者在 Web 管理中心的「AI 与数据源 → 音乐数据源」导入并启用。网易云、酷狗和 QQ 音乐三个包均从 0.1.0 起独立计数，与接口和服务端版本分开。
 
 ## 界面预览
 

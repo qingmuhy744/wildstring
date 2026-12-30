@@ -24,7 +24,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml -f .env.go.mounts.ya
 curl --fail http://127.0.0.1:18791/health/ready
 ```
 
-以 `admin` 登录，在「管理中心 → 音乐库与导入」创建曲库并将 `/import` 添加为只读来源。数据库和媒体需配套备份和恢复，具体步骤见 [备份与回退](../backend-go/README.md#备份与回退)。
+以 `admin` 登录，在「管理中心 → 媒体库 → 音乐库与导入」创建曲库并将 `/import` 添加为只读来源。数据库和媒体需配套备份和恢复，具体步骤见 [备份与回退](../backend-go/README.md#备份与回退)。
 
 从源码运行请准备 [go.mod](../backend-go/go.mod) 指定的 Go 版本和独立 PostgreSQL，按[源码启动说明](../backend-go/README.md#从源码启动)构建。Go 依赖校验记录在 [go.sum](../backend-go/go.sum)。
 
