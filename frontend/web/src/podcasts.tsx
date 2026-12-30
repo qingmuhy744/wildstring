@@ -293,6 +293,22 @@ function ShowDescription({ text }: { text: string }) {
   );
 }
 
+// Read the actual player inset only when a card menu opens inside its portal.
+function CardMenuPositioner({ children }: React.PropsWithChildren) {
+  const playerHeight =
+    parseFloat(document.documentElement.style.getPropertyValue('--player-bar-height')) || 0;
+  return (
+    <Menu.Positioner
+      className="menu-positioner"
+      align="end"
+      sideOffset={4}
+      collisionPadding={{ top: 8, left: 8, right: 8, bottom: playerHeight + 8 }}
+    >
+      {children}
+    </Menu.Positioner>
+  );
+}
+
 const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
   sharingFeedback,
@@ -341,6 +357,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const filter = displayed.find((item) => item.id === libraryId);
   const currentLibrary = displayed.length === 1 ? displayed[0] : browse ? filter : undefined;
   const [syncing, setSyncing] = useState(false);
+  const [coverStatus, setCoverStatus] = useState<Record<string, 'failed' | 'retrying'>>({});
+  const clearCoverStatus = (url: string) => {
+    setCoverStatus((previous) => {
+      if (!previous[url]) return previous;
+      const next = { ...previous };
+      delete next[url];
+      return next;
+    });
+  };
   const [editingInfo, setEditingInfo] = useState(false);
   const canEditShow = !!selectedPodcast?.can_edit;
   const canManageShow = !!selectedPodcast?.can_manage;
@@ -798,9 +823,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     const seq = detailRequestSeqRef.current;
     try {
       if (inDetail) setDetailLoading(true);
-      await api(`/podcasts/${encodeURIComponent(id)}/refresh` + libraryQuery(library.id), {
-        method: 'POST',
-      });
+      const { podcast } = await api<PodcastDetail>(
+        `/podcasts/${encodeURIComponent(id)}/refresh` + libraryQuery(library.id),
+        { method: 'POST' },
+      );
+      const update = (show: PodcastSummary) => (show.id === id ? podcast : show);
+      setPodcasts((items) => items.map(update));
+      setPublisherView((view) => view && { ...view, podcasts: view.podcasts.map(update) });
+      clearCoverStatus(podcast.cover_url);
       if (inDetail && seq === detailRequestSeqRef.current) {
         await loadDetail(id);
       }
@@ -1204,7 +1234,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   try {
                     const result = await syncPodcastLibrary(currentLibrary.id);
                     showNotice(result.message);
-                    if (!list?.signal.aborted) void loadPodcasts(true);
+                    if (!list?.signal.aborted) {
+                      setCoverStatus({});
+                      void loadPodcasts(true);
+                    }
                   } catch (reason) {
                     showNotice(
                       reason instanceof Error
@@ -2179,7 +2212,20 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   tabIndex={0}
                 >
                   <div className="podcast-card-cover">
-                    <PodcastCover src={p.cover_url} />
+                    <PodcastCover
+                      src={coverStatus[p.cover_url] === 'failed' ? undefined : p.cover_url}
+                      onLoad={
+                        coverStatus[p.cover_url] === 'retrying'
+                          ? () => clearCoverStatus(p.cover_url)
+                          : undefined
+                      }
+                      onError={() => {
+                        if (coverStatus[p.cover_url] === 'retrying') {
+                          showNotice(t('podcasts.retryCoverFailed', { title: p.title }));
+                        }
+                        setCoverStatus((old) => ({ ...old, [p.cover_url]: 'failed' }));
+                      }}
+                    />
                     {p.downloaded_episodes > 0 && (
                       <span
                         className="podcast-badge-count"
@@ -2194,8 +2240,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       <h4 className="podcast-card-title" title={p.title}>
                         {p.title}
                       </h4>
-                      {(p.can_manage || p.followed) && (
-                        <Menu.Root>
+                      {(p.can_manage || p.followed || coverStatus[p.cover_url] === 'failed') && (
+                        <Menu.Root modal={false}>
                           <Menu.Trigger
                             className="podcast-card-menu-btn"
                             onClick={(e) => e.stopPropagation()}
@@ -2205,12 +2251,30 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                             <Icon name="more" />
                           </Menu.Trigger>
                           <Menu.Portal>
-                            <Menu.Positioner className="menu-positioner" align="end" sideOffset={4}>
+                            <CardMenuPositioner>
                               <Menu.Popup
                                 className="row-action-menu podcast-context-menu"
                                 onClick={(e) => e.stopPropagation()}
                                 aria-label={t('podcasts.cardMenuAria', { title: p.title })}
                               >
+                                {coverStatus[p.cover_url] === 'failed' && (
+                                  <Menu.Item
+                                    className="podcast-context-item"
+                                    onClick={(event) => {
+                                      // The retry item disappears immediately. Keep focus in
+                                      // the popup until it returns to the trigger without scrolling.
+                                      event.currentTarget
+                                        .closest<HTMLElement>('[role="menu"]')
+                                        ?.focus({ preventScroll: true });
+                                      setCoverStatus((old) => ({
+                                        ...old,
+                                        [p.cover_url]: 'retrying',
+                                      }));
+                                    }}
+                                  >
+                                    {t('podcasts.retryCover')}
+                                  </Menu.Item>
+                                )}
                                 {p.followed && (
                                   <Menu.Item
                                     className="podcast-context-item"
@@ -2251,7 +2315,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                                   </Menu.Item>
                                 )}
                               </Menu.Popup>
-                            </Menu.Positioner>
+                            </CardMenuPositioner>
                           </Menu.Portal>
                         </Menu.Root>
                       )}
