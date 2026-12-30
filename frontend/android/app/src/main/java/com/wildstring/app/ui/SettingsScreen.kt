@@ -196,6 +196,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                     SettingsGroup("Last.fm") { LastfmSettings(vm) }
                     if (state.account?.isOwner == true) SettingsGroup(stringResource(R.string.settings_group_server_admin)) {
+                        ModelRoleSettings(vm, settingsOwner)
                         ModelRoutingSettings(vm, settingsOwner)
                         WebManagement(vm, compact = true)
                     }

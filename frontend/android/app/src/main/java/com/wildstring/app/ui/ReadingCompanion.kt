@@ -101,9 +101,9 @@ internal fun ProvideAssistantModels(vm: MusicViewModel, content: @Composable () 
 }
 
 @Composable
-internal fun CompanionModel(selected: String, enabled: Boolean, notice: Int?, change: (String) -> Unit) {
+internal fun CompanionModel(selected: String?, enabled: Boolean, notice: Int?, change: (String?) -> Unit) {
     AgentConnectionChoice(LocalAssistantModels.current, selected, enabled, compact = true) {
-        if (it != null && it != selected) change(it)
+        if (it != selected) change(it)
     }
     if (LocalAiAccess.current?.remaining == 0L) Text(stringResource(R.string.ai_limit_reached), style = MaterialTheme.typography.bodySmall)
     else if (notice != null) Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
@@ -131,7 +131,7 @@ internal fun ReadingCompanion(
     val exhausted = LocalAiAccess.current?.remaining == 0L
     val refreshAccess = LocalRefreshAiAccess.current
     if (models.isEmpty()) return
-    var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
+    var model by remember(models.map { it.text("id") }) { mutableStateOf<String?>(null) }
     var full by remember(question.book) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
@@ -199,10 +199,7 @@ internal fun ReadingCompanion(
                     pendingUser = null
                 }
             }
-            val conn = detail.text("connection_id")
-            if (conn.isNotBlank() && models.any { it.text("id") == conn }) {
-                model = conn
-            }
+            model = detail.manualModel()
             full = lastMode == "full"
             session = id
             replies.clear()
@@ -250,6 +247,7 @@ internal fun ReadingCompanion(
             error = tooLong
             return
         }
+        val role = if (pdf?.bitmap != null) "vision" else "chat"
         val reader = question.payload(full, card)
         if (!ephemeral && session != null) reader.remove("start")
         busy = true
@@ -272,9 +270,8 @@ internal fun ReadingCompanion(
                             "content" to text,
                             "reader" to reader,
                             "locale" to locale,
-                            "connection_id" to model,
                             "history" to turnsArray,
-                        ),
+                        ).withAssistantModel(model, role),
                     )
                     ephemeralReplies.add(CompanionTurn(text, result, reader))
                     if (input.trim() == text) input = ""
@@ -284,15 +281,14 @@ internal fun ReadingCompanion(
                         "POST",
                         jsonBody(
                             "title" to text.take(80),
-                            "connection_id" to model,
                             "scope" to "book",
                             "book_id" to question.book,
-                        ),
+                        ).withAssistantModel(model, role),
                     ).text("id")
                     val result = vm.agent.request(
                         "conversations/$id/messages",
                         "POST",
-                        jsonBody("content" to text, "reader" to reader, "locale" to locale, "connection_id" to model),
+                        jsonBody("content" to text, "reader" to reader, "locale" to locale).withAssistantModel(model, role),
                     )
                     val message = result.objects("messages").lastOrNull()
                     if (message?.text("role") == "assistant" && result.objects("runs").firstOrNull()?.text("status") == "succeeded") {

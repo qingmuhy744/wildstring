@@ -42,6 +42,15 @@ internal fun jsonBody(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject
 } }
 internal fun jsonStrings(values: List<String>) = JsonArray().apply { values.forEach(::add) }
 
+/** Sending the resolved connection would pin an automatic conversation to that model. */
+internal fun JsonObject.withAssistantModel(connection: String?, role: String = "auto") = apply {
+    if (connection == null) addProperty("model_role", role) else addProperty("connection_id", connection)
+}
+
+internal fun JsonObject.manualModel() = text("connection_id").takeIf {
+    text("model_role").isEmpty() && it.isNotBlank() && it != "local"
+}
+
 class AgentApiException(val status: Int, val code: String, traceId: String?) : IOException(agentError(status, code)) {
     val traceId = diagnosticId(traceId)
 }
@@ -82,6 +91,7 @@ internal fun agentError(status: Int, code: String): String {
         code == "source_plugin_worker_failed" -> AppLanguage.string(R.string.agent_plat_err_source_plugin_worker_failed)
         code == "loudness_tool_missing" -> AppLanguage.string(R.string.agent_plat_err_loudness_tool_missing)
         code == "conversation_busy" -> AppLanguage.string(R.string.agent_plat_err_conversation_busy)
+        code == "ai_model_roles_version_conflict" -> AppLanguage.string(R.string.ai_roles_conflict)
         code == "ai_access_denied" -> AppLanguage.string(R.string.ai_access_denied)
         code == "ai_daily_budget_exhausted" -> AppLanguage.string(R.string.ai_connection_limit)
         code == "ai_daily_limit_exhausted" -> AppLanguage.string(R.string.ai_limit_reached)

@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -130,6 +133,68 @@ import kotlinx.coroutines.launch
         }
     }
     deleting?.let { memory -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text(stringResource(R.string.research_memory_delete_title)) }, text = { Text(memory.text("content")) }, confirmButton = { TextButton({ scope.launch { action.run { vm.agent.request("memories/${memory.text("id")}", "DELETE"); if (editing?.text("id") == memory.text("id")) { editing = null; content = "" }; deleting = null; memories = vm.agent.all("memories") } } }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("agent-memory-delete-confirm")) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deleting = null }) { Text(stringResource(R.string.cancel)) } }) }
+}
+
+@Composable
+internal fun ModelRoleSettings(vm: MusicViewModel, account: String?) = key(account) {
+    var open by remember { mutableStateOf(false) }
+    SettingsAction(stringResource(R.string.ai_model_roles), Icons.Default.AutoAwesome, tag = "model-roles") { open = true }
+    if (open) ModelRoleDialog(
+        load = { vm.agent.request("model-roles") to vm.agent.all("connections") },
+        save = { vm.agent.request("model-roles", "PUT", it) },
+        dismiss = { open = false },
+    )
+}
+
+@Composable
+internal fun ModelRoleDialog(
+    load: suspend () -> Pair<JsonObject, List<JsonObject>>,
+    save: suspend (JsonObject) -> Unit,
+    dismiss: () -> Unit,
+) {
+    var roles by remember { mutableStateOf<JsonObject?>(null) }
+    var connections by remember { mutableStateOf(emptyList<JsonObject>()) }
+    val action = remember { FeatureAction() }
+    val scope = rememberCoroutineScope()
+    suspend fun reload() = action.run {
+        val (settings, models) = load()
+        roles = settings
+        connections = models.filter { it.flag("enabled") && !it.flag("read_only") }
+        action.message = null
+    }
+    LaunchedEffect(Unit) { reload() }
+    AlertDialog(
+        onDismissRequest = { if (!action.busy) dismiss() },
+        title = { Text(stringResource(R.string.ai_model_roles)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                roles?.let { values ->
+                    if (connections.isEmpty()) Text(stringResource(R.string.ai_no_models))
+                    listOf("chat" to R.string.ai_role_chat, "deep" to R.string.ai_role_deep, "vision" to R.string.ai_role_vision).forEach { (role, label) ->
+                        Column(Modifier.testTag("model-role-$role")) {
+                            Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+                            AgentConnectionChoice(connections, values.text(role).ifBlank { null }, !action.busy, compact = true) { id ->
+                                roles = values.deepCopy().apply { addProperty(role, id) }
+                            }
+                        }
+                    }
+                }
+                ActionStatus(action)
+                if (!action.busy && action.message != null) TextButton({ scope.launch { reload() } }) {
+                    Text(stringResource(R.string.refresh))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val values = roles ?: return@TextButton
+                scope.launch { action.run { save(values); dismiss() } }
+            }, enabled = !action.busy && roles != null, modifier = Modifier.testTag("model-roles-save")) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = { TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable

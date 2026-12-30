@@ -84,12 +84,13 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
         },
     )
 
+    var response: ((String, okhttp3.Request) -> Any?)? = null
     private val gson = networkGson()
     val client = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         val path = request.url.encodedPath.removePrefix("/api/v1/")
         beforeRequest(path)
-        val data = when (path) {
+        val data = response?.invoke(path, request) ?: when (path) {
             "auth/status" -> AuthStatus(configured = true, authenticated = true, user = account)
             "auth/avatar/info" -> emptyMap<String, String>()
             "agent/access" -> mapOf("enabled" to false)

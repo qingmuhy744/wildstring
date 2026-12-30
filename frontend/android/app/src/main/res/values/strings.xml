@@ -531,6 +531,23 @@
     <string name="ai_usage">AI usage</string>
     <string name="ai_usage_limited">Used today · %1$d of %2$d calls</string>
     <string name="ai_usage_unlimited">Used today · %1$d calls · Unlimited</string>
+    <string name="ai_model_auto">Automatic</string>
+    <string name="ai_model_roles">Default models by task</string>
+    <string name="ai_role_chat">Chat and playlists</string>
+    <string name="ai_role_deep">Research and curation</string>
+    <string name="ai_role_vision">Image recognition</string>
+    <string name="ai_roles_conflict">Default models have changed. Refresh and check your choices.</string>
+    <string name="ai_quick">AI shortcuts</string>
+    <string name="quick_similar">Similar playlist</string>
+    <string name="quick_album">Draft an album description</string>
+    <string name="quick_guide">Book overview</string>
+    <string name="quick_plan">Reading plan</string>
+    <string name="quick_continue">Continue in assistant</string>
+    <string name="quick_similar_prompt">Find music similar to %2$s by %3$s (album_id=%1$s). Check the album and search my library. Call create_draft with kind playlist and only real, accessible track_ids for a new playlist. Explain your choices.</string>
+    <string name="quick_album_prompt">Read %2$s by %3$s with get_album_tracks (album_id=%1$s, library_id=%4$s). Use the album metadata_version and verified information to propose a description via create_draft with kind album_metadata. Keep it for review.</string>
+    <string name="quick_guide_prompt">Use get_book_detail to check %2$s by %3$s (book_id=%1$s). Give a short spoiler-free overview of the themes and structure. Mention gaps in the available information and avoid inventing details.</string>
+    <string name="quick_plan_prompt">Use get_book_detail to check %2$s by %3$s (book_id=%1$s). Suggest a spoiler-free reading plan based on the available chapters, with goals for each stage. Do not invent chapters.</string>
+    <string name="ask_review">Review in drafts</string>
     <string name="ai_model_network">Model connections</string>
     <string name="ai_direct_hint">Turn on to connect directly. Leave off to use the server proxy settings.</string>
     <string name="ai_no_models">Add a model in the web management center first.</string>
@@ -682,6 +699,7 @@
     <string name="agent_plat_stage_rules">Checking local info</string>
     <string name="agent_pol_kind_podcast_transcript">Podcast transcript review</string>
     <string name="agent_pol_kind_book_transcript">Audiobook transcript review</string>
+    <string name="agent_uploaded_cover">Uploaded cover · %1$s · %2$s</string>
     <string name="agent_album_target">Target album %1$s</string>
     <string name="agent_res_choice_button">%1$s: %2$s</string>
     <string name="agent_ws_accept_and_apply">Accept &amp; apply</string>
@@ -745,7 +763,6 @@
     <string name="agent_ws_drafts_tab_history">History · %1$d</string>
     <string name="agent_ws_drafts_tab_pending">Pending · %1$d</string>
     <string name="agent_ws_drafts_title">Drafts and application history</string>
-    <string name="agent_ws_empty_ai_model">No AI model configured</string>
     <string name="agent_ws_empty_drafts_all">No drafts yet. You can ask Assistant or MCP to organize candidates first.</string>
     <string name="agent_ws_empty_drafts_history">No history yet.</string>
     <string name="agent_ws_empty_drafts_pending">No pending drafts. Completed items can be viewed in history.</string>
@@ -798,7 +815,6 @@
     <string name="agent_ws_more">More</string>
     <string name="agent_ws_name_label">Name</string>
     <string name="agent_ws_new_chat">New chat</string>
-    <string name="agent_ws_no_channel_configured">No available model. Contact the server owner.</string>
     <string name="agent_ws_no_deliveries">No external deliveries yet. Not configuring Telegram does not affect in-app notifications.</string>
     <string name="agent_ws_not_revertible_hint">Revert is not available for this record.</string>
     <string name="agent_ws_run_failed">Generation failed. Retry or check your AI model settings.</string>
@@ -926,14 +942,6 @@
     <string name="cat_sort_release_date">Release date</string>
     <string name="cat_sort_track_title">Track title</string>
     <string name="cat_win_collection_changed">The collection has changed. Please refresh and try again.</string>
-    <string name="curation_draft_batch_count_notice">%1$d tracks · Applied as a batch; original values are retained if any version conflicts.</string>
-    <string name="curation_draft_batch_verify_notice">Please verify album version, track order, and credits. Confirming only saves to the app database.</string>
-    <string name="curation_draft_cover_desc">Draft cover snapshot</string>
-    <string name="curation_draft_cover_heading">Cover snapshot to be applied</string>
-    <string name="curation_draft_cover_load_error">Cover snapshot cannot be displayed right now. Please verify the image before approving.</string>
-    <string name="curation_draft_cover_notice">Only the image saved in this draft will be applied; audio tags will not be modified. Application will be rejected if the version has changed.</string>
-    <string name="curation_draft_field_change">%1$s: %2$s → %3$s</string>
-    <string name="curation_draft_song_source">Track: %1$s · Source: %2$s</string>
     <string name="dl_svc_channel_name">Offline save</string>
     <string name="dl_svc_notification_title">WildString · Offline save</string>
     <string name="dl_svc_pause_all_action">Pause all</string>
@@ -2050,10 +2058,10 @@
     <string name="ask_less">Collapse</string>
     <string name="ask_rest">Show more (%1$d)</string>
     <string name="ask_preview">Preview additions</string>
-    <string name="ask_play">Play all</string>
+    <string name="ask_play">Preview playlist</string>
     <string name="ask_queue">Add to queue</string>
     <string name="ask_accept">Accept changes</string>
-    <string name="ask_save">Save as playlist</string>
+    <string name="ask_save">Save playlist</string>
     <string name="ask_saved">Saved</string>
     <string name="ask_retry">Reload</string>
     <string name="review_web">Review on web</string>

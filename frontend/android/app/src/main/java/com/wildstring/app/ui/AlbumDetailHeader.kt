@@ -55,7 +55,7 @@ internal fun rememberAlbumDetail(vm: MusicViewModel, id: String, libraryId: Stri
 @Composable
 internal fun AlbumDetailHeader(
     vm: MusicViewModel, detail: AlbumDetailState, state: MusicState, pad: Boolean,
-    side: Boolean = false, play: () -> Unit, onInfo: () -> Unit,
+    side: Boolean = false, play: () -> Unit, onAsk: ((AssistantEntry) -> Unit)?, onInfo: () -> Unit,
 ) {
     val album = detail.album
     val title = album?.title ?: state.title
@@ -122,6 +122,9 @@ internal fun AlbumDetailHeader(
                 .clickable(onClickLabel = info, onClick = open), maxLines = 2,
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 overflow = TextOverflow.Ellipsis)
+        }
+        if (onAsk != null && album != null) {
+            AssistantQuickActions(vm, title, albumActions(album, state.canEditMusic(album.libraryId)), onAsk)
         }
     }
 }

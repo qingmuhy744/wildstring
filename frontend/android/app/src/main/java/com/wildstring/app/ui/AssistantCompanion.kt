@@ -27,7 +27,10 @@ internal enum class Topic(val label: Int, val first: Int, val second: Int) {
     Podcast(R.string.ask_episode, R.string.ask_topics, R.string.ask_related),
 }
 
-internal data class AssistantTopic(val kind: Topic, val title: String, val detail: String = "") : java.io.Serializable {
+internal sealed interface AssistantEntry : java.io.Serializable
+internal data class ContinueConversation(val id: String) : AssistantEntry
+
+internal data class AssistantTopic(val kind: Topic, val title: String, val detail: String = "") : AssistantEntry {
     fun prefix(label: String) = listOf("$label《$title》", detail).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
@@ -73,6 +76,18 @@ private fun IOException.companionError() = when ((this as? AgentApiException)?.s
     else -> R.string.ask_error
 }
 
+internal suspend fun MusicViewModel.acceptDraft(draft: JsonObject): JsonObject {
+    val owner = repository.session.cacheScope()
+    val id = draft.text("id")
+    val version = draft.number("version")
+    val body = jsonBody("version" to version, "idempotency_key" to "android-$id-$version")
+    draft.text("preview_digest").takeIf { it.isNotBlank() }?.let { body.addProperty("preview_digest", it) }
+    val accepted = agent.request("drafts/$id/accept", "POST", body)
+    if (accepted.text("kind") == "playlist") refreshPlaylistCatalog(null, owner)
+    agent.refreshInbox(force = true)
+    return accepted
+}
+
 @Composable
 internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) {
     var draft by remember { mutableStateOf<JsonObject?>(null) }
@@ -102,14 +117,26 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
     }
     val value = draft
     val rows = tracks
+    fun changePlaylist(revert: Boolean) {
+        val current = value ?: return
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                draft = if (revert) vm.agent.revertDraft(id, current.number("version")) else vm.acceptDraft(current)
+            } catch (failure: IOException) { error = failure.companionError() }
+            finally { saving = false }
+        }
+    }
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
             if (value == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (value?.text("kind") == "playlist") {
                 val payload = value.getAsJsonObject("payload")
                 val patch = payload.text("operation") == "patch"
-                Text(value.text("title"), style = MaterialTheme.typography.titleMedium)
-                if (payload.text("playlist_id").isNotBlank()) {
+                val editing = payload.text("playlist_id").isNotBlank()
+                Text(payload.text("name").ifBlank { value.text("title") }, style = MaterialTheme.typography.titleMedium)
+                if (editing) {
                     val target = value.objectOrNull("before")?.text("name").orEmpty().ifBlank { payload.text("playlist_id") }
                     val change = if (patch) stringResource(R.string.ask_patch, playlistPreviewIds(payload).size,
                         payload.get("remove_track_ids")?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0)
@@ -126,6 +153,32 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                 else {
                     val playable = rows.filterNotNull()
                     if (rows.isEmpty()) Text(stringResource(R.string.ask_empty))
+                    if (playable.isNotEmpty()) {
+                        val count = stringResource(R.string.pl_tools_track_count, playable.size)
+                        Text("$count · ${formatTime(playable.sumOf { it.durationMs })}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (playable.isNotEmpty()) {
+                            Button({ vm.play(playable, 0) }) { Text(stringResource(if (patch) R.string.ask_preview else R.string.ask_play)) }
+                        }
+                        when (value.text("status")) {
+                            "pending", "approved" -> TextButton({ changePlaylist(false) }, enabled = !saving && error == null,
+                                modifier = Modifier.testTag("reply-save")) {
+                                Text(stringResource(if (editing) R.string.ask_accept else R.string.ask_save))
+                            }
+                            "applied" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.ask_saved))
+                                if (value.flag("revertible")) {
+                                    Text(" · ")
+                                    TextButton({ changePlaylist(true) }, enabled = !saving && error == null,
+                                        modifier = Modifier.testTag("reply-undo")) { Text(stringResource(R.string.agent_ws_revert)) }
+                                }
+                            }
+                            else -> Text(draftLabel(value.text("status")))
+                        }
+                    }
+                    if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                     (if (expanded) rows else rows.take(5)).forEachIndexed { index, track ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,34 +199,24 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                     if (rows.size > 5) TextButton({ expanded = !expanded }) {
                         Text(if (expanded) stringResource(R.string.ask_less) else stringResource(R.string.ask_rest, rows.size - 5))
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (playable.isNotEmpty()) {
-                            Button({ vm.play(playable, 0) }) { Text(stringResource(if (patch) R.string.ask_preview else R.string.ask_play)) }
-                            TextButton({ vm.addToQueue(playable) }) { Text(stringResource(R.string.ask_queue)) }
-                        }
-                        if (!isProcessedDraftStatus(value.text("status"))) {
-                            TextButton({
-                                saving = true
-                                scope.launch {
-                                    try {
-                                        val version = value.number("version")
-                                        val body = jsonBody("version" to version, "idempotency_key" to "android-$id-$version")
-                                        value.text("preview_digest").takeIf { it.isNotBlank() }?.let { body.addProperty("preview_digest", it) }
-                                        draft = vm.agent.request("drafts/$id/accept", "POST", body)
-                                        vm.agent.refreshInbox(force = true)
-                                    } catch (failure: IOException) { error = failure.companionError() }
-                                    finally { saving = false }
-                                }
-                            }, enabled = !saving && error == null) {
-                                Text(stringResource(if (payload.text("playlist_id").isNotBlank()) R.string.ask_accept else R.string.ask_save))
-                            }
-                        } else if (value.text("status") == "applied") Text(stringResource(R.string.ask_saved))
-                    }
+                    if (playable.isNotEmpty()) TextButton({ vm.addToQueue(playable) }) { Text(stringResource(R.string.ask_queue)) }
                 }
+            } else if (value != null) {
+                Text(value.text("title"), style = MaterialTheme.typography.titleMedium)
+                Text(listOfNotNull(uploadedCoverTarget(value) ?: draftKindLabel(value.text("kind")), draftLabel(value.text("status"))).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall)
             }
             error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-            Row {
-                TextButton({ open(id) }) { Text(stringResource(R.string.agent_ws_draft_generated_banner)) }
+            FlowRow {
+                if (value != null && value.text("kind") in webReviewKinds && !isProcessedDraftStatus(value.text("status"))) {
+                    DraftWebActions(vm, value)
+                } else if (value != null) TextButton({ open(id) }, enabled = !saving) {
+                    Text(stringResource(when {
+                        value.text("kind") == "playlist" -> R.string.agent_ws_draft_generated_banner
+                        isProcessedDraftStatus(value.text("status")) -> R.string.agent_ws_view_change
+                        else -> R.string.ask_review
+                    }))
+                }
                 if (error != null || rows?.any { it == null } == true) TextButton({ attempt++ }, enabled = !saving) { Text(stringResource(R.string.ask_retry)) }
             }
         }

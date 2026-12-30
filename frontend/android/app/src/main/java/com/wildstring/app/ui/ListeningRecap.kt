@@ -589,7 +589,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
     val exhausted = LocalAiAccess.current?.remaining == 0L
     val refreshAccess = LocalRefreshAiAccess.current
     if (models.isEmpty()) return
-    var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
+    var model by remember(models.map { it.text("id") }) { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current
     var question by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val text = question.text.trim()
@@ -616,8 +616,8 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
         try {
             val owner = RequestOwner(vm.repository.session.cacheScope())
             result = vm.repository.agentApi().audioRecap(id, jsonBody(
-                "question" to text, "chapter_index" to state.index, "position_ms" to ms, "connection_id" to model, "locale" to locale,
-            ), owner)
+                "question" to text, "chapter_index" to state.index, "position_ms" to ms, "locale" to locale,
+            ).withAssistantModel(model, "chat"), owner)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { failure = friendlyError(e) }
         finally { refreshAccess() }

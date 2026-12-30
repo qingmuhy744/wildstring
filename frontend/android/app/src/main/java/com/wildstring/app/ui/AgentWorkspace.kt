@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -107,7 +106,7 @@ private const val CHAT_LIMIT = 8_000
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
-private fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected), "reverted" to AppLanguage.string(R.string.agent_ws_draft_status_reverted))[status] ?: status
+internal fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected), "reverted" to AppLanguage.string(R.string.agent_ws_draft_status_reverted))[status] ?: status
 private fun localAgentTime(value: String): String = runCatching { Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrDefault(value)
 
 @Composable
@@ -337,7 +336,7 @@ internal fun SimpleNotificationsSheet(
         if (showSkeleton) item { AgentSkeleton() }
         if (!action.busy && visible.isEmpty() && action.message == null) item { AgentEmpty(when (filter) { "pending" -> stringResource(R.string.agent_ws_empty_drafts_pending); "history" -> stringResource(R.string.agent_ws_empty_drafts_history); else -> stringResource(R.string.agent_ws_empty_drafts_all) }) }
         items(visible, key = { it.text("id") }) { draft ->
-            val kindLabel = draftKindLabel(draft.text("kind"))
+            val kindLabel = uploadedCoverTarget(draft) ?: draftKindLabel(draft.text("kind"))
             AgentCard {
                 Text(draft.text("title"), fontWeight = FontWeight.SemiBold)
                 if (kindLabel != null) {
@@ -374,6 +373,20 @@ internal fun draftKindLabel(kind: String): String? = when (kind) {
     "lyrics_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_lyrics_batch)
     "intake" -> AppLanguage.string(R.string.agent_ws_draft_kind_intake)
     else -> null
+}
+
+internal fun uploadedCoverTarget(draft: JsonObject): String? {
+    if (draft.text("kind") != "cover") return null
+    val before = draft.objectOrNull("before") ?: return null
+    if (before.text("provider") != "upload") return null
+    val payload = draft.getAsJsonObject("payload")
+    val target = when {
+        payload.has("book_id") -> R.string.ask_book
+        payload.has("podcast_id") -> R.string.nav_podcast
+        payload.has("album_id") -> R.string.ask_album
+        else -> R.string.ask_song
+    }
+    return AppLanguage.string(R.string.agent_uploaded_cover, AppLanguage.string(target), before.text("title"))
 }
 
 internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
@@ -452,6 +465,7 @@ internal fun summarizeProcessedDraft(draft: JsonObject): List<String> {
     val lines = mutableListOf<String>()
     when (kind) {
         "metadata_batch", "cover", "lyrics_batch" -> {
+            uploadedCoverTarget(draft)?.let { lines += it }
             val count = result?.number("track_count")?.takeIf { it > 0 }?.toInt()
                 ?: result?.arraySize("track_ids")?.takeIf { it > 0 }
                 ?: (if (kind == "cover") payload?.arraySize("targets") else payload?.arraySize("items"))
@@ -557,9 +571,13 @@ internal fun WebManagement(vm: MusicViewModel, taskId: String? = null, compact: 
     }
 }
 
+internal val webReviewKinds = setOf(
+    "metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake", "book_curation", "book_curation_batch", "book_rule",
+)
+
 @Composable
-private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
-    if (draft.text("kind") !in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake", "book_curation", "book_curation_batch", "book_rule")) return
+internal fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
+    if (draft.text("kind") !in webReviewKinds) return
     WebLinkActions(draftWebLink(vm.repository.session.endpoint, draft.text("id")), R.string.review_web)
 }
 
@@ -627,11 +645,12 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
         )
         return
     }
-    if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake") && !processed) {
+    if (kind in webReviewKinds && !processed) {
         AlertDialog(onDismissRequest = dismiss,
             title = { Text(draft.text("title")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    uploadedCoverTarget(draft)?.let { Text(it) }
                     Text(stringResource(R.string.manage_on_web))
                     DraftWebActions(vm, draft)
                 }
@@ -697,7 +716,6 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
         }
         return
     }
-    var coverReady by remember(draft.text("id"), draft.number("version")) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val payload = draft.getAsJsonObject("payload") ?: JsonObject()
@@ -758,7 +776,6 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                         Text(stringResource(R.string.agent_ws_candidate_lyrics_preview), fontWeight = FontWeight.Medium)
                         before.objects("candidate_lines").forEach { Text(listOf(it.text("text"), it.text("translation")).filter { v -> v.isNotBlank() }.joinToString(" / "), style = MaterialTheme.typography.bodySmall) }
                     }
-                    if (draft.text("kind") in listOf("cover", "metadata_batch")) CurationDraftPreview(vm, draft) { coverReady = it }
                     if (kind in setOf("book_transcript_review", "podcast_transcript_review")) TranscriptReviewDraftBody(draft)
                     if (kind == "album_metadata") {
                         Text(stringResource(R.string.agent_album_target, albumDraftTarget(before, payload)),
@@ -803,10 +820,9 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                         Text(stringResource(if (approved) R.string.books_candidate_apply else R.string.album_approve))
                     }
                 } else if (draft.text("status") in listOf("pending", "approved") && draft.text("kind") !in listOf("metadata_batch", "lyrics_batch", "intake")) TextButton({ scope.launch { action.run {
-                    val body = jsonBody("version" to draft.number("version"), "idempotency_key" to "android-${draft.text("id")}-${draft.number("version")}")
-                    if (draft.text("preview_digest").isNotBlank()) body.addProperty("preview_digest", draft.text("preview_digest"))
-                    draft = vm.agent.request("drafts/${draft.text("id")}/accept", "POST", body); updated(draft); vm.agent.refreshInbox(force = true)
-                } } }, enabled = !action.busy && ((draft.text("kind") != "cover" && payload.text("cover_draft_id").isBlank()) || coverReady), modifier = Modifier.testTag("draft-confirm")) { Text(stringResource(R.string.agent_ws_accept_and_apply)) }
+                    draft = vm.acceptDraft(draft)
+                    updated(draft)
+                } } }, enabled = !action.busy, modifier = Modifier.testTag("draft-confirm")) { Text(stringResource(R.string.agent_ws_accept_and_apply)) }
                 else if (revertible) TextButton({ action.message = null; confirmRevert = true }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("draft-revert")) { Text(stringResource(R.string.agent_ws_revert)) }
             }, dismissButton = { Row { if (draft.text("status") in listOf("pending", "approved")) TextButton({ confirm = "reject" }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_reject)) }; TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_close)) } } })
         }
@@ -965,7 +981,7 @@ internal fun catalogGapArtist(content: String): String? {
     unread: Int = 0,
     onPlayer: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
-    incoming: AssistantTopic? = null,
+    incoming: AssistantEntry? = null,
     consumed: () -> Unit = {},
     standalone: Boolean = false,
     openDraft: (String) -> Unit,
@@ -980,18 +996,13 @@ internal fun catalogGapArtist(content: String): String? {
     val refreshAccess = LocalRefreshAiAccess.current
     if (connections.isEmpty()) return
     var selectedModel by rememberSaveable { mutableStateOf<String?>(null) }
-    val connection = (connections.firstOrNull { it.text("id") == selectedModel } ?: connections.first()).text("id")
+    val role = conversation?.text("model_role").orEmpty().ifBlank { "auto" }
+    val locale = companionLocale()
     var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     fun fillPrompt(prompt: String) { input = TextFieldValue(prompt, TextRange(prompt.length)) }
     var history by remember { mutableStateOf(false) }
-    var selectedConversationId by rememberSaveable { mutableStateOf<String?>(null) }
-    var topic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
-    LaunchedEffect(incoming) {
-        if (incoming != null) {
-            topic = incoming
-            consumed()
-        }
-    }
+    var selectedConversationId by rememberSaveable { mutableStateOf((incoming as? ContinueConversation)?.id) }
+    var topic by rememberSaveable { mutableStateOf(incoming as? AssistantTopic) }
     var restoringConversation by remember { mutableStateOf(selectedConversationId != null) }
     val messagesScroll = rememberLazyListState()
     val historyScroll = rememberLazyListState()
@@ -1022,6 +1033,7 @@ internal fun catalogGapArtist(content: String): String? {
         }
     }
     LaunchedEffect(Unit) {
+        if (incoming != null) consumed()
         action.run {
             selectedConversationId?.let { selectConversation(vm.agent.request("conversations/$it")) }
             conversations = loadConversationsWithSummarizedTitles()
@@ -1057,7 +1069,7 @@ internal fun catalogGapArtist(content: String): String? {
             items(conversations, key = { it.text("id") }) { item ->
                 ListItem(headlineContent = { Text(item.text("title"), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = ListItemDefaults.colors(containerColor = if (conversation?.text("id") == item.text("id")) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.testTag("history-open-${item.text("id")}").semantics { selected = conversation?.text("id") == item.text("id") }.clickable(enabled = !action.busy) { topic = null; history = false; scope.launch { action.run { selectConversation(vm.agent.request("conversations/${item.text("id")}")); selectedModel = conversation?.text("connection_id")?.takeIf { it.isNotBlank() } } } },
+                    modifier = Modifier.testTag("history-open-${item.text("id")}").semantics { selected = conversation?.text("id") == item.text("id") }.clickable(enabled = !action.busy) { topic = null; history = false; scope.launch { action.run { selectConversation(vm.agent.request("conversations/${item.text("id")}")); selectedModel = conversation?.manualModel() } } },
                     trailingContent = { Box {
                         IconButton({ historyMenu = item.text("id") }, enabled = !action.busy, modifier = Modifier.testTag("history-actions-${item.text("id")}")) { Icon(Icons.Default.MoreVert, stringResource(R.string.agent_ws_conversation_actions, item.text("title"))) }
                         DropdownMenu(historyMenu == item.text("id"), { historyMenu = null }) {
@@ -1103,7 +1115,7 @@ internal fun catalogGapArtist(content: String): String? {
                             }
                         }
                         Box(Modifier.weight(1f).testTag("assistant-model"), contentAlignment = Alignment.CenterStart) {
-                            AgentConnectionChoice(connections, connection, !action.busy, compact = true) { selectedModel = it }
+                            AgentConnectionChoice(connections, selectedModel, !action.busy, compact = true) { selectedModel = it }
                         }
                         val historyInMenu = !split && onPlayer != null && onSettings != null
                         fun openHistory() {
@@ -1228,12 +1240,12 @@ internal fun catalogGapArtist(content: String): String? {
                         activeGapData = null
                         gapError = null
                         scope.launch { action.run {
-                            var current = conversation ?: vm.agent.request("conversations", "POST", jsonBody("title" to summarizeConversationTitle(text), "connection_id" to connection)).also { selectConversation(it) }
+                            var current = conversation ?: vm.agent.request("conversations", "POST", jsonBody("title" to summarizeConversationTitle(text)).withAssistantModel(selectedModel, role)).also { selectConversation(it) }
                             gapArtist = catalogGapArtist(content)
                             gapAttempt++
                             val id = current.text("id")
                             try {
-                                current = vm.agent.request("conversations/$id/messages", "POST", jsonBody("content" to content, "connection_id" to connection))
+                                current = vm.agent.request("conversations/$id/messages", "POST", jsonBody("content" to content, "locale" to locale).withAssistantModel(selectedModel, role))
                                 selectConversation(current)
                                 conversations = listOf(current) + conversations.filterNot { it.text("id") == id }
                                 input = TextFieldValue()
@@ -1470,97 +1482,43 @@ internal fun catalogGapArtist(content: String): String? {
 }
 
 /** Every AI entry point uses the same permission-filtered connection list. */
-@Composable internal fun AgentConnectionChoice(connections: List<JsonObject>, selected: String?, enabled: Boolean = true, emptyLabel: String? = null, compact: Boolean = false, allowLocal: Boolean = false, choose: (String?) -> Unit) {
-    val resolvedEmptyLabel = emptyLabel ?: stringResource(R.string.agent_ws_empty_ai_model)
+@Composable
+internal fun AgentConnectionChoice(
+    connections: List<JsonObject>, selected: String?, enabled: Boolean = true,
+    compact: Boolean = false, allowLocal: Boolean = false, choose: (String?) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val chosen = connections.firstOrNull { it.text("id") == selected }
-        ?: if (allowLocal) null else connections.firstOrNull()
-
-    // Recommendations can run locally. Only model-only tasks select a default connection.
-    if (!allowLocal) LaunchedEffect(connections) {
-        if (selected == null && connections.isNotEmpty()) {
-            choose(connections.first().text("id"))
-        }
-    }
-
+    val defaultLabel = stringResource(if (allowLocal) R.string.rec_local_rules else R.string.ai_model_auto)
     Column {
         Box {
-            if (!allowLocal && connections.isEmpty()) {
+            TextButton(
+                { open = true },
+                enabled = enabled,
+                modifier = Modifier.testTag("ai-connection-choice").then(
+                    if (compact) Modifier.fillMaxWidth().heightIn(min = WildStringSizes.touchTarget) else Modifier
+                ),
+                contentPadding = if (compact) PaddingValues(horizontal = WildStringSpacing.related) else ButtonDefaults.TextButtonContentPadding,
+            ) {
                 Text(
-                    text = if (compact) resolvedEmptyLabel else stringResource(R.string.agent_ws_no_channel_configured),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = if (compact) 0.dp else 10.dp, vertical = if (compact) 0.dp else 6.dp),
+                    chosen?.let { "${it.text("name")} · ${it.text("model")}" }
+                        ?: if (selected == null) defaultLabel else stringResource(if (allowLocal) R.string.rec_panel_issue_connection else R.string.ask_unavailable),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = compact),
                 )
-            } else if (!allowLocal && connections.size == 1) {
-                Surface(
-                    shape = if (compact) WildStringShapes.pill else WildStringShapes.row,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    modifier = if (compact) Modifier.fillMaxWidth() else Modifier.padding(vertical = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.heightIn(min = if (compact) WildStringSizes.compactChip else 0.dp)
-                            .padding(horizontal = 10.dp, vertical = if (compact) 0.dp else 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(6.dp)) {}
-                        Text(
-                            text = "${chosen?.text("name")} · ${chosen?.text("model")}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (compact) Modifier.weight(1f) else Modifier,
-                        )
-                    }
-                }
-            } else {
-                TextButton(
-                    { open = true },
-                    enabled = enabled,
-                    modifier = Modifier.testTag("ai-connection-choice").then(if (compact) Modifier.fillMaxWidth().heightIn(min = 48.dp) else Modifier),
-                    contentPadding = if (compact) PaddingValues(horizontal = 8.dp, vertical = 0.dp) else ButtonDefaults.TextButtonContentPadding,
-                ) {
-                    Row(
-                        modifier = if (compact) Modifier.fillMaxWidth() else Modifier,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            chosen?.let { "${it.text("name")} · ${it.text("model")}" }
-                                ?: stringResource(if (selected == null) R.string.rec_local_rules else R.string.rec_panel_issue_connection),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
-                        )
-                        Icon(Icons.Default.ArrowDropDown, null)
-                    }
-                }
-                DropdownMenu(open, { open = false }) {
-                    if (allowLocal) {
-                        DropdownMenuItem(
-                            modifier = Modifier.testTag("ai-connection-local"),
-                            text = { Text(stringResource(R.string.rec_local_rules)) },
-                            onClick = { choose(null); open = false },
-                        )
-                    }
-                    connections.forEach { item ->
-                        DropdownMenuItem(
-                            modifier = Modifier.testTag("ai-connection-${item.text("id")}"),
-                            text = {
-                                Column {
-                                    Text("${item.text("name")} · ${item.text("model")}")
-                                }
-                            },
-                            onClick = {
-                                choose(item.text("id"))
-                                open = false
-                            },
-                        )
-                    }
+                Icon(Icons.Default.ArrowDropDown, null)
+            }
+            DropdownMenu(open, { open = false }) {
+                DropdownMenuItem(
+                    modifier = Modifier.testTag(if (allowLocal) "ai-connection-local" else "ai-connection-auto"),
+                    text = { Text(defaultLabel) },
+                    onClick = { choose(null); open = false },
+                )
+                connections.forEach { item ->
+                    DropdownMenuItem(
+                        modifier = Modifier.testTag("ai-connection-${item.text("id")}"),
+                        text = { Text("${item.text("name")} · ${item.text("model")}") },
+                        onClick = { choose(item.text("id")); open = false },
+                    )
                 }
             }
         }

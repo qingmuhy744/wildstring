@@ -765,9 +765,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     LaunchedEffect(hasAI, page) {
         if (!hasAI) navigation.layers.remove(LibraryLayer.Assistant)
     }
-    var assistantTopic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
-    fun askAssistant(topic: AssistantTopic) {
-        assistantTopic = topic
+    var assistantEntry by rememberSaveable { mutableStateOf<AssistantEntry?>(null) }
+    fun askAssistant(entry: AssistantEntry) {
+        assistantEntry = entry
         selectTab("assistant")
     }
     // Only the queue observes upward pulls. Downward pulls affect placement and drawing.
@@ -957,7 +957,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             if (assistant) {
-                                MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread,
+                                MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
                                     onNotifications = if (rail) null else ({ feature = "notifications" }),
                                     onSettings = if (rail) null else ::openSettings,
                                     onBack = if (rail) null else vm::back) {
@@ -1122,7 +1122,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         val playCatalog = tactile { vm.playCollection { navigation.openPlayer() } }
                                         val header: @Composable () -> Unit = {
                                             Column(Modifier.fillMaxWidth()) {
-                                                if (albumDetail != null && !splitAlbum) AlbumDetailHeader(vm, albumDetail, state, rail, play = playCatalog) { showAlbumInfo = true }
+                                                if (albumDetail != null && !splitAlbum) AlbumDetailHeader(vm, albumDetail, state, rail, play = playCatalog, onAsk = if (hasAI) ::askAssistant else null) { showAlbumInfo = true }
                                                 if (state.kind == "playlists") {
                                                     SectionHeader(stringResource(R.string.playlists), state.total.takeIf { state.hasContent },
                                                         Modifier.heightIn(min = WildStringSizes.touchTarget)) {
@@ -1213,7 +1213,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                                 Surface(Modifier.width(((safeWidth - CatalogRailWidth) * .3f).coerceIn(240.dp, 300.dp))
                                                                     .fillMaxHeight().testTag("album-side"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                                                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                                                                        AlbumDetailHeader(vm, albumDetail, state, rail, side = true, play = playCatalog) { showAlbumInfo = true }
+                                                                        AlbumDetailHeader(vm, albumDetail, state, rail, side = true, play = playCatalog, onAsk = if (hasAI) ::askAssistant else null) { showAlbumInfo = true }
                                                                     }
                                                                 }
                                                                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1599,12 +1599,12 @@ private fun SongAction(label: String, icon: ImageVector, navigate: Boolean = fal
 
 
 @Composable
-private fun MobileAssistantPage(vm: MusicViewModel, topic: AssistantTopic?, consumed: () -> Unit, unread: Int, onNotifications: (() -> Unit)?, onSettings: (() -> Unit)?, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
+private fun MobileAssistantPage(vm: MusicViewModel, entry: AssistantEntry?, consumed: () -> Unit, unread: Int, onNotifications: (() -> Unit)?, onSettings: (() -> Unit)?, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<String?>(null) }
     AgentChat(vm, onNotifications, onSettings, unread,
         onPlayer = onPlayer.takeIf { state.current != null && !state.playing && !state.buffering },
-        onBack = onBack, incoming = topic, consumed = consumed, standalone = true) { draft = it }
+        onBack = onBack, incoming = entry, consumed = consumed, standalone = true) { draft = it }
     draft?.let { FeatureDialog(vm, "drafts", initialBatchId = it) { draft = null } }
 }
 

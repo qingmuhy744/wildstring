@@ -531,6 +531,23 @@
     <string name="ai_usage">AI 用量</string>
     <string name="ai_usage_limited">今日已用 %1$d 次 · 每日上限 %2$d 次</string>
     <string name="ai_usage_unlimited">今日已用 %1$d 次 · 不限</string>
+    <string name="ai_model_auto">自动选择</string>
+    <string name="ai_model_roles">场景默认模型</string>
+    <string name="ai_role_chat">日常对话与歌单</string>
+    <string name="ai_role_deep">深度分析与整理</string>
+    <string name="ai_role_vision">图片识别</string>
+    <string name="ai_roles_conflict">场景默认模型已变更，请刷新后重新选择。</string>
+    <string name="ai_quick">AI 快捷</string>
+    <string name="quick_similar">相似歌单</string>
+    <string name="quick_album">补全专辑简介草案</string>
+    <string name="quick_guide">全书导览</string>
+    <string name="quick_plan">阅读计划</string>
+    <string name="quick_continue">在助手中继续聊</string>
+    <string name="quick_similar_prompt">请根据《%2$s》（%3$s，album_id=%1$s）推荐相似歌曲。先读取专辑并搜索我的曲库，只使用真实可访问的 track_ids，通过 create_draft 创建一份新的 playlist 歌单草案，并说明选择依据。</string>
+    <string name="quick_album_prompt">请用 get_album_tracks 读取《%2$s》（%3$s，album_id=%1$s，library_id=%4$s）。按已核实的资料补全专辑简介，使用专辑的 metadata_version，通过 create_draft 提交 album_metadata 草案，交给我审阅。</string>
+    <string name="quick_guide_prompt">请用 get_book_detail 核对《%2$s》（%3$s，book_id=%1$s），简要梳理全书主题和结构，避免剧透。资料不足时说明缺口，不编造内容。</string>
+    <string name="quick_plan_prompt">请用 get_book_detail 核对《%2$s》（%3$s，book_id=%1$s），根据可见目录制定分阶段的阅读计划，列出各阶段目标，不剧透、不编造章节。</string>
+    <string name="ask_review">前往草案审阅</string>
     <string name="ai_model_network">模型联网方式</string>
     <string name="ai_direct_hint">开启后，该连接强制直连。关闭时跟随服务器代理设置。</string>
     <string name="ai_no_models">暂无模型，请先在网页管理中心添加连接。</string>
@@ -682,6 +699,7 @@
     <string name="agent_plat_stage_rules">检查本地信息</string>
     <string name="agent_pol_kind_podcast_transcript">播客逐字稿校对</string>
     <string name="agent_pol_kind_book_transcript">有声书逐字稿校对</string>
+    <string name="agent_uploaded_cover">上传的%1$s封面 · %2$s</string>
     <string name="agent_album_target">目标专辑 %1$s</string>
     <string name="agent_res_choice_button">%1$s：%2$s</string>
     <string name="agent_ws_accept_and_apply">接受并应用</string>
@@ -745,7 +763,6 @@
     <string name="agent_ws_drafts_tab_history">处理记录 · %1$d</string>
     <string name="agent_ws_drafts_tab_pending">待处理 · %1$d</string>
     <string name="agent_ws_drafts_title">草案与应用记录</string>
-    <string name="agent_ws_empty_ai_model">未配置 AI 模型</string>
     <string name="agent_ws_empty_drafts_all">暂时没有草案。可让助手或 MCP 先整理候选。</string>
     <string name="agent_ws_empty_drafts_history">暂无处理记录。</string>
     <string name="agent_ws_empty_drafts_pending">没有待处理草案。已完成的内容可在处理记录中查看。</string>
@@ -798,7 +815,6 @@
     <string name="agent_ws_more">更多</string>
     <string name="agent_ws_name_label">名称</string>
     <string name="agent_ws_new_chat">新对话</string>
-    <string name="agent_ws_no_channel_configured">暂无可用模型，请联系服务器所有者。</string>
     <string name="agent_ws_no_deliveries">暂无外部投递。未配置 Telegram 不影响站内通知。</string>
     <string name="agent_ws_not_revertible_hint">此记录暂不支持撤销。</string>
     <string name="agent_ws_run_failed">生成失败，请重试或检查 AI 模型设置。</string>
@@ -926,14 +942,6 @@
     <string name="cat_sort_release_date">发行时间</string>
     <string name="cat_sort_track_title">歌曲名称</string>
     <string name="cat_win_collection_changed">集合已变化，请刷新后重试。</string>
-    <string name="curation_draft_batch_count_notice">%1$d 首歌曲 · 整批应用，任一版本冲突时整批保留原值。</string>
-    <string name="curation_draft_batch_verify_notice">请核对专辑版本、曲序和署名。确认仅保存到应用数据库。</string>
-    <string name="curation_draft_cover_desc">草案封面快照</string>
-    <string name="curation_draft_cover_heading">将采用的封面快照</string>
-    <string name="curation_draft_cover_load_error">封面快照暂时无法显示，请核对图片后再批准。</string>
-    <string name="curation_draft_cover_notice">只采用这份草案保存的图片，不修改歌曲标签。版本变化时会拒绝应用。</string>
-    <string name="curation_draft_field_change">%1$s：%2$s → %3$s</string>
-    <string name="curation_draft_song_source">歌曲：%1$s · 来源：%2$s</string>
     <string name="dl_svc_channel_name">离线保存</string>
     <string name="dl_svc_notification_title">撒野 · 离线保存</string>
     <string name="dl_svc_pause_all_action">暂停全部</string>
@@ -2050,10 +2058,10 @@
     <string name="ask_less">收起</string>
     <string name="ask_rest">查看其余 %1$d 首</string>
     <string name="ask_preview">试听新增</string>
-    <string name="ask_play">播放全部</string>
+    <string name="ask_play">试听播放</string>
     <string name="ask_queue">接到队尾</string>
     <string name="ask_accept">接受更改</string>
-    <string name="ask_save">保存为歌单</string>
+    <string name="ask_save">一键保存歌单</string>
     <string name="ask_saved">已保存</string>
     <string name="ask_retry">重新加载</string>
     <string name="review_web">在网页端审阅</string>
