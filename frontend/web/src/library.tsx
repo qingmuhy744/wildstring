@@ -1082,7 +1082,11 @@ export function Library({
   for (const [key, value] of Object.entries(trackFilters)) catalogRoute.set(key, value);
   if (playlist) catalogRoute.set('playlist', playlist.id);
   if (query) catalogRoute.set('q', query);
-  const catalogPath = `/?${catalogRoute}`;
+  const agentHash =
+    !manageOpen && !accountOpen && selectedAgentItem && selectedAgentItem.kind === view
+      ? `#agent/${selectedAgentItem.kind}/${selectedAgentItem.id}`
+      : '';
+  const catalogPath = `/?${catalogRoute}${agentHash}`;
   function captureCatalogScroll() {
     const entry = window.history.state?.catalog;
     if (!entry) return;
