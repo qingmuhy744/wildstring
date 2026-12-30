@@ -28,7 +28,7 @@ class CatalogMotionTest {
                         Box(Modifier.size(32.dp).testTag("rail"))
                         Box(Modifier.size(160.dp)) {
                             LibraryNavDisplay(navigation, enabled, navigation::pop,
-                                radio = { Box(Modifier.fillMaxSize().testTag("radio")) },
+                                podcastPage = { Box(Modifier.fillMaxSize().testTag("podcast")) },
                                 shelf = { Box(Modifier.fillMaxSize().testTag("shelf")) },
                             ) { page ->
                                 Box(Modifier.size(32.dp).testTag("cover-${page.id}"))
@@ -78,7 +78,7 @@ class CatalogMotionTest {
             val railX = x("rail")
             val playerX = x("transport")
             var previous = root
-            for ((tab, tag) in listOf("podcast" to "radio", "books" to "shelf", "library" to root)) {
+            for ((tab, tag) in listOf("podcast" to "podcast", "books" to "shelf", "library" to root)) {
                 compose.runOnIdle {
                     navigation.select(tab)
                     Snapshot.sendApplyNotifications()

@@ -109,7 +109,10 @@ class DiscoveryShortcutsLayoutTest {
                 ) {
                     MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
                         Surface(Modifier.width(width.value.dp).testTag("shortcuts-preview")) {
-                            MobileShortcuts(discovery = false, horizontalPadding = 16.dp) {}
+                            MobileShortcuts(
+                                totals = mapOf("recent" to "136", "offline" to "27", "statistics" to "20 h 26 min"),
+                                horizontalPadding = 16.dp,
+                            ) {}
                         }
                     }
                 }

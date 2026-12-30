@@ -193,8 +193,8 @@ class CatalogBrowseLayoutTest {
             compose.onNodeWithTag("album-grid").performScrollToIndex(6)
             val album = compose.onNodeWithTag("album-cover-6", true)
             val anchor = album.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            compose.onNodeWithTag("nav-mine").performClick()
-            loaded(vm, "playlists")
+            compose.onNodeWithTag("nav-profile").performClick()
+            loaded(vm, "profile")
             val personal = compose.onNodeWithTag("personal-shortcuts")
             val front = personal.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val dispatcher = compose.runOnIdle { activity().onBackPressedDispatcher }
@@ -203,7 +203,7 @@ class CatalogBrowseLayoutTest {
             compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.45f)) }
             // The previous page is revealed before the user commits a back gesture.
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("album-grid", true).fetchSemanticsNodes().isNotEmpty() }
-            assertEquals("mine", vm.state.value.tab)
+            assertEquals("profile", vm.state.value.tab)
             compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("album-grid", true).fetchSemanticsNodes().isEmpty() }
             assertEquals(front, personal.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
@@ -436,8 +436,8 @@ class CatalogBrowseLayoutTest {
                 auditShot("catalog-$profile-tracks-playing")
                 compose.runOnIdle { vm.controller!!.pause() }
                 compose.waitUntil(10_000) { !vm.state.value.playing && !vm.state.value.buffering }
-                compose.onNodeWithTag("nav-mine").performClick()
-                loaded(vm, "playlists")
+                compose.onNodeWithTag("nav-profile").performClick()
+                loaded(vm, "profile")
                 compose.onNode(hasText(uiString(R.string.offline_save)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("offline-empty").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("offline-empty").assertIsDisplayed()
@@ -489,7 +489,7 @@ class CatalogBrowseLayoutTest {
             if (theme != null) compose.runOnIdle { vm.settings.appearance(theme) }
             val downloads = vm.repository.downloads
             downloads.capacityGb = 4
-            compose.onNodeWithTag("nav-mine").performClick()
+            compose.onNodeWithTag("nav-profile").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("personal-shortcuts").fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(uiString(R.string.offline_save)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).performClick()
             compose.onNodeWithTag("offline-empty").assertIsDisplayed()
@@ -500,7 +500,7 @@ class CatalogBrowseLayoutTest {
             auditShot("offline-empty")
             compose.onNodeWithText(uiString(R.string.download_browse)).performClick()
             compose.waitUntil(10_000) { vm.state.value.tab == "library" }
-            compose.onNodeWithTag("nav-mine").performClick()
+            compose.onNodeWithTag("nav-profile").performClick()
             compose.onNode(hasText(uiString(R.string.offline_save)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).performClick()
             compose.onNodeWithTag("offline-settings").performClick()
             compose.onNodeWithText(uiString(R.string.download_wifi_only)).assertIsDisplayed()

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ class NavigationTransitionMatrixTest {
     @Test fun peerTabsReplaceEveryOtherTabOnTheFirstFrame() {
         val nav = LibraryNavigation()
         val tabs = nav.stacks.keys
+        assertEquals(listOf("search", "library", "podcast", "books"), tabs.toList())
         val body: @Composable (LibraryPage) -> Unit = { Box(Modifier.fillMaxSize().testTag(it.query.tab)) }
         render { LibraryNavDisplay(nav, true, nav::pop, body, body, body) }
         for (from in tabs) for (to in tabs - from) {
@@ -122,12 +124,22 @@ class NavigationTransitionMatrixTest {
         verifyPushAndPop(canvas, { nav.open(root.query.copy(collection = "albums")) }, nav::pop)
     }
 
-    @Test fun radioDetailHasOpaqueMargins() {
+    @Test fun profileRevealsTheSelectedTabOnlyAsItSlidesAway() {
+        val nav = LibraryNavigation().apply { select("library") }
+        val root = nav.page
+        render {
+            LibraryNavDisplay(nav, true, nav::pop, {}, {}) { if (it == root) Source() else Destination() }
+        }
+        verifyPushAndPop(canvas, nav::openPersonalPage, nav::pop)
+    }
+
+    @Test fun podcastDetailHasOpaqueMargins() {
         var show by mutableStateOf(false)
         val root = NavEntry("subscriptions") { Source() }
         val child = NavEntry("show") { Destination() }
-        render { PageDisplay(if (show) listOf(root, child) else listOf(root), true, true, { show = false }) }
-        verifyPushAndPop(canvas, { show = true }, { show = false })
+        val pane = Color(0xfffff7eb)
+        render { PageDisplay(if (show) listOf(root, child) else listOf(root), true, true, { show = false }, containerColor = pane) }
+        verifyPushAndPop(pane, { show = true }, { show = false })
     }
 
     @Test fun settingsSectionHasOpaqueMargins() {
@@ -140,6 +152,26 @@ class NavigationTransitionMatrixTest {
         val nav = LibraryNavigation()
         render { LibraryScreenDisplay(nav, true, nav::pop, { Destination() }, {}, { Source() }) }
         verifyPushAndPop(settingsCanvas, { nav.layers.add(LibraryLayer.Settings()) }, nav::pop)
+    }
+
+    @Test fun resizingAnOpenChatRetainsTheSessionAndDraft() {
+        val nav = LibraryNavigation().apply { layers.add(LibraryLayer.Assistant) }
+        var rail by mutableStateOf(false)
+        var mounts = 0
+        lateinit var draft: MutableState<String>
+        render {
+            LibraryScreenDisplay(nav, true, nav::pop, {}, {
+                val session = remember { ++mounts }
+                draft = rememberSaveable { mutableStateOf("") }
+                Box(Modifier.testTag("chat-$session-${draft.value}"))
+            }, { Source() }, assistantOnRail = rail)
+        }
+        compose.runOnIdle { draft.value = "unsent" }
+        for (wide in listOf(true, false)) {
+            compose.runOnIdle { rail = wide }
+            clock.advanceTimeByFrame()
+            compose.onNodeWithTag("chat-1-unsent").assertExists()
+        }
     }
 
     @Test fun assistantWindowHasOpaqueMargins() {

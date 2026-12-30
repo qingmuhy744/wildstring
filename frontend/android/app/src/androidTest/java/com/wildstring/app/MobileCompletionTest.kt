@@ -593,12 +593,12 @@ class MobileCompletionTest {
     @Test fun phoneRecommendationAssistantAndPlaylistEntriesHaveWorkingControls() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
-                compose.onNodeWithTag("nav-mine").performClick()
+                compose.onNodeWithTag("nav-profile").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("personal-shortcuts").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.daily_recommendations), substring = false).assertDoesNotExist()
                 compose.onNodeWithText("数据源插件", substring = false).assertDoesNotExist()
-                capture("mobile-mine-compact.png")
+                capture("mobile-profile-compact.png")
                 compose.onNodeWithTag("nav-search").performClick()
                 compose.onNodeWithText(uiString(R.string.daily_recommendations), substring = false).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("daily-track-completion-0").fetchSemanticsNodes().isNotEmpty() }
@@ -625,12 +625,13 @@ class MobileCompletionTest {
                 compose.onNodeWithTag("agent-chat-input").assertIsDisplayed()
                 compose.onNodeWithTag("bottom-navigation").assertDoesNotExist()
                 if (compose.onNodeWithTag("navigation-rail").isDisplayed()) {
-                    compose.onNodeWithTag("nav-mine").assertIsDisplayed()
+                    compose.onNodeWithTag("nav-profile").assertIsDisplayed()
                 } else {
                     compose.onNodeWithTag("assistant-back").assertIsDisplayed().performClick()
                     compose.waitUntil(10_000) { compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty() }
                 }
-                compose.onNodeWithTag("nav-mine").performClick()
+                compose.onNodeWithTag("nav-library").performClick()
+                compose.onNodeWithTag("catalog-playlists").performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).performClick()
                 compose.onNodeWithText(uiString(R.string.pl_tools_playlist_name)).performTextInput("手机规则歌单")
                 dismissKeyboard()
@@ -817,7 +818,7 @@ class MobileCompletionTest {
     @Test fun longPressPlaylistExposesEditDeleteAndDownloadActions() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
-                compose.runOnIdle { vm.navigate("mine") }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("playlists") }
                 compose.waitUntil(10_000) { vm.state.value.playlists.isNotEmpty() && !vm.state.value.loading }
                 compose.onNodeWithText("测试歌单", useUnmergedTree = true).performTouchInput { longClick() }
                 compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.playlist_auto_download)).fetchSemanticsNodes().isNotEmpty() }
@@ -835,7 +836,7 @@ class MobileCompletionTest {
                 compose.onNodeWithText(uiString(R.string.pl_tools_save_playlist)).performScrollTo().performClick()
                 compose.waitUntil(10_000) { vm.state.value.playlists.any { it.name == "长按改名" } }
                 dismissKeyboard()
-                assertEquals("Closing the editor keyboard must preserve the current tab", "mine", vm.state.value.tab)
+                assertEquals("Closing the editor keyboard must preserve the current tab", "library", vm.state.value.tab)
                 // The editor's IME can leave the saved lazy viewport below/above this row.
                 compose.onNodeWithTag("catalog-list").performScrollToIndex(1)
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("长按改名", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
@@ -848,17 +849,17 @@ class MobileCompletionTest {
         }
     }
 
-    @Test fun minePullToRefreshUsesWaveIndicatorAndRealRequest() {
+    @Test fun playlistsPullToRefreshUsesWaveIndicatorAndRealRequest() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
-                compose.runOnIdle { vm.navigate("mine") }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("playlists") }
                 compose.waitUntil(10_000) { vm.state.value.playlists.isNotEmpty() && !vm.state.value.loading }
                 val before = fixture.requests.count { it.contains("/playlists?") }
                 fixture.slowCatalog.set(true)
                 compose.onNodeWithTag("catalog-list").performTouchInput { swipeDown(startY = 80f, endY = 650f, durationMillis = 600) }
                 compose.waitUntil(10_000) { fixture.requests.count { it.contains("/playlists?") } > before }
                 compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
-                capture("mine-wave-refresh")
+                capture("playlists-wave-refresh")
                 compose.waitUntil(10_000) { !vm.state.value.loading }
             } finally { cleanup(vm) }
         }

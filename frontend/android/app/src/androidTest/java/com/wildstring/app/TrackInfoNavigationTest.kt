@@ -170,7 +170,7 @@ class TrackInfoNavigationTest {
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
-                compose.runOnIdle { vm.navigate("mine") }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("playlists") }
                 openNewSmartPlaylist()
                 val tag = compose.onNodeWithTag("playlist-rule-tag")
                 val genre = compose.onNodeWithTag("playlist-rule-genre")
@@ -207,7 +207,7 @@ class TrackInfoNavigationTest {
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
                 assertFalse(vm.state.value.supportsRichMetadataFilters)
-                compose.runOnIdle { vm.navigate("mine") }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("playlists") }
                 openNewSmartPlaylist()
                 compose.onNodeWithTag("playlist-rule-tag").assertDoesNotExist()
                 compose.onNodeWithTag("playlist-rule-genre").assertDoesNotExist()

@@ -4,7 +4,7 @@ import com.wildstring.app.data.CatalogQuery
 import com.wildstring.app.data.PodcastPublisher
 import com.wildstring.app.ui.LibraryLayer
 import com.wildstring.app.ui.LibraryNavigation
-import com.wildstring.app.ui.RadioPane
+import com.wildstring.app.ui.PodcastPane
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -48,14 +48,30 @@ class LibraryNavigationTest {
     @Test fun revisitingAPublisherFromAnotherShowKeepsOneBackPathToItsSource() {
         nav.select("podcast")
         val studio = PodcastPublisher("studio", "电台", 2)
-        nav.radio.open(RadioPane.Show("original"))
-        nav.radio.open(RadioPane.Publisher(studio))
-        nav.radio.open(RadioPane.Show("related"))
-        nav.radio.open(RadioPane.Publisher(studio.copy(podcastCount = 3)))
+        nav.podcastPage.open(PodcastPane.Show("original"))
+        nav.podcastPage.open(PodcastPane.Publisher(studio))
+        nav.podcastPage.open(PodcastPane.Show("related"))
+        nav.podcastPage.open(PodcastPane.Publisher(studio.copy(podcastCount = 3)))
         nav.pop()
-        assertEquals("original", nav.radio.selectedId)
+        assertEquals("original", nav.podcastPage.selectedId)
         nav.pop()
-        assertEquals(RadioPane.Subscriptions, nav.radio.panes.single())
+        assertEquals(PodcastPane.Subscriptions, nav.podcastPage.panes.single())
+    }
+
+    @Test fun profileIsNotARootAfterPermissionRefresh() {
+        nav.select("library")
+        nav.page.query = nav.page.query.copy(kind = "playlists")
+        nav.openPersonalPage()
+        nav.openPersonalPage()
+        assertEquals(1, nav.depth)
+        assertEquals("profile", nav.page.query.kind)
+        nav.pop()
+        assertEquals("playlists", nav.page.query.kind)
+        nav.openPersonalPage()
+        nav.resetCatalog(nav.page.query)
+        assertEquals("profile", nav.page.query.kind)
+        nav.pop()
+        assertEquals("albums", nav.page.query.kind)
     }
 
     @Test fun changingLibraryAccessDiscardsOldPreviewsAndLogoutDiscardsAllSurfaces() {
