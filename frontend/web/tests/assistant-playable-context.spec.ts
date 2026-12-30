@@ -495,6 +495,13 @@ test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', asyn
   await login(page);
   const removeModel = await readingModel(page);
   const headers = { 'X-Wildstring-Client': 'web' };
+  const globalTitle = '全局对话 ' + Date.now();
+  const globalChat = await page.request.post('/api/v1/agent/conversations', {
+    headers,
+    data: { title: globalTitle },
+  });
+  expect(globalChat.ok()).toBeTruthy();
+  const { id: globalId } = await globalChat.json();
   const { id: library_id } = await (
     await page.request.post('/api/v1/book-libraries', {
       headers,
@@ -540,17 +547,21 @@ test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', asyn
     await expect(panel.locator('.workspace-message.assistant')).toBeVisible();
     expect(createHits).toBe(1);
 
-    // Book conversation must NOT appear in global Assistant.
+    // Wait for the global history to load before checking the book is absent.
     await page.goto('/');
     await section(page, '助手');
-    await expect(page.locator('#assistant-history')).toHaveCount(0);
+    const history = page.getByRole('complementary', { name: '最近对话' });
+    await expect(history.getByRole('button', { name: globalTitle, exact: true })).toBeVisible();
+    await expect(history).not.toContainText('记录一条本书对话');
 
     // Reopening the book auto-resumes the saved book conversation and exposes the history drawer.
     await page.goto('/books/' + id + '/read');
     await reader.getByRole('button', { name: '阅读助手' }).click();
     await expect(panel.locator('.workspace-message.user')).toContainText('记录一条本书对话');
     await panel.getByRole('button', { name: '历史', exact: true }).click();
-    await expect(panel.locator('.reader-history-drawer')).toBeVisible();
+    const bookHistory = panel.locator('.reader-history-drawer');
+    await expect(bookHistory).toContainText('记录一条本书对话');
+    await expect(bookHistory).not.toContainText(globalTitle);
     await panel.screenshot({
       path: info.outputPath('reader-history-light.png'),
       animations: 'disabled',
@@ -575,6 +586,7 @@ test('阅读问 AI 分书历史隔离全局助手且临时通道不落库', asyn
     await expect(panel.getByText('临时回答：林川在渡口等船。')).toHaveCount(0);
     await expect(panel.locator('.workspace-message.user')).toContainText('记录一条本书对话');
   } finally {
+    await page.request.delete('/api/v1/agent/conversations/' + globalId, { headers });
     await removeModel();
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
