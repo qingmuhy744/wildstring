@@ -4679,6 +4679,7 @@
     "noResultsRegion": "No shows available in this region",
     "popularLoadErrorHelp": "Unable to load trending shows right now. You can retry, switch regions, or search by show title directly.",
     "previewAriaLabel": "Show preview",
+    "readingLocal": "Loading show from library…",
     "readingRssFeed": "Reading RSS feed…",
     "regionAriaLabel": "Discovery region",
     "regionLabel": "Region ",

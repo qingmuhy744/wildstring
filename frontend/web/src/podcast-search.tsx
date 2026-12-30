@@ -99,7 +99,9 @@ export function prefetchPodcastDiscover(libraryId: string) {
   void request.catch(() => {});
 }
 
-type Selection = { kind: 'result'; result: PodcastSearchResult } | { kind: 'url'; feedUrl: string };
+type Selection =
+  | { kind: 'result'; result: PodcastSearchResult; libraryId: string }
+  | { kind: 'url'; feedUrl: string };
 
 interface ErrorState {
   message: string;
@@ -167,6 +169,7 @@ export function PodcastSearchPage({
   const [error, setError] = useState<ErrorState | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<PodcastFeedPreview | null>(null);
+  const [previewAttempt, retryPreview] = useState(0);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<ErrorState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -300,7 +303,7 @@ export function PodcastSearchPage({
         if (!controller.signal.aborted) setPreviewing(false);
       });
     return () => controller.abort();
-  }, [selectedFeed, selectedItunes, target.id]);
+  }, [selectedFeed, selectedItunes, target.id, previewAttempt]);
 
   useEffect(
     () => () => {
@@ -312,7 +315,9 @@ export function PodcastSearchPage({
 
   const result = selection?.kind === 'result' ? selection.result : null;
   const review = target.require_confirmation && target.role !== 'manager';
-  const existing = preview?.in_catalog ? preview.catalog_podcast_id : null;
+  const state =
+    preview ?? (selection?.kind === 'result' && selection.libraryId === target.id ? result : null);
+  const existing = state?.in_catalog ? state.catalog_podcast_id : null;
 
   async function subscribe() {
     if (!selectedFeed) return;
@@ -320,7 +325,7 @@ export function PodcastSearchPage({
     setActionError(null);
     try {
       if (existing) {
-        if (!preview?.followed) {
+        if (!state?.followed) {
           await api(`/podcasts/${encodeURIComponent(existing)}/follow`, {
             method: 'PUT',
             body: JSON.stringify({ followed: true }),
@@ -363,7 +368,7 @@ export function PodcastSearchPage({
     : review
       ? t('podcastSearch.submit')
       : t('podcastSearch.actionAddAndFollow');
-  const actionDisabled = busy || previewing || !selectedFeed || (!preview && !previewError);
+  const actionDisabled = busy || previewing || !selectedFeed || (!preview && !existing);
 
   return (
     <section
@@ -518,7 +523,7 @@ export function PodcastSearchPage({
                       aria-pressed={active}
                       onClick={(event) => {
                         selectedCard.current = event.currentTarget;
-                        setSelection({ kind: 'result', result: item });
+                        setSelection({ kind: 'result', result: item, libraryId: target.id });
                       }}
                     >
                       <PodcastCover src={item.artwork_url} title={item.title} />
@@ -607,7 +612,9 @@ export function PodcastSearchPage({
               </div>
             </div>
             {previewing && (
-              <div className="podcast-search-status">{t('podcastSearch.readingRssFeed')}</div>
+              <div className="podcast-search-status">
+                {existing ? t('podcastSearch.readingLocal') : t('podcastSearch.readingRssFeed')}
+              </div>
             )}
             {previewError && (
               <div className="modal-error-message" role="alert">
@@ -615,6 +622,11 @@ export function PodcastSearchPage({
                 {previewError.retryAfter
                   ? t('podcastSearch.retryAfter', { seconds: previewError.retryAfter })
                   : ''}
+                <div className="podcast-search-retry">
+                  <button type="button" onClick={() => retryPreview((attempt) => attempt + 1)}>
+                    {t('podcastSearch.reload')}
+                  </button>
+                </div>
               </div>
             )}
             {preview && (
@@ -647,11 +659,11 @@ export function PodcastSearchPage({
               </div>
             )}
             <div className="modal-actions">
-              {preview?.followed && existing ? (
+              {state?.followed && existing ? (
                 <button
                   type="button"
                   className="modal-submit-btn primary"
-                  onClick={() => void onOpen(existing!)}
+                  onClick={() => void onOpen(existing)}
                 >
                   {t('podcastSearch.followedOpenShow')}
                 </button>

@@ -226,6 +226,42 @@ test('预览不落库，确认后带 itunes_id 添加并打开节目', async ({ 
   );
 });
 
+test('库内节目预览失败时仍可关注或打开，不重复添加', async ({ page }, info) => {
+  const known = { ...fireside, in_catalog: true, catalog_podcast_id: 'radio-test' };
+  await page.route('**/api/v1/podcasts/search?**', (r) =>
+    r.fulfill({
+      json: searchBody('声东', {
+        results: [
+          known,
+          { ...anchor, in_catalog: true, followed: true, catalog_podcast_id: 'radio-test' },
+        ],
+      }),
+    }),
+  );
+  await page.route('**/api/v1/podcasts/preview?library_id=family', (r) =>
+    r.fulfill({ status: 502, json: { detail: 'podcast_feed_fetch_failed' } }),
+  );
+  const panel = await openSearch(page);
+  await panel.getByLabel('节目名称或 RSS 地址').fill('声东');
+  const preview = panel.getByRole('region', { name: '节目预览' });
+  const cards = panel.locator('.podcast-search-card');
+  await cards.last().click();
+  await expect(preview.getByRole('alert')).toBeVisible();
+  await expect(preview.getByRole('button', { name: '已关注 · 打开节目' })).toBeEnabled();
+  await cards.first().click();
+  await expect(preview.getByRole('button', { name: '关注并打开' })).toBeEnabled();
+  await expect(preview.getByRole('button', { name: '添加并关注' })).toHaveCount(0);
+  await captureThemes(page, preview, info, 'known-show-offline', { viewport: true });
+  await page.setViewportSize({ width: 930, height: 790 });
+  await captureThemes(page, preview, info, 'known-show-narrow', { viewport: true });
+  const follow = page.waitForRequest(
+    (req) => req.method() === 'PUT' && req.url().endsWith('/podcasts/radio-test/follow'),
+  );
+  await preview.getByRole('button', { name: '关注并打开' }).click();
+  expect((await follow).postDataJSON()).toEqual({ followed: true });
+  await expect(panel).toHaveCount(0);
+});
+
 test('粘贴 RSS 地址时直接预览，不调用目录搜索', async ({ page }) => {
   let searched = 0;
   await page.route('**/api/v1/podcasts/search?**', (route) => {

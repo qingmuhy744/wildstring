@@ -82,8 +82,9 @@
 
 ### `POST /api/v1/podcasts/preview`
 
-- 请求 `{ "feed_url": "https://…", "itunes_id": "可选" }`，需要会话与客户端头；任何已登录账号可用。
-- 通过既有 SSRF 防护（`validate_remote_url`、安全重定向处理器、代理策略）抓取 RSS，返回 `feed_url`、`resolved_feed_url`（跟随重定向后的地址）、`title`、`author`、`description`（≤4000 字）、`cover_url`、`episode_count`、按发布时间倒序的 `latest_episodes`（5 条：`title`、`pub_date`、`duration_seconds`）以及与搜索相同的 `in_catalog` / `catalog_podcast_id` / `followed`。
+- 请求 `{ "feed_url": "https://…", "itunes_id": "可选" }`，需要会话、客户端头和目标库的添加权限。
+- 先按目标库匹配已登记的 RSS 地址、规范化键或已有 Apple 编号。命中时直接读取本地节目、本人关注状态和最新五集，封面使用节目接口，不请求外部 RSS，也不消耗预览抓取配额。未命中时按[出站策略](storage-and-podcast-resources.md#远程播客访问)获取 RSS，重定向后再查目标库。两种路径均返回 `feed_url`、`resolved_feed_url`（跟随重定向后的地址）、`title`、`author`、`description`（≤4000 字）、`cover_url`、`episode_count`、按发布时间倒序的 `latest_episodes`（5 条：`title`、`pub_date`、`duration_seconds`）以及与搜索相同的 `in_catalog` / `catalog_podcast_id` / `followed`。
+- Web 预览失败时可重试。只在搜索结果与当前目标库一致时保留原有的「关注并打开」或「已关注 · 打开节目」，不重复提交节目。
 - 失败：`502 podcast_feed_fetch_failed`、`422 podcast_feed_parse_failed`、`422 podcast_feed_invalid`。
 
 ### `POST /api/v1/podcasts`（扩展）
