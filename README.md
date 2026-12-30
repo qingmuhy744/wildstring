@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.11.2](docs/releases/v0.11.2.md)** · 从 v0.11.1 升级无需新数据库迁移。使用更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md)，核对播客可见范围并保存需要的个人模型和搜索配置。
+**升级到 [v0.11.2](docs/releases/v0.11.2.md)** · 批量资料核对接口有变更，请先备份 PostgreSQL、配置和媒体，同步更新 Go 与 Web 并重新加载页面。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md)，核对播客可见范围并保存需要的个人模型和搜索配置。
 
 **从 Python 和 SQLite 迁移**
 
@@ -77,7 +77,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.11.2](docs/releases/v0.11.2.md)** · Web 助手合并顶栏，切页时输入框保持稳定。播客卡片菜单不再带动页面横移，封面加载失败可原位重试。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.11.2](docs/releases/v0.11.2.md)** · 按歌曲融合多来源资料与封面，应用或忽略建议后可撤销。Web 助手合并顶栏，切页时输入框保持稳定。播客卡片菜单不再带动页面横移，封面加载失败可原位重试。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
