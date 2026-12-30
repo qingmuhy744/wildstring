@@ -19,14 +19,15 @@
 
 ## 快速开始
 
-**升级到 [v0.11.1](docs/releases/v0.11.1.md)** · 先备份 PostgreSQL、私有配置和媒体，同步升级服务端、Web 与 Android。已有节目会加入家庭播客库，库成员可见。个人模型连接和个人联网检索配置会被移除，请先保存所需配置，升级后由所有者重新配置并授权。
+**升级到 [v0.11.2](docs/releases/v0.11.2.md)** · 从 v0.11.1 升级无需新数据库迁移。使用更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md)，核对播客可见范围并保存需要的个人模型和搜索配置。
+
 **从 Python 和 SQLite 迁移**
 
 旧镜像停在 v0.9.2。请备份原部署，按[迁移指南](backend-go/README.md#从-python-sqlite-迁移)导入独立数据库，再启动 Go API。保留原服务和数据供回退。
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.11.1`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.11.2`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -76,7 +77,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.11.1](docs/releases/v0.11.1.md)** · 多播客库、按账号授权 AI、歌曲多选与整单复制、托管文件重排和 Android PDF 手写稳定性修复。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.11.2](docs/releases/v0.11.2.md)** · Web 助手合并顶栏，切页时输入框保持稳定。播客卡片菜单不再带动页面横移，封面加载失败可原位重试。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
