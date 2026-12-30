@@ -16,20 +16,43 @@ internal object WildStringColors {
     private val nightAccent = Color(0xFFF39270)
     private val nightBackground = Color(0xFF141311)
 
-    val ivory = Color(0xFFFFF5E5)
-    private val papers = listOf(
-        Color(0xFFE8D6B6) to Color(0xFF443126),
-        Color(0xFF3E554D) to ivory,
-        Color(0xFF394D60) to ivory,
-        Color(0xFF794337) to ivory,
+    class ArtworkPalette(val light: Color, val shade: Color, val ink: Color)
+
+    // Web and Android share the order, UTF-16 hash and unsigned remainder.
+    private val nightArt = listOf(
+        ArtworkPalette(Color(0xFFE88A67), Color(0xFF7C3022), Color(0xFFFFF4EC)),
+        ArtworkPalette(Color(0xFFE4A178), Color(0xFF4D2A2D), Color(0xFFFFF2E8)),
+        ArtworkPalette(Color(0xFF77907A), Color(0xFF2D3930), Color(0xFFEBF2EC)),
+        ArtworkPalette(Color(0xFF6D8F8B), Color(0xFF233033), Color(0xFFEAF4F2)),
+        ArtworkPalette(Color(0xFF9F8A6E), Color(0xFF352E27), Color(0xFFF5EEE4)),
+        ArtworkPalette(Color(0xFFC97B5D), Color(0xFF3A231E), Color(0xFFFCEFE6)),
     )
-    fun paper(title: String) = papers[title.hashCode().mod(papers.size)]
-    fun artwork(kind: ArtworkKind) = when (kind) {
-        ArtworkKind.Favorites -> listOf(Color(0xFFF19670), Color(0xFFA53E24))
-        ArtworkKind.Album -> listOf(Color(0xFFD1A47B), Color(0xFF704E3B))
-        ArtworkKind.Playlist -> listOf(Color(0xFF99715D), Color(0xFF563F42))
-        ArtworkKind.Podcast -> listOf(Color(0xFF68796C), Color(0xFF33413D))
+    private val dayArt = listOf(
+        ArtworkPalette(Color(0xFFF7DFD2), Color(0xFFE5BDAB), Color(0xFF843D25)),
+        ArtworkPalette(Color(0xFFF4DBD3), Color(0xFFDFBFB6), Color(0xFF76433E)),
+        ArtworkPalette(Color(0xFFDFEAE0), Color(0xFFC2D4C4), Color(0xFF35523B)),
+        ArtworkPalette(Color(0xFFDCEAE9), Color(0xFFBBD2D0), Color(0xFF2E504F)),
+        ArtworkPalette(Color(0xFFF0E6D8), Color(0xFFD8CAB6), Color(0xFF5D4A35)),
+        ArtworkPalette(Color(0xFFF6E2D6), Color(0xFFE1C1AD), Color(0xFF76432D)),
+    )
+
+    fun artwork(id: String, dark: Boolean, kind: ArtworkKind = ArtworkKind.Album): ArtworkPalette {
+        if (kind == ArtworkKind.Favorites) return nightArt.first()
+        val palettes = if (dark) nightArt else dayArt
+        return palettes[(id.hashCode().toUInt() % palettes.size.toUInt()).toInt()]
     }
+
+    const val browseGlow = .04f
+    const val detailGlow = .08f
+
+    fun artworkTint(rgb: Int): Color {
+        val color = Color(rgb)
+        val gray = (.30f * color.red + .59f * color.green + .11f * color.blue).coerceIn(.3f, .7f)
+        return Color(color.red * .5f + gray * .5f, color.green * .5f + gray * .5f, color.blue * .5f + gray * .5f)
+    }
+
+    fun artworkEdge(dark: Boolean) = if (dark) Color(0xFFFFF8F0).copy(alpha = .10f) else dayText.copy(alpha = .09f)
+    val audioBadge = nightBackground.copy(alpha = .68f)
 
     fun success(dark: Boolean) = if (dark) Color(0xFFB2C69A) else Color(0xFF496332)
     fun warning(dark: Boolean) = if (dark) Color(0xFFE5BD7C) else Color(0xFF80591E)

@@ -192,7 +192,8 @@ internal data class TrackSelection(
                         onLongClickLabel = stringResource(R.string.album_actions),
                         onLongClick = { playlistFeedback(TactileKind.DragStart); albumActions(album) },
                     ))) {
-                        Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxSize().testTag("album-cover-$index"))
+                        Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxSize().testTag("album-cover-$index"),
+                            album.id, shape = WildStringShapes.card)
                     }
                 } else {
                     when (state.kind) {
@@ -200,7 +201,7 @@ internal data class TrackSelection(
                             ListItem(headlineContent = { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 colors = ListItemDefaults.colors(containerColor = if (pad) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background),
                                 supportingContent = { Text(stringResource(R.string.track_count, artist.trackCount)) },
-                                leadingContent = { Cover(vm, artist.coverTrackId, artist.name, Modifier.size(44.dp).testTag("artist-cover-$index")) },
+                                leadingContent = { Cover(vm, artist.coverTrackId, artist.name, Modifier.size(44.dp).testTag("artist-cover-$index"), artist.id) },
                                 modifier = Modifier.testTag("catalog-item-$index").clickable { vm.openArtist(artist) })
                         } ?: CatalogPlaceholder(vm, state, index)
                         "playlists" -> state.window.playlistAt(index)?.let { cached ->
@@ -216,7 +217,7 @@ internal data class TrackSelection(
                                     onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) },
                                 ))) {
                                 Cover(vm, playlist.coverTrackId.takeUnless { favorite }, playlist.name, Modifier.fillMaxSize(),
-                                    kind = if (favorite) ArtworkKind.Favorites else ArtworkKind.Playlist)
+                                    playlist.id, if (favorite) ArtworkKind.Favorites else ArtworkKind.Playlist, WildStringShapes.card)
                             }
                         } ?: CatalogPlaceholder(vm, state, index, grid = true)
                         else -> Column(if (phoneSongs) Modifier.padding(end = gutter) else Modifier) {

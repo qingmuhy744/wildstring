@@ -8,7 +8,6 @@ import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
 import com.wildstring.app.ui.designsystem.WildStringMotion.trackChange
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -153,19 +152,10 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                                 if (arc > 0f) drawArc(colors.primary, -90f, arc, false, style = Stroke(stroke, cap = StrokeCap.Round))
                             }
                         }.padding(3.dp)) {
-                            Surface(shape = CircleShape, color = colors.surfaceContainerHighest) {
-                                Cover(vm, currentTrack?.coverId, title, Modifier.size(36.dp))
-                            }
+                            Cover(vm, currentTrack, title, Modifier.size(36.dp), shape = CircleShape)
                         }
                     } else {
-                        Surface(
-                            modifier = cover,
-                            shape = WildStringShapes.cover,
-                            color = colors.surfaceContainerHighest,
-                            border = BorderStroke(1.dp, colors.outlineVariant),
-                        ) {
-                            Cover(vm, currentTrack?.coverId, title, Modifier.size(44.dp))
-                        }
+                        Cover(vm, currentTrack, title, cover.size(44.dp))
                     }
                     Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                         Text(title, Modifier.playerElement("title").testTag("mini-player-title"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

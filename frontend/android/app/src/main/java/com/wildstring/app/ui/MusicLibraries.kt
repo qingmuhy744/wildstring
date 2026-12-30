@@ -6,7 +6,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.wildstring.app.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,8 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -27,13 +24,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.launch
 import com.wildstring.app.ui.designsystem.FilterPill
-import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.ArtworkKind
 
 private val sections = linkedMapOf("music" to R.string.nav_music, "book" to R.string.nav_books, "podcast" to R.string.nav_podcast)
 
@@ -42,25 +38,21 @@ private fun SpaceCover(vm: MusicViewModel, space: SharingSpace, modifier: Modifi
     val url = space.coverUrl?.takeIf { it.startsWith("/api/v1/") }?.let {
         vm.repository.requireEndpoint().resolve(it.drop(1))?.toString()
     }
-    LibraryArtwork(vm, space.kind, url, modifier)
+    LibraryArtwork(vm, space.kind, space.id, url, modifier)
 }
 
 @Composable
-internal fun LibraryArtwork(vm: MusicViewModel, kind: String, url: String?, modifier: Modifier) {
-    val icon = when (kind) {
-        "music" -> Icons.Default.LibraryMusic
-        "book" -> Icons.Default.Book
-        else -> Icons.Default.Podcasts
+internal fun LibraryArtwork(vm: MusicViewModel, kind: String, id: String, url: String?, modifier: Modifier) {
+    val artwork = when (kind) {
+        "music" -> ArtworkKind.Album
+        "book" -> ArtworkKind.Book
+        else -> ArtworkKind.Podcast
     }
-    Box(modifier.clip(WildStringShapes.cover).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        contentAlignment = Alignment.Center) {
-        Icon(icon, stringResource(sections.getValue(kind)), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (url != null) {
-            val key = "${vm.repository.session.cacheScope()}:$url"
-            val model = ImageRequest.Builder(LocalContext.current).data(url).memoryCacheKey(key).diskCacheKey(key).build()
-            AsyncImage(model, null, imageLoader = vm.imageLoader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
+    val request = url?.let {
+        val key = "${vm.repository.session.cacheScope()}:$url"
+        ImageRequest.Builder(LocalContext.current).data(url).memoryCacheKey(key).diskCacheKey(key).build()
     }
+    ArtworkImage(vm, request, id, artwork, stringResource(sections.getValue(kind)), modifier)
 }
 
 @Composable

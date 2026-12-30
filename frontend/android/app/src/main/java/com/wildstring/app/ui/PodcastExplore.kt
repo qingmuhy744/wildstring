@@ -14,13 +14,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -29,8 +27,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
@@ -39,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.ArtworkKind
 import com.wildstring.app.ui.designsystem.searchFieldColors
 
 @Composable internal fun PodcastExploreDialog(vm: MusicViewModel, libraries: List<SharingSpace>, onDismiss: () -> Unit, onFollowed: (String) -> Unit) {
@@ -294,18 +291,10 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
 }
 
 @Composable private fun PodcastDirectoryArtwork(vm: MusicViewModel, item: PodcastDirectoryResult, modifier: Modifier) {
-    val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    Box(modifier.clip(WildStringShapes.cover), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.Podcasts, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        vm.repository.podcastDirectoryArtwork(item)?.let { artwork ->
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(artwork)
-                    .memoryCacheKey("$profile:podcast-directory:$artwork:${item.artworkUrl}").build(),
-                imageLoader = vm.imageLoader,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        }
+    val profile = vm.repository.session.cacheScope()
+    val request = vm.repository.podcastDirectoryArtwork(item)?.let { artwork ->
+        ImageRequest.Builder(LocalContext.current).data(artwork)
+            .memoryCacheKey("$profile:podcast-directory:$artwork:${item.artworkUrl}").build()
     }
+    ArtworkImage(vm, request, item.catalogPodcastId ?: item.itunesId ?: item.feedUrl, ArtworkKind.Podcast, null, modifier)
 }

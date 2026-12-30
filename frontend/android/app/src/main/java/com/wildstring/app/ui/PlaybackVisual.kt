@@ -51,7 +51,7 @@ internal fun PlaybackVisual(
     onClick: () -> Unit, clickLabel: String = stringResource(R.string.pb_vis_view_lyrics),
 ) {
     Cover(
-        vm, track.coverId, track.title,
+        vm, track, track.title,
         modifier.testTag("playback-visual-cover").playerElement("cover")
             .combinedClickable(
                 interactionSource = null, indication = null,

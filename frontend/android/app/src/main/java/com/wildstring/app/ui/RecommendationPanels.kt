@@ -257,7 +257,7 @@ internal fun recommendationIssue(code: String): String = when {
                     else if (active) PlaybackIndicator(current.playing, current.buffering)
                     else Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
+                Cover(vm, track, track.title, Modifier.size(48.dp))
                 val reason = localizeRecommendationReason(item.reason)
                 Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
@@ -364,11 +364,11 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
 /** A 2×2 grid of the first covers gives each day's batch its own face; fewer songs show one cover. */
 @Composable private fun DailyCoverMosaic(vm: MusicViewModel, tracks: List<Track>) {
     Surface(Modifier.size(76.dp), shape = WildStringShapes.cover, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        if (tracks.size < 4) tracks.firstOrNull()?.let { Cover(vm, it.coverId, it.title, Modifier.fillMaxSize()) }
+        if (tracks.size < 4) tracks.firstOrNull()?.let { Cover(vm, it, it.title, Modifier.fillMaxSize()) }
         else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             tracks.chunked(2).forEach { row ->
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    row.forEach { Cover(vm, it.coverId, it.title, Modifier.weight(1f).fillMaxHeight()) }
+                    row.forEach { Cover(vm, it, it.title, Modifier.weight(1f).fillMaxHeight()) }
                 }
             }
         }
@@ -591,7 +591,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
             ) {
                 Text(item.rank.toString().padStart(2, '0'), Modifier.width(28.dp), textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
-                Cover(vm, track.coverId, "", Modifier.size(48.dp))
+                Cover(vm, track, "", Modifier.size(48.dp))
                 Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)

@@ -170,9 +170,9 @@ private fun EditorColumns(
 }
 
 @Composable
-private fun EditorHeader(vm: MusicViewModel, coverId: String?, title: String, subtitle: String) {
+private fun EditorHeader(vm: MusicViewModel, artworkId: String, coverId: String?, title: String, subtitle: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Cover(vm, coverId, title, Modifier.size(56.dp))
+        Cover(vm, coverId, title, Modifier.size(56.dp), artworkId)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
@@ -357,7 +357,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
         val title = effective?.text("title").orEmpty().ifBlank { track.title }
         val artists = effective?.let { fieldText(it["artists"]).replace("\n", " / ") } ?: track.artist
         val album = if (effective == null) track.album.orEmpty() else effective.text("album")
-        EditorHeader(vm, track.coverId, title, listOf(artists, album).filter { it.isNotBlank() }.joinToString(" · "))
+        EditorHeader(vm, track.id, track.coverId, title, listOf(artists, album).filter { it.isNotBlank() }.joinToString(" · "))
         if (record == null || effective == null) {
             EditorLoading(action) { load() }
             return@EditorLayout
@@ -484,7 +484,7 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Un
     ) {
         // With the landscape keyboard open, keep the first line above the save bar.
         if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-            EditorHeader(vm, track.coverId, track.title, track.artist)
+            EditorHeader(vm, track.id, track.coverId, track.title, track.artist)
         }
         val current = record
         if (current == null) {
@@ -623,7 +623,7 @@ internal fun AlbumMetadataPanel(vm: MusicViewModel, albumId: String, libraryId: 
             EditorLoading(action) { load() }
             return@EditorLayout
         }
-        EditorHeader(vm, original.text("cover_track_id").ifBlank { null },
+        EditorHeader(vm, albumId, original.text("cover_track_id").ifBlank { null },
             originalTitle.ifBlank { stringResource(R.string.lib_mgmt_unnamed_album) },
             listOf(stringResource(R.string.track_count, tracks.size), originalArtists.joinToString(" / "))
                 .filter { it.isNotBlank() }.joinToString(" · "))

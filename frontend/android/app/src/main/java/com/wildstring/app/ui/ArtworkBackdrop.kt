@@ -66,3 +66,9 @@ internal fun ArtworkBackdrop(vm: MusicViewModel, url: String?) {
         Box(Modifier.fillMaxSize().background(scrim))
     }
 }
+
+/** Reuse the decoded cover for the detail glow and square audiobook backing. */
+internal fun Bitmap.artworkSample(): IntArray {
+    val small = Bitmap.createScaledBitmap(this, 32, 32, true)
+    return IntArray(32 * 32).also { small.getPixels(it, 0, 32, 0, 0, 32, 32) }
+}

@@ -103,7 +103,7 @@ internal fun StatisticsPanel(vm: MusicViewModel) {
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Cover(vm, track.coverId, "", Modifier.size(48.dp))
+                    Cover(vm, track, "", Modifier.size(48.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(

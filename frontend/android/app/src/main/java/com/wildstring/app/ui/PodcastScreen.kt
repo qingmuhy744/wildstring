@@ -1476,7 +1476,8 @@ private fun PodcastDetailView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
+                        artworkId = podcast.id,
+                    ) { onArtwork ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
@@ -1488,7 +1489,7 @@ private fun PodcastDetailView(
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                PodcastArtworkImage(vm, podcast, Modifier.fillMaxSize())
+                                PodcastArtworkImage(vm, podcast, Modifier.fillMaxSize(), onArtwork)
                             }
 
                             Spacer(Modifier.width(16.dp))

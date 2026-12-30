@@ -7,8 +7,13 @@ object ArtworkPixels {
             val channels = listOf(pixel shr 16 and 255, pixel shr 8 and 255, pixel and 255)
             channels.max() - channels.min() > 24 && channels.max() > 40
         }.ifEmpty { pixels.toList() }
-        if (candidates.isEmpty()) return 0xFF59634F.toInt()
-        val bins = candidates.groupBy { ((it shr 20 and 15) shl 8) or ((it shr 12 and 15) shl 4) or (it shr 4 and 15) }
+        return dominant(candidates) ?: 0xFF59634F.toInt()
+    }
+
+    /** Detail heroes keep neutral covers neutral, even with a small coloured logo. */
+    fun dominant(pixels: List<Int>): Int? {
+        if (pixels.isEmpty()) return null
+        val bins = pixels.groupBy { ((it shr 20 and 15) shl 8) or ((it shr 12 and 15) shl 4) or (it shr 4 and 15) }
         val dominant = bins.maxBy { it.value.size }.value
         val red = dominant.sumOf { (it shr 16 and 255).toLong() } / dominant.size
         val green = dominant.sumOf { (it shr 8 and 255).toLong() } / dominant.size
