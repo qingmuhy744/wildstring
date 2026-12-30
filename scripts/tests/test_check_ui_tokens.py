@@ -129,3 +129,25 @@ def test_tighten_rejects_substitution_and_duplicates(tmp_path, capsys):
     assert check([], baseline, tighten=True) == 0
     assert json.loads(baseline.read_text()) == {}
     assert check(original, baseline, tighten=True) == 1
+
+
+def test_navigation_may_only_hold_an_outgoing_scene_in_shared_motion():
+    scan = CHECK["kotlin_findings"]
+    source = """
+        // ExitTransition.KeepUntilTransitionsFinished
+        val help = "KeepUntilTransitionsFinished"
+        fun EnterPage() = fadeIn() togetherWith ExitTransition
+            .KeepUntilTransitionsFinished
+    """
+    [(file, line, rule)] = scan(f"{UI}/Page.kt", source)
+    assert file.endswith("Page.kt") and line == 5
+    assert "KeepUntilTransitionsFinished" in rule
+    assert list(scan("other/WildStringMotion.kt", source))
+    assert list(
+        scan(
+            f"{UI}/Page.kt",
+            "import androidx.compose.animation.ExitTransition.KeepUntilTransitionsFinished as keep",
+        )
+    )
+    shared = "fun enter() = slideInHorizontally() togetherWith ExitTransition.KeepUntilTransitionsFinished"
+    assert not list(scan(f"{UI}/designsystem/WildStringMotion.kt", shared))

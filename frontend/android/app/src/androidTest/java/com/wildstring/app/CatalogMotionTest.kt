@@ -3,6 +3,7 @@ package com.wildstring.app
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -26,7 +27,10 @@ class CatalogMotionTest {
                     Row {
                         Box(Modifier.size(32.dp).testTag("rail"))
                         Box(Modifier.size(160.dp)) {
-                            LibraryNavDisplay(navigation, enabled, navigation::pop, radio = {}, shelf = {}) { page ->
+                            LibraryNavDisplay(navigation, enabled, navigation::pop,
+                                radio = { Box(Modifier.fillMaxSize().testTag("radio")) },
+                                shelf = { Box(Modifier.fillMaxSize().testTag("shelf")) },
+                            ) { page ->
                                 Box(Modifier.size(32.dp).testTag("cover-${page.id}"))
                             }
                         }
@@ -65,6 +69,22 @@ class CatalogMotionTest {
                 assertTrue("$edge $issues", issues.isEmpty())
                 assertEquals(start, x("cover-${target.id}"), 0f)
                 compose.onNodeWithTag("cover-${source.id}").assertDoesNotExist()
+            }
+            val root = "cover-${navigation.page.id}"
+            val railX = x("rail")
+            val playerX = x("transport")
+            var previous = root
+            for ((tab, tag) in listOf("podcast" to "radio", "books" to "shelf", "library" to root)) {
+                compose.runOnIdle {
+                    navigation.select(tab)
+                    Snapshot.sendApplyNotifications()
+                }
+                clock.advanceTimeByFrame()
+                compose.onNodeWithTag(previous).assertDoesNotExist()
+                compose.onNodeWithTag(tag).assertIsDisplayed()
+                assertEquals(railX, x("rail"), 0f)
+                assertEquals(playerX, x("transport"), 0f)
+                previous = tag
             }
             enabled = false
             val source = navigation.page
