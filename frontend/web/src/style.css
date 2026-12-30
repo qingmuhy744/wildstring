@@ -1741,6 +1741,7 @@ button:enabled:active {
   background: var(--artwork-backdrop);
 }
 .artwork-preview .cover {
+  --art-fit: contain;
   width: min(900px, calc(100vw - 48px), calc(100dvh - 80px));
   height: auto;
   max-width: 100%;
@@ -1748,9 +1749,6 @@ button:enabled:active {
   aspect-ratio: 1;
   background: transparent;
   border-radius: 0;
-}
-.artwork-preview .cover img {
-  object-fit: contain;
 }
 .artwork-preview-close {
   position: absolute;
@@ -1793,13 +1791,6 @@ button:enabled:active {
   background: var(--surface-subtle);
   color: var(--muted);
 }
-.cover img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
 .playing-art {
   position: relative;
   width: 48px;
@@ -1816,22 +1807,13 @@ button:enabled:active {
   align-items: center;
   justify-content: center;
 }
-.playing-art .cover,
-.playing-art .playing-art-placeholder {
+.playing-art .cover {
   width: 48px;
   height: calc(var(--spacing) * 12);
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: inherit;
-}
-.playing-art-placeholder {
-  color: var(--muted);
-  background: var(--surface-subtle);
-}
-.playing-art-placeholder svg {
-  width: 24px;
-  height: calc(var(--spacing) * 6);
 }
 .view-switch {
   display: flex;
@@ -5679,6 +5661,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 }
 
 .album-cover-preview {
+  border-radius: calc(var(--radius-md) - 2px);
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -5881,16 +5864,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--on-accent);
 }
 
-.default-artwork-hint {
-  position: absolute;
-  bottom: 12px;
-  right: 12px;
-  padding: 4px 8px;
-  border-radius: calc(var(--radius-sm) - 2px);
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--text-xs);
-}
 /* Online Metadata Matcher for Track Editor */
 .online-metadata-matcher {
   margin: 10px 0 16px;
@@ -6017,18 +5990,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.matcher-card-art img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.matcher-art-fallback {
-  color: var(--muted);
-}
-.matcher-art-fallback svg {
-  width: 22px;
-  height: calc(var(--spacing) * 5.5);
 }
 .matcher-card-info {
   flex: 1 1 180px;

@@ -204,7 +204,7 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
         {rows.map((item) => (
           <article className="discovery-track ranking-track" key={item.track.id}>
             <span className="ranking-position">{String(item.rank).padStart(2, '0')}</span>
-            <Cover trackId={item.track.id} title={item.track.title} />
+            <Cover trackId={item.track.id} />
             <button
               className="track-title"
               aria-label={t('rankings.playAria', { title: item.track.title })}

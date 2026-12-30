@@ -325,7 +325,6 @@
   color: var(--muted);
   text-align: center;
   font-size: var(--text-xs);
-  box-shadow: 0 0 0 1px var(--border);
 }
 .review-cover:has(input:checked) .review-cover-frame {
   box-shadow: 0 0 0 2px var(--accent);

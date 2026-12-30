@@ -136,11 +136,6 @@
   color: var(--muted);
   background: var(--surface-subtle);
 }
-.space-artwork img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
 .library-filter {
   max-inline-size: min(100%, 12rem);
   text-overflow: ellipsis;

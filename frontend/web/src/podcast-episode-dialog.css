@@ -38,22 +38,10 @@
   place-items: center;
   flex: 0 0 64px;
   height: calc(var(--spacing) * 16);
-  border: 1px solid var(--podcast-line);
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--podcast-panel-raised);
   color: var(--accent);
-}
-
-.episode-dialog-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.episode-dialog-cover .ui-icon {
-  width: 28px;
-  height: calc(var(--spacing) * 7);
 }
 
 .episode-dialog-footer .ui-icon {

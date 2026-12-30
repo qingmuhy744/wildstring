@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Brand } from '../brand';
 import { Icon } from '../icons';
 import {
-  ArtworkPlaceholder,
+  Artwork,
   BookCoverCard,
   BrowseShell,
   ControlStrip,
@@ -31,6 +31,12 @@ import {
 } from './index';
 import './gallery.css';
 
+const squareCover =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><rect width="180" height="180" fill="steelblue"/><circle cx="90" cy="90" r="31" fill="aliceblue"/><path d="M4 144Q55 96 105 145T176 130" stroke="white" stroke-width="4" fill="none"/></svg>',
+  );
+
 const media = [
   { value: 'music', label: '音乐' },
   { value: 'podcasts', label: '播客' },
@@ -43,9 +49,15 @@ const sources = [
   { value: 'offline', label: '暂不可用', disabled: true },
 ];
 
+const bookSources = [
+  { value: 'all', label: '全部书库' },
+  { value: 'family', label: '家庭书库' },
+];
+
 export default function Gallery() {
   const [mode, setMode] = useState('books');
   const [library, choose] = useState('all');
+  const [bookLibrary, chooseBookLibrary] = useState('all');
   const [follow, toggle] = useState(true);
   const [view, activate] = useState('music');
   const [dialog, open] = useState(false);
@@ -184,6 +196,23 @@ export default function Gallery() {
         </section>
       </div>
       <div className="ws-kit-media">
+        <section aria-label="品牌与默认封面">
+          <SectionHeader title="品牌与默认封面" action={<Brand />} />
+          <div className="ws-kit-covers">
+            <MediaCard artwork={<Artwork kind="favorite" entityId="favorites" />}>我喜欢</MediaCard>
+            <MediaCard artwork={<Artwork entityId="album-5" />}>专辑</MediaCard>
+            <MediaCard artwork={<Artwork kind="playlist" entityId="playlist-1" />}>歌单</MediaCard>
+            <MediaCard artwork={<Artwork kind="podcast" entityId="podcast-2" />}>播客</MediaCard>
+            <MediaCard>
+              <BookCoverCard entityId="ebook-1" audiobook={false} />
+              电子书
+            </MediaCard>
+            <MediaCard>
+              <BookCoverCard entityId="audio-2" audiobook />
+              有声书
+            </MediaCard>
+          </div>
+        </section>
         <BrowseShell
           header={
             <PageHeader
@@ -197,9 +226,9 @@ export default function Gallery() {
               filters={
                 <FilterPill
                   aria-label="书库"
-                  value={library}
-                  onValueChange={choose}
-                  items={sources}
+                  value={bookLibrary}
+                  onValueChange={chooseBookLibrary}
+                  items={bookSources}
                 />
               }
             >
@@ -219,17 +248,13 @@ export default function Gallery() {
             <EmptyState title="暂无笔记" />
           ) : (
             <div className="ws-kit-covers">
-              <BookCoverCard
-                title="雨巷手记"
-                author="林知遥"
-                progress={0.4}
-                badge={<Icon name="book" />}
-              />
-              <BookCoverCard title="海岸的四季" author="陆原" progress={0.63} />
-              <MediaCard artwork={<ArtworkPlaceholder kind="favorite" />}>我喜欢</MediaCard>
-              <MediaCard artwork={<ArtworkPlaceholder title="归途" />}>归途</MediaCard>
-              <MediaCard artwork={<ArtworkPlaceholder kind="podcast" title="河畔散步" />}>
-                河畔散步
+              <MediaCard>
+                <BookCoverCard entityId="ebook-3" audiobook={false} progress={0.4} />
+                雨巷手记
+              </MediaCard>
+              <MediaCard>
+                <BookCoverCard entityId="audio-2" audiobook progress={0.63} src={squareCover} />
+                海岸的四季
               </MediaCard>
             </div>
           )}
@@ -237,7 +262,8 @@ export default function Gallery() {
         <TwoPaneSplitShell sidebar={<SectionHeader title="我的关注" count="12" />}>
           <DetailHeroShell
             title="河畔散步"
-            cover={<ArtworkPlaceholder kind="podcast" title="河畔散步" />}
+            artworkId="podcast-2"
+            cover={<Artwork kind="podcast" entityId="podcast-2" src={squareCover} />}
             action={
               <Button variant="primary" onClick={() => toast('已加入待播')}>
                 加入待播

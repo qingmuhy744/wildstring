@@ -6,14 +6,6 @@
   --font-serif: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, serif;
   --art-paper: #fff6e9;
   --art-ink: #181513;
-  --art-clay: #c85b39;
-  --art-garnet: #7d2d22;
-  --art-slate: #365354;
-  --art-forest: #273e33;
-  --art-walnut: #543d36;
-  --art-olive: #534d3b;
-  --art-indigo: #38405b;
-  --art-oak: #985f38;
   --font-display: var(--font-sans);
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', Inter,
@@ -109,6 +101,7 @@
   .book-reader.book-reader-dark {
     color: var(--text);
     background: var(--bg);
+    --art-rim: rgb(255 248 240 / 10%);
     --bg: #141311;
     color-scheme: dark;
     --accent: #f39270;
@@ -148,6 +141,7 @@
   .book-reader:not(.book-reader-dark) {
     color-scheme: light;
     color: var(--text);
+    --art-rim: rgb(34 32 29 / 9%);
     --bg: #f8f6f2;
     background: var(--bg);
     --muted: #655f57;
@@ -197,6 +191,39 @@
     --glass: color-mix(in srgb, var(--surface) 82%, transparent);
     --float-shadow:
       0 6px 28px rgb(0 0 0 / 10%), 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent);
+  }
+  [data-ink='clay'] {
+    --art-glow: light-dark(#f7dfd2, #e88a67);
+    --art-shade: light-dark(#e5bdab, #7c3022);
+    --art-icon: light-dark(#843d25, #fff4ec);
+  }
+  [data-ink='rose'] {
+    --art-glow: light-dark(#f4dbd3, #e4a178);
+    --art-shade: light-dark(#dfbfb6, #4d2a2d);
+    --art-icon: light-dark(#76433e, #fff2e8);
+  }
+  [data-ink='moss'] {
+    --art-glow: light-dark(#dfeae0, #77907a);
+    --art-shade: light-dark(#c2d4c4, #2d3930);
+    --art-icon: light-dark(#35523b, #ebf2ec);
+  }
+  [data-ink='slate'] {
+    --art-glow: light-dark(#dceae9, #6d8f8b);
+    --art-shade: light-dark(#bbd2d0, #233033);
+    --art-icon: light-dark(#2e504f, #eaf4f2);
+  }
+  [data-ink='sand'] {
+    --art-glow: light-dark(#f0e6d8, #9f8a6e);
+    --art-shade: light-dark(#d8cab6, #352e27);
+    --art-icon: light-dark(#5d4a35, #f5eee4);
+  }
+  [data-ink='caramel'] {
+    --art-glow: light-dark(#f6e2d6, #c97b5d);
+    --art-shade: light-dark(#e1c1ad, #3a231e);
+    --art-icon: light-dark(#76432d, #fcefe6);
+  }
+  .ws-art-favorite {
+    color-scheme: dark;
   }
   @media (prefers-reduced-motion: reduce) {
     :root {

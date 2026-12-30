@@ -1,7 +1,7 @@
 import { ControlRow } from './ui/controls';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon } from './icons';
+import { Artwork } from './ui/artwork';
 import { api } from './api';
 import { ModalShell } from './ui/overlays';
 import './sharing.css';
@@ -33,14 +33,9 @@ export function spacePath(space: Pick<Space, 'kind' | 'id'>) {
 }
 
 export function SpaceArtwork({ space }: { space: Space }) {
-  const [failed, setFailed] = useState('');
   return (
     <span className="space-artwork" aria-hidden="true">
-      {space.cover_url && failed !== space.cover_url ? (
-        <img alt="" src={space.cover_url} onError={() => setFailed(space.cover_url!)} />
-      ) : (
-        <Icon name={space.kind} />
-      )}
+      <Artwork kind={space.kind} entityId={space.id} src={space.cover_url} />
     </span>
   );
 }

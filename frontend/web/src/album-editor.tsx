@@ -2,7 +2,7 @@ import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
 import { EditHistory } from './edit-history';
-import { ArtworkPlaceholder } from './ui/presentation';
+import { Artwork } from './ui/artwork';
 import { Icon } from './icons';
 import { ModalShell } from './ui/overlays';
 import { splitMultiValue } from './metadata-parser';
@@ -555,23 +555,17 @@ export function AlbumEditor({
                       <img
                         src={previewCoverUrl}
                         alt={t('albumEditor.newCoverAlt')}
-                        className="album-cover-preview"
+                        className="album-cover-preview ws-art-edge"
                       />
                     ) : existingCoverUrl && !coverDeleted ? (
                       <img
                         src={existingCoverUrl}
                         alt={t('albumEditor.coverAlt')}
-                        className="album-cover-preview"
+                        className="album-cover-preview ws-art-edge"
                         onError={() => setExistingFailed(true)}
                       />
                     ) : (
-                      <ArtworkPlaceholder title={title || record?.primary_title || initialTitle}>
-                        {!coverReadOnly && (
-                          <span className="default-artwork-hint">
-                            {t('defaultArtwork.changeCover')}
-                          </span>
-                        )}
-                      </ArtworkPlaceholder>
+                      <Artwork entityId={albumId} />
                     )}
                     {!coverReadOnly && (
                       <div className="cover-hover-overlay">

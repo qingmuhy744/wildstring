@@ -414,7 +414,7 @@ export function PodcastStage({
         >
           <Cover
             trackId={track.id}
-            title={track.album || track.title}
+            entityId={track.podcast_id}
             source={track.cover_url}
             size={768}
             onImage={onImage}

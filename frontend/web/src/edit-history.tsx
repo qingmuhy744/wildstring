@@ -380,6 +380,7 @@ function CoverVersion({
         <div key={tracks[0]}>
           {filename ? (
             <img
+              className="ws-art-edge"
               src={`/api/v1${path}/cover?target=${target}&track_id=${encodeURIComponent(tracks[0])}`}
               alt={t('editHistory.kind.cover')}
               onError={() => setFailed(true)}

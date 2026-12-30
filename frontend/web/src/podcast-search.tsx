@@ -524,7 +524,12 @@ export function PodcastSearchPage({
                         setSelection({ kind: 'result', result: item, libraryId: target.id });
                       }}
                     >
-                      <PodcastCover src={item.artwork_url} title={item.title} />
+                      <span className="podcast-search-artwork">
+                        <PodcastCover
+                          src={item.artwork_url}
+                          entityId={item.catalog_podcast_id || item.feed_url}
+                        />
+                      </span>
                       <span className="podcast-search-card-text">
                         <span className="podcast-search-card-title">
                           <span className="ellipsis" title={item.title}>
@@ -595,10 +600,12 @@ export function PodcastSearchPage({
               </button>
             )}
             <div className="podcast-search-preview-head">
-              <PodcastCover
-                src={preview?.cover_url || result?.artwork_url || ''}
-                title={preview?.title || result?.title || t('podcastSearch.defaultShowLetter')}
-              />
+              <span className="podcast-search-artwork">
+                <PodcastCover
+                  src={preview?.cover_url || result?.artwork_url}
+                  entityId={existing || selectedFeed}
+                />
+              </span>
               <div>
                 <h4>{preview?.title || result?.title || selectedFeed}</h4>
                 <p>{preview?.author || result?.author}</p>

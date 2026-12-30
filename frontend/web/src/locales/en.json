@@ -1160,9 +1160,6 @@
     "targetCover": "Proposed cover",
     "trackInfo": "Track: {{title}} · Source: {{provider}}"
   },
-  "defaultArtwork": {
-    "changeCover": "Click to change cover"
-  },
   "diagnostics": {
     "captureStack": "Record diagnostic stack traces",
     "chainTruncated": "The exception chain was truncated after 5 exceptions.",
@@ -4696,7 +4693,6 @@
     "actionOpen": "Open Show",
     "adding": "Adding…",
     "backToResults": "← Back to Results",
-    "defaultShowLetter": "S",
     "episodeCount": "{{count}} ep.",
     "explicitBadge": "Explicit",
     "explicitHidden": "Hidden {{count}} explicit shows per administrator settings.",

@@ -58,6 +58,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Enter');
     await expect(select).toContainText('数字修复');
+    await expect(page.getByRole('combobox', { name: '书库', exact: true })).toContainText(
+      '全部书库',
+    );
     await expect(select).toBeFocused();
     const more = page.getByRole('button', { name: '更多操作' });
     await more.click();
@@ -206,13 +209,40 @@ for (const reduced of [false, true]) {
   });
 }
 
-test('暖色页面的文字、元数据与纸封在合成表面保持可读', async ({ page }, info) => {
+test('暖色页面在合成表面保持可读，真实图和默认封面使用同一内缘', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1360, height: 2000 });
   await page.goto('/__ui-kit/');
   for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('tab', { name: theme === 'light' ? '浅色' : '深色' }).click();
     await expectRenderedTheme(page, theme);
     const media = page.locator('.ws-kit-media');
-    await expect(media.locator('.ws-book-cover')).toHaveCount(2);
+    const showcase = media.getByRole('region', { name: '品牌与默认封面' });
+    await expect(showcase.locator('.mark')).toHaveAttribute('src', '/favicon.svg');
+    await expect(showcase.locator('.mark')).not.toHaveJSProperty('naturalWidth', 0);
+    const placeholders = showcase.locator('.ws-art');
+    await expect(placeholders).toHaveCount(6);
+    expect(
+      await placeholders.evaluateAll((arts) => arts.map((art) => art.getAttribute('data-ink'))),
+    ).toEqual(['clay', 'rose', 'moss', 'slate', 'sand', 'caramel']);
+    await expect(showcase.locator('.ws-art-favorite')).toHaveCSS('color', 'rgb(255, 244, 236)');
+    await expect(showcase.locator('.ws-art-playlist')).toHaveCSS(
+      'color',
+      theme === 'dark' ? 'rgb(235, 242, 236)' : 'rgb(53, 82, 59)',
+    );
+    await expect(media.locator('.ws-book-cover')).toHaveCount(4);
+    await expect(media.locator('.ws-art-square img')).toBeVisible();
+    await expect(media.locator('.ws-art-square canvas')).toBeVisible();
+    await expect(media.locator('.ws-art-square img')).toHaveCSS('object-fit', 'contain');
+    await expect(media.locator('.ws-art-square .ws-book-badge svg')).toBeVisible();
+    await expect(media.locator('.ws-art-square + .ws-book-progress > span')).toHaveAttribute(
+      'style',
+      /63%/,
+    );
+    await expect(media.locator('.ws-detail-hero')).toHaveAttribute(
+      'style',
+      /--hero-color: rgb\(94 124 149\)/,
+    );
+
     const failures = await media.evaluate((root) => {
       const style = getComputedStyle(root);
       const pixel = document.createElement('canvas').getContext('2d')!;
@@ -236,6 +266,11 @@ test('暖色页面的文字、元数据与纸封在合成表面保持可读', as
         const r = lum(rgb(ink)) / lum(back);
         if (Math.max(r, 1 / r) < 4.5) errors.push(ink + ' / ' + surface);
       }
+      // Black and white artwork yield the two extremes after desaturation.
+      const glow = getComputedStyle(root.querySelector('.ws-detail-hero > .ws-glow')!);
+      const intensity = parseFloat(glow.getPropertyValue('--hero-opacity')) / 100;
+      const extreme = style.colorScheme === 'light' ? 38 : 217;
+      if (!(intensity >= 0.08 && intensity <= 0.1)) errors.push('hero opacity');
       for (const surface of ['bg', 'surface', 'surface-high', 'surface-low']) {
         for (const ink of ['text', 'muted', 'accent-text']) {
           compare(ink, surface);
@@ -243,12 +278,44 @@ test('暖色页面的文字、元数据与纸封在合成表面保持可读', as
             compare(
               ink,
               surface + ' + glow',
-              rgb(surface).map((v, i) => v * 0.92 + rgb('accent')[i] * 0.08),
+              rgb(surface).map((v) => v * (1 - intensity) + extreme * intensity),
             );
         }
       }
-      for (const pigment of ['forest', 'slate', 'indigo', 'olive', 'walnut', 'oak'])
-        compare('art-paper', 'art-' + pigment);
+      for (const art of root.querySelectorAll('.ws-art')) {
+        const cover = art.getBoundingClientRect();
+        const surface = getComputedStyle(art);
+        const edge = getComputedStyle(art, '::after');
+        if (
+          !edge.boxShadow.includes('1px inset') ||
+          !edge.boxShadow.includes(style.colorScheme === 'light' ? '0.09)' : '0.1)') ||
+          edge.borderRadius !== surface.borderRadius ||
+          edge.pointerEvents !== 'none'
+        )
+          errors.push('edge ' + art.className);
+        if (art.textContent || art.getAttribute('aria-hidden') !== 'true')
+          errors.push('decorative ' + art.className);
+        const glyph = art.querySelector(':scope > svg');
+        if (art.hasAttribute('data-ink')) {
+          if (
+            art.querySelectorAll('svg').length !== 1 ||
+            surface.backgroundImage.match(/radial-gradient/g)?.length !== 2
+          )
+            errors.push('placeholder ' + art.className);
+        } else if (glyph) errors.push('loaded ' + art.className);
+        const inner = (glyph || art.querySelector('img'))!.getBoundingClientRect();
+        if (
+          Math.abs(inner.x + inner.width / 2 - cover.x - cover.width / 2) > 1 ||
+          Math.abs(inner.y + inner.height / 2 - cover.y - cover.height / 2) > 1
+        )
+          errors.push('center ' + art.className);
+        if (
+          art.matches('.ws-art-square') &&
+          (Math.abs(inner.width - inner.height) > 1 ||
+            Math.abs(inner.width / cover.width - 0.82) > 0.01)
+        )
+          errors.push('square');
+      }
       compare('on-accent', 'accent');
       compare('on-accent-container', 'accent-container');
       for (const cover of root.querySelectorAll('.ws-book-cover, .ws-media-art')) {

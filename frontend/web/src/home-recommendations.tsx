@@ -42,8 +42,8 @@ function BookArtwork({ book }: { book: Book }) {
   return (
     <BookCoverCard
       className="home-book-cover"
-      title={book.title}
-      author={book.authors?.join(' · ')}
+      entityId={book.id}
+      audiobook={book.has_audiobook}
       src={book.has_cover ? `/api/v1/books/${book.id}/cover` : undefined}
       progress={
         book.resume_kind === 'listening'
@@ -129,11 +129,7 @@ export function HomeRecommendations({
           else void player.start([item], 0, data!.position_ms / 1000);
         }}
       >
-        <Cover
-          trackId={item.id}
-          source={item.cover_url}
-          title={item.podcast_id && item.album ? item.album : item.title}
-        />
+        <Cover trackId={item.id} source={item.cover_url} entityId={item.podcast_id} />
         <span>
           <strong>{item.title}</strong>
           <small>{subtitle}</small>
@@ -225,7 +221,7 @@ export function HomeRecommendations({
             <div className="home-grid">
               {data.albums.map((album) => (
                 <button key={album.id} title={album.title} onClick={() => onAlbum(album)}>
-                  <Cover trackId={album.cover_track_id} title={album.title} size={320} />
+                  <Cover trackId={album.cover_track_id} entityId={album.id} size={320} />
                   <strong>{album.title}</strong>
                   <small>{album.artists.join(' / ') || t('library.unknownArtist')}</small>
                 </button>

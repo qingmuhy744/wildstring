@@ -1,3 +1,4 @@
+import { Artwork } from './ui/artwork';
 import { useSingleTrackSources, type SourceOption } from './single-track-sources';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
@@ -241,19 +242,14 @@ export function OnlineMetadataMatcher({
                 return (
                   <li key={item.id} className="matcher-card">
                     <div className="matcher-card-art">
-                      {item.cover_url ? (
-                        <img
-                          src={`/api/v1/manage/providers/suggestions/${item.id}/cover-preview`}
-                          alt=""
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <div className="matcher-art-fallback">
-                          <Icon name="album" />
-                        </div>
-                      )}
+                      <Artwork
+                        entityId={item.id}
+                        src={
+                          item.cover_url
+                            ? `/api/v1/manage/providers/suggestions/${item.id}/cover-preview`
+                            : undefined
+                        }
+                      />
                     </div>
                     <div className="matcher-card-info">
                       <div className="matcher-card-main">

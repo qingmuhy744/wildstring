@@ -319,6 +319,7 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
     {
       ...audio,
       id: 'voice-1',
+      has_cover: true,
       narrators: ['余声'],
       listening_progress: { ...listening, chapter_title: null },
       resume_kind: 'listening',
@@ -333,8 +334,17 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
       },
       resume_kind: 'listening',
     },
-    { ...book, id: 'unread', title: '冬日来信' },
+    { ...book, id: 'unread', title: '冬日来信', has_cover: true },
   ];
+  let coverRequests = 0;
+  await page.route('**/api/v1/books/voice-1/cover', (route) => {
+    coverRequests++;
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="108" height="100"><rect width="108" height="100" fill="steelblue"/></svg>',
+    });
+  });
+  await page.route('**/api/v1/books/unread/cover', (route) => route.fulfill({ status: 404 }));
   await page.route(/\/api\/v1\/books\?/, (route) =>
     route.fulfill({ json: { items, total: items.length, has_more: false } }),
   );
@@ -352,7 +362,20 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
     const bounds = (await cover.boundingBox())!;
     expect(Math.abs(bounds.height - bounds.width * 1.5)).toBeLessThan(1);
   }
-  await expect(grid.locator('.ws-book-title').filter({ hasText: '冬日来信' })).toBeVisible();
+  const unread = grid.locator('[data-book-id="unread"]');
+  await expect(unread.locator('.ws-art-book svg')).toBeVisible();
+  await expect(unread.locator('.ws-book-cover')).toHaveText('');
+  await expect(unread.locator('.bookshelf-card-body strong')).toHaveText('冬日来信');
+  await expect(grid.locator('[data-book-id="dual"] .ws-art-audiobook svg')).toBeVisible();
+  const voice = grid.locator('[data-book-id="voice-1"]');
+  const square = voice.locator('.ws-art-square img');
+  await expect(square).toBeVisible();
+  await expect(square).toHaveCSS('object-fit', 'contain');
+  await expect(voice.locator('.ws-book-badge svg')).toBeVisible();
+  const badge = (await voice.locator('.ws-book-badge').boundingBox())!;
+  const controls = (await voice.locator('..').locator('.bookshelf-card-actions').boundingBox())!;
+  expect(badge.x + badge.width).toBeLessThan(controls.x);
+  expect(coverRequests).toBe(1);
   await captureExperience(page, 'book-cards');
   await grid.locator('[data-book-id="' + id + '"]').click();
   await page.getByRole('button', { name: '编辑书籍' }).click();

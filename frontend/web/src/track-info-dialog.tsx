@@ -62,7 +62,7 @@ export function TrackInfoDialog({
     >
       <div className="scroll-dialog-body track-info-content">
         <div className="track-info-heading">
-          <Cover trackId={track.id} title={track.title} source={track.cover_url} />
+          <Cover trackId={track.id} source={track.cover_url} />
           <div>
             <h3>{track.title}</h3>
             {track.artist_credit && track.artist_credit !== track.artists?.join(' / ') && (
