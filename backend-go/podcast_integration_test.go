@@ -70,7 +70,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer media.Close()
-	var newer atomic.Bool
+	var newer, offline atomic.Bool
 	audio := rssFixtureWAV()
 	artwork, err := os.ReadFile("../tests/fixtures/audio/cover.png")
 	if err != nil {
@@ -83,6 +83,10 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 			hits.Add(1)
 			w.Write(artwork)
 		case "/feed.xml", "/serial.xml":
+			if offline.Load() {
+				http.Error(w, "offline", http.StatusServiceUnavailable)
+				return
+			}
 			w.Header().Set("Content-Type", "application/rss+xml")
 			fmt.Fprint(w, `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel>
 				<title>合成 RSS 电台</title><itunes:image href="http://broadcast.example.com/cover.png"/><itunes:author>本地夹具</itunes:author><description>合成音频</description>`)
@@ -149,6 +153,14 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	if doc := detail["podcast"].(map[string]any); doc["cover_url"] != "/api/v1"+coverURL || doc["upstream_cover"] != nil {
 		t.Fatalf("cover must stay on server: %#v", doc)
 	}
+	offline.Store(true)
+	local := owner.request("POST", "/podcasts/preview?library_id=family", feed, 200)
+	if local["catalog_podcast_id"] != show || local["followed"] != true || local["cover_url"] != "/api/v1"+coverURL ||
+		local["episode_count"] != float64(1) || local["latest_episodes"].([]any)[0].(map[string]any)["title"] != "第一期" {
+		t.Fatal("stored preview not used", local)
+	}
+	reader.request("POST", "/podcasts/preview?library_id=friends", feed, 502)
+	offline.Store(false)
 	reader.request("GET", coverURL, nil, 404)
 	previewOPML := object{"content": `<opml><body>
 		<outline text="Fixture"><outline xmlUrl="https://broadcast.example.com/feed.xml"/>

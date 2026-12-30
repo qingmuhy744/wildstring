@@ -243,6 +243,29 @@ func (s *server) podcastAddTarget(r *http.Request, u user) (mediaSpace, error) {
 	return a, err
 }
 
+// A preview is scoped to the selected library. An Apple ID can match a
+// locally verified show here, but is never used to publish unverified feeds.
+func (s *server) localPodcastPreview(ctx context.Context, userID, library, requested, address string, itunes *string) (object, error) {
+	var doc object
+	err := s.db.QueryRow(ctx, `SELECT jsonb_build_object(
+        'feed_url',$3::text,'resolved_feed_url',s.feed_url,'title',s.title,
+        'author',coalesce(s.metadata->>'author',''),'description',coalesce(s.metadata->>'description',''),
+        `+showCoverField+`,'in_catalog',true,'catalog_podcast_id',s.id,
+        'followed',EXISTS(SELECT FROM podcast_follows WHERE user_id=$1 AND show_id=s.id),
+        'episode_count',(SELECT count(*) FROM podcast_episodes WHERE show_id=s.id),
+        'latest_episodes',coalesce((SELECT jsonb_agg(jsonb_build_object('title',coalesce(e.metadata->>'title',''),
+            'pub_date',e.metadata->'pub_date','duration_seconds',e.metadata->'duration_seconds') ORDER BY e.published_at DESC,e.id)
+            FROM (SELECT id,metadata,published_at FROM podcast_episodes WHERE show_id=s.id ORDER BY published_at DESC,id LIMIT 5) e),'[]'))
+        FROM podcast_shows s JOIN podcast_library_shows m ON m.show_id=s.id
+        WHERE m.library_id=$2 AND (s.feed_url=$4 OR s.itunes_id=$5 OR EXISTS(
+            SELECT FROM podcast_feed_keys k WHERE k.show_id=s.id AND k.key=$6))
+        ORDER BY (s.feed_url=$4) DESC,s.id LIMIT 1`, userID, library, requested, address, itunes, feedIdentityOf(address)).Scan(&doc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return doc, err
+}
+
 func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) error {
 	a, err := s.podcastAddTarget(r, u)
 	if err != nil {
@@ -262,6 +285,14 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	if err != nil || input.RawQuery != "" || strings.Contains(body.FeedURL, "#") {
 		return failure(422, "podcast_feed_invalid")
 	}
+	local, err := s.localPodcastPreview(r.Context(), u.ID, a.ID, input.String(), input.String(), body.ItunesID)
+	if err != nil {
+		return err
+	}
+	if local != nil {
+		writeJSON(w, 200, local)
+		return nil
+	}
 	if err := s.reservePodcastDirectory(r.Context(), "preview:"+u.ID, 12, "podcast_search_rate_limited"); err != nil {
 		return directoryResponseError(w, err)
 	}
@@ -269,15 +300,15 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	if err != nil {
 		return err
 	}
-	var id *string
-	var followed bool
-	err = s.db.QueryRow(r.Context(), `SELECT s.id,EXISTS(SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
-		FROM podcast_shows s WHERE (s.feed_url=ANY($2) OR EXISTS(SELECT 1 FROM podcast_feed_keys k
-		WHERE k.show_id=s.id AND k.key=ANY($3))) AND EXISTS(
-		SELECT FROM podcast_library_shows m WHERE m.show_id=s.id AND m.library_id=$4) LIMIT 1`,
-		u.ID, []string{input.String(), feed.url}, []string{podcastFeedIdentity(input), feedIdentityOf(feed.url)}, a.ID).Scan(&id, &followed)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
+	if feed.url != input.String() {
+		local, err = s.localPodcastPreview(r.Context(), u.ID, a.ID, input.String(), feed.url, nil)
+		if err != nil {
+			return err
+		}
+		if local != nil {
+			writeJSON(w, 200, local)
+			return nil
+		}
 	}
 	latest := []object{}
 	for _, episode := range feed.episodes[:min(5, len(feed.episodes))] {
@@ -294,7 +325,7 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	}
 	writeJSON(w, 200, object{"feed_url": input.String(), "resolved_feed_url": feed.url, "title": feed.title,
 		"author": feed.author, "description": feed.description, "cover_url": cover, "episode_count": len(feed.episodes),
-		"latest_episodes": latest, "in_catalog": id != nil, "catalog_podcast_id": id, "followed": followed})
+		"latest_episodes": latest, "in_catalog": false, "catalog_podcast_id": nil, "followed": false})
 	return nil
 }
 

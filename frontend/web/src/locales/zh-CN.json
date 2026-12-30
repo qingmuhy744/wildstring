@@ -4679,6 +4679,7 @@
     "noResultsRegion": "这个区域暂无可用节目",
     "popularLoadErrorHelp": "热门榜单暂时无法加载，可以重试、切换区域，或直接搜索节目名称。",
     "previewAriaLabel": "节目预览",
+    "readingLocal": "正在读取库内节目…",
     "readingRssFeed": "正在读取 RSS 源…",
     "regionAriaLabel": "探索区域",
     "regionLabel": "区域 ",
