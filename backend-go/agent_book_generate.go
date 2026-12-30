@@ -25,6 +25,16 @@ type agentBookGenerateInput struct {
 }
 
 func (s *server) agentBookModel(r *http.Request, u user, connection, prompt string, context any) (object, error) {
+	if connection == "" {
+		id, err := defaultAgentConnection(r.Context(), s.db, u.ID, "deep")
+		if err != nil {
+			return nil, err
+		}
+		if id == nil {
+			return nil, failure(422, "ai_connection_required")
+		}
+		connection = *id
+	}
 	c, err := s.agentConnection(r.Context(), u, connection)
 	if err != nil {
 		return nil, err
@@ -59,7 +69,7 @@ func (s *server) agentGenerateBookDraft(w http.ResponseWriter, r *http.Request, 
 	if err := readJSON(w, r, &input); err != nil {
 		return err
 	}
-	if input.Connection == "" || len([]rune(input.Instructions)) > 1000 || input.MaxCalls < 0 || input.MaxCalls > 8 || (input.Locale != "" && input.Locale != "zh" && input.Locale != "en") {
+	if len([]rune(input.Instructions)) > 1000 || input.MaxCalls < 0 || input.MaxCalls > 8 || (input.Locale != "" && input.Locale != "zh" && input.Locale != "en") {
 		return failure(422, "agent_invalid_input")
 	}
 	trace, err := agentID()
@@ -101,7 +111,7 @@ func (s *server) agentGenerateBookRule(w http.ResponseWriter, r *http.Request, u
 		return err
 	}
 	library := r.PathValue("library")
-	if input.Connection == "" || len([]rune(input.Instructions)) > 1000 || input.MaxCalls < 0 || input.MaxCalls > 8 || (input.Locale != "" && input.Locale != "zh" && input.Locale != "zh-CN" && input.Locale != "en") {
+	if len([]rune(input.Instructions)) > 1000 || input.MaxCalls < 0 || input.MaxCalls > 8 || (input.Locale != "" && input.Locale != "zh" && input.Locale != "zh-CN" && input.Locale != "en") {
 		return failure(422, "agent_invalid_input")
 	}
 	if err := s.requireBookLibraryManager(r, u, library); err != nil {
@@ -220,12 +230,14 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 		return nil
 	}
 	if input.Connection == "" {
-		err := s.db.QueryRow(r.Context(), `SELECT c.id FROM go_agent_connections c JOIN go_agent_access a ON a.id=$1
- WHERE a.enabled AND a.background_allowed AND c.enabled AND c.background_allowed AND (a.owner OR c.shared)
- ORDER BY c.created_at DESC,c.id DESC LIMIT 1`, u.ID).Scan(&input.Connection)
+		id, err := defaultAgentConnection(context.WithValue(r.Context(), agentBackgroundKey{}, true), s.db, u.ID, "deep")
 		if err != nil {
+			return err
+		}
+		if id == nil {
 			return failure(404, "ai_connection_not_found")
 		}
+		input.Connection = *id
 	}
 	unique := []string{}
 	seen := map[string]bool{}
