@@ -100,4 +100,4 @@ make go-check
 make go-test GO_TEST_FLAGS='-count=1 -race'
 ```
 
-运行 PostgreSQL 集成测试时，将 `WILDSTRING_TEST_POSTGRES_DSN`、`WILDSTRING_BOOK_TEST_DSN` 和 `WILDSTRING_DRIVE_TEST_DSN` 指向独立试验数据库。SQLite 迁移回归直接读取合成的 [schema 88 快照](testdata/sqlite88.sql)。集成测试使用合成媒体，部分用例会在独立库内创建专用 schema。外部集成使用协议兼容的模拟提供方，真实账户的授权另行验证。
+直接用 `make go-test-pg GO_TEST_FLAGS="-count=1 -race"` 运行隔离 PostgreSQL 回归。已有独立测试库时，将 `WILDSTRING_TEST_POSTGRES_DSN`、`WILDSTRING_BOOK_TEST_DSN` 和 `WILDSTRING_DRIVE_TEST_DSN` 指向独立试验数据库。SQLite 迁移回归直接读取合成的 [schema 88 快照](testdata/sqlite88.sql)。集成测试使用合成媒体，部分用例会在独立库内创建专用 schema。外部集成使用协议兼容的模拟提供方，真实账户的授权另行验证。

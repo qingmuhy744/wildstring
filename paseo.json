@@ -1,40 +1,40 @@
 {
   "worktree": {
     "setup": [
-      "make env",
-      "UV_CACHE_DIR=\"${HOME}/.cache/uv\" uv sync --locked --project scripts",
-      "npm --prefix frontend/web ci --prefer-offline"
+      "make env sync"
     ]
   },
   "scripts": {
-    "app": {
-      "type": "service",
-      "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18791}\" make dev"
-    },
-    "audiobook-preview": {
-      "type": "service",
-      "command": "WILDSTRING_TEST_BOOKSHELF=1 make build-web web-test-server"
-    },
-    "local-test": {
-      "type": "service",
-      "command": "make build-web && PORT=\"${PASEO_PORT:-18785}\" make local-env-up NO_SYNC=1"
-    },
     "dev-api": {
       "type": "service",
       "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18791}\" make dev"
     },
     "dev-web": {
       "type": "service",
-      "command": "npm --prefix frontend/web run dev -- --host 127.0.0.1 --port \"${PASEO_PORT:-18781}\""
+      "command": "WILDSTRING_PORT=\"${WILDSTRING_PORT:-18791}\" npm --prefix frontend/web run dev -- --host 127.0.0.1 --port \"${PASEO_PORT:-18781}\""
     },
-    "check": {
-      "command": "make check"
+    "local-test": {
+      "type": "service",
+      "command": "make build-web && PORT=\"${PASEO_PORT:-18785}\" make local-env-up NO_SYNC=1"
+    },
+    "ui-kit": {
+      "type": "service",
+      "command": "npm --prefix frontend/web run dev -- --host 127.0.0.1 --port \"${PASEO_PORT:-18783}\" --open /__ui-kit"
+    },
+    "check-fast": {
+      "command": "make check-fast"
     },
     "test-fast": {
       "command": "make test-affected-desktop"
     },
-    "test-affected": {
-      "command": "make test-affected"
+    "test-ui": {
+      "command": "make test-ui"
+    },
+    "audit-ui": {
+      "command": "make audit-ui"
+    },
+    "android-screenshots": {
+      "command": "make android-screenshots"
     }
   }
 }

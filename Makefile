@@ -1,7 +1,9 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
+GO ?= go
 UV ?= uv
+ANDROID_BUILD_TOOLS ?= 36.1.0
 PYTHON ?= python3
 COMPOSE ?= docker compose
 PROJECT ?= wildstring-go-dev
@@ -13,8 +15,9 @@ WEB_TEST_ARGS ?=
 LOG_ARGS ?= -f --tail=100
 SCAN_ARGS ?=
 PYTEST_ARGS ?=
-export UV_CACHE_DIR ?= $(CURDIR)/.cache/uv
-export PRE_COMMIT_HOME ?= $(CURDIR)/.cache/pre-commit
+CACHE_ROOT := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/wildstring
+export UV_CACHE_DIR ?= $(CACHE_ROOT)/uv
+export PRE_COMMIT_HOME ?= $(CACHE_ROOT)/pre-commit
 RUN = $(UV) run --frozen --project scripts
 ANDROID_JAVA_HOME ?= $(shell \
 	if [ -n "$${JAVA_HOME:-}" ] && [ -x "$${JAVA_HOME}/bin/java" ] && "$${JAVA_HOME}/bin/java" -version 2>&1 | grep -q 'version "21\.'; then \
@@ -46,9 +49,11 @@ DEV_WEB_HOST ?= 127.0.0.1
 DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJECT)" -f deploy/compose.go.yaml
 
 .PHONY: help env setup sync dev dev-web android-design import-music check hooks-check lint format format-check security test test-tools build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-delta docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-import docker-test fingerprint-check
-help: ## Show available commands
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+##@ WildString
+help: ## Show commands grouped by area
+	@awk 'BEGIN {FS = ":.*## "} /^##@ / {printf "\n%s\n",substr($$0,5)} /^[a-zA-Z0-9_-]+:.*## / {printf "  make %-29s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
+##@ Performance
 BENCH_SIZE ?= small
 BENCH_TARGETS ?= go-pg=wildstring-go:dev
 export BENCH_SIZE BENCH_TARGETS BENCH_OUT BENCH_COMPARE BENCH_CACHE BENCH_TRACKS BENCH_SECONDS BENCH_RATE
@@ -63,6 +68,7 @@ bench: ## Run the isolated k6 benchmark manually
 bench-compare: ## Render BENCH_COMPARE JSON reports as Markdown
 	$(PYTHON) benchmarks/compare.py
 
+##@ Development
 env: ## Create local .env and directories without overwriting settings
 	$(PYTHON) scripts/setup.py
 
@@ -83,19 +89,20 @@ dev-web: ## Run React at 127.0.0.1:18781 with an API proxy
 android-design: ## Preview the Android design at http://127.0.0.1:18782/android-v1.html
 	$(RUN) python -m http.server 18782 --bind 127.0.0.1 --directory docs/design
 
+##@ Android
 .PHONY: android-check android-test android-assemble android-codeql android-package android-ci android-connected-test android-instrumented-test android-test-api android-locks android-release android-release-smoke
 android-check: ## Run Android Lint (requires JDK 21 and Android SDK 37)
 	$(ANDROID) :app:lintDebug
 
 android-test: ## Run Android unit tests and compile instrumented tests
-	$(ANDROID) :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
+	$(ANDROID) :app:testDebugUnitTest :app:verifyRoborazziDebug :app:compileDebugAndroidTestKotlin
 
-.PHONY: android-screens android-record-screens
-android-screens: ## Compare native Phone and Pad screenshots in the JVM
-	$(ANDROID) :app:testDebugUnitTest --tests com.wildstring.app.WildStringScreensTest
+.PHONY: android-screenshots android-screenshots-record
+android-screenshots: ## Compare native Phone and Pad screenshots in the JVM
+	$(ANDROID) :app:verifyRoborazziDebug
 
-android-record-screens: ## Replace native reference screenshots after an intentional design change
-	$(ANDROID) :app:testDebugUnitTest --tests com.wildstring.app.WildStringScreensTest -Proborazzi.test.record=true
+android-screenshots-record: ## Replace native reference screenshots after an intentional design change
+	$(ANDROID) :app:verifyRoborazziDebug -Proborazzi.test.record=true
 
 android-assemble: ## Build an installable debug APK
 	$(ANDROID) :app:assembleDebug
@@ -106,15 +113,21 @@ android-codeql: ## Compile Kotlin without incremental or build caches for CodeQL
 android-package: android-assemble ## Copy APK and SHA256SUMS into artifacts/android
 	$(PYTHON) scripts/package_android.py
 
-android-ci: ## Check, test and package the native Android application
-	$(ANDROID) :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:assembleRelease :app:lintRelease
+ANDROID_PR_TASKS := :app:assembleDebug :app:testDebugUnitTest :app:verifyRoborazziDebug :app:compileDebugAndroidTestKotlin :app:lintDebug
+.PHONY: android-pr-ci
+android-pr-ci: ## Verify and package debug builds for ordinary Android PRs
+	$(ANDROID) $(ANDROID_PR_TASKS)
+	$(PYTHON) scripts/package_android.py
+
+android-ci: ## Run Android PR checks plus R8 and release lint
+	$(ANDROID) $(ANDROID_PR_TASKS) :app:assembleRelease :app:lintRelease
 	$(PYTHON) scripts/package_android.py
 
 android-release: ## Build and verify signed universal and per-ABI release APKs (requires ANDROID signing environment)
 	@test -n "$$ANDROID_KEYSTORE_PATH" -a -n "$$ANDROID_KEYSTORE_PASSWORD" -a -n "$$ANDROID_KEY_ALIAS" -a -n "$$ANDROID_KEY_PASSWORD" || (echo "Missing Android release signing configuration" >&2; exit 1)
 	$(ANDROID) -Pwildstring.abiSplits=true :app:assembleRelease :app:lintRelease
 	@for apk in frontend/android/app/build/outputs/apk/release/*.apk; do \
-		"$(ANDROID_HOME)/build-tools/36.1.0/apksigner" verify --verbose --print-certs "$$apk"; \
+		"$(ANDROID_SDK_DIR)/build-tools/$(ANDROID_BUILD_TOOLS)/apksigner" verify --verbose --print-certs "$$apk"; \
 	done
 	$(PYTHON) scripts/package_android.py --variant release
 
@@ -222,7 +235,11 @@ android-locks: ## Refresh Android dependency locks and SHA-256 verification meta
 	$(ANDROID) :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest --write-locks --write-verification-metadata sha256
 	$(ANDROID) :app:assembleRelease :app:lintRelease --write-locks --write-verification-metadata sha256
 
-.PHONY: clean
+##@ Maintenance
+.PHONY: clean clean-artifacts
+clean-artifacts: ## Remove reproducible browser reports and local CI outputs, keeping packages
+	rm -rf artifacts/{browser-tests,ui-build,ui-verification,screens-verification} frontend/web/{test-results,playwright-report} frontend/android/app/build/{reports,outputs/roborazzi}
+
 clean: ## Clean build artifacts
 	rm -rf artifacts/*.noindex dist/ build/
 
@@ -234,10 +251,17 @@ upload-music: ## Upload a local folder or file via CLI (e.g. make upload-music T
 	@test -n "$(TARGET)" || (echo "Usage: make upload-music TARGET=/path/to/music [SERVER=http://127.0.0.1:$${WILDSTRING_PORT:-18791}]" >&2; exit 1)
 	$(PYTHON) scripts/upload_music.py "$(TARGET)" $${SERVER:+--server "$$SERVER"}
 
+##@ Checks and visual regression
 hooks-check: ## Check tracked and new project files
 	$(RUN) python scripts/run_pre_commit.py
 
-.PHONY: ui-tokens test-ui audit-ui
+.PHONY: ui-tokens test-ui audit-ui ui-tokens-tighten check-fast
+check-fast: go-check ui-tokens ## Check changed files since main plus Go and UI budgets
+	$(RUN) python scripts/run_pre_commit.py --since-main
+
+ui-tokens-tighten: ## Remove resolved exceptions from the UI budgets
+	$(RUN) python scripts/check_ui_tokens.py --tighten
+
 ui-tokens: ## Check Web and Android UI token budgets
 	$(RUN) python scripts/check_ui_tokens.py
 	$(RUN) pytest -q -c scripts/pyproject.toml scripts/tests/test_check_ui_tokens.py
@@ -270,6 +294,7 @@ format-check: ## Check formatting without modifying files
 security: ## Scan development and maintenance scripts
 	$(RUN) bandit -r scripts -ll -c scripts/pyproject.toml
 
+##@ Tests and Web builds
 test: go-test test-tools ## Run server and development-tool tests
 
 test-tools: ## Run the development and release tool tests
@@ -324,6 +349,7 @@ test-transcoding-web: build-web ## Verify real AAC playback and seeking (require
 web-test-server: ## Internal: serve a disposable library for browser tests
 	$(RUN) python scripts/serve_web_tests.py
 
+##@ Local fixtures
 CONFIG ?= .env.test.toml
 SERVER ?=
 HOST ?=
@@ -346,6 +372,7 @@ local-env-verify: ## Verify a running server matches TOML config (use LIVE=1 for
 local-env-reset: ## Reset isolated test data_dir (keeps sources intact) and re-import
 	@$(RUN) python scripts/local_env.py reset --config "$(CONFIG)" $(if $(HOST),--host "$(HOST)") $(if $(PORT),--port "$(PORT)") $(if $(filter 1,$(YES)),--yes) $(if $(filter 1,$(SERVE)),--serve) $(if $(filter 1,$(NO_SYNC)),--no-sync) $(if $(filter 1,$(VERIFY)),--verify) $(if $(filter 1,$(LIVE)),--live) $(LOCAL_ENV_ARGS)
 
+##@ Verification
 shots: ## Capture screenshots through scripts/agent_shot.sh
 	bash scripts/agent_shot.sh $(ARGS)
 
@@ -359,6 +386,7 @@ ci: check dependency-audit test test-ui audit-ui test-web test-podcast-web test-
 health: ## Check the local Go API
 	curl -fsS http://127.0.0.1:$(GO_API_PORT)/health/ready
 
+##@ Containers
 docker-config: env ## Validate resolved Compose configuration
 	$(DOCKER) config --quiet
 
@@ -403,6 +431,7 @@ docker-import: env ## Import a mounted SOURCE into LIBRARY
 fingerprint-check: ## Check the optional native Chromaprint fingerprint tool
 	fpcalc -version
 
+##@ MCP
 .PHONY: mcp
 mcp: ## Connect an MCP stdio client to the configured server
 	@$(GO) -C backend-go run . mcp-stdio
@@ -415,12 +444,16 @@ mcp-remote-smoke: ## Check a deployed Streamable HTTP MCP endpoint with a scoped
 test-mcp-setup: ## Check external-client MCP templates without credentials or external services
 	node --experimental-strip-types --test frontend/web/tests/mcp-setup.node.mjs
 
-GO ?= go
-.PHONY: go-check go-test
+##@ Go
+.PHONY: go-check go-test go-test-pg
 go-check: ## Verify Go formatting and static analysis
 	@goroot="$$($(GO) env GOROOT)"; unformatted="$$($$goroot/bin/gofmt -l backend-go)"; \
 		if [ -n "$$unformatted" ]; then printf '%s\n' "$$unformatted"; exit 1; fi
 	$(GO) -C backend-go vet ./...
 
 go-test: ## Run Go tests, including PostgreSQL when a test DSN is set
+	@if [ -z "$$WILDSTRING_TEST_POSTGRES_DSN" ]; then echo "WILDSTRING_TEST_POSTGRES_DSN not set: skipping PostgreSQL integration tests. Run make go-test-pg for isolated PostgreSQL."; fi
 	$(GO) -C backend-go test $(GO_TEST_FLAGS) ./...
+
+go-test-pg: ## Run all Go tests with an isolated PostgreSQL container
+	$(RUN) python scripts/go_test_pg.py $(GO) -C backend-go test $(GO_TEST_FLAGS) ./...

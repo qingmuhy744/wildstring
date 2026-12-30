@@ -44,12 +44,9 @@ def build_web_test_args(slug: str, shard: str | None) -> str:
 
 
 def run_shard(shard_index: int) -> None:
-    """Build Web once, then execute every Playwright slice assigned to shard_index."""
+    """Run the assigned Playwright slices against the shared CI build."""
     if shard_index not in SHARDS:
         raise SystemExit(f"--shard must be between 0 and {SHARD_COUNT - 1} (got {shard_index})")
-
-    print("[web-shard] Building frontend/web once for this shard", flush=True)
-    subprocess.run(["make", "build-web"], cwd=ROOT, check=True)  # nosec B603 B607
 
     for target, slug, part in SHARDS[shard_index]:
         web_args = build_web_test_args(slug, part)

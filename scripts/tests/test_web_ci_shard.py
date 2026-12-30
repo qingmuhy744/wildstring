@@ -6,6 +6,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -62,6 +63,15 @@ def test_special_specs_have_one_fixture_and_cover_podcast_cases() -> None:
         "podcast-favorite-challenge.spec.ts",
         "cast-output.spec.ts",
     } <= set(podcast)
+
+
+def test_shards_reuse_the_shared_build() -> None:
+    with patch.object(run_web_ci_shard.subprocess, "run") as run:
+        for index in run_web_ci_shard.SHARDS:
+            run_web_ci_shard.run_shard(index)
+    commands = [call.args[0] for call in run.call_args_list]
+    assert {command[1] for command in commands} == {"test-web", *SUITES}
+    assert all("SKIP_WEB_BUILD=1" in command for command in commands)
 
 
 def test_invalid_shard_is_rejected() -> None:

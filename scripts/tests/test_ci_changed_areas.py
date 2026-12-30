@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,8 @@ import ci_changed_areas as areas  # noqa: E402
 
 
 def decide(*files: str) -> tuple[bool, bool]:
-    return areas.touches(list(files), areas.BACKEND), areas.touches(list(files), areas.WEB)
+    selected = areas.select_areas(list(files))
+    return "backend" in selected, "web" in selected
 
 
 @pytest.mark.parametrize(
@@ -69,7 +71,7 @@ def test_a_mixed_change_runs_what_any_file_needs():
 
 
 def android(*files: str) -> bool:
-    return areas.touches_android(list(files))
+    return "android" in areas.select_areas(list(files))
 
 
 @pytest.mark.parametrize(
@@ -105,8 +107,16 @@ def test_android_inputs_and_unknown_paths_build_android(path):
 
 
 def test_a_docs_and_android_change_builds_android():
-    assert android("docs/a.md", "frontend/android/a.kt") is True
+    assert areas.select_areas(["docs/a.md", "frontend/android/a.kt"]) == {"android"}
+    assert "android_full" not in areas.select_areas(["frontend/android/a.kt", "newdir/thing.py"])
     assert android() is False
+
+
+def workflow_outputs(output):
+    fields = dict(line.split("=", 1) for line in output.splitlines())
+    matrix = json.loads(fields.pop("codeql"))
+    selected = {name for name, enabled in fields.items() if enabled == "true"}
+    return selected, {entry["language"]: entry["build-mode"] for entry in matrix}
 
 
 def test_an_unreadable_diff_runs_everything(monkeypatch, capsys):
@@ -115,31 +125,81 @@ def test_an_unreadable_diff_runs_everything(monkeypatch, capsys):
 
     monkeypatch.setattr(areas.subprocess, "run", broken)
     assert areas.main(["ci_changed_areas.py", "base", "head"]) == 0
-    output = capsys.readouterr().out.split()
-    assert output == [
-        "backend=true",
-        "web=true",
-        "android=true",
-        "container=true",
-    ]
+    fallback = workflow_outputs(capsys.readouterr().out)
+    assert areas.main(["ci_changed_areas.py", "--all"]) == 0
+    assert fallback == workflow_outputs(capsys.readouterr().out)
+    assert fallback == (
+        {"backend", "web", "visual", "android", "android_full", "container"},
+        {
+            "actions": "none",
+            "javascript-typescript": "none",
+            "python": "none",
+            "go": "manual",
+            "java-kotlin": "manual",
+        },
+    )
 
 
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("frontend/web/package-lock.json", {"web", "container"}),
-        ("frontend/web/package.json", {"web", "container"}),
+        ("frontend/web/package-lock.json", {"web", "visual", "container"}),
+        ("frontend/web/package.json", {"web", "visual", "container"}),
         ("docs/releasing.md", set()),
+        ("paseo.json", set()),
+        (".github/dependabot.yml", set()),
+        (".gitignore", set()),
+        (".editorconfig", set()),
+        ("backend-go/agent_test.go", {"backend", "container"}),
+        ("backend-go/README.md", {"backend", "container"}),
+        ("scripts/ui_tokens_baseline.json", {"backend", "visual"}),
+        ("scripts/check_ui_tokens.py", {"backend", "visual"}),
+        (".github/actions/setup-web-tests/action.yml", {"web", "visual"}),
+        (".github/actions/ci-container/action.yml", {"backend", "container"}),
     ],
 )
-def test_container_scopes(monkeypatch, capsys, path, expected):
-    monkeypatch.setattr(areas, "changed_files", lambda base, head: [path])
-    assert areas.main(["ci_changed_areas.py", "base", "head"]) == 0
-    assert {
-        line.split("=")[0]
-        for line in capsys.readouterr().out.splitlines()
-        if line.endswith("=true")
-    } == expected
+def test_selected_checks(path, expected):
+    assert areas.select_areas([path]) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "frontend/android/app/proguard-rules.pro",
+        "frontend/android/app/build.gradle.kts",
+        "frontend/android/build.gradle.kts",
+        "frontend/android/gradle/libs.versions.toml",
+        "frontend/android/gradle.properties",
+    ],
+)
+def test_android_build_inputs_require_release_checks(path):
+    assert areas.select_areas(["frontend/android/app/src/main/Main.kt", path]) == {
+        "android",
+        "android_full",
+    }
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (["docs/releasing.md", "paseo.json", ".github/dependabot.yml"], set()),
+        (["backend-go/main.go", "backend-go/go.mod"], {"go"}),
+        (
+            ["frontend/android/app/src/main/Main.kt", "frontend/android/app/build.gradle.kts"],
+            {"java-kotlin"},
+        ),
+        (["scripts/check_ui_tokens.py", "scripts/uv.lock"], {"python"}),
+        (["frontend/web/src/App.tsx", "frontend/web/package-lock.json"], {"javascript-typescript"}),
+        ([".github/workflows/ci.yml", ".github/actions/ci-container/action.yml"], {"actions"}),
+        ([".github/codeql/config.yml"], set(areas.BUILD_MODES)),
+        (
+            ["scripts/serve_web_tests.py", "benchmarks/k6/suite.js"],
+            {"python", "javascript-typescript"},
+        ),
+    ],
+)
+def test_codeql_scans_the_changed_languages(files, expected):
+    assert areas.codeql_languages(files) == expected
 
 
 @pytest.mark.skipif(
@@ -171,13 +231,8 @@ def test_the_script_reads_a_real_diff(tmp_path):
         check=True,
         capture_output=True,
         text=True,
-    ).stdout.split()
-    assert out == [
-        "backend=false",
-        "web=false",
-        "android=true",
-        "container=false",
-    ]
+    ).stdout
+    assert workflow_outputs(out) == ({"android"}, {"java-kotlin": "manual"})
     (tmp_path / "backend-go").mkdir()
     (tmp_path / "backend-go/x.go").write_text("x\n")
     git("add", "-A")
@@ -188,10 +243,8 @@ def test_the_script_reads_a_real_diff(tmp_path):
         check=True,
         capture_output=True,
         text=True,
-    ).stdout.split()
-    assert out == [
-        "backend=true",
-        "web=true",
-        "android=true",
-        "container=true",
-    ]
+    ).stdout
+    assert workflow_outputs(out) == (
+        {"backend", "web", "visual", "android", "container"},
+        {"go": "manual", "java-kotlin": "manual"},
+    )

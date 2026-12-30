@@ -117,12 +117,24 @@ android {
     lint { abortOnError = true }
 }
 val recordScreens = providers.gradleProperty("roborazzi.test.record").map { it.toBooleanStrict() }.orElse(false)
+// Use the variant's compiled classes and packaged Android resources once for both test tasks.
+val screenSuite = "com.wildstring.app.WildStringScreensTest"
+tasks.register<Test>("verifyRoborazziDebug") {
+    group = "verification"
+    description = "Compare the phone and tablet screens against reviewed Roborazzi references"
+    val unit = tasks.named<Test>("testDebugUnitTest").get()
+    testClassesDirs = unit.testClassesDirs
+    classpath = unit.classpath
+    filter.includeTestsMatching(screenSuite)
+    shouldRunAfter(unit)
+}
 tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") filter.excludeTestsMatching(screenSuite)
     // A normal JVM run must verify, never silently rewrite the reviewed references.
     val record = recordScreens.get()
     systemProperty("roborazzi.test.record", record)
     systemProperty("roborazzi.test.verify", !record)
-    systemProperty("roborazzi.compare.output.dir", "build/reports/roborazzi")
+    systemProperty("roborazzi.compare.output.dir", "build/outputs/roborazzi")
     if (record) {
         outputs.upToDateWhen { false }
         outputs.doNotCacheIf("Recording screenshot references") { true }

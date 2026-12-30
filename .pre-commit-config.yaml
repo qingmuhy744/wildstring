@@ -68,7 +68,13 @@ repos:
         name: Python security
         entry: uv run --frozen --project scripts bandit -r scripts -ll -c scripts/pyproject.toml
         language: system
-        files: ^(backend/pyproject\.toml|scripts/.*\.py)$
+        files: ^scripts/.*\.py$
+        pass_filenames: false
+      - id: ui-tokens
+        name: Web and Android UI token budgets
+        entry: uv run --frozen --project scripts python scripts/check_ui_tokens.py
+        language: system
+        files: ^(frontend/web/src/.*\.(tsx?|css)|frontend/android/app/src/main/.*\.kt|scripts/(check_ui_tokens\.py|ui_tokens_baseline\.json))$
         pass_filenames: false
       - id: web-format
         name: Web format

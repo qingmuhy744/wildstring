@@ -30,7 +30,9 @@ curl --fail http://127.0.0.1:18791/health/ready
 
 ### 从源码启动
 
-按照 [Go 启动说明](../backend-go/README.md#从源码启动)准备数据库连接、首次管理员密码与媒体目录。`make setup` 安装锁定依赖和 Git 钩子。`make dev` 启动 Go 服务，另开终端执行 `make dev-web` 可启用前端热更新。服务使用 18791，前端开发服务器使用 18781。
+按照 [Go 启动说明](../backend-go/README.md#从源码启动)准备数据库连接、首次管理员密码与媒体目录。`make setup` 安装锁定依赖和 Git 钩子。`make dev` 启动 Go 服务，另开终端执行 `make dev-web` 可启用前端热更新。服务使用 18791，前端开发服务器使用 18781。设置 `WILDSTRING_PORT` 可指定前端代理目标，例如 `WILDSTRING_PORT=18785 make dev-web` 连接本地测试服务。
+
+Paseo 新工作树执行 `make env sync`，下载锁定的 Python、Go 和 Web 依赖。uv 和 pre-commit 默认共享 `${XDG_CACHE_HOME:-$HOME/.cache}/wildstring/` 下的缓存，可分别覆盖 `UV_CACHE_DIR` 和 `PRE_COMMIT_HOME`。`dev-api`、`dev-web` 和 `local-test` 使用各自分配的监听端口。`ui-kit` 直达开发画廊。
 
 ### HTTP 响应与缓存
 
@@ -61,13 +63,17 @@ services:
 
 ## 检查与测试
 
-`make check` 运行静态检查，`make test-affected` 选择受影响的 Go、开发工具及浏览器用例。安装 Docker、FFmpeg、fpcalc、Poppler 和 Chromium（`make browser-install`）后运行 `make ci`。集成回归请使用[隔离测试库](../backend-go/README.md#验收入口)。浏览器测试和 Android 设备回归通过 Go 合成服务和独立 PostgreSQL 运行，测试数据在退出时释放。
+`make check-fast` 对相对 main 的变更及未跟踪文件运行 hooks，并检查 Go 和 UI 令牌。`make check` 运行全仓静态检查，`make test-affected` 选择受影响的 Go、开发工具及浏览器用例。安装 Docker、FFmpeg、fpcalc、Poppler 和 Chromium（`make browser-install`）后运行 `make ci`。集成回归请使用[隔离测试库](../backend-go/README.md#验收入口)。浏览器测试和 Android 设备回归通过 Go 合成服务和独立 PostgreSQL 运行，测试数据在退出时释放。
 
+- `make go-test-pg` 创建一次性 PostgreSQL，给服务端、书籍和 Drive 测试使用。退出时移除容器。`make go-test` 未指定测试库时会提示跳过集成用例。
+- `make test-affected-desktop` 根据 Web 反向导入关系与页面入口选择桌面用例。改共享控件或全局样式时一并执行组件和页面视觉检查。
+- `make android-pr-ci` 运行 Debug 门禁，`make android-screenshots` 单独比较 JVM 截图。确认基准需要更新后运行 `make android-screenshots-record`。
+- `make clean-artifacts` 清理可重建的浏览器检查产物与 Android 报告，保留安装包。
 - 服务端使用 `backend-go/go.mod` 与 `go.sum`，Web 使用 `frontend/web/package-lock.json`。
 - 脚本使用 Python 3.12。修改依赖后运行 `uv lock --project scripts`，同步 `scripts/uv.lock`。
 - `make test-ui` 用独立测试构建验收控件、锚定菜单、焦点和逐帧动效。运行 Web 开发服务器时，可打开 `/__ui-kit` 交互检查。生产包不含画廊。
-- `make audit-ui` 通过隔离合成库逐页检查布局，宽窄桌面与日夜主题截图写入 `artifacts/screens-verification/`。几何断言覆盖标记过的同行控件、菜单锚点、越界和落位稳定性。截图仍须人工复核。
-- `make ui-tokens` 检查界面令牌。移除既有违规后运行 `uv run --frozen --project scripts python scripts/check_ui_tokens.py --tighten` 更新基线。新增违规会阻止更新。
+- `make audit-ui` 通过隔离合成库逐页检查布局，宽窄桌面与日夜主题截图写入 `artifacts/screens-verification/`。几何断言覆盖标记过的同行控件、菜单锚点、越界和落位稳定性。按 [验收分级](../AGENTS.md)复核。
+- `make ui-tokens` 检查界面令牌。移除既有违规后运行 `make ui-tokens-tighten` 更新基线。新增违规会阻止更新。
 - `make bench-web` 测量播放时钟、队列、长列表和逐字稿。修改共享组件时记录测试环境和基准数据。
 
 ### 后端请求耗时
@@ -172,9 +178,10 @@ adb connect 127.0.0.1:15567
 
 ### Docker 增量拉取
 
-[运行镜像](../deploy/Dockerfile.go)分离构建依赖、Web 和服务端层。用 `make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring-go PREVIOUS=<上版> CURRENT=<目标版>` 比较相同镜像仓库的压缩层。旧 Python 和 Go 使用独立仓库。
+[运行镜像](../deploy/Dockerfile.go)分离构建依赖、Web 和服务端层。用 `make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring-go PREVIOUS=<上版> CURRENT=<目标版>` 比较相同镜像仓库的压缩层。只替换 Web 时目标为 3 MB，包含 Go 二进制时为 12 MB。脚本按相同架构已有层的摘要去重，使用镜像末尾的 Go、Web 两个独立复制层判定类型。首次拆分系统和媒体包层、更新 Debian 或构建缓存失效时可能需要下载更多。
 
 ## 代理、备份与 TLS
 
+- 模型、检索和 Google Drive 默认跟随管理中心的联网代理。所有者可以单独为模型连接开启强制直连。在 Compose 环境中用 `TZ` 设置 AI 额度日界，默认 `Asia/Shanghai`。修改后重建应用容器，历史汇总保留原日期。
 - 给 PostgreSQL 设置独立密码，限制在内部网络，备份须同时覆盖数据库、媒体、应用配置和密钥。按[备份与回退](../backend-go/README.md#备份与回退)在独立数据库中演练恢复。
-- 通过 HTTPS 部署时设置 `WILDSTRING_COOKIE_SECURE=true`。TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段，使用 Python 后端时不要额外启用 Uvicorn 的代理头处理。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。
+- 通过 HTTPS 部署时设置 `WILDSTRING_COOKIE_SECURE=true`。TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。

@@ -1,0 +1,24 @@
+name: Build and smoke-check the CI image
+description: Reuse the release BuildKit cache and load the resulting image into Compose
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: deploy/Dockerfile.go
+        load: true
+        tags: ${{ env.WILDSTRING_GO_IMAGE }}
+        build-args: |
+          WILDSTRING_APP_VERSION=ci
+          WILDSTRING_COMMIT_SHA=${{ github.sha }}
+        cache-from: type=gha,scope=wildstring-go
+        cache-to: type=gha,scope=wildstring-go,mode=max,ignore-error=true
+    - name: Check the packaged API, Web, media tools and build identity
+      shell: bash
+      run: |
+        make docker-start docker-smoke
+        curl -fsS http://127.0.0.1:18791/ -o /dev/null
+        curl -fsS http://127.0.0.1:18791/api/v1/auth/status \
+          | jq -e '.configured and .version == "ci" and .build.commit_sha == env.GITHUB_SHA'
