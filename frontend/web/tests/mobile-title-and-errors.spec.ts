@@ -128,7 +128,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
     let bellOrigin: { x: number; y: number } | undefined;
     let titleOrigin: { x: number; y: number } | undefined;
     for (const [view, heading, key] of [
-      ['助手', '.assistant-page .workspace-heading', 'assistant'],
+      ['助手', '.assistant-workspace .workspace-card-head', 'assistant'],
       ['整理', '.organize-heading', 'organize'],
       ['书架', '.bookshelf-heading', 'books'],
       ['书架', '.book-detail-topbar', 'book-detail'],
@@ -156,7 +156,8 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
         await expect(header).toBeVisible();
         const prefix = `page-header-${size.width}-${key}`;
         const music = heading === '.topbar-music-overview';
-        if (key !== 'book-detail') {
+        const hasTitle = key !== 'book-detail' && key !== 'assistant';
+        if (hasTitle) {
           await expect(heading1).toHaveCount(1);
           await expect(heading1).toBeVisible();
         }
@@ -170,7 +171,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
         expect(bellBox.y).toBe(20);
         expect(bellBox.height).toBe(44);
         expect(headerBox.y).toBe(20);
-        const titleBox = key === 'book-detail' ? null : (await heading1.boundingBox())!;
+        const titleBox = hasTitle ? (await heading1.boundingBox())! : null;
         if (titleBox) {
           const titleRight = titleBox.x + titleBox.width;
           expect(titleRight).toBeLessThan(bellBox.x);

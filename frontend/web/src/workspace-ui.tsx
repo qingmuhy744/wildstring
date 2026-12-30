@@ -149,7 +149,7 @@ export function AssistantLoading() {
       aria-label={t('assistant.aria')}
       aria-busy="true"
     >
-      <WorkspaceHeader title={t('assistant.aria')} />
+      <h1 className="sr-only">{t('assistant.aria')}</h1>
       <div className="workspace-two-column assistant-workspace no-sessions">
         <div className="workspace-empty-guide muted" role="status">
           {t('common.loading')}
@@ -240,12 +240,26 @@ function DiagnosticCopy({ id, expanded = false }: { id: string; expanded?: boole
     </>
   );
 }
-export function RefreshWorkspace({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+export function RefreshWorkspace({
+  busy,
+  onClick,
+  compact = false,
+}: {
+  busy: boolean;
+  onClick: () => void;
+  compact?: boolean;
+}) {
   const { t } = useTranslation();
+  const label = busy ? t('common.refreshing') : t('common.refresh');
   return (
-    <button className="workspace-refresh" disabled={busy} onClick={onClick}>
+    <button
+      className={compact ? 'workspace-refresh icon-button' : 'workspace-refresh'}
+      disabled={busy}
+      onClick={onClick}
+      aria-label={compact ? label : undefined}
+    >
       <Icon name="refresh" />
-      {busy ? t('common.refreshing') : t('common.refresh')}
+      {!compact && label}
     </button>
   );
 }

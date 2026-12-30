@@ -930,7 +930,7 @@
     "clearSummaryConfirm": "清除本对话摘要？聊天记录保留，下次长对话可能重新摘要。",
     "connection": "助手模型",
     "delete": "删除",
-    "deleteConversation": "删除对话",
+    "currentChat": "当前对话",
     "deleted": "对话已删除，已有草案和歌单保留。",
     "dialogDelete": "删除对话",
     "dialogDeleteBody": "删除「{{title}}」的对话历史，已有草案和歌单会保留。",

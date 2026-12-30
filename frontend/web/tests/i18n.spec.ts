@@ -187,7 +187,10 @@ test('assistant chat uses English labels and the selected model', async ({ page 
   try {
     await section(page, 'Assistant');
     const panel = page.getByRole('region', { name: 'WildString Assistant', exact: true });
-    await expect(panel.getByRole('heading', { name: 'WildString Assistant' })).toBeVisible();
+    await expect(
+      panel.getByRole('heading', { name: 'WildString Assistant', level: 1 }),
+    ).toHaveCount(1);
+    await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
     const composer = panel.getByLabel('Message for the assistant');
     await expect(composer).toBeVisible();
     await expect(panel.getByText('Enter to send · Shift + Enter for newline')).toBeVisible();

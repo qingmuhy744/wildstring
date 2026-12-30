@@ -930,7 +930,7 @@
     "clearSummaryConfirm": "Clear this conversation summary? Messages stay, but a later long chat may be summarized again.",
     "connection": "Assistant model",
     "delete": "Delete",
-    "deleteConversation": "Delete",
+    "currentChat": "Current chat",
     "deleted": "Chat deleted. Existing drafts and playlists are kept.",
     "dialogDelete": "Delete chat",
     "dialogDeleteBody": "Delete the chat history for “{{title}}”. Existing drafts and playlists are kept.",

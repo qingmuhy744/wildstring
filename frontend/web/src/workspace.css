@@ -25,7 +25,6 @@
   }
   .library-context
     :is(
-      .assistant-page .workspace-heading,
       .organize-heading,
       .bookshelf-heading,
       .book-detail-topbar,
@@ -768,24 +767,23 @@
 .library:has(> .assistant-page) > .topbar {
   row-gap: 8px;
 }
-.assistant-page .workspace-heading {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
 @media (max-width: 760px) {
   .workspace-page.assistant-page {
     margin-top: 8px;
-  }
-  .assistant-page .workspace-heading h1 {
-    margin-block: 6px;
   }
 }
 .assistant-page .workspace-actions {
   flex-shrink: 1;
   justify-content: flex-end;
   gap: 8px;
+}
+.assistant-page .workspace-actions :is(.workspace-refresh, .row-menu-trigger) {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  width: 40px;
+  height: 40px;
+  color: var(--text);
 }
 .assistant-page .workspace-empty-guide {
   min-height: 100%;
@@ -833,27 +831,39 @@
 
 .assistant-page .assistant-workspace {
   gap: 0;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  overflow: clip;
 }
 .assistant-workspace > .workspace-card {
-  padding-block: 10px;
+  padding: 0 0 10px 18px;
+}
+.assistant-workspace.no-sessions > .workspace-card {
+  padding-inline-start: 0;
 }
 .assistant-workspace > aside.workspace-card {
-  background: var(--bg);
   border-inline-end: 1px solid var(--border);
-  padding-inline: 12px;
+  padding-inline: 0 18px;
 }
 .assistant-workspace .assistant-history-head {
-  padding-inline: 8px;
+  padding-inline-start: 16px;
 }
 .assistant-workspace :is(.assistant-history-head, .workspace-card-head) {
-  min-height: 49px;
-  padding-bottom: 8px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--border);
+  min-height: var(--shell-header-height, 44px);
+  margin-bottom: 12px;
+  flex-wrap: nowrap;
+}
+.assistant-workspace .workspace-card-head {
+  align-items: flex-start;
+}
+.assistant-workspace .workspace-actions {
+  margin-inline-start: auto;
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+/* The notification button belongs to the shell and shares the first row. */
+@media (min-width: 761px) {
+  .assistant-workspace .workspace-card-head {
+    padding-inline-end: 56px;
+  }
 }
 .assistant-workspace .workspace-session-entry:has([aria-pressed='true']) {
   background: var(--accent-tint);
@@ -862,15 +872,16 @@
 .assistant-workspace .workspace-session-entry .workspace-session:hover {
   background: transparent;
 }
-.assistant-workspace .workspace-card-head:empty {
-  display: none;
-}
 .assistant-workspace .assistant-history-toggle {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
   padding-inline: 8px;
   border-color: transparent;
+}
+.assistant-workspace .workspace-actions,
+.assistant-workspace .workspace-card-head .assistant-history-toggle,
+.assistant-workspace .model-connection-label label {
+  min-height: var(--shell-header-height, 44px);
+  align-items: center;
 }
 .assistant-workspace .assistant-history-toggle .ui-icon {
   width: 20px;
@@ -882,10 +893,8 @@
   width: min(100%, 860px);
   margin-inline: auto;
 }
-.assistant-delete {
-  margin-inline-start: auto;
-  white-space: nowrap;
-  flex-shrink: 0;
+.assistant-workspace .assistant-messages {
+  scrollbar-gutter: stable both-edges;
 }
 .assistant-run {
   display: flex;
@@ -910,6 +919,21 @@
   border: 1px solid var(--border);
   border-radius: var(--composer-radius);
   background: var(--surface-input);
+}
+.assistant-workspace .assistant-composer {
+  --composer-radius: 22px;
+  --composer-padding: 8px;
+  padding-inline-start: 12px;
+  background: var(--surface-subtle);
+  border-color: transparent;
+  box-shadow: 0 2px 16px rgb(0 0 0 / 12%);
+}
+[data-theme='light'] .assistant-workspace .assistant-composer {
+  background: var(--surface);
+  box-shadow:
+    0 2px 10px rgb(0 0 0 / 5%),
+    0 6px 26px rgb(0 0 0 / 4%),
+    0 0 0 1px color-mix(in srgb, var(--border) 35%, transparent);
 }
 .assistant-composer:focus-within {
   outline: 2px solid var(--accent);
@@ -983,14 +1007,40 @@
   .assistant-workspace > aside.workspace-card {
     border-inline-end: 0;
     border-bottom: 1px solid var(--border);
+    padding: 0;
   }
   .assistant-workspace .assistant-history-head {
-    border: 0;
-    padding: 0;
     margin-bottom: 0;
+  }
+  .assistant-workspace > div.workspace-card {
+    padding: 0 0 6px;
+  }
+  .assistant-workspace .workspace-card-head {
+    margin-bottom: 4px;
+    gap: 4px;
+  }
+  .assistant-workspace:not(.no-sessions) .workspace-card-head {
+    margin-top: 6px;
+    padding-inline-end: 0;
+  }
+  .assistant-workspace .workspace-actions {
+    gap: 0;
+  }
+  .assistant-workspace .workspace-actions .row-with-menu {
+    order: -1;
   }
   .assistant-page .workspace-two-column:not(.no-sessions) {
     grid-template-rows: auto minmax(0, 1fr);
+  }
+}
+@media (min-width: 761px) and (max-width: 800px) {
+  .assistant-workspace .assistant-history-head {
+    padding-inline-end: 56px;
+  }
+}
+@media (max-width: 640px) {
+  .assistant-workspace .workspace-actions button:not(.icon-button) {
+    padding-inline: 8px;
   }
 }
 .workspace-session {
@@ -1774,6 +1824,18 @@
 }
 .model-connection-choice.compact .model-connection-label > label {
   flex-basis: 0;
+}
+.assistant-workspace .model-connection-choice.compact .model-connection-label {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.assistant-workspace .model-connection-choice.compact .model-connection-label > label {
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+.assistant-workspace .model-budget-chip {
+  max-width: 100%;
+  white-space: normal;
 }
 .model-connection-choice.compact .model-connection-label select,
 .model-connection-choice.compact .model-connection-label .text-button {
