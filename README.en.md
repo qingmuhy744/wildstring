@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.11.2](docs/releases/v0.11.2.md)?** The metadata review API has changed. Back up PostgreSQL, configuration and media, update Go and the Web client together, then reload open tabs. If you use v0.11.0 or earlier, review [the v0.11.1 upgrade notes](docs/releases/v0.11.1.md) first. Check podcast visibility and save any personal model and search settings you need.
+**Upgrading to [v0.12.0](docs/releases/v0.12.0.md)?** This release introduces the unified Warm Charcoal / Warm Paper design system, four equal top-level tabs, the new sunset-ridge brand mark and Quiet Aura default covers, scene-based AI model routing, and the built-in `ws` CLI uploader. Back up PostgreSQL, configuration, and your previous image tag before updating Go, Web, and Android together. If upgrading from v0.11.0 or earlier, also review [v0.11.1](docs/releases/v0.11.1.md) and [v0.11.2](docs/releases/v0.11.2.md).
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.11.2` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.12.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -73,7 +73,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.11.2](docs/releases/v0.11.2.md)** · Compare metadata and covers from multiple sources on one page and undo applied or ignored suggestions. The Web assistant keeps the message box steady as history loads. Podcast menus open without shifting the page, and you can retry failed cover images from the card. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.12.0](docs/releases/v0.12.0.md)** · Unified Warm Charcoal / Warm Paper theme, four equal top-level entries, sunset-ridge brand icons and Quiet Aura default covers, tablet navigation transition fixes, automatic AI model role routing, in-chat playlist preview/save/undo, scoped `media:upload` tokens with the built-in `ws` CLI, and leaner container layers. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
