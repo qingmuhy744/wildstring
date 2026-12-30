@@ -89,6 +89,13 @@ android-check: ## Run Android Lint (requires JDK 21 and Android SDK 37)
 android-test: ## Run Android unit tests and compile instrumented tests
 	$(ANDROID) :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 
+.PHONY: android-screens android-record-screens
+android-screens: ## Compare native Phone and Pad screenshots in the JVM
+	$(ANDROID) :app:testDebugUnitTest --tests com.wildstring.app.WildStringScreensTest
+
+android-record-screens: ## Replace native reference screenshots after an intentional design change
+	$(ANDROID) :app:testDebugUnitTest --tests com.wildstring.app.WildStringScreensTest -Proborazzi.test.record=true
+
 android-assemble: ## Build an installable debug APK
 	$(ANDROID) :app:assembleDebug
 
