@@ -2210,6 +2210,39 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
   }
 });
 
+test('书架快响应不闪骨架，失败后可重试，减弱动效也延后显示占位', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.setViewportSize({ width: 900, height: 720 });
+  await login(page);
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    '**/api/v1/books?**',
+    async (route) => {
+      await pending;
+      await route.fulfill({ status: 503, json: {} });
+    },
+    { times: 1 },
+  );
+  await section(page, '书架');
+  const placeholder = page.locator('.bookshelf-loading');
+  await expect(placeholder.getByRole('status')).toBeAttached();
+  await expect(placeholder.locator('.bookshelf-skeleton-card')).toHaveCount(6);
+  await page.clock.runFor(149);
+  expect(await placeholder.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
+  release();
+  const retry = page.locator('.bookshelf').getByRole('alert').getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible();
+  await page.clock.runFor(1);
+  await expect(placeholder).toHaveCount(0);
+  await page.route('**/api/v1/books?**', (route) => route.fulfill({ json: { items: [] } }));
+  await retry.click();
+  await expect(page.locator('.bookshelf .workspace-empty')).toBeVisible();
+  await expect(placeholder).toHaveCount(0);
+});
+
 test('书架支持超过 100 本书的分页加载与服务端搜索筛选', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'light' });

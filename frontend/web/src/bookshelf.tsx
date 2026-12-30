@@ -1,9 +1,8 @@
-import { Tabs } from './ui/feedback';
+import { Feedback, LoadingPlaceholder, Tabs } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { hasRole, type Role, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
 import { PdfContents, PdfReader } from './pdf-reader';
-import { Feedback } from './ui/feedback';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import { bookBackLabel, pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -3096,7 +3095,7 @@ export function Bookshelf({
               </ul>
             )
           ) : loading ? (
-            <div className="bookshelf-loading">
+            <LoadingPlaceholder className="bookshelf-loading">
               <p role="status" className="muted">
                 {t('bookshelf.loading')}
               </p>
@@ -3105,7 +3104,7 @@ export function Bookshelf({
                   <li key={skeleton} className="bookshelf-skeleton-card" />
                 ))}
               </ul>
-            </div>
+            </LoadingPlaceholder>
           ) : books?.length ? (
             <>
               <ul className="bookshelf-grid">

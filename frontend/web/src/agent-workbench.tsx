@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useModelConnections } from './model-connection';
 import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -1377,17 +1378,21 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
               </button>
             </div>
           ))}
-          {!hasMetadata && !list.value?.items.length && (
-            <p className="workspace-empty">
-              {loading
-                ? t('agentWorkbench.loadingDrafts')
-                : t(
-                    filter === 'pending'
-                      ? 'agentWorkbench.emptyDrafts'
-                      : 'agentWorkbench.emptyReviewHistory',
-                  )}
-            </p>
-          )}
+          {!hasMetadata &&
+            !list.value?.items.length &&
+            (loading ? (
+              <LoadingPlaceholder as="p" className="workspace-empty" role="status">
+                {t('agentWorkbench.loadingDrafts')}
+              </LoadingPlaceholder>
+            ) : (
+              <p className="workspace-empty">
+                {t(
+                  filter === 'pending'
+                    ? 'agentWorkbench.emptyDrafts'
+                    : 'agentWorkbench.emptyReviewHistory',
+                )}
+              </p>
+            ))}
           <WorkspacePagination
             offset={offset}
             total={list.value?.total || 0}
@@ -2078,7 +2083,9 @@ export function AgentTasks({
                   </div>
                 ))}
                 {tasks.loading && !tasks.value?.items.length ? (
-                  <p role="status">{t('common.loading')}</p>
+                  <LoadingPlaceholder as="p" role="status">
+                    {t('common.loading')}
+                  </LoadingPlaceholder>
                 ) : tasks.value?.items.length === 0 ? (
                   <p className="workspace-empty">{t('agentWorkbench.emptyTasks')}</p>
                 ) : null}

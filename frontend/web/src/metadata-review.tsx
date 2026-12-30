@@ -1,4 +1,4 @@
-import { Feedback, toast } from './ui/feedback';
+import { Feedback, LoadingPlaceholder, toast } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { HelpText } from './desktop-help';
@@ -729,11 +729,11 @@ export function MetadataReviewDialog({
         };
   const canQuery = (!!refreshTarget.libraryId || !!refreshTarget.id) && !failed;
   const placeholders = loading && !current && (
-    <div className="review-placeholders" aria-hidden="true">
+    <LoadingPlaceholder className="review-placeholders" aria-hidden="true">
       {[1, 2, 3].map((row) => (
         <div key={row} className="skeleton-track" />
       ))}
-    </div>
+    </LoadingPlaceholder>
   );
   const more = t('common.moreActions', { label: t('metadataReview.headingTitle') });
   return (
@@ -996,9 +996,9 @@ export function MetadataReviewDialog({
           </section>
           <main ref={reviewPane} aria-busy={loading}>
             {loading && !current && (
-              <p role="status">
+              <LoadingPlaceholder as="p" role="status">
                 {t(albums.length ? 'metadataReview.loadingDiff' : 'metadataReview.loadingAlbums')}
-              </p>
+              </LoadingPlaceholder>
             )}
             {placeholders}
             {!loading && !error && !current && (

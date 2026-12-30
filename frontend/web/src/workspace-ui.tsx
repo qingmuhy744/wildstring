@@ -1,4 +1,5 @@
 import { Button, ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { copyTextToClipboard } from './clipboard';
 import { HelpText } from './desktop-help';
 import { useTranslation } from 'react-i18next';
@@ -152,9 +153,9 @@ export function AssistantLoading() {
     >
       <h1 className="sr-only">{t('assistant.aria')}</h1>
       <div className="workspace-two-column assistant-workspace no-sessions">
-        <div className="workspace-empty-guide muted" role="status">
+        <LoadingPlaceholder className="workspace-empty-guide muted" role="status">
           {t('common.loading')}
-        </div>
+        </LoadingPlaceholder>
       </div>
     </section>
   );

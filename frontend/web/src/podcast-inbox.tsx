@@ -1,4 +1,4 @@
-import { Tabs } from './ui/feedback';
+import { LoadingPlaceholder, Tabs } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import type { Player } from './player';
 import { Menu, MenuSurface } from './ui/overlays';
@@ -522,7 +522,7 @@ export function PodcastInboxDialog({
           </div>
         )}
         {status === 'loading' && (
-          <div
+          <LoadingPlaceholder
             className="podcast-inbox-list"
             role="status"
             aria-label={t('podcastInbox.readingInboxAria')}
@@ -530,7 +530,7 @@ export function PodcastInboxDialog({
             <span className="podcast-inbox-skeleton" />
             <span className="podcast-inbox-skeleton" />
             <span className="podcast-inbox-skeleton" />
-          </div>
+          </LoadingPlaceholder>
         )}
         {status === 'error' && (
           <div role="alert">

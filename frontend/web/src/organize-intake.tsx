@@ -1,4 +1,5 @@
 import { Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -118,9 +119,9 @@ export function OrganizeIntake({
             </p>
           )}
           {!books && !bookError && (
-            <p className="workspace-empty" role="status">
+            <LoadingPlaceholder as="p" className="workspace-empty" role="status">
               {t('organizeIntake.loading')}
-            </p>
+            </LoadingPlaceholder>
           )}
           {book && (
             <>
@@ -165,9 +166,9 @@ export function OrganizeIntake({
           </p>
         )}
         {!music && !musicError && (
-          <p className="workspace-empty" role="status">
+          <LoadingPlaceholder as="p" className="workspace-empty" role="status">
             {t('organizeIntake.loading')}
-          </p>
+          </LoadingPlaceholder>
         )}
         {localMusicId ? (
           <IntakePanel

@@ -1,4 +1,5 @@
 import { indicatorSpring } from './ui/motion';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { hasRole, useSpaces } from './sharing';
 import { PodcastInfoEditor } from './podcast-info-editor';
@@ -1418,9 +1419,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
       {detailTarget && !selectedPodcast ? (
         detailFailure || (
-          <div className="podcasts-loading" role="status">
+          <LoadingPlaceholder className="podcasts-loading" role="status">
             {t('podcasts.loadingEpisodes')}
-          </div>
+          </LoadingPlaceholder>
         )
       ) : showSearch && target && !selectedPodcast && !publisherView ? (
         <PodcastSearchPage
@@ -1770,9 +1771,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             )}
 
             {detailError ? null : detailLoading ? (
-              <div className="podcasts-loading" role="status">
+              <LoadingPlaceholder className="podcasts-loading" role="status">
                 {t('podcasts.loadingEpisodes')}
-              </div>
+              </LoadingPlaceholder>
             ) : displayedEpisodes.length === 0 ? (
               <div className="podcasts-empty">
                 {episodeScope === 'saved' && personalDownloadCount === 0 ? (
@@ -2153,7 +2154,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               )}
             </div>
           ) : loading && visiblePodcasts.length === 0 ? (
-            <div className="podcasts-loading">{t('podcasts.loadingShows')}</div>
+            <LoadingPlaceholder className="podcasts-loading" role="status">
+              {t('podcasts.loadingShows')}
+            </LoadingPlaceholder>
           ) : (
             <div className="podcasts-grid">
               {visiblePodcasts.map((p) => (
