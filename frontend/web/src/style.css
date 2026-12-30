@@ -774,6 +774,13 @@ dialog > .dialog-title-bar > h2 {
   background: var(--surface-subtle);
   box-shadow: 0 0 0 3px var(--accent-tint);
 }
+.search:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.search input:focus-visible {
+  outline: none;
+}
 .search > span {
   font-size: var(--text-xl);
   color: var(--muted);
