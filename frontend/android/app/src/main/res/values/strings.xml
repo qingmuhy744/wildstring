@@ -1795,7 +1795,7 @@
     <string name="books_chapter_actions">Chapter actions for %1$s</string>
     <string name="books_edit_chapter">Edit chapter title</string>
     <string name="books_chapter_title_label">Chapter title</string>
-    <string name="books_all_libraries">All visible libraries</string>
+    <string name="books_all_libraries">All libraries</string>
     <string name="books_all_formats">All formats</string>
     <string name="books_all_statuses">All statuses</string>
     <string name="books_status_in_progress">In progress</string>

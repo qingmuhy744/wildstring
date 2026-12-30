@@ -1269,7 +1269,6 @@ private fun BookDetailScreen(
     var actionsOpen by remember(book.id) { mutableStateOf(false) }
     var showInfo by rememberSaveable(book.id) { mutableStateOf(false) }
     var editing by rememberSaveable(book.id) { mutableStateOf(false) }
-    var outline by remember(book.id) { mutableStateOf(false) }
     var confirmDelete by remember(book.id) { mutableStateOf(false) }
     var editingChapter by remember { mutableStateOf<BookAudioChapter?>(null) }
 
@@ -1327,7 +1326,6 @@ private fun BookDetailScreen(
     val config = LocalConfiguration.current
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val pdf = book.ebookSummary?.format == "pdf"
-    val inlinePdf = pdf && pad
     val sideBySide = pad && config.screenWidthDp > config.screenHeightDp &&
         (book.hasAudiobook || book.hasEbook) && !managing
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1408,7 +1406,7 @@ private fun BookDetailScreen(
                     Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    val inlineActions = !pad && !pdf && (book.hasAudiobook != book.hasEbook) &&
+                    val inlineActions = !pad && (book.hasAudiobook != book.hasEbook) &&
                         config.screenWidthDp >= 360 && config.fontScale <= 1.15f
                     val actions: @Composable () -> Unit = {
                         BookProgressLines(book)
@@ -1454,16 +1452,6 @@ private fun BookDetailScreen(
                                             Spacer(Modifier.width(6.dp))
                                             Text(stringResource(if (reading) readLabel else listenLabel))
                                         }
-                                    }
-                                }
-                                if (pdf && !inlinePdf) {
-                                    FilledTonalButton(
-                                        onClick = { outline = true },
-                                        modifier = actionModifier.testTag("pdf-detail-contents"),
-                                    ) {
-                                        Icon(Icons.Default.List, null, Modifier.size(20.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.books_contents))
                                     }
                                 }
                             }
@@ -1558,10 +1546,6 @@ private fun BookDetailScreen(
                 },
             )
 
-            if (outline) PdfContentsSheet(
-                repository, directory, book.readingProgress?.spineIndex,
-                close = { outline = false }, select = { onRead(it) },
-            )
             if (editing && (canEdit || canUpload)) {
                 BookEditDialog(
                     vm, book, allBooks, canEdit, canManage, canUpload, canAttachEbook,
@@ -1571,7 +1555,7 @@ private fun BookDetailScreen(
         }
         val chapters: @Composable () -> Unit = {
             val liveAudioPosition by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
-            val textContents = book.hasEbook && (!pdf || inlinePdf)
+            val textContents = book.hasEbook
             if (book.hasAudiobook || textContents) {
                 val showAudio = book.hasAudiobook && (!textContents || chapterTab == "audio")
                 val audioList = displayedAudioChapters
@@ -1701,10 +1685,10 @@ private fun BookDetailScreen(
                                     },
                                 )
                             }
-                        } else if (inlinePdf) {
+                        } else if (pdf) {
                             PdfContents(repository, directory, book.readingProgress?.spineIndex,
                                 Modifier.fillMaxWidth().heightIn(max = (config.screenHeightDp * .62f).dp)
-                                    .testTag("pdf-inline-contents"), select = { onRead(it) })
+                                    .testTag("pdf-inline-contents"), previewEmpty = !pad, select = { onRead(it) })
                         } else {
                             val list = ebookChapters
                             ebookError?.let { message ->
