@@ -47,6 +47,11 @@
   border-color: transparent;
   font-weight: 600;
 }
+.bookshelf .bookshelf-upload-btn.tonal:disabled {
+  color: var(--muted);
+  background: var(--surface-high);
+  opacity: 0.72;
+}
 .bookshelf-filter-bar .ws-filters {
   gap: 8px;
 }

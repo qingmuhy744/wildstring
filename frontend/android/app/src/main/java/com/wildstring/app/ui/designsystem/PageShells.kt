@@ -3,8 +3,10 @@ package com.wildstring.app.ui.designsystem
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.foundation.horizontalScroll
@@ -43,12 +45,12 @@ private fun Modifier.warmLight(accent: Color? = null): Modifier {
     val detail = accent != null
     val warm = accent ?: MaterialTheme.colorScheme.primary
     return drawWithCache {
-        val radius = if (detail) minOf(size.height, size.width * .54f)
+        val radius = if (detail) maxOf(size.height, size.width * .88f)
             else minOf(size.height, size.width, 580.dp.toPx())
         val strength = if (detail) WildStringColors.detailGlow else WildStringColors.browseGlow
         val glow = Brush.radialGradient(
             colors = listOf(warm.copy(alpha = strength), warm.copy(alpha = 0f)),
-            center = Offset(size.width * if (detail) .14f else .19f, 0f),
+            center = Offset(size.width * if (detail) .24f else .19f, 0f),
             radius = radius.coerceAtLeast(1f),
         )
         onDrawBehind { drawRect(glow) }
@@ -111,14 +113,16 @@ internal fun <T> SegmentedControl(
     val colors = MaterialTheme.colorScheme
     Row(
         modifier.selectableGroup().clip(WildStringShapes.compact)
-            .background(colors.surfaceContainerHigh).padding(WildStringShapes.segmentInset)
+            .background(colors.surfaceContainerLow)
+            .border(WildStringSizes.hairline, colors.outlineVariant, WildStringShapes.compact)
+            .padding(WildStringShapes.segmentInset)
             .horizontalScroll(rememberScrollState()),
     ) {
         options.forEach { (key, text) ->
             val active = key == selected
             Box(
                 Modifier.clip(WildStringShapes.segment)
-                    .then(if (active) Modifier.background(colors.surface) else Modifier)
+                    .then(if (active) Modifier.background(colors.surfaceBright) else Modifier)
                     .testTag(tag(key)).selectable(active, role = Role.Tab) { onSelect(key) }
                     .sizeIn(minWidth = WildStringSizes.touchTarget, minHeight = WildStringSizes.touchTarget)
                     .padding(horizontal = WildStringSpacing.group),
@@ -172,8 +176,9 @@ internal fun TwoPaneSplitShell(
     Row(modifier) {
         if (sidebarWidth != null) {
             Box(Modifier.width(sidebarWidth).fillMaxHeight().background(colors.surfaceContainerLow)) { sidebar() }
+            VerticalDivider(thickness = WildStringSizes.hairline, color = colors.outlineVariant)
         }
-        Box(Modifier.weight(1f).fillMaxHeight().background(colors.surface)) { content() }
+        Box(Modifier.weight(1f).fillMaxHeight().background(colors.background)) { content() }
     }
 }
 

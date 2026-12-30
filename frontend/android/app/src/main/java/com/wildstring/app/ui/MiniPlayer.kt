@@ -8,6 +8,7 @@ import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
 import com.wildstring.app.ui.designsystem.WildStringMotion.trackChange
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -269,7 +270,8 @@ private fun MiniPlayerBar(
     } else Modifier
     Surface(
         modifier = if (pad) modifier else modifier.then(bottomInset).padding(horizontal = 10.dp),
-        color = if (pad) colors.surfaceContainer else colors.surfaceContainerHigh,
+        color = if (pad) colors.surfaceContainer else colors.surface,
+        border = if (pad) null else BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
         shape = if (pad) androidx.compose.ui.graphics.RectangleShape else WildStringShapes.pill,
         shadowElevation = if (pad) 0.dp else 3.dp,
     ) {

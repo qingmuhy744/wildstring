@@ -116,14 +116,13 @@ internal fun BookCoverThumb(
     val profile = (LocalCovers.current ?: rememberCoverState(vm)).profile.value
     val fade = WildStringMotion.artworkFadeMillis
     val url = vm.repository.url("api", "v1", "books", book.id, "cover") + "?rev=$cacheRevision"
-    val hardware = !book.hasAudiobook && onArtwork == null
-    val request = remember(context, url, profile, fade, hardware) {
+    val request = remember(context, url, profile, fade) {
         ImageRequest.Builder(context).data(url)
             .memoryCacheKey("${profile.orEmpty()}:${book.id}:cover:$cacheRevision")
-            .allowHardware(hardware).crossfade(fade).build()
+            .allowHardware(false).crossfade(fade).build()
     }
     var square by remember(request) { mutableStateOf<Bitmap?>(null) }
-    Box(if (square != null && showAudioBadge) frame.audioBadge() else frame, contentAlignment = Alignment.Center) {
+    Box(if (square != null && book.hasAudiobook && showAudioBadge) frame.audioBadge() else frame, contentAlignment = Alignment.Center) {
         val source = square
         if (source != null) {
             val aura by produceState<Bitmap?>(null, source) {
@@ -142,7 +141,7 @@ internal fun BookCoverThumb(
                 else Modifier.fillMaxWidth(.82f).aspectRatio(1f).artworkFrame(WildStringShapes.cover),
             onSuccess = {
                 val bitmap = (it.result.drawable as? BitmapDrawable)?.bitmap
-                square = bitmap?.takeIf { book.hasAudiobook && it.width.toFloat() / it.height in .9f..1.1f }
+                square = bitmap?.takeIf { it.width.toFloat() / it.height in .9f..1.1f }
                 onArtwork?.invoke(bitmap)
             },
             onError = { square = null; onArtwork?.invoke(null) },

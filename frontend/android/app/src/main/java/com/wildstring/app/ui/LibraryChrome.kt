@@ -73,6 +73,7 @@ import com.wildstring.app.ui.designsystem.ControlStrip
     val barColors = TopAppBarDefaults.topAppBarColors(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
     )
     if (state.canGoBack) TopAppBar(title, navigationIcon = {
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_previous)) }
@@ -111,8 +112,8 @@ import com.wildstring.app.ui.designsystem.ControlStrip
         leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = {
             if (input.text.isNotEmpty()) IconButton({ input = TextFieldValue(""); search("") }) { Icon(Icons.Default.Close, stringResource(R.string.clear_search)) }
         }, colors = searchFieldColors(
-            container = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContainer = MaterialTheme.colorScheme.surfaceContainerLowest,
+            container = MaterialTheme.colorScheme.surface,
+            focusedContainer = MaterialTheme.colorScheme.surface,
         ),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {

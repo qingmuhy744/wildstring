@@ -6,7 +6,7 @@
   font-size: var(--text-sm);
   margin-bottom: 20px;
 }
-.management-scope span {
+.management-scope > span {
   flex: none;
   min-width: 3em;
 }

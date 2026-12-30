@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -301,7 +302,8 @@ private fun HomeCard(
     onClick: () -> Unit, artwork: @Composable () -> Unit,
 ) {
     Surface(onClick, Modifier.width(width).testTag(tag), shape = WildStringShapes.panel,
-        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = if (LocalDarkAppearance.current) null else BorderStroke(WildStringSizes.hairline, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.padding(WildStringSpacing.related), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             artwork()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
