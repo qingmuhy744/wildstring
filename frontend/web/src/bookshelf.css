@@ -1,10 +1,6 @@
 .bookshelf {
   padding-block-end: 12rem;
 }
-.bookshelf .bookshelf-controls button,
-.bookshelf .bookshelf-controls select,
-.bookshelf .bookshelf-controls input:not([type='range']):not([type='checkbox']),
-.bookshelf .bookshelf-heading button,
 .bookshelf .book-detail-topbar button,
 .bookshelf .book-detail-topbar select,
 .bookshelf .book-detail-actions button,
@@ -1753,7 +1749,6 @@ dialog.book-edit-panel {
   }
 }
 
-.bookshelf .bookshelf-heading .bookshelf-batch-toggle,
 .book-batch-controls button,
 .bookshelf-banner-notice button {
   min-block-size: 44px;

@@ -88,7 +88,8 @@
   color: var(--danger);
 }
 .bookshelf-heading .book-upload-target {
-  max-width: min(40vw, 18rem);
+  flex: 0 1 7rem;
+  text-overflow: ellipsis;
   padding-inline-end: 36px;
 }
 

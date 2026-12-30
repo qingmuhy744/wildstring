@@ -58,6 +58,40 @@
   font-size: 28px;
   margin: 14px 0;
 }
+/* Keep adjacent actions on one optical line even when their native
+   input, select and button styles come from different feature sheets. */
+.library
+  :is(
+    .bookshelf-heading,
+    .podcasts-header .podcasts-actions,
+    .organize-toolbar,
+    .cast-settings-form
+  )
+  :is(button, select, input[type='text']),
+.library .library-toolbar .toolbar-actions > :is(button, select):not(.icon-button),
+.library .library-toolbar .catalog-sort-control :is(button, select) {
+  min-block-size: 44px;
+  padding-block: 0.5rem;
+  border-radius: 10px;
+}
+.library .bookshelf-heading :is(button, select) {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.library .bookshelf-heading .primary {
+  font-weight: 650;
+}
+.library .bookshelf-filter-bar :is(button, input[type='search'], select) {
+  min-block-size: 40px;
+  padding-block: 0.375rem;
+  border-radius: 10px;
+}
+.library .bookshelf-filter-bar .library-filter {
+  inline-size: 9rem;
+}
+.library .cast-settings-form {
+  align-items: stretch;
+}
 .workspace-heading p {
   margin-bottom: 0;
   line-height: 1.7;

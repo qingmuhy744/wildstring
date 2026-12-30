@@ -4,6 +4,9 @@ import {
   expectContrast,
   expectSidebarAligned,
   login,
+  section,
+  newTestShelf,
+  personalSettings,
   podcastCatalog,
 } from './helpers';
 
@@ -127,6 +130,74 @@ async function expectEmptyPlayerControls(page: Page, isMobile: boolean, info: Te
   await expect(mode).not.toHaveAttribute('data-active', 'true');
   if (!isMobile) await page.mouse.move(1, 1);
 }
+
+test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推开书架', async ({ page }) => {
+  await login(page);
+  const library = await newTestShelf(page);
+  const created = await page.request.post('/api/v1/books', {
+    headers: { 'X-Wildstring-Client': 'web' },
+    multipart: {
+      library_id: library,
+      file: { name: '书架.txt', mimeType: 'text/plain', buffer: Buffer.from('第一章\n正文。') },
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  async function inspect(group: string, selector: string) {
+    const row = page.locator(group).first();
+    await expect(row).toBeVisible();
+    for (const width of [1440, 930]) {
+      await page.setViewportSize({ width, height: 850 });
+      const controls = await row.locator(selector).evaluateAll((nodes) =>
+        nodes
+          .map((node) => {
+            const { x, y, height, width } = node.getBoundingClientRect();
+            const { borderRadius } = getComputedStyle(node);
+            return { x, y, height, width, borderRadius };
+          })
+          .filter((c) => c.width > 1 && c.height > 1),
+      );
+      expect(controls.length, group).toBeGreaterThan(1);
+      for (const [index, control] of controls.entries()) {
+        const where = group + ' at ' + width + ' control ' + index;
+        expect(control.height, where).toBe(controls[0].height);
+        expect(control.borderRadius, where).toBe(controls[0].borderRadius);
+        const prev = controls[index - 1];
+        if (prev && Math.abs(prev.y - control.y) < control.height / 2) {
+          expect(Math.abs(prev.y - control.y), where).toBeLessThanOrEqual(1);
+          expect(control.x, where).toBeGreaterThan(prev.x + prev.width);
+        }
+      }
+    }
+  }
+  await inspect(
+    '.library-toolbar .toolbar-actions',
+    ':scope > button:not(.icon-button),.catalog-sort-control :is(select,button)',
+  );
+  await section(page, '播客');
+  await inspect('.podcasts-header .podcasts-actions', '.podcasts-action-btn');
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/book-libraries', async (route) => {
+    await wait;
+    await route.continue();
+  });
+  await section(page, '书架');
+  const search = page.getByRole('searchbox', { name: '查找书籍' });
+  await expect(page.locator('.bookshelf-batch-toggle')).toBeVisible();
+  const before = await search.boundingBox();
+  await expect(page.locator('#book-upload-unavailable')).toHaveCount(0);
+  release();
+  await expect(page.locator('.book-upload-target')).toBeVisible();
+  expect(await search.boundingBox()).toEqual(before);
+  await inspect('.bookshelf-heading-actions', 'button,select');
+  await inspect('.bookshelf-filter-bar', 'button,select,input[type="search"]');
+  await section(page, '整理');
+  await inspect('.organize-toolbar', ':scope > button');
+  await personalSettings(page, 'playback');
+  await inspect('.cast-settings-form', 'input,button');
+});
 
 test('窄窗口切换音乐与播客时通知位置稳定，搜索框不越界', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
