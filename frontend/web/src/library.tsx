@@ -1,6 +1,6 @@
 import {
   AmbientGlow,
-  ArtworkPlaceholder,
+  Artwork,
   BrowseShell,
   Button,
   ControlRow,
@@ -1895,6 +1895,9 @@ export function Library({
       </button>
     </form>
   );
+  const headingId =
+    view === 'favorites' ? '' : (album?.id ?? selectedArtist?.id ?? activePlaylist?.id ?? view);
+  const headingKind = view === 'favorites' ? 'favorite' : activePlaylist ? 'playlist' : 'music';
   const headingCover =
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
   const playCollection = kind === 'tracks' && (
@@ -2576,6 +2579,7 @@ export function Library({
           <div hidden={specialView} className={album ? 'album-layout' : undefined}>
             {music && !isMusicOverview && (
               <DetailHeroShell
+                artworkId={headingId}
                 className={`collection-heading ${album ? 'album-detail' : ''} ${album || selectedArtist ? 'album-heading' : ''}`}
               >
                 <div className="collection-heading-main">
@@ -2604,16 +2608,14 @@ export function Library({
                   </div>
                   {view === 'favorites' || !headingCover ? (
                     <span className="cover album-heading-cover">
-                      <ArtworkPlaceholder
-                        kind={view === 'favorites' ? 'favorite' : 'music'}
-                        title={title}
-                      />
+                      <Artwork kind={headingKind} entityId={headingId} />
                     </span>
                   ) : (
                     <Cover
                       key={`${headingCover}-${revision}`}
                       trackId={headingCover}
-                      title={title}
+                      entityId={headingId}
+                      kind={headingKind}
                       size={320}
                       className={`album-heading-cover ${selectedArtist && !album ? 'artist-portrait' : ''}`}
                     />
@@ -2901,7 +2903,7 @@ export function Library({
                             aria-label={t('library.viewArtistAria', { name: item.name })}
                             onClick={() => openArtist(item)}
                           >
-                            <Cover trackId={item.cover_track_id} title={item.name} size={320} />
+                            <Cover trackId={item.cover_track_id} entityId={item.id} size={320} />
                             <strong>{item.name}</strong>
                             <small>
                               {t('library.artistCardStats', {
@@ -2935,12 +2937,17 @@ export function Library({
                             }}
                           >
                             {item.kind !== 'favorites' && item.cover_track_id ? (
-                              <Cover trackId={item.cover_track_id} title={item.name} size={320} />
+                              <Cover
+                                trackId={item.cover_track_id}
+                                entityId={item.id}
+                                kind="playlist"
+                                size={320}
+                              />
                             ) : (
                               <span className="playlist-art">
-                                <ArtworkPlaceholder
-                                  kind={item.kind === 'favorites' ? 'favorite' : 'music'}
-                                  title={item.name}
+                                <Artwork
+                                  kind={item.kind === 'favorites' ? 'favorite' : 'playlist'}
+                                  entityId={item.id}
                                 />
                               </span>
                             )}
@@ -3013,7 +3020,7 @@ export function Library({
                             <Cover
                               key={`${item.id}-${revision}`}
                               trackId={item.cover_track_id}
-                              title={item.title}
+                              entityId={item.id}
                               size={320}
                             />
                             <strong>{item.title}</strong>

@@ -1636,7 +1636,6 @@
   width: min(220px, 100%);
   height: calc(var(--spacing) * 55);
   object-fit: contain;
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
 }

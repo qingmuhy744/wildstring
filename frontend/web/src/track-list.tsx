@@ -282,7 +282,7 @@ export function TrackList({
               <Cover
                 key={`${track.id}-${revision}`}
                 trackId={track.id}
-                title={track.album || track.title}
+                entityId={track.podcast_id}
               />
             )}
             <div className="track-title-group">

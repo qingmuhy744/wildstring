@@ -70,7 +70,7 @@
   }
   .ws-kit-covers {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(136px, 100%), 1fr));
     gap: 22px;
   }
   .ws-kit-media .ws-split {
@@ -83,6 +83,7 @@
   }
   .ws-kit-media .ws-detail-hero > .ws-art {
     inline-size: 144px;
+    aspect-ratio: 1;
     block-size: auto;
     border-radius: var(--radius-md);
   }

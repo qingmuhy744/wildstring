@@ -967,14 +967,6 @@
   --book-width-in-frame: 40px;
   margin: 0 6px;
 }
-.home-row .ws-art-book > * {
-  display: none;
-}
-.home-row .ws-art-book > svg {
-  display: block;
-  align-self: center;
-  grid-row: 1/-1;
-}
 .music-discovery .discovery-sections {
   margin: 16px 0 12px;
   padding-bottom: 8px;

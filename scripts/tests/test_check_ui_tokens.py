@@ -158,7 +158,7 @@ def test_builtin_favorites_use_vector_artwork(tmp_path):
     android = tmp_path / CHECK["ANDROID"] / "res/values/strings.xml"
     for path in (web, android):
         path.parent.mkdir(parents=True)
-    web.write_text('<ArtworkPlaceholder kind="favorite" />\n<span>♥</span>')
+    web.write_text('<Artwork entityId="likes" kind="favorite" />\n<span>♥</span>')
     android.write_text('<string name="likes">❤️ 我喜欢</string>')
     assert [(file, line) for file, line, _ in CHECK["artwork_findings"](tmp_path)] == [
         (web.relative_to(tmp_path).as_posix(), 2),

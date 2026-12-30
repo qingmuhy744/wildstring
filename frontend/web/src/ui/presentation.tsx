@@ -1,7 +1,10 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Select } from './controls';
+import { artworkTone } from './artwork';
 import { Tabs } from './feedback';
 import './presentation.css';
+
+export { Artwork, BookCoverCard } from './artwork';
 
 export function AmbientGlow() {
   return <span className="ws-glow" aria-hidden="true" />;
@@ -109,16 +112,52 @@ export function TwoPaneSplitShell({
   );
 }
 
+// Only detail headers sample a small thumbnail. Quantize to three bits per
+// channel, then mute the most frequent color before tinting the surface.
+function heroColor(image: HTMLImageElement) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 12;
+  const context = canvas.getContext('2d');
+  if (!context) return '';
+  context.drawImage(image, 0, 0, 12, 12);
+  const { data } = context.getImageData(0, 0, 12, 12);
+  const counts = new Uint8Array(512);
+  let most = 0,
+    offset = -1;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const key = (data[i] >> 5) * 64 + (data[i + 1] >> 5) * 8 + (data[i + 2] >> 5);
+    if (++counts[key] > most) {
+      most = counts[key];
+      offset = i;
+    }
+  }
+  if (offset < 0) return '';
+  const [r, g, b] = data.slice(offset, offset + 3);
+  const gray = Math.max(0.3 * 255, Math.min(0.7 * 255, 0.3 * r + 0.59 * g + 0.11 * b));
+  return 'rgb(' + [r, g, b].map((c) => Math.round((c + gray) / 2)).join(' ') + ')';
+}
+
 export function DetailHeroShell({
+  artworkId,
   cover,
   title,
   action,
   children,
   className = '',
   ...props
-}: HeadingProps & { cover?: ReactNode }) {
+}: HeadingProps & { artworkId: string; cover?: ReactNode }) {
   return (
-    <header {...props} className={`ws-detail-hero ${className}`}>
+    <header
+      {...props}
+      className={`ws-detail-hero ${className}`}
+      data-ink={artworkTone(artworkId)}
+      onLoadCapture={({ target, currentTarget }) => {
+        if (target instanceof HTMLImageElement && target.matches('.ws-art > img')) {
+          currentTarget.style.setProperty('--hero-color', heroColor(target));
+        }
+      }}
+    >
       <AmbientGlow />
       {cover}
       {title != null ? (
@@ -148,118 +187,6 @@ export function MediaCard({
       {artwork && <div className="ws-media-art">{artwork}</div>}
       {children}
     </article>
-  );
-}
-
-type ArtworkProps = ComponentProps<'span'> & {
-  kind?: 'favorite' | 'music' | 'podcast' | 'book';
-  author?: string;
-};
-
-const pigments = ['slate', 'forest', 'walnut', 'indigo', 'olive', 'oak'];
-export function ArtworkPlaceholder({
-  kind = 'music',
-  title = '',
-  author,
-  className = '',
-  children,
-  ...rest
-}: ArtworkProps) {
-  let seed = 0;
-  for (const c of title) seed = (seed * 31 + c.charCodeAt(0)) >>> 0;
-  const wave = kind === 'podcast' || (kind === 'music' && seed % 3 === 1);
-  return (
-    <span
-      {...rest}
-      aria-hidden="true"
-      className={`ws-art ws-art-${kind} ${className}`}
-      data-ink={pigments[seed % pigments.length]}
-    >
-      {kind === 'book' ? (
-        <>
-          <span className="ws-book-title">{title}</span>
-          <svg
-            className="ws-book-etch"
-            viewBox="0 0 100 46"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth=".5"
-          >
-            <circle cx={25 + (seed % 48)} cy="14" r="8" />
-            {Array.from({ length: 9 }, (_, i) => (
-              <path
-                key={i}
-                d={`M-4 ${24 + i * 2} Q25 ${6 + i * 4} 51 ${24 + i * 2} T104 ${24 + i * 2}`}
-              />
-            ))}
-          </svg>
-          <span className="ws-book-author">{author}</span>
-        </>
-      ) : (
-        <svg viewBox="0 0 100 100" fill="none" stroke="currentColor">
-          {kind === 'favorite' ? (
-            <path
-              d="M50 72 30 53C11 33 36 17 50 35 64 17 89 33 70 53Z"
-              strokeWidth="4.2"
-              strokeLinejoin="round"
-            />
-          ) : wave ? (
-            <g strokeLinecap="round" strokeWidth="2.4">
-              {Array.from({ length: 17 }, (_, i) => {
-                const delta =
-                  4 +
-                  Math.sin((i * Math.PI) / 16) * (8 + Math.sin(1.15 * i + (seed % 12)) * 10 + 8);
-                return <path key={i} d={`M${18 + i * 4} ${50 - delta}v${delta * 2}`} />;
-              })}
-            </g>
-          ) : (
-            <g transform={`rotate(${(seed % 44) - 22} 50 50)`}>
-              <circle cx="56" cy="52" r="41" fill="var(--art-ink)" strokeOpacity=".15" />
-              {[37, 34, 31, 28, 25, 22, 19].map((r) => (
-                <circle key={r} cx="56" cy="52" r={r} strokeWidth=".45" strokeOpacity=".25" />
-              ))}
-              <circle cx="56" cy="52" r="14" fill="var(--dawn-horizon)" stroke="none" />
-              <circle cx="56" cy="52" r="3" fill="var(--art-ink)" stroke="none" />
-              <path d="M8 78V19H30M13 14H24" strokeWidth="1.35" strokeOpacity=".7" />
-            </g>
-          )}
-        </svg>
-      )}
-      {children}
-    </span>
-  );
-}
-
-export function BookCoverCard({
-  src,
-  title,
-  author,
-  progress,
-  badge,
-  className = '',
-}: {
-  src?: string | null;
-  title: string;
-  author?: string;
-  progress?: number;
-  badge?: ReactNode;
-  className?: string;
-}) {
-  const [failed, setFailed] = useState<string>();
-  return (
-    <span className={`ws-book-cover ${className}`} aria-hidden="true">
-      {src && src !== failed ? (
-        <img alt="" src={src} loading="lazy" onError={() => setFailed(src)} />
-      ) : (
-        <ArtworkPlaceholder kind="book" title={title} author={author} />
-      )}
-      {badge && <span className="ws-book-badge">{badge}</span>}
-      {progress != null && (
-        <span className="ws-book-progress">
-          <span style={{ width: `${Math.max(0, Math.min(1, progress)) * 100}%` }} />
-        </span>
-      )}
-    </span>
   );
 }
 

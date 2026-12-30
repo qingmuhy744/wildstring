@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { libraryUser } from './library-context';
 import { ModalShell } from './ui/overlays';
+import { Artwork } from './ui/artwork';
 import type { ReviewTrack } from './metadata-review';
 
 type Candidate = ReviewTrack['suggestions'][number];
@@ -115,7 +116,7 @@ function FullCover({ src, title, onClose }: { src: string; title: string; onClos
           <button onClick={() => setFailed(false)}>{t('sourcePlugins.retry')}</button>
         </div>
       ) : (
-        <img src={src} alt={title} onError={() => setFailed(true)} />
+        <img className="ws-art-edge" src={src} alt={title} onError={() => setFailed(true)} />
       )}
     </ModalShell>
   );
@@ -165,7 +166,7 @@ export function ReviewCovers({
               <label>
                 {url ? (
                   <img
-                    className="review-cover-frame"
+                    className="review-cover-frame ws-art-edge"
                     src={url}
                     alt={
                       cover
@@ -174,7 +175,13 @@ export function ReviewCovers({
                     }
                   />
                 ) : (
-                  <span className="review-cover-frame">{t('metadataReview.noCover')}</span>
+                  <span
+                    className="review-cover-frame"
+                    role="img"
+                    aria-label={t('metadataReview.noCover')}
+                  >
+                    <Artwork entityId={track.id} />
+                  </span>
                 )}
                 <span className="review-cover-option">
                   <input

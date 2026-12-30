@@ -360,6 +360,9 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+.shelf-volumes:not([data-sparse]) li:has(.bookshelf-card-actions) {
+  --audio-badge-inset: auto auto 5% 6%;
+}
 .shelf-volumes[data-sparse] {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr));
   gap: 20px;

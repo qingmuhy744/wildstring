@@ -11,20 +11,31 @@
     inset: 0 0 auto;
     block-size: min(26rem, 48vh);
     pointer-events: none;
-    background:
-      radial-gradient(ellipse 64% 88% at 12% 0, rgb(var(--accent-rgb) / 8%), transparent 78%),
-      radial-gradient(
-        ellipse 55% 72% at 96% 0,
-        color-mix(in srgb, var(--dawn-horizon) 6%, transparent),
-        transparent 80%
-      );
+    background: radial-gradient(
+      ellipse 64% 88% at 12% 0,
+      rgb(var(--accent-rgb) / 4%),
+      transparent 78%
+    );
     mask-image: linear-gradient(to right, transparent, black 9%, black 92%, transparent);
   }
   .library > .ws-browse > .ws-glow {
     inset-block-start: calc(0px - var(--shell-top-pad, 0px));
   }
   .ws-detail-hero > .ws-glow {
+    --tint: var(--art-glow);
+    --hero-opacity: 8%;
     max-block-size: 100%;
+    background: radial-gradient(
+      ellipse 68% 88% at 14% 0,
+      color-mix(in srgb, var(--tint) var(--hero-opacity), transparent),
+      transparent 75%
+    );
+  }
+  .ws-detail-hero:has(.ws-art-loaded, .ws-art-square) > .ws-glow {
+    --tint: var(--hero-color, var(--art-glow));
+  }
+  .ws-detail-hero:has(.ws-art-favorite) > .ws-glow {
+    color-scheme: dark;
   }
   .ws-page-header,
   .ws-section-heading,
@@ -216,47 +227,76 @@
     max-inline-size: 100%;
   }
   .ws-art {
-    --pigment: var(--art-slate);
+    container-type: inline-size;
     position: relative;
     display: grid;
     place-items: center;
     overflow: hidden;
     inline-size: 100%;
     block-size: 100%;
-    aspect-ratio: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
     border-radius: inherit;
-    color: var(--art-paper);
-    background: linear-gradient(
-      150deg,
-      color-mix(in srgb, var(--pigment) 84%, var(--art-paper)),
-      var(--pigment) 45%,
-      var(--art-ink)
-    );
     user-select: none;
   }
-  .ws-art[data-ink='forest'] {
-    --pigment: var(--art-forest);
+  .ws-art::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 var(--hairline) var(--art-rim);
   }
-  .ws-art[data-ink='walnut'] {
-    --pigment: var(--art-walnut);
-  }
-  .ws-art[data-ink='indigo'] {
-    --pigment: var(--art-indigo);
-  }
-  .ws-art[data-ink='olive'] {
-    --pigment: var(--art-olive);
-  }
-  .ws-art[data-ink='oak'] {
-    --pigment: var(--art-oak);
-  }
-  .ws-art.ws-art-favorite {
+  .ws-art[data-ink] {
+    color: var(--art-icon);
     background:
-      radial-gradient(ellipse at 18% 0%, var(--sunset-hill), transparent 62%),
-      linear-gradient(140deg, var(--art-clay), var(--art-garnet));
+      radial-gradient(
+        ellipse 56% 56% at 88% 83%,
+        color-mix(in srgb, var(--art-glow) 17%, transparent),
+        transparent
+      ),
+      radial-gradient(ellipse 86% 86% at 30% 25%, var(--art-glow), var(--art-shade));
   }
   .ws-art > svg {
+    position: absolute;
+    inline-size: 34%;
+    block-size: auto;
+  }
+  @container (max-width: 64px) {
+    .ws-art > svg {
+      inline-size: 45%;
+    }
+  }
+  .ws-art > img {
+    position: absolute;
+    inset: 0;
     inline-size: 100%;
     block-size: 100%;
+    object-fit: var(--art-fit, cover);
+  }
+  .ws-art[data-ink] > img,
+  .ws-art:not(.ws-art-square) > canvas {
+    visibility: hidden;
+  }
+  .ws-art > canvas {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+  .ws-art-square > img {
+    margin: auto;
+    inline-size: 82%;
+    block-size: auto;
+    aspect-ratio: 1;
+    border-radius: var(--radius-sm);
+    box-shadow: var(--book-shadow);
+    object-fit: contain;
+  }
+  .ws-art-square > img,
+  .ws-art-edge {
+    outline: var(--hairline) solid var(--art-rim);
+    outline-offset: calc(0px - var(--hairline));
   }
   .ws-book-cover {
     display: block;
@@ -269,65 +309,12 @@
     background: var(--surface-low);
     box-shadow: var(--book-shadow);
   }
-  .ws-book-cover::after {
+  .ws-book-cover > .ws-art {
     position: absolute;
-    content: '';
     inset: 0;
-    background: linear-gradient(
-      90deg,
-      rgb(255 255 255 / 22%),
-      rgb(0 0 0 / 16%) 2%,
-      transparent 5%,
-      rgb(0 0 0 / 14%) 6%,
-      rgb(255 255 255 / 17%) 6.6%,
-      transparent 8%
-    );
-    pointer-events: none;
   }
-  .ws-book-cover > img {
-    display: block;
-    inline-size: 100%;
-    block-size: 100%;
-    object-fit: cover;
-  }
-  .ws-art-book {
-    container-type: inline-size;
-    aspect-ratio: 2/3;
-    align-items: start;
-    justify-items: start;
-    grid-template-rows: 1fr auto auto;
-    padding: 14% 10% 11% 15%;
-    text-align: start;
-    background: linear-gradient(
-      155deg,
-      var(--pigment),
-      color-mix(in srgb, var(--pigment) 30%, var(--art-ink))
-    );
-  }
-  .ws-art .ws-book-etch {
-    opacity: 0.58;
-    block-size: auto;
-    margin-block-end: 12%;
-  }
-  .ws-book-title,
-  .ws-book-author {
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    font-family: var(--font-serif);
-  }
-  .ws-book-title {
-    font-size: clamp(var(--text-xs), 16cqi, var(--text-2xl));
-    font-weight: 600;
-    letter-spacing: 0.055em;
-    line-height: 1.4;
-    -webkit-line-clamp: 3;
-  }
-  .ws-book-author {
-    font-size: clamp(var(--text-xs), 9cqi, var(--text-md));
-    letter-spacing: 0.07em;
-    -webkit-line-clamp: 1;
+  .ws-book-cover:has(.ws-art-square) > .ws-book-badge {
+    display: none;
   }
   .ws-book-progress {
     position: absolute;
@@ -350,5 +337,12 @@
     background: rgb(20 19 17 / 78%);
     color: var(--art-paper);
     border-radius: 50%;
+  }
+  .ws-art-square > .ws-book-badge {
+    inline-size: min(var(--control-sm), 23%);
+    inset: var(--audio-badge-inset, auto 6% 5% auto);
+  }
+  .ws-art-square > .ws-book-badge > svg {
+    inline-size: 62%;
   }
 }

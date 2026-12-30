@@ -29,6 +29,7 @@ import {
   type PlaybackPlan,
   type Track,
 } from './api';
+import { Artwork } from './ui/artwork';
 import { Cover, coverUrl } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
@@ -3015,13 +3016,13 @@ function BookPlayerBarContent({
           aria-label={t('bookStage.open')}
           title={t('bookStage.open')}
         >
-          {book.has_cover ? (
-            <img className="cover" src={`/api/v1/books/${book.id}/cover`} alt="" />
-          ) : (
-            <span className="playing-art-placeholder" aria-hidden="true">
-              <Icon name="book" />
-            </span>
-          )}
+          <span className="cover">
+            <Artwork
+              entityId={book.id}
+              kind="audiobook"
+              src={book.has_cover ? `/api/v1/books/${book.id}/cover` : undefined}
+            />
+          </span>
         </button>
         <div className="now-playing-text">
           <strong title={chapter?.title || book.title}>
@@ -3306,13 +3307,11 @@ export function PlayerBar({
               {current ? (
                 <Cover
                   trackId={current.id}
-                  title={current.album || current.title}
+                  entityId={current.podcast_id}
                   source={current.cover_url}
                 />
               ) : (
-                <span className="playing-art-placeholder" aria-hidden="true">
-                  <Icon name="album" />
-                </span>
+                <Artwork entityId="idle" />
               )}
               {current && (
                 <span className="expand-art" aria-hidden="true">

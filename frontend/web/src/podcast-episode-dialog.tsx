@@ -57,7 +57,7 @@ export function PodcastEpisodeDialog({
       <header className="episode-dialog-header">
         <div className="episode-dialog-identity">
           <div className="episode-dialog-cover" aria-hidden="true">
-            <PodcastCover src={podcast.cover_url} />
+            <PodcastCover entityId={podcast.id} src={podcast.cover_url} />
           </div>
           <div className="episode-dialog-heading">
             <span className="episode-dialog-programme">{podcast.title}</span>

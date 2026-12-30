@@ -597,7 +597,7 @@ export function MetadataEditor({
     >
       <div className="scroll-dialog-header song-header">
         <div className="song-identity">
-          <Cover trackId={track.id} title={track.title} source={track.cover_url} />
+          <Cover trackId={track.id} source={track.cover_url} />
           <div>
             <h2 className="ellipsis" title={track.title}>
               {track.title}

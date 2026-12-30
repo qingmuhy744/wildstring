@@ -328,7 +328,7 @@ export function NowPlaying({
                 >
                   <Cover
                     trackId={current.id}
-                    title={current.album || current.title}
+                    entityId={current.podcast_id}
                     size={768}
                     className="fullscreen-cover"
                     onImage={paint}
@@ -547,7 +547,12 @@ export function NowPlaying({
           >
             ×
           </button>
-          <Cover trackId={current.id} title={current.title} size={768} source={current.cover_url} />
+          <Cover
+            trackId={current.id}
+            entityId={current.podcast_id}
+            size={768}
+            source={current.cover_url}
+          />
         </ModalShell>
       )}
     </>

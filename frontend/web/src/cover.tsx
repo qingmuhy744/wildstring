@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { offlineCover, usingOfflineAccess } from './offline';
-import { ArtworkPlaceholder } from './ui/presentation';
+import { Artwork, type ArtworkKind } from './ui/artwork';
 
 const podcastCovers = new Map<string, string>();
 
@@ -43,14 +43,16 @@ export function useArtworkBackdrop(source?: string) {
 
 export function Cover({
   trackId,
-  title = '',
+  entityId = trackId,
+  kind = trackId.startsWith('podcast_ep_') ? 'podcast' : 'music',
   size = 96,
   className = '',
   source = '',
   onImage,
 }: {
   trackId: string;
-  title?: string;
+  entityId?: string;
+  kind?: ArtworkKind;
   size?: number;
   className?: string;
   source?: string;
@@ -86,31 +88,16 @@ export function Cover({
   }, [trackId, failed, source]);
   const url = coverUrl(trackId, size, source);
   const src = source || local || (url && revision ? `${url}&revision=${revision}` : url);
-  const hasFailed = !src || failed === src;
   return (
     <span className={`cover ${className}`} aria-hidden="true">
-      {hasFailed ? (
-        <ArtworkPlaceholder
-          kind={trackId.startsWith('podcast_ep_') ? 'podcast' : 'music'}
-          title={title}
-        />
-      ) : (
-        <>
-          <ArtworkPlaceholder
-            kind={trackId.startsWith('podcast_ep_') ? 'podcast' : 'music'}
-            title={title}
-            style={{ position: 'absolute', inset: 0 }}
-          />
-          <img
-            src={src}
-            alt=""
-            loading={size >= 768 ? 'eager' : 'lazy'}
-            decoding="async"
-            onLoad={onImage && ((event) => onImage(event.currentTarget))}
-            onError={() => setFailed(src)}
-          />
-        </>
-      )}
+      <Artwork
+        entityId={entityId}
+        kind={kind}
+        src={src}
+        loading={size >= 768 ? 'eager' : 'lazy'}
+        onImage={onImage}
+        onError={() => setFailed(src)}
+      />
     </span>
   );
 }

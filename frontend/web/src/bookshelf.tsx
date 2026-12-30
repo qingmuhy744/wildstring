@@ -2060,11 +2060,12 @@ export function Bookshelf({
         <div className="book-detail">
           <DetailHeroShell
             className="book-detail-hero"
+            artworkId={selected.id}
             cover={
               <BookCoverCard
                 className="book-detail-cover"
-                title={selected.title}
-                author={selected.authors?.join(' · ')}
+                entityId={selected.id}
+                audiobook={selected.has_audiobook}
                 src={selected.has_cover ? `/api/v1/books/${selected.id}/cover` : undefined}
               />
             }
@@ -3133,8 +3134,8 @@ export function Bookshelf({
                       >
                         <BookCoverCard
                           className="bookshelf-card-cover bookshelf-series-stack"
-                          title={book.series_name}
-                          author={book.authors.join(' · ')}
+                          entityId={book.cover_book_id || book.series_name}
+                          audiobook={book.has_audiobook}
                           src={
                             book.has_cover && book.cover_book_id
                               ? `/api/v1/books/${book.cover_book_id}/cover`
@@ -3220,8 +3221,8 @@ export function Bookshelf({
                         {selecting && <span className="bookshelf-card-check" aria-hidden="true" />}
                         <BookCoverCard
                           className="bookshelf-card-cover"
-                          title={book.title}
-                          author={book.authors?.join(' · ')}
+                          entityId={book.id}
+                          audiobook={book.has_audiobook}
                           src={book.has_cover ? `/api/v1/books/${book.id}/cover` : undefined}
                           progress={
                             book.resume_kind === 'listening'

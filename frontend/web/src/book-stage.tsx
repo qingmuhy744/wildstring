@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ListeningRecap } from './book-listening-recap';
 import { useArtworkBackdrop } from './cover';
-import { ArtworkPlaceholder } from './ui/presentation';
+import { Artwork } from './ui/artwork';
 import { Icon } from './icons';
 import { api, time } from './api';
 import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
@@ -605,19 +605,17 @@ export default function BookStage({
       <div className="book-stage-layout">
         <section className="book-stage-left">
           <div className="book-stage-art">
-            {book.has_cover ? (
-              <img
-                src={'/api/v1/books/' + encodeURIComponent(book.id) + '/cover'}
-                alt=""
-                onLoad={(event) => paint(event.currentTarget)}
-              />
-            ) : (
-              <ArtworkPlaceholder
-                kind="book"
-                title={book.title}
-                author={book.authors?.join(' · ')}
-              />
-            )}
+            <Artwork
+              entityId={book.id}
+              kind="audiobook"
+              src={
+                book.has_cover
+                  ? '/api/v1/books/' + encodeURIComponent(book.id) + '/cover'
+                  : undefined
+              }
+              loading="eager"
+              onImage={paint}
+            />
           </div>
           <div>
             <h2>{chapter?.title ?? book.title}</h2>

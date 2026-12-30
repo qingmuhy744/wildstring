@@ -104,7 +104,7 @@ function DailyMosaic({ tracks }: { tracks: Track[] }) {
   return (
     <div className={`daily-mosaic ${shown.length === 4 ? 'is-grid' : ''}`} aria-hidden="true">
       {shown.map((track) => (
-        <Cover key={track.id} trackId={track.id} title={track.title} />
+        <Cover key={track.id} trackId={track.id} />
       ))}
     </div>
   );
@@ -239,7 +239,7 @@ function Choices({
               String(index + 1).padStart(2, '0')
             )}
           </span>
-          <Cover trackId={track.id} title={track.title} />
+          <Cover trackId={track.id} />
           <button
             className="track-title"
             title={

@@ -1160,9 +1160,6 @@
     "targetCover": "将采用的封面",
     "trackInfo": "歌曲：{{title}} · 来源：{{provider}}"
   },
-  "defaultArtwork": {
-    "changeCover": "点击更换封面"
-  },
   "diagnostics": {
     "captureStack": "记录诊断调用栈",
     "chainTruncated": "异常链超过 5 个，后续已省略。",
@@ -4696,7 +4693,6 @@
     "actionOpen": "打开节目",
     "adding": "正在添加…",
     "backToResults": "← 返回结果",
-    "defaultShowLetter": "节",
     "episodeCount": "{{count}} 集",
     "explicitBadge": "成人",
     "explicitHidden": "已按管理员设置隐藏 {{count}} 个含成人内容的节目。",

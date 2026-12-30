@@ -166,7 +166,7 @@ export function OfflinePanel({
       <div className="offline-list">
         {records.map((record) => (
           <article className="offline-track" key={record.track.id}>
-            <Cover trackId={record.track.id} title={record.track.title} />
+            <Cover trackId={record.track.id} />
             <div>
               <button
                 className="track-title"

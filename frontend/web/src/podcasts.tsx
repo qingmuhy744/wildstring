@@ -1460,9 +1460,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         <TwoPaneSplitShell
           className="podcast-detail-view"
           sidebar={
-            <DetailHeroShell ref={showHeader} className="podcast-meta-card">
+            <DetailHeroShell
+              artworkId={selectedPodcast.id}
+              ref={showHeader}
+              className="podcast-meta-card"
+            >
               <div className="podcast-meta-cover" aria-hidden="true">
-                <PodcastCover name={selectedPodcast.title} src={selectedPodcast.cover_url} />
+                <PodcastCover entityId={selectedPodcast.id} src={selectedPodcast.cover_url} />
               </div>
               <div className="podcast-meta-info">
                 <h1>{selectedPodcast.title}</h1>
@@ -2219,7 +2223,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 >
                   <div className="podcast-card-cover">
                     <PodcastCover
-                      name={p.title}
+                      entityId={p.id}
                       src={coverStatus[p.cover_url] === 'failed' ? undefined : p.cover_url}
                       onLoad={
                         coverStatus[p.cover_url] === 'retrying'

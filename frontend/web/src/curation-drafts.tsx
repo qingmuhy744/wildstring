@@ -275,12 +275,17 @@ export function CurationDraftPreview({
         <div className="cover-draft-images">
           {current && draft.before?.has_cover === true && targetItems.length <= 1 && (
             <figure>
-              <img src={`/api/v1/${current}`} alt={t('curationDrafts.currentCoverAlt')} />
+              <img
+                className="ws-art-edge"
+                src={`/api/v1/${current}`}
+                alt={t('curationDrafts.currentCoverAlt')}
+              />
               <figcaption>{t('curationDrafts.currentCoverRealtime')}</figcaption>
             </figure>
           )}
           <figure>
             <img
+              className="ws-art-edge"
               src={`/api/v1/agent/drafts/${encodeURIComponent(draft.id)}/cover-preview?v=${draft.version}`}
               alt={t('curationDrafts.draftCoverAlt')}
               onLoad={() => {
