@@ -261,7 +261,7 @@ internal data class TrackSelection(
                 else -> R.string.catalog_empty
             }),
             Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state.loading && !state.hasContent) CatalogSkeleton(state.kind, tab = state.tab, musicRoot = state.isMusicRoot)
+        if (delayedSkeleton(state.loading && !state.hasContent)) CatalogSkeleton(state.kind, tab = state.tab, musicRoot = state.isMusicRoot)
     }
 }
 

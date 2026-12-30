@@ -74,7 +74,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                 Text(podcast.title, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(WildStringSpacing.related))
                 val current = value
-                if (current == null && error == null) Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                if (delayedSkeleton(current == null && error == null)) Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                     SkeletonLine(widthFraction = .35f)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         SkeletonLine(Modifier.weight(1f))
@@ -328,12 +328,13 @@ fun PodcastDownloadQueueDialog(
                 }
 
                 val info = queueInfo
+                val showSkeleton = delayedSkeleton(info == null && error == null)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (info == null && error == null) {
-                        items(4) {
+                        if (showSkeleton) items(4) {
                             Surface(shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     SkeletonBlock(Modifier.size(44.dp))

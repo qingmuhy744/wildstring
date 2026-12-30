@@ -1,24 +1,34 @@
 package com.wildstring.app
 
+import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.Room
 import coil.ImageLoader
 import coil.decode.DataSource
 import coil.intercept.Interceptor
 import coil.request.SuccessResult
 import com.wildstring.app.data.*
+import com.wildstring.app.playback.*
+import com.wildstring.app.ui.MusicViewModel
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadow.api.Shadow
 
 /** All requests terminate in memory, including optional account features and cover art. */
-internal class ScreenLibrary {
+internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
     val account = Account("listener", "林间来信")
     private val albums = listOf(
         "岸边来信", "白露", "晨间渡口", "冬日慢车", "风从山南来", "旷野回声", "蓝调时分",
@@ -37,7 +47,7 @@ internal class ScreenLibrary {
         .mapIndexed { i, name -> Playlist("list-$i", name, "manual", 1, 10 + i, tracks[i].id) }
     private val chapters = listOf("渡口的石阶", "潮汐的刻度", "灯塔以北", "漂来的种子", "远处的群岛", "松林与海")
         .mapIndexed { i, name -> BookChapter(i, name) }
-    private val bookLibrary = BookLibrary("book", "藏书", role = LibraryRole.Contributor, displayed = true)
+    @Volatile var bookLibrary = BookLibrary("book", "藏书", role = LibraryRole.Contributor, displayed = true)
     private val titles = listOf(
         "海岸地理笔记", "北方的旷野", "和树木一起过冬", "无声之城", "寻找古老的河流", "一个人的岛屿",
         "漫长的白昼", "远山来客", "城南的旧书店", "最后一班渡轮", "星图", "山顶的气象站",
@@ -76,7 +86,9 @@ internal class ScreenLibrary {
     private val gson = networkGson()
     val client = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
-        val data = when (request.url.encodedPath.removePrefix("/api/v1/")) {
+        val path = request.url.encodedPath.removePrefix("/api/v1/")
+        beforeRequest(path)
+        val data = when (path) {
             "auth/status" -> AuthStatus(configured = true, authenticated = true, user = account)
             "auth/avatar/info" -> emptyMap<String, String>()
             "agent/access" -> mapOf("enabled" to false)
@@ -84,7 +96,7 @@ internal class ScreenLibrary {
             "sharing" -> Sharing(listOf(
                 SharingSpace("music", "music", "唱片", LibraryRole.Viewer, displayed = true, requireConfirmation = false),
                 SharingSpace("book", bookLibrary.id, bookLibrary.name, LibraryRole.Contributor,
-                    displayed = true, requireConfirmation = false, storageMode = bookLibrary.storageMode),
+                    displayed = bookLibrary.displayed, requireConfirmation = false, storageMode = bookLibrary.storageMode),
                 SharingSpace("podcast", "podcast", "电台", LibraryRole.Viewer, displayed = true, requireConfirmation = false),
             ))
             "tracks" -> Page(tracks, tracks.size, 6, 0)
@@ -101,7 +113,7 @@ internal class ScreenLibrary {
             "playlists" -> Page(playlists, playlists.size, CATALOG_PAGE_SIZE, 0)
             "missing-tracks" -> Page<MissingTrack>(emptyList(), 0, 50, 0)
             "book-libraries" -> BookItems(listOf(bookLibrary))
-            "books" -> BookItems(books)
+            "books" -> BookItems(if (bookLibrary.displayed) books else emptyList())
             "books/book-0" -> books.first()
             "books/book-0/ebook/manifest" -> BookManifest(chapters, "synthetic")
             "books/book-0/chapter-progress" -> BookChapterHistory(emptyMap(), emptyMap(), emptySet())
@@ -116,6 +128,41 @@ internal class ScreenLibrary {
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (data == null) 404 else 200)
             .message("Fixture").body(gson.toJson(data).toResponseBody("application/json".toMediaType())).build()
     }.build()
+
+    fun createViewModel(activity: ComponentActivity): MusicViewModel {
+        val context = activity.application
+        AppLanguage.install(context)
+        shadowOf(context).declareComponentUnbindable(ComponentName(context, PlaybackService::class.java))
+        val session = SessionStore(context).apply {
+            configure("https://screens.invalid/", false)
+            write("wildstring_session=synthetic; Path=/; Max-Age=3600")
+            bindAccount(this@ScreenLibrary.account)
+        }
+        val settings = AppSettings(context)
+        val cache = ClientCache(context, session, settings)
+        val database = Room.inMemoryDatabaseBuilder(context, QueueDatabase::class.java).build()
+        val downloads = OfflineDownloads(context, session, client)
+        val repo = Repository(context, session, client, database, cache, settings, downloads)
+        val images = images(context)
+        // A paused UI never reads audio. Avoid opening Media3's separate on-disk cache and database.
+        val audioCache = Shadow.newInstanceOf(AudioCache::class.java)
+        val factory = viewModelFactory {
+            initializer {
+                MusicViewModel(
+                    repo, images, settings, CastSessionBinding(), PlaybackSharing(context, repo),
+                    PodcastProgress(context, repo), SleepTimer(), audioCache,
+                    PlaybackHealth(), PlaybackResolver(session, client, cache, downloads), context,
+                ).apply {
+                    // The Compose rule destroys the activity and clears this ViewModel after each test.
+                    addCloseable {
+                        images.shutdown()
+                        database.close()
+                    }
+                }
+            }
+        }
+        return ViewModelProvider(activity, factory)[MusicViewModel::class.java]
+    }
 
     fun images(context: Context): ImageLoader {
         // A distinct, synchronous image for each title keeps Coil's loading frames out of the baselines.

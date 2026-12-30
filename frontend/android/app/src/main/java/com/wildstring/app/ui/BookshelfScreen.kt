@@ -175,6 +175,12 @@ internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt
     return MultipartBody.Part.createFormData("file", name, body)
 }
 
+/** Replacing this snapshot detaches requests from the old session or library permissions. */
+internal class ShelfSnapshot(val owner: String?) {
+    val books = mutableStateOf<List<BookSummary>?>(null)
+    var libraries by mutableStateOf<List<BookLibrary>?>(null)
+}
+
 private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 
 @Composable
@@ -192,7 +198,9 @@ internal fun BookshelfScreen(
     val repository = vm.repository
     val vmState by vm.state.collectAsStateWithLifecycle()
     val bookPlaybackState by vm.bookPlayback.state.collectAsStateWithLifecycle()
-    val owner = repository.session.storageScope()
+    val shelf = vm.shelf
+    val (profile, owner) = repository.session.storageState() ?: return
+    if (shelf.owner != profile) return
     val gson = remember { Gson() }
     val context = LocalContext.current
     val coverLoader = remember(repository, owner) {
@@ -204,9 +212,9 @@ internal fun BookshelfScreen(
     DisposableEffect(coverLoader) { onDispose { coverLoader.shutdown() } }
 
     val gridState = key(owner) { rememberLazyListState() }
-    var books by remember(owner) { mutableStateOf<List<BookSummary>?>(null) }
-    var bookLibraries by remember(owner) { mutableStateOf<List<BookLibrary>>(emptyList()) }
-    var librariesLoaded by remember(owner) { mutableStateOf(false) }
+    var books by shelf.books
+    val bookLibraries = shelf.libraries.orEmpty()
+    val librariesLoaded = shelf.libraries != null
     var librariesFailed by remember(owner) { mutableStateOf(false) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var readerId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
@@ -276,23 +284,21 @@ internal fun BookshelfScreen(
                     BookAction.Delete -> {
                         if (book.role == LibraryRole.Manager) repository.api().trashBook(book.id, requestOwner)
                         else repository.api().withdrawBook(book.id, requestOwner)
-                        if (owner != null) repository.database.books().deleteBook(owner, book.id)
+                        repository.database.books().deleteBook(owner, book.id)
                         books = books?.filterNot { it.id == book.id }
                         selectedId = null
                     }
                     BookAction.Rescan -> {
                         repository.api().rescanBook(book.id, requestOwner)
-                        if (owner != null) {
-                            repository.database.books().clearBookChapters(owner, book.id)
-                            repository.database.books().clearBookAudioChapters(owner, book.id)
-                            repository.database.books().clearBookProgress(owner, book.id)
-                        }
+                        repository.database.books().clearBookChapters(owner, book.id)
+                        repository.database.books().clearBookAudioChapters(owner, book.id)
+                        repository.database.books().clearBookProgress(owner, book.id)
                         coverRev++
                     }
                     BookAction.ClearProgress, BookAction.Complete -> {
                         if (action == BookAction.ClearProgress) repository.api().clearBookProgress(book.id, requestOwner)
                         else repository.api().completeBook(book.id, requestOwner)
-                        if (owner != null) repository.database.books().clearBookProgress(owner, book.id)
+                        repository.database.books().clearBookProgress(owner, book.id)
                     }
                 }
                 reload++
@@ -453,19 +459,26 @@ internal fun BookshelfScreen(
         }
     }
 
-    LaunchedEffect(owner, reload, vmState.shelfRevision, vmState.sharing.data?.spaces) {
+    LaunchedEffect(shelf, reload, vmState.shelfRevision, vmState.sharing.data?.spaces) {
         error = false
         librariesFailed = false
         try {
-            bookLibraries = repository.api().bookLibraries().items
-            librariesLoaded = true
-            val visibleLibraries = bookLibraries.filter { it.displayed }
+            val libraries = repository.api().bookLibraries().items
+            if (shelf.libraries != null && shelf.libraries != libraries) books = null
+            shelf.libraries = libraries
+            val visibleLibraries = libraries.filter { it.displayed }
             if (visibleLibraries.size < 2 || visibleLibraries.none { it.id == filters.library }) {
                 filters = filters.withLibrary(null)
             }
         } catch (cause: CancellationException) {
             throw cause
-        } catch (_: Exception) {
+        } catch (cause: Exception) {
+            if (cause is HttpException && cause.code() in setOf(401, 403)) {
+                shelf.libraries = null
+                books = null
+                error = true
+                return@LaunchedEffect
+            }
             librariesFailed = true
         }
         try {
@@ -481,28 +494,31 @@ internal fun BookshelfScreen(
             all.firstOrNull { it.id == bookPlaybackState.book?.id }?.let { updated ->
                 vm.bookPlayback.refreshBookSummary(updated)
             }
-            if (owner != null) {
-                repository.database.books().replaceBooks(
-                    owner,
-                    withContext(Dispatchers.Default) { all.map { BookEntity(owner, it.id, gson.toJson(it)) } },
-                )
-            }
+            repository.database.books().replaceBooks(
+                owner,
+                withContext(Dispatchers.Default) { all.map { BookEntity(owner, it.id, gson.toJson(it)) } },
+            )
         } catch (_: IOException) {
-            val cached = owner?.let { key ->
-                val rows = repository.database.books().books(key)
-                withContext(Dispatchers.Default) { rows.map { gson.fromJson(it.payload, BookSummary::class.java) } }
-            }.orEmpty()
-            books = cached.filter { book ->
-                !librariesLoaded || bookLibraries.any { it.id == book.libraryId && it.displayed }
-            }.ifEmpty { null }
+            if (books == null) {
+                val rows = repository.database.books().books(owner)
+                val cached = withContext(Dispatchers.Default) { rows.map { gson.fromJson(it.payload, BookSummary::class.java) } }
+                books = cached.filter { book ->
+                    shelf.libraries?.any { it.id == book.libraryId && it.displayed }
+                        ?: vmState.sharing.data?.spaces?.any { it.kind == "book" && it.id == book.libraryId && it.displayed }
+                        ?: true
+                }.ifEmpty { null }
+            }
             error = true
-        } catch (_: HttpException) {
-            books = null
+        } catch (cause: HttpException) {
+            if (cause.code() in setOf(401, 403, 404)) {
+                books = null
+                shelf.libraries = null
+            }
             error = true
         }
     }
 
-    LaunchedEffect(owner) {
+    LaunchedEffect(shelf) {
         repository.bookProgressSaved.collect { saved ->
             if (saved.profile != repository.session.cacheScope()) return@collect
             val current = books?.firstOrNull { it.id == saved.bookId } ?: return@collect
@@ -512,9 +528,7 @@ internal fun BookshelfScreen(
             val updated = current.withSavedProgress(saved, chapterTitle)
             books = books?.map { if (it.id == updated.id) updated else it }
             vm.bookPlayback.refreshBookSummary(updated)
-            if (owner != null) {
-                repository.database.books().updateBook(owner, updated.id, gson.toJson(updated))
-            }
+            repository.database.books().updateBook(owner, updated.id, gson.toJson(updated))
         }
     }
 
@@ -862,10 +876,10 @@ internal fun BookshelfScreen(
                             }
                         }
                     }
-                } else if (visible == null && !error) {
+                } else if (delayedSkeleton(visible == null && !error)) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(cardMinWidth),
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("books-skeleton"),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {

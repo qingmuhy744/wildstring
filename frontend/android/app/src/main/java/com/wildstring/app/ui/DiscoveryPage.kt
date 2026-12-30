@@ -250,7 +250,7 @@ internal fun DiscoveryPage(
                 DiscoveryTrackRow(vm, song, "recent", columns, play) { trackActions(song) }
             }
         }
-        if (empty && state.loading && home == null && state.homeError == null) DiscoverySkeleton(cardWidth, coverWidth, columns)
+        if (delayedSkeleton(empty && state.loading && home == null && state.homeError == null)) DiscoverySkeleton(cardWidth, coverWidth, columns)
     }
 }
 

@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
             action.message = null
         }
     }
+    val showSkeleton = delayedSkeleton(action.busy && preferences == null)
     LazyColumn(Modifier.fillMaxSize().imePadding().testTag("agent-research"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text(stringResource(R.string.ai_usage), style = MaterialTheme.typography.titleLarge)
@@ -79,7 +80,7 @@ import kotlinx.coroutines.launch
             }
             ActionStatus(action)
         }
-        if (action.busy && preferences == null) item { AgentSkeleton(cardCount = 2) }
+        if (showSkeleton) item { AgentSkeleton(cardCount = 2) }
         item {
             HorizontalDivider()
             Text(stringResource(R.string.research_context_memory), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)

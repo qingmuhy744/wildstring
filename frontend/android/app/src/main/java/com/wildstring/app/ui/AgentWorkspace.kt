@@ -146,7 +146,7 @@ internal fun SimpleNotificationsSheet(
     var refreshing by remember(owner) { mutableStateOf(false) }
     val refreshLabel = stringResource(R.string.agent_ws_refresh_notifications)
     val initialLoading = state.loading && !action.busy && (!valid || (state.supported == null && state.items.isEmpty()))
-    val showSkeleton = if (phone) delayed(initialLoading && !refreshing, 320) else initialLoading
+    val showSkeleton = if (phone) delayed(initialLoading && !refreshing, 320) else delayedSkeleton(initialLoading)
     val canAct = !action.busy && !refreshing && (!state.loading || (phone && state.supported == true))
 
     LaunchedEffect(owner) {
@@ -321,6 +321,7 @@ internal fun SimpleNotificationsSheet(
     val visible = drafts.filter { when (filter) { "pending" -> isPending(it); "history" -> !isPending(it); else -> true } }
         .sortedWith(compareByDescending<JsonObject> { it.text("updated_at").ifBlank { it.text("created_at") } }.thenByDescending { it.text("id") })
     LaunchedEffect(selectedId) { action.run { load() }; if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null }
+    val showSkeleton = delayedSkeleton(action.busy && drafts.isEmpty())
     LazyColumn(Modifier.fillMaxSize().testTag("agent-drafts"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_drafts_title), Modifier.weight(1f), fontWeight = FontWeight.Medium); IconButton({ scope.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_drafts)) } }
@@ -332,7 +333,7 @@ internal fun SimpleNotificationsSheet(
             Text(stringResource(R.string.agent_ws_drafts_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             ActionStatus(action)
         }
-        if (action.busy && drafts.isEmpty()) item { AgentSkeleton() }
+        if (showSkeleton) item { AgentSkeleton() }
         if (!action.busy && visible.isEmpty() && action.message == null) item { AgentEmpty(when (filter) { "pending" -> stringResource(R.string.agent_ws_empty_drafts_pending); "history" -> stringResource(R.string.agent_ws_empty_drafts_history); else -> stringResource(R.string.agent_ws_empty_drafts_all) }) }
         items(visible, key = { it.text("id") }) { draft ->
             val kindLabel = draftKindLabel(draft.text("kind"))

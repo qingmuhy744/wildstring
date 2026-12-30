@@ -2855,7 +2855,7 @@ private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifie
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     Box(modifier, contentAlignment = Alignment.Center) {
         when {
-            state.lyricsLoading && state.lyrics.lines.isEmpty() -> LyricsSkeleton()
+            state.lyricsLoading && state.lyrics.lines.isEmpty() -> if (delayedSkeleton(true)) LyricsSkeleton()
             state.lyricsLoading -> {
                 LyricViewport(state.lyrics, position, vm::seek, onBlank, Modifier.fillMaxSize(), onArtwork,
                     followDelayMs = preferences.lyricFollowSeconds * 1_000L, playing = state.playing,
