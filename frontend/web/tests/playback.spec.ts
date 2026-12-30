@@ -291,21 +291,27 @@ test('播放页艺人入口和专辑加载反馈可用', async ({ page }) => {
 
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
   await page.route('**/api/v1/albums/*', async (route) => {
-    if (!route.request().url().includes('/tracks?')) await page.waitForTimeout(300);
+    await pending;
     await route.continue();
-  });
-  const albumResponse = page.waitForResponse((response) => {
-    const pathname = new URL(response.url()).pathname;
-    return /\/api\/v1\/albums\/[^/]+$/.test(pathname) && response.ok();
   });
   await page
     .getByRole('dialog', { name: '全屏播放', exact: true })
     .getByRole('button', { name: '查看所属专辑 合成测试专辑', exact: true })
     .click();
   const skeleton = page.getByRole('status', { name: '正在加载专辑', exact: true });
-  await expect(skeleton).toBeVisible();
-  await albumResponse;
+  await expect(skeleton).toBeAttached();
+  const reserved = await skeleton.boundingBox();
+  await page.clock.runFor(149);
+  await expect(skeleton).toHaveCSS('opacity', '0');
+  await page.clock.runFor(1);
+  await expect(skeleton).toHaveCSS('opacity', '1');
+  expect(await skeleton.boundingBox()).toEqual(reserved);
+  release();
   await expect(skeleton).toBeHidden();
   await expect(page.getByRole('heading', { name: '合成测试专辑', exact: true })).toBeVisible();
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);

@@ -1,4 +1,5 @@
 import { ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist, type Album, type Track } from './api';
@@ -161,9 +162,9 @@ export function HomeRecommendations({
         </p>
       )}
       {loading && (
-        <div role="status" className="home-loading">
+        <LoadingPlaceholder role="status" className="home-loading">
           {t('discover.daily.preparing')}
-        </div>
+        </LoadingPlaceholder>
       )}
       {error && (
         <p role="alert" className="error">

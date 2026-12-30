@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Icon } from './icons';
 import { ActionLabel } from './action-label';
 import { HelpLabel } from './desktop-help';
@@ -147,7 +148,11 @@ export function OfflinePanel({
           </button>
         </p>
       )}
-      {loading && <p role="status">{t('offlinePanel.loading')}</p>}
+      {loading && (
+        <LoadingPlaceholder as="p" role="status">
+          {t('offlinePanel.loading')}
+        </LoadingPlaceholder>
+      )}
       {!loading && !error && !records.length && (
         <div className="empty">
           <h2>{t('offlinePanel.emptyTitle')}</h2>

@@ -1,4 +1,5 @@
 import { ControlRow, Button, Input } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -170,14 +171,14 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
       )}
 
       {loading && displayedNodes.length === 0 && (
-        <div role="status" className="cast-node-row cast-node-skeleton">
+        <LoadingPlaceholder role="status" className="cast-node-row cast-node-skeleton">
           <span className="sr-only">{t('cast.loadingNodes')}</span>
           <span className="cast-node-meta" aria-hidden="true">
             <span className="cast-status-pill" />
             <span className="cast-node-details" />
           </span>
           <span className="cast-node-actions" aria-hidden="true" />
-        </div>
+        </LoadingPlaceholder>
       )}
       {displayedNodes.length > 0 && (
         <div className="cast-node-list">

@@ -5,7 +5,7 @@ import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
 import { castHint } from './cast-output';
 import { AnimatePresence } from 'motion/react';
-import { Feedback, toast } from './ui/feedback';
+import { Feedback, LoadingPlaceholder, toast } from './ui/feedback';
 import { trackUnavailableReason } from './api';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
@@ -173,14 +173,18 @@ type Result =
 function AlbumSkeleton() {
   const { t } = useTranslation();
   return (
-    <div className="album-view-skeleton" role="status" aria-label={t('library.loadingAlbums')}>
+    <LoadingPlaceholder
+      className="album-view-skeleton"
+      role="status"
+      aria-label={t('library.loadingAlbums')}
+    >
       <span className="skeleton-block skeleton-cover" />
       <div className="skeleton-track-list">
         {Array.from({ length: 6 }, (_, index) => (
           <span className="skeleton-block skeleton-track" key={index} />
         ))}
       </div>
-    </div>
+    </LoadingPlaceholder>
   );
 }
 // Display names come from locales (`views.*`); this map only lists valid views.
@@ -2173,9 +2177,9 @@ export function Library({
         {manageOpen && canManage && (
           <Suspense
             fallback={
-              <p role="status" className="workspace-empty">
+              <LoadingPlaceholder as="p" role="status" className="workspace-empty">
                 {t('library.openingWorkspace')}
-              </p>
+              </LoadingPlaceholder>
             }
           >
             <Management
@@ -2416,9 +2420,9 @@ export function Library({
           )}
           <Suspense
             fallback={
-              <p role="status" className="workspace-empty">
+              <LoadingPlaceholder as="p" role="status" className="workspace-empty">
                 {t('library.openingWorkspace')}
-              </p>
+              </LoadingPlaceholder>
             }
           >
             {view === 'books' && !focusPodcastId && (
@@ -2774,9 +2778,9 @@ export function Library({
                 albumLoading ? (
                   <AlbumSkeleton />
                 ) : (
-                  <div className="empty" role="status">
+                  <LoadingPlaceholder className="empty" role="status">
                     {t('library.loadingMusic')}
-                  </div>
+                  </LoadingPlaceholder>
                 )
               ) : !activePlaylist &&
                 !playlistGrid &&

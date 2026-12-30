@@ -1,6 +1,13 @@
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { motion, useReducedMotion } from 'motion/react';
-import { useId, type ComponentProps, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useState,
+  type ComponentProps,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react';
 import { Toaster } from 'sonner';
 import { indicatorSpring } from './motion';
 import './feedback.css';
@@ -66,6 +73,19 @@ export function Tabs<T extends string>({
       )}
     </BaseTabs.Root>
   );
+}
+
+// Reserve space and expose the loading status immediately. Delay only its paint.
+export function LoadingPlaceholder({
+  as: Tag = 'div',
+  ...props
+}: HTMLAttributes<HTMLElement> & { as?: 'div' | 'p' }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <Tag {...props} style={visible ? undefined : { opacity: 0 }} />;
 }
 
 export function EmptyState({
