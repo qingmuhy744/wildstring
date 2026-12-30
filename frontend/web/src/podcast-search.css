@@ -189,12 +189,9 @@
   background: var(--podcast-panel-raised, var(--surface-subtle));
 }
 
-.podcast-search-artwork.placeholder {
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: 1.4rem;
-  color: var(--muted);
+.podcast-search-artwork {
+  display: block;
+  overflow: hidden;
 }
 
 .podcast-search-card-text {

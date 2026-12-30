@@ -505,7 +505,7 @@
     margin-top: 22px;
   }
   .album-layout .album-songs,
-  .podcast-detail-view .podcast-episodes-section {
+  .podcast-detail-view .ws-split-body {
     align-self: stretch;
     background: var(--surface);
     padding: var(--detail-padding);

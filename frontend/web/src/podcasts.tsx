@@ -1,6 +1,14 @@
-import { indicatorSpring } from './ui/motion';
+import {
+  BrowseShell,
+  ControlStrip,
+  DetailHeroShell,
+  MediaCard,
+  PageHeader,
+  SegmentedControl,
+  TwoPaneSplitShell,
+} from './ui/presentation';
 import { LoadingPlaceholder } from './ui/feedback';
-import { ControlRow, Select } from './ui/controls';
+import { ControlRow, Select, Input } from './ui/controls';
 import { hasRole, useSpaces } from './sharing';
 import { PodcastInfoEditor } from './podcast-info-editor';
 import {
@@ -16,7 +24,7 @@ import { visibleInterval } from './visible-interval';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
 import type { Player } from './player';
 import { Menu, MenuSurface, ModalShell } from './ui/overlays';
-import { motion } from 'motion/react';
+
 import {
   pushWorkspaceDetail,
   resetWorkspaceDetail,
@@ -355,8 +363,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const canEditShow = !!selectedPodcast?.can_edit;
   const canManageShow = !!selectedPodcast?.can_manage;
   const [followBusy, setFollowBusy] = useState<string | null>(null);
-  const visiblePodcasts =
+  const [showFilter, setShowFilter] = useState('');
+  const filterText = publisherView ? '' : showFilter.trim().toLocaleLowerCase();
+  const showList =
     publisherView?.podcasts ?? (browse ? podcasts : podcasts.filter((item) => item.followed));
+  const visiblePodcasts = filterText
+    ? showList.filter((item) =>
+        [item.title, item.author, item.publisher?.name].some((text) =>
+          text?.toLocaleLowerCase().includes(filterText),
+        ),
+      )
+    : showList;
   const [showTranscript, setShowTranscript] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
   const [peopleShow, setPeopleShow] = useState<string>();
@@ -1156,11 +1173,191 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     </div>
   );
 
+  const actions = (
+    <ControlRow size="md" className="podcasts-actions">
+      {!showingDetail && !publisherView && !showSearch && currentLibrary?.role === 'manager' && (
+        <button
+          type="button"
+          className="podcasts-action-btn"
+          disabled={syncing || loading}
+          aria-label={t(
+            syncing
+              ? 'podcastProgrammesAdmin.refreshing'
+              : 'podcastProgrammesAdmin.refreshActiveShows',
+          )}
+          title={t('podcasts.syncLibrary', { name: currentLibrary.name })}
+          onClick={async () => {
+            const list = listRequest.current;
+            setSyncing(true);
+            try {
+              const result = await syncPodcastLibrary(currentLibrary.id);
+              showNotice(result.message);
+              if (!list?.signal.aborted) {
+                setCoverStatus({});
+                void loadPodcasts(true);
+              }
+            } catch (reason) {
+              showNotice(
+                reason instanceof Error
+                  ? reason.message
+                  : t('podcastProgrammesAdmin.refreshAllFailed'),
+              );
+            } finally {
+              setSyncing(false);
+            }
+          }}
+        >
+          <Icon name="refresh" />
+          <span className="podcasts-refresh-label">
+            <ActionLabel
+              active={syncing}
+              label={t('podcastProgrammesAdmin.refreshActiveShows')}
+              alternate={t('podcastProgrammesAdmin.refreshing')}
+            />
+          </span>
+        </button>
+      )}
+      {!showingDetail && queuedSet.size > 0 && (
+        <button
+          type="button"
+          className="podcasts-action-btn podcasts-queue-play"
+          aria-label={
+            startingQueue
+              ? t('podcastInbox.preparing')
+              : t('podcasts.playQueueBtn', { count: queuedSet.size })
+          }
+          disabled={startingQueue}
+          aria-busy={startingQueue}
+          onClick={async () => {
+            setStartingQueue(true);
+            try {
+              const result = await onPlayQueue();
+              if (result === 'empty') showNotice(t('podcastInbox.noPlayableEpisodes'));
+              if (result === 'failed') showNotice(t('podcastInbox.queueReadFailed'));
+            } finally {
+              setStartingQueue(false);
+            }
+          }}
+          title={t('podcasts.playQueueTitle')}
+        >
+          <span className="podcasts-queue-count tnum" aria-hidden="true">
+            <Icon name="play" />
+            {queuedSet.size}
+          </span>
+          <ActionLabel
+            active={startingQueue}
+            label={t('podcasts.playQueueBtn', { count: queuedSet.size })}
+            alternate={t('podcastInbox.preparing')}
+          />
+        </button>
+      )}
+      <button
+        type="button"
+        className="podcasts-action-btn"
+        onClick={() => setShowInbox(true)}
+        title={t('podcasts.inboxTitle')}
+      >
+        {t('podcasts.inbox')}
+      </button>
+      <Menu.Root modal={false}>
+        <Menu.Trigger
+          ref={moreActions}
+          className="podcasts-action-btn podcasts-more-trigger"
+          aria-label={t('podcasts.moreActions')}
+          title={t('podcasts.moreMenuTitle')}
+        >
+          <Icon name="more" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <MenuSurface sideOffset={6} aria-label={t('podcasts.moreActions')}>
+            <Menu.Item
+              nativeButton
+              render={<button type="button" />}
+              title={t('podcasts.autoCacheTitle')}
+              onClick={() => {
+                setPlaybackSettingsError(null);
+                setShowPlaybackSettings(true);
+              }}
+            >
+              {t('podcasts.playbackCache')}
+            </Menu.Item>
+            {selectedPodcast && canEditShow && (
+              <Menu.Item
+                nativeButton
+                render={<button type="button" />}
+                onClick={() => {
+                  moreActions.current?.focus({ preventScroll: true });
+                  setEditingPublisher(selectedPodcast.id);
+                }}
+              >
+                {t('podcastPublishers.setPublisher')}
+              </Menu.Item>
+            )}
+            {!showingDetail && (
+              <Menu.Item
+                render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
+                title={t('podcasts.opmlExportTitle')}
+              >
+                {t('podcasts.exportOpml')}
+              </Menu.Item>
+            )}
+          </MenuSurface>
+        </Menu.Portal>
+      </Menu.Root>
+    </ControlRow>
+  );
+  const overview = !showingDetail && !publisherView;
   return (
-    <div
+    <BrowseShell
       className={`podcasts-page${publisherView && !showingDetail ? ' podcast-publisher-page' : ''}`}
     >
-      <div className="podcasts-header">
+      <PageHeader
+        className="podcasts-header"
+        search={
+          overview &&
+          !showSearch && (
+            <Input
+              className="podcast-filter"
+              type="search"
+              aria-label={t('podcasts.findShows')}
+              placeholder={t('podcasts.findShows')}
+              value={showFilter}
+              onChange={(e) => setShowFilter(e.target.value)}
+            />
+          )
+        }
+        action={
+          overview ? (
+            <ControlRow>
+              {' '}
+              {!showingDetail && showSearch && target && (
+                <button
+                  type="button"
+                  className="podcasts-action-btn"
+                  onClick={() => setShowOpmlImport(true)}
+                  title={t('podcasts.opmlImportTitle')}
+                >
+                  {t('podcasts.importOpml')}
+                </button>
+              )}
+              {!showingDetail && !publisherView && !showSearch && target && (
+                <button
+                  type="button"
+                  className="podcasts-action-btn primary"
+                  onClick={() => {
+                    setExploring(false);
+                    setShowSearch(true);
+                  }}
+                >
+                  {t('podcasts.addShow')}
+                </button>
+              )}
+            </ControlRow>
+          ) : (
+            actions
+          )
+        }
+      >
         <div className="podcasts-header-title">
           {showingDetail || publisherView ? (
             <button
@@ -1188,233 +1385,58 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             </>
           )}
         </div>
-
-        <ControlRow size="lg" className="podcasts-actions">
-          {!showingDetail &&
-            !publisherView &&
-            !showSearch &&
-            currentLibrary?.role === 'manager' && (
-              <button
-                type="button"
-                className="podcasts-action-btn"
-                disabled={syncing || loading}
-                aria-label={t(
-                  syncing
-                    ? 'podcastProgrammesAdmin.refreshing'
-                    : 'podcastProgrammesAdmin.refreshActiveShows',
-                )}
-                title={t('podcasts.syncLibrary', { name: currentLibrary.name })}
-                onClick={async () => {
-                  const list = listRequest.current;
-                  setSyncing(true);
-                  try {
-                    const result = await syncPodcastLibrary(currentLibrary.id);
-                    showNotice(result.message);
-                    if (!list?.signal.aborted) {
-                      setCoverStatus({});
-                      void loadPodcasts(true);
-                    }
-                  } catch (reason) {
-                    showNotice(
-                      reason instanceof Error
-                        ? reason.message
-                        : t('podcastProgrammesAdmin.refreshAllFailed'),
-                    );
-                  } finally {
-                    setSyncing(false);
-                  }
-                }}
-              >
-                <Icon name="refresh" />
-                <span className="podcasts-refresh-label">
-                  <ActionLabel
-                    active={syncing}
-                    label={t('podcastProgrammesAdmin.refreshActiveShows')}
-                    alternate={t('podcastProgrammesAdmin.refreshing')}
-                  />
-                </span>
-              </button>
-            )}
-          {!showingDetail && showSearch && target && (
-            <button
-              type="button"
-              className="podcasts-action-btn"
-              onClick={() => setShowOpmlImport(true)}
-              title={t('podcasts.opmlImportTitle')}
-            >
-              {t('podcasts.importOpml')}
-            </button>
-          )}
-          {!showingDetail && !publisherView && !showSearch && target && (
-            <button
-              type="button"
-              className="podcasts-action-btn primary"
-              onClick={() => {
-                setExploring(false);
-                setShowSearch(true);
-              }}
-            >
-              {t('podcasts.addShow')}
-            </button>
-          )}
-          {!showingDetail && queuedSet.size > 0 && (
-            <button
-              type="button"
-              className="podcasts-action-btn podcasts-queue-play"
-              aria-label={
-                startingQueue
-                  ? t('podcastInbox.preparing')
-                  : t('podcasts.playQueueBtn', { count: queuedSet.size })
-              }
-              disabled={startingQueue}
-              aria-busy={startingQueue}
-              onClick={async () => {
-                setStartingQueue(true);
-                try {
-                  const result = await onPlayQueue();
-                  if (result === 'empty') showNotice(t('podcastInbox.noPlayableEpisodes'));
-                  if (result === 'failed') showNotice(t('podcastInbox.queueReadFailed'));
-                } finally {
-                  setStartingQueue(false);
-                }
-              }}
-              title={t('podcasts.playQueueTitle')}
-            >
-              <span className="podcasts-queue-count tnum" aria-hidden="true">
-                <Icon name="play" />
-                {queuedSet.size}
-              </span>
-              <ActionLabel
-                active={startingQueue}
-                label={t('podcasts.playQueueBtn', { count: queuedSet.size })}
-                alternate={t('podcastInbox.preparing')}
-              />
-            </button>
-          )}
-          <button
-            type="button"
-            className="podcasts-action-btn"
-            onClick={() => setShowInbox(true)}
-            title={t('podcasts.inboxTitle')}
-          >
-            {t('podcasts.inbox')}
-          </button>
-          <Menu.Root modal={false}>
-            <Menu.Trigger
-              ref={moreActions}
-              className="podcasts-action-btn podcasts-more-trigger"
-              aria-label={t('podcasts.moreActions')}
-              title={t('podcasts.moreMenuTitle')}
-            >
-              <Icon name="more" />
-            </Menu.Trigger>
-            <Menu.Portal>
-              <MenuSurface sideOffset={6} aria-label={t('podcasts.moreActions')}>
-                <Menu.Item
-                  nativeButton
-                  render={<button type="button" />}
-                  title={t('podcasts.autoCacheTitle')}
-                  onClick={() => {
-                    setPlaybackSettingsError(null);
-                    setShowPlaybackSettings(true);
-                  }}
-                >
-                  {t('podcasts.playbackCache')}
-                </Menu.Item>
-                {selectedPodcast && canEditShow && (
-                  <Menu.Item
-                    nativeButton
-                    render={<button type="button" />}
-                    onClick={() => {
-                      moreActions.current?.focus({ preventScroll: true });
-                      setEditingPublisher(selectedPodcast.id);
-                    }}
-                  >
-                    {t('podcastPublishers.setPublisher')}
-                  </Menu.Item>
-                )}
-                {!showingDetail && (
-                  <Menu.Item
-                    render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
-                    title={t('podcasts.opmlExportTitle')}
-                  >
-                    {t('podcasts.exportOpml')}
-                  </Menu.Item>
-                )}
-              </MenuSurface>
-            </Menu.Portal>
-          </Menu.Root>
-        </ControlRow>
-      </div>
-
+      </PageHeader>
       {!showingDetail && !publisherView && sharingFeedback}
       {!showingDetail && !publisherView && (
-        <div className="podcast-browse">
-          <div
+        <ControlStrip
+          className="podcast-browse"
+          filters={
+            <>
+              {showSearch && target ? (
+                <PodcastLibraryPicker
+                  libraries={targets}
+                  label={t('podcasts.destination')}
+                  selected={target.id}
+                  change={setTargetId}
+                />
+              ) : (
+                browse &&
+                displayed.length > 1 && (
+                  <PodcastLibraryPicker
+                    libraries={displayed}
+                    label={t('podcasts.filterLibrary')}
+                    all={t('podcasts.allLibraries')}
+                    selected={filter?.id ?? ''}
+                    change={(id) => {
+                      setLibraryId(id);
+                      setTargetId(id);
+                    }}
+                  />
+                )
+              )}
+              {actions}
+            </>
+          }
+        >
+          <SegmentedControl
             className="podcast-catalog-tabs"
-            role="group"
-            aria-label={t('podcasts.catalogTabsLabel')}
-          >
-            {(['myFollows', 'library', 'discoverPodcasts'] as const).map((tab) => {
-              if (tab === 'discoverPodcasts' && !target) return null;
-              const active =
-                showSearch && target
-                  ? tab === 'discoverPodcasts'
-                  : tab === (browse ? 'library' : 'myFollows');
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    if (tab === 'discoverPodcasts') {
-                      setExploring(true);
-                      setShowSearch(true);
-                    } else {
-                      closeSubscribe();
-                      setBrowse(tab === 'library');
-                    }
-                  }}
-                >
-                  {active && (
-                    <motion.span
-                      aria-hidden="true"
-                      layoutId={
-                        matchMedia('(prefers-reduced-motion: reduce)').matches
-                          ? undefined
-                          : 'podcast-catalog-tab'
-                      }
-                      transition={indicatorSpring}
-                    />
-                  )}
-                  {t('podcasts.' + tab)}
-                </button>
-              );
-            })}
-          </div>
-          {showSearch && target ? (
-            <PodcastLibraryPicker
-              libraries={targets}
-              label={t('podcasts.destination')}
-              selected={target.id}
-              change={setTargetId}
-            />
-          ) : (
-            browse &&
-            displayed.length > 1 && (
-              <PodcastLibraryPicker
-                libraries={displayed}
-                label={t('podcasts.filterLibrary')}
-                all={t('podcasts.allLibraries')}
-                selected={filter?.id ?? ''}
-                change={(id) => {
-                  setLibraryId(id);
-                  setTargetId(id);
-                }}
-              />
-            )
-          )}
-        </div>
+            label={t('podcasts.catalogTabsLabel')}
+            value={showSearch && target ? 'discoverPodcasts' : browse ? 'library' : 'myFollows'}
+            items={(['myFollows', 'library', 'discoverPodcasts'] as const)
+              .filter((tab) => tab !== 'discoverPodcasts' || target)
+              .map((value) => ({ value, label: t('podcasts.' + value) }))}
+            onValueChange={(tab) => {
+              setShowFilter('');
+              if (tab === 'discoverPodcasts') {
+                setExploring(true);
+                setShowSearch(true);
+              } else {
+                closeSubscribe();
+                setBrowse(tab === 'library');
+              }
+            }}
+          />
+        </ControlStrip>
       )}
 
       {detailTarget && !selectedPodcast ? (
@@ -1435,147 +1457,150 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           onOpen={openFromSearch}
         />
       ) : selectedPodcast ? (
-        <div className="podcast-detail-view">
-          <header ref={showHeader} className="podcast-meta-card">
-            <div className="podcast-meta-cover" aria-hidden="true">
-              <PodcastCover src={selectedPodcast.cover_url} />
-            </div>
-            <div className="podcast-meta-info">
-              <h1>{selectedPodcast.title}</h1>
-              <PodcastByline podcast={selectedPodcast} onOpen={openPublisher} />
-              <div className="podcast-meta-stats">
-                {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
-                {selectedPodcast.unplayed_episodes > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="podcast-available">
-                      {t('podcasts.availableEpisodes', {
-                        count: selectedPodcast.unplayed_episodes,
-                      })}
-                    </span>
-                  </>
-                )}
+        <TwoPaneSplitShell
+          className="podcast-detail-view"
+          sidebar={
+            <DetailHeroShell ref={showHeader} className="podcast-meta-card">
+              <div className="podcast-meta-cover" aria-hidden="true">
+                <PodcastCover name={selectedPodcast.title} src={selectedPodcast.cover_url} />
               </div>
-            </div>
-            <RowMenu
-              className="podcast-meta-actions"
-              label={selectedPodcast.title}
-              actions={[
-                {
-                  label: t('podcasts.shareShow'),
-                  icon: 'podcast',
-                  run: async () => {
-                    const url = new URL('/', location.origin);
-                    url.searchParams.set('view', 'podcasts');
-                    url.searchParams.set('show', selectedPodcast.id);
-                    const copied = await copyTextToClipboard(url.href);
-                    showNotice(t(copied ? 'podcasts.showLinkCopied' : 'podcasts.copyLinkFailed'));
+              <div className="podcast-meta-info">
+                <h1>{selectedPodcast.title}</h1>
+                <PodcastByline podcast={selectedPodcast} onOpen={openPublisher} />
+                <div className="podcast-meta-stats">
+                  {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
+                  {selectedPodcast.unplayed_episodes > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="podcast-available">
+                        {t('podcasts.availableEpisodes', {
+                          count: selectedPodcast.unplayed_episodes,
+                        })}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <RowMenu
+                className="podcast-meta-actions"
+                label={selectedPodcast.title}
+                actions={[
+                  {
+                    label: t('podcasts.shareShow'),
+                    icon: 'podcast',
+                    run: async () => {
+                      const url = new URL('/', location.origin);
+                      url.searchParams.set('view', 'podcasts');
+                      url.searchParams.set('show', selectedPodcast.id);
+                      const copied = await copyTextToClipboard(url.href);
+                      showNotice(t(copied ? 'podcasts.showLinkCopied' : 'podcasts.copyLinkFailed'));
+                    },
                   },
-                },
-                ...(canEditShow
-                  ? [
-                      {
-                        label: t('podcasts.editInfo'),
-                        icon: 'edit' as const,
-                        run: () => {
-                          showHeader.current
-                            ?.querySelector<HTMLButtonElement>('.row-menu-trigger')
-                            ?.focus({ preventScroll: true });
-                          setEditingInfo(true);
+                  ...(canEditShow
+                    ? [
+                        {
+                          label: t('podcasts.editInfo'),
+                          icon: 'edit' as const,
+                          run: () => {
+                            showHeader.current
+                              ?.querySelector<HTMLButtonElement>('.row-menu-trigger')
+                              ?.focus({ preventScroll: true });
+                            setEditingInfo(true);
+                          },
                         },
-                      },
-                    ]
-                  : []),
-                ...(canManageShow
-                  ? [
-                      {
-                        label: detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow'),
-                        icon: 'refresh' as const,
-                        disabled: detailLoading,
-                        run: () => void handleRefreshPodcast(selectedPodcast),
-                      },
-                      {
-                        label: t('podcasts.storageSettings'),
-                        icon: 'settings' as const,
-                        run: () => handleOpenSettings(selectedPodcast),
-                      },
-                    ]
-                  : []),
-                ...(selectedPodcast.followed
-                  ? [
-                      {
-                        label: t('podcasts.unfollow'),
-                        icon: 'remove' as const,
-                        danger: true,
-                        disabled: followBusy === selectedPodcast.id,
-                        run: () => void toggleFollow(selectedPodcast),
-                      },
-                    ]
-                  : []),
-              ]}
-            >
-              {nextEpisode && (
-                <button
-                  type="button"
-                  className="podcast-show-play"
-                  title={nextEpisode.title}
-                  onClick={() => playEpisode(nextEpisode, selectedPodcast)}
-                >
-                  <Icon name="play" />
-                  {!nextEpisode.completed && nextEpisode.position_seconds > 0
-                    ? t('podcasts.continueListening')
-                    : t('podcasts.playLatest')}
-                </button>
-              )}
-              {selectedPodcast.followed ? (
-                <PodcastFollowMenu
-                  key={selectedPodcast.id}
-                  showId={selectedPodcast.id}
-                  onAutoDownload={() => setPersonalDownload(selectedPodcast)}
+                      ]
+                    : []),
+                  ...(canManageShow
+                    ? [
+                        {
+                          label: detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow'),
+                          icon: 'refresh' as const,
+                          disabled: detailLoading,
+                          run: () => void handleRefreshPodcast(selectedPodcast),
+                        },
+                        {
+                          label: t('podcasts.storageSettings'),
+                          icon: 'settings' as const,
+                          run: () => handleOpenSettings(selectedPodcast),
+                        },
+                      ]
+                    : []),
+                  ...(selectedPodcast.followed
+                    ? [
+                        {
+                          label: t('podcasts.unfollow'),
+                          icon: 'remove' as const,
+                          danger: true,
+                          disabled: followBusy === selectedPodcast.id,
+                          run: () => void toggleFollow(selectedPodcast),
+                        },
+                      ]
+                    : []),
+                ]}
+              >
+                {nextEpisode && (
+                  <button
+                    type="button"
+                    className="podcast-show-play"
+                    title={nextEpisode.title}
+                    onClick={() => playEpisode(nextEpisode, selectedPodcast)}
+                  >
+                    <Icon name="play" />
+                    {!nextEpisode.completed && nextEpisode.position_seconds > 0
+                      ? t('podcasts.continueListening')
+                      : t('podcasts.playLatest')}
+                  </button>
+                )}
+                {selectedPodcast.followed ? (
+                  <PodcastFollowMenu
+                    key={selectedPodcast.id}
+                    showId={selectedPodcast.id}
+                    onAutoDownload={() => setPersonalDownload(selectedPodcast)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="podcast-follow-btn"
+                    disabled={followBusy === selectedPodcast.id}
+                    onClick={() => void toggleFollow(selectedPodcast)}
+                  >
+                    {t('podcasts.follow')}
+                  </button>
+                )}
+                {canEditShow && (
+                  <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
+                    <Icon name="artist" />
+                    {t('podcastPeople.directory')}
+                  </button>
+                )}
+              </RowMenu>
+              {canEditShow && editingInfo && (
+                <PodcastInfoEditor
+                  podcast={selectedPodcast}
+                  onClose={() => setEditingInfo(false)}
+                  onSaved={showSaved}
                 />
-              ) : (
-                <button
-                  type="button"
-                  className="podcast-follow-btn"
-                  disabled={followBusy === selectedPodcast.id}
-                  onClick={() => void toggleFollow(selectedPodcast)}
-                >
-                  {t('podcasts.follow')}
-                </button>
               )}
-              {canEditShow && (
-                <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
-                  <Icon name="artist" />
-                  {t('podcastPeople.directory')}
-                </button>
+              {canEditShow && editingPublisher === selectedPodcast.id && (
+                <PublisherEditor
+                  podcast={selectedPodcast}
+                  onClose={() => setEditingPublisher(undefined)}
+                  onSaved={showSaved}
+                />
               )}
-            </RowMenu>
-            {canEditShow && editingInfo && (
-              <PodcastInfoEditor
-                podcast={selectedPodcast}
-                onClose={() => setEditingInfo(false)}
-                onSaved={showSaved}
-              />
-            )}
-            {canEditShow && editingPublisher === selectedPodcast.id && (
-              <PublisherEditor
-                podcast={selectedPodcast}
-                onClose={() => setEditingPublisher(undefined)}
-                onSaved={showSaved}
-              />
-            )}
-            {canEditShow && peopleShow === selectedPodcast.id && (
-              <ShowPeople
-                podcastId={peopleShow}
-                title={selectedPodcast.title}
-                onClose={() => setPeopleShow(undefined)}
-              />
-            )}
-            {selectedPodcast.description && (
-              <ShowDescription key={selectedPodcast.id} text={selectedPodcast.description} />
-            )}
-          </header>
-
+              {canEditShow && peopleShow === selectedPodcast.id && (
+                <ShowPeople
+                  podcastId={peopleShow}
+                  title={selectedPodcast.title}
+                  onClose={() => setPeopleShow(undefined)}
+                />
+              )}
+              {selectedPodcast.description && (
+                <ShowDescription key={selectedPodcast.id} text={selectedPodcast.description} />
+              )}
+            </DetailHeroShell>
+          }
+        >
           <div className="podcast-episodes-section">
             {detailFailure}
             <div className="podcast-episodes-header">
@@ -2111,7 +2136,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </TwoPaneSplitShell>
       ) : (
         <div className="podcasts-overview">
           {!publisherView && listError && (
@@ -2124,7 +2149,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               )}
             </div>
           )}
-          {publisherView && visiblePodcasts.length === 0 ? (
+          {filterText && showList.length > 0 && visiblePodcasts.length === 0 ? (
+            <div className="podcasts-empty-state">
+              <h3>{t('podcasts.noShowMatches')}</h3>
+              <button type="button" onClick={() => setShowFilter('')}>
+                {t('podcasts.resetShowSearch')}
+              </button>
+            </div>
+          ) : publisherView && visiblePodcasts.length === 0 ? (
             <div className="podcasts-empty-state">
               <h3>{t('podcasts.publisherEmpty')}</h3>
             </div>
@@ -2160,7 +2192,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           ) : (
             <div className="podcasts-grid">
               {visiblePodcasts.map((p) => (
-                <div
+                <MediaCard
                   className="podcast-card"
                   key={p.id}
                   onClick={() => openDetail(p)}
@@ -2187,6 +2219,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 >
                   <div className="podcast-card-cover">
                     <PodcastCover
+                      name={p.title}
                       src={coverStatus[p.cover_url] === 'failed' ? undefined : p.cover_url}
                       onLoad={
                         coverStatus[p.cover_url] === 'retrying'
@@ -2334,7 +2367,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       )}
                     </div>
                   </div>
-                </div>
+                </MediaCard>
               ))}
             </div>
           )}
@@ -2688,6 +2721,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           }}
         />
       )}
-    </div>
+    </BrowseShell>
   );
 };

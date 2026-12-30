@@ -1,6 +1,7 @@
+import { BookCoverCard, PageHeader, SectionHeader } from './ui/presentation';
 import { ControlRow } from './ui/controls';
 import { LoadingPlaceholder } from './ui/feedback';
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist, type Album, type Track } from './api';
 import type { Book } from './book-session';
@@ -38,20 +39,18 @@ export interface HomeProps {
 }
 
 function BookArtwork({ book }: { book: Book }) {
-  const [failed, setFailed] = useState(false);
   return (
-    <span className="home-book-cover" aria-hidden="true">
-      {book.has_cover && !failed ? (
-        <img
-          src={`/api/v1/books/${book.id}/cover`}
-          loading="lazy"
-          alt=""
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <Icon name="book" />
-      )}
-    </span>
+    <BookCoverCard
+      className="home-book-cover"
+      title={book.title}
+      author={book.authors?.join(' · ')}
+      src={book.has_cover ? `/api/v1/books/${book.id}/cover` : undefined}
+      progress={
+        book.resume_kind === 'listening'
+          ? book.listening_progress?.overall_ratio
+          : book.reading_progress?.overall_ratio
+      }
+    />
   );
 }
 
@@ -146,15 +145,14 @@ export function HomeRecommendations({
 
   return (
     <section className="completion-page music-discovery" aria-label={t('views.discover')}>
-      <header className="discovery-hero sharing-line sharing-row">
-        <h1>{t('views.discover')}</h1>
+      <PageHeader title={t('views.discover')} className="discovery-hero sharing-line sharing-row">
         {onAssistant && (
           <button className="home-assistant" onClick={onAssistant}>
             <Icon name="assistant" />
             {t('discover.home.assistant')}
           </button>
         )}
-      </header>
+      </PageHeader>
       {sharing.error && (
         <p role="alert" className="error">
           {t('organizeIntake.loadMusicFailed')}{' '}
@@ -174,7 +172,7 @@ export function HomeRecommendations({
       )}
       {resume && (
         <section className="home-section" aria-label={t('discover.home.resume')}>
-          <h2>{t('discover.home.resume')}</h2>
+          <SectionHeader title={t('discover.home.resume')} />
           <div className="home-rows home-continue">
             {track && playbackButton(track, artist(track), true)}
             {episode && playbackButton(queueTrack(episode), episode.podcast_title, true)}
@@ -214,7 +212,7 @@ export function HomeRecommendations({
       {showMusic && children}
       {!!updates?.length && (
         <section className="home-section">
-          <h2>{t('discover.home.episodes')}</h2>
+          <SectionHeader title={t('discover.home.episodes')} />
           <div className="home-rows">
             {updates.map((item) => playbackButton(queueTrack(item), item.podcast_title))}
           </div>
@@ -223,7 +221,7 @@ export function HomeRecommendations({
       <div className="home-additions">
         {!!data?.albums.length && (
           <section className="home-section">
-            <h2>{t('discover.home.albums')}</h2>
+            <SectionHeader title={t('discover.home.albums')} />
             <div className="home-grid">
               {data.albums.map((album) => (
                 <button key={album.id} title={album.title} onClick={() => onAlbum(album)}>
@@ -237,7 +235,7 @@ export function HomeRecommendations({
         )}
         {!!data?.books.length && (
           <section className="home-section">
-            <h2>{t('discover.home.books')}</h2>
+            <SectionHeader title={t('discover.home.books')} />
             <div className="home-grid">
               {data.books.map((item) => (
                 <button key={item.id} title={item.title} onClick={() => onBook(item, false)}>

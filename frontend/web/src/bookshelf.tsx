@@ -1,5 +1,14 @@
 import { Feedback, LoadingPlaceholder, Tabs } from './ui/feedback';
-import { ControlRow, Select } from './ui/controls';
+import {
+  BookCoverCard,
+  BrowseShell,
+  ControlStrip,
+  DetailHeroShell,
+  FilterPill,
+  PageHeader,
+  SegmentedControl,
+} from './ui/presentation';
+import { ControlRow, Select, Input } from './ui/controls';
 import { hasRole, type Role, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
 import { PdfContents, PdfReader } from './pdf-reader';
@@ -1557,6 +1566,7 @@ export function Bookshelf({
     });
   }
 
+  const sparse = !!books && books.length <= 2;
   const visible = (books ?? []).filter((item): item is Book => !('entry_kind' in item));
   const checked = visible.filter((book) => checkedBooks.has(book.id));
   const oneTarget = checked.every((book) => book.library_id === checked[0]?.library_id);
@@ -1866,127 +1876,128 @@ export function Bookshelf({
       );
   const elapsed = Math.max(0, total - remaining);
   return (
-    <section className="workspace-page bookshelf" ref={shelfRef}>
+    <BrowseShell className="workspace-page bookshelf" ref={shelfRef}>
       {!selected && (
-        <header className="workspace-heading bookshelf-heading">
-          <div className="bookshelf-title">
-            <h1>{seriesNameFilter || t('bookshelf.title')}</h1>
-            {!loading && !selecting && resume && (
-              <button
-                type="button"
-                className="primary bookshelf-resume-btn"
-                title={resumeLabel}
-                onClick={() => resumeBook(resume, resume.resume_kind!)}
-              >
-                {resumeLabel}
-              </button>
-            )}
-          </div>
-          <ControlRow
-            size="lg"
-            className="bookshelf-heading-actions"
-            aria-busy={loading || !loadedLibraries}
-          >
-            {!selecting && uploadTargets.length > 0 && (
-              <>
-                <Select
-                  className="book-upload-target"
-                  title={uploadTarget?.name}
-                  aria-label={t('sharing.destination')}
-                  value={uploadTarget?.id ?? ''}
-                  disabled={pending}
-                  onValueChange={setUploadId}
-                  items={[
-                    { value: '', label: t('sharing.chooseBook') },
-                    ...uploadTargets.map((target) => ({ value: target.id, label: target.name })),
-                  ]}
-                />
-                {canUploadAudio && (
-                  <>
-                    <input
-                      ref={audioUploadInputRef}
-                      className="sr-only"
-                      type="file"
-                      tabIndex={-1}
-                      aria-hidden="true"
-                      multiple
-                      accept=".mp3,.m4a,.m4b,.flac,.ogg,.opus,.wav"
-                      onChange={(event) => {
-                        const files = Array.from(event.currentTarget.files ?? []);
-                        event.currentTarget.value = '';
-                        if (files.length) void uploadBookFiles(files, 'audio');
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="bookshelf-upload-btn"
-                      disabled={pending}
-                      onClick={() => {
-                        if (window.confirm(t('sharing.uploadDirect', { name: uploadTarget.name })))
-                          audioUploadInputRef.current?.click();
-                      }}
-                    >
-                      <ActionLabel
-                        active={uploading === 'audio'}
-                        label={t('bookshelf.uploadAudio')}
-                        alternate={t('bookshelf.uploading')}
-                      />
-                    </button>
-                  </>
-                )}
-                <input
-                  ref={uploadInputRef}
-                  className="sr-only"
-                  type="file"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = '';
-                    if (file) void uploadBookFiles([file], 'ebook');
-                  }}
-                />
-                <button
-                  type="button"
-                  className="bookshelf-upload-btn"
-                  disabled={pending || !uploadTarget}
-                  onClick={() => {
-                    if (
-                      uploadTarget &&
-                      window.confirm(
-                        t(requiresConfirmation ? 'sharing.uploadReview' : 'sharing.uploadDirect', {
-                          name: uploadTarget.name,
-                        }),
-                      )
-                    )
-                      uploadInputRef.current?.click();
-                  }}
-                >
-                  <ActionLabel
-                    active={uploading === 'ebook'}
-                    label={t('bookshelf.upload')}
-                    alternate={t('bookshelf.uploading')}
+        <PageHeader
+          className="bookshelf-heading"
+          title={seriesNameFilter || t('bookshelf.title')}
+          search={
+            <Input
+              className="bookshelf-query"
+              ref={searchRef}
+              type="search"
+              aria-label={t(
+                searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
+              )}
+              placeholder={t(
+                searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
+              )}
+              value={filter}
+              disabled={pending}
+              onChange={(event) => {
+                clearBookSelection();
+                setFilter(event.target.value);
+              }}
+            />
+          }
+          action={
+            <ControlRow
+              size="md"
+              className="bookshelf-heading-actions"
+              aria-busy={loading || !loadedLibraries}
+            >
+              {!selecting && uploadTargets.length > 0 && (
+                <>
+                  <Select
+                    className="book-upload-target"
+                    title={uploadTarget?.name}
+                    aria-label={t('sharing.destination')}
+                    value={uploadTarget?.id ?? ''}
+                    disabled={pending}
+                    onValueChange={setUploadId}
+                    items={[
+                      { value: '', label: t('sharing.chooseBook') },
+                      ...uploadTargets.map((target) => ({ value: target.id, label: target.name })),
+                    ]}
                   />
-                </button>
-              </>
-            )}
-            {(Boolean(books?.length) || selecting) && (
-              <button
-                type="button"
-                className="bookshelf-batch-toggle"
-                disabled={pending}
-                onClick={() => {
-                  setSelecting(!selecting);
-                  clearBookSelection();
-                  setOpenActions(null);
-                }}
-              >
-                {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
-              </button>
-            )}
-          </ControlRow>
-        </header>
+                  {canUploadAudio && (
+                    <>
+                      <input
+                        ref={audioUploadInputRef}
+                        className="sr-only"
+                        type="file"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        multiple
+                        accept=".mp3,.m4a,.m4b,.flac,.ogg,.opus,.wav"
+                        onChange={(event) => {
+                          const files = Array.from(event.currentTarget.files ?? []);
+                          event.currentTarget.value = '';
+                          if (files.length) void uploadBookFiles(files, 'audio');
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="bookshelf-upload-btn"
+                        disabled={pending}
+                        onClick={() => {
+                          if (
+                            window.confirm(t('sharing.uploadDirect', { name: uploadTarget.name }))
+                          )
+                            audioUploadInputRef.current?.click();
+                        }}
+                      >
+                        <ActionLabel
+                          active={uploading === 'audio'}
+                          label={t('bookshelf.uploadAudio')}
+                          alternate={t('bookshelf.uploading')}
+                        />
+                      </button>
+                    </>
+                  )}
+                  <input
+                    ref={uploadInputRef}
+                    className="sr-only"
+                    type="file"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (file) void uploadBookFiles([file], 'ebook');
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="bookshelf-upload-btn tonal"
+                    disabled={pending || !uploadTarget}
+                    onClick={() => {
+                      if (
+                        uploadTarget &&
+                        window.confirm(
+                          t(
+                            requiresConfirmation ? 'sharing.uploadReview' : 'sharing.uploadDirect',
+                            {
+                              name: uploadTarget.name,
+                            },
+                          ),
+                        )
+                      )
+                        uploadInputRef.current?.click();
+                    }}
+                  >
+                    <ActionLabel
+                      active={uploading === 'ebook'}
+                      label={t('bookshelf.upload')}
+                      alternate={t('bookshelf.uploading')}
+                    />
+                  </button>
+                </>
+              )}
+            </ControlRow>
+          }
+        />
       )}
       {!selected && spaceBack}
       {selected && (
@@ -2045,14 +2056,17 @@ export function Bookshelf({
       )}
       {selected ? (
         <div className="book-detail">
-          <div className="book-detail-hero">
-            <div className="book-detail-cover" aria-hidden="true">
-              {selected.has_cover ? (
-                <img src={`/api/v1/books/${selected.id}/cover`} alt="" />
-              ) : (
-                <span className="book-cover-monogram">{selected.title.slice(0, 1)}</span>
-              )}
-            </div>
+          <DetailHeroShell
+            className="book-detail-hero"
+            cover={
+              <BookCoverCard
+                className="book-detail-cover"
+                title={selected.title}
+                author={selected.authors?.join(' · ')}
+                src={selected.has_cover ? `/api/v1/books/${selected.id}/cover` : undefined}
+              />
+            }
+          >
             <div className="book-detail-main">
               <h1>{selected.title}</h1>
               {!!selected.authors?.length && (
@@ -2197,7 +2211,7 @@ export function Bookshelf({
                 />
               )}
             </div>
-          </div>
+          </DetailHeroShell>
           {canManage && selectedLibrary?.storage_backend !== 'gdrive' && (
             <BookIntakeQueue
               key={selected.id}
@@ -2798,116 +2812,113 @@ export function Bookshelf({
           format !== 'all' ||
           status !== 'all' ||
           searchMode === 'notes' ? (
-            <ControlRow className="bookshelf-controls bookshelf-filter-bar">
-              {libraryFilter}
-              <input
-                ref={searchRef}
-                type="search"
-                aria-label={t(
-                  searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
-                )}
-                placeholder={t(
-                  searchMode === 'notes' ? 'pdf.noteSearchPlaceholder' : 'bookshelf.find',
-                )}
-                value={filter}
-                disabled={pending}
-                onChange={(event) => {
-                  clearBookSelection();
-                  setFilter(event.target.value);
-                }}
-              />
-              <ControlRow
-                className="bookshelf-view-toggle"
-                role="group"
-                aria-label={t('pdf.search')}
-              >
-                <button
-                  type="button"
-                  aria-pressed={searchMode === 'books'}
-                  onClick={() => setSearchMode('books')}
-                >
-                  {t('pdf.modeBooks')}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={searchMode === 'notes'}
-                  onClick={() => setSearchMode('notes')}
-                >
-                  {t('pdf.modeNotes')}
-                </button>
-              </ControlRow>
-              <Select
-                aria-label={t('bookshelf.format')}
-                value={format}
-                disabled={pending}
-                onValueChange={(selectedValue) => {
-                  clearBookSelection();
-                  setFormat(selectedValue);
-                }}
+            <ControlStrip
+              className="bookshelf-filter-bar"
+              filters={
+                <>
+                  {libraryFilter}
+                  {searchMode === 'books' && (
+                    <>
+                      <FilterPill
+                        aria-label={t('bookshelf.format')}
+                        value={format}
+                        disabled={pending}
+                        onValueChange={(selectedValue) => {
+                          clearBookSelection();
+                          setFormat(selectedValue);
+                        }}
+                        items={[
+                          { value: 'all', label: t('bookshelf.allFormats') },
+                          { value: 'ebook', label: t('bookshelf.ebook') },
+                          { value: 'audio', label: t('bookshelf.audiobook') },
+                        ]}
+                      />
+                      <FilterPill
+                        aria-label={t('bookshelf.status')}
+                        value={status}
+                        disabled={pending}
+                        onValueChange={(selectedValue) => {
+                          clearBookSelection();
+                          setStatus(selectedValue);
+                        }}
+                        items={[
+                          { value: 'all', label: t('bookshelf.allStatuses') },
+                          { value: 'unread', label: t('bookshelf.unread') },
+                          { value: 'in_progress', label: t('bookshelf.inProgress') },
+                          { value: 'finished', label: t('bookshelf.finished') },
+                        ]}
+                      />
+                      <FilterPill
+                        className="bookshelf-series-filter"
+                        aria-label={t('bookshelf.allSeries')}
+                        value={seriesNameFilter}
+                        disabled={pending || (!seriesOptions && !seriesNameFilter)}
+                        onValueChange={openSeries}
+                        items={[
+                          { value: '', label: t('bookshelf.allSeries') },
+                          ...(seriesNameFilter && !activeSeries
+                            ? [{ value: seriesNameFilter, label: seriesNameFilter }]
+                            : []),
+                          ...(seriesOptions?.map((series) => ({
+                            value: series.series_name,
+                            label: t('bookshelf.seriesOption', {
+                              name: series.series_name,
+                              count: series.book_count,
+                            }),
+                          })) ?? []),
+                        ]}
+                      />
+                      <ControlRow
+                        className="bookshelf-view-toggle"
+                        role="group"
+                        aria-label={t('bookshelf.shelfView')}
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={groupBySeries}
+                          disabled={pending || Boolean(seriesNameFilter) || selecting}
+                          onClick={() => setShelfView('series')}
+                        >
+                          {t('bookshelf.groupBySeries')}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={!groupBySeries}
+                          disabled={pending || Boolean(seriesNameFilter) || selecting}
+                          onClick={() => setShelfView('flat')}
+                        >
+                          {t('bookshelf.flatView')}
+                        </button>
+                      </ControlRow>
+                      {(Boolean(books?.length) || selecting) && (
+                        <button
+                          type="button"
+                          className="bookshelf-batch-toggle"
+                          disabled={pending}
+                          onClick={() => {
+                            setSelecting(!selecting);
+                            clearBookSelection();
+                            setOpenActions(null);
+                          }}
+                        >
+                          {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </>
+              }
+            >
+              <SegmentedControl
+                label={t('pdf.search')}
+                value={searchMode}
+                onValueChange={setSearchMode}
                 items={[
-                  { value: 'all', label: t('bookshelf.allFormats') },
-                  { value: 'ebook', label: t('bookshelf.ebook') },
-                  { value: 'audio', label: t('bookshelf.audiobook') },
+                  { value: 'books', label: t('pdf.modeBooks') },
+                  { value: 'notes', label: t('pdf.modeNotes') },
                 ]}
               />
-              <Select
-                aria-label={t('bookshelf.status')}
-                value={status}
-                disabled={pending}
-                onValueChange={(selectedValue) => {
-                  clearBookSelection();
-                  setStatus(selectedValue);
-                }}
-                items={[
-                  { value: 'all', label: t('bookshelf.allStatuses') },
-                  { value: 'unread', label: t('bookshelf.unread') },
-                  { value: 'in_progress', label: t('bookshelf.inProgress') },
-                  { value: 'finished', label: t('bookshelf.finished') },
-                ]}
-              />
-              <Select
-                className="bookshelf-series-filter"
-                aria-label={t('bookshelf.allSeries')}
-                value={seriesNameFilter}
-                disabled={pending || (!seriesOptions && !seriesNameFilter)}
-                onValueChange={openSeries}
-                items={[
-                  { value: '', label: t('bookshelf.allSeries') },
-                  ...(seriesNameFilter && !activeSeries
-                    ? [{ value: seriesNameFilter, label: seriesNameFilter }]
-                    : []),
-                  ...(seriesOptions?.map((series) => ({
-                    value: series.series_name,
-                    label: t('bookshelf.seriesOption', {
-                      name: series.series_name,
-                      count: series.book_count,
-                    }),
-                  })) ?? []),
-                ]}
-              />
-              <ControlRow
-                className="bookshelf-view-toggle"
-                role="group"
-                aria-label={t('bookshelf.shelfView')}
-              >
-                <button
-                  type="button"
-                  aria-pressed={groupBySeries}
-                  disabled={pending || Boolean(seriesNameFilter) || selecting}
-                  onClick={() => setShelfView('series')}
-                >
-                  {t('bookshelf.groupBySeries')}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!groupBySeries}
-                  disabled={pending || Boolean(seriesNameFilter) || selecting}
-                  onClick={() => setShelfView('flat')}
-                >
-                  {t('bookshelf.flatView')}
-                </button>
-              </ControlRow>
-            </ControlRow>
+            </ControlStrip>
           ) : (
             libraryFilter
           )}
@@ -3099,7 +3110,7 @@ export function Bookshelf({
               <p role="status" className="muted">
                 {t('bookshelf.loading')}
               </p>
-              <ul className="bookshelf-grid" aria-hidden="true">
+              <ul className="bookshelf-grid shelf-volumes" aria-hidden="true">
                 {[0, 1, 2, 3, 4, 5].map((skeleton) => (
                   <li key={skeleton} className="bookshelf-skeleton-card" />
                 ))}
@@ -3107,7 +3118,7 @@ export function Bookshelf({
             </LoadingPlaceholder>
           ) : books?.length ? (
             <>
-              <ul className="bookshelf-grid">
+              <ul className="bookshelf-grid shelf-volumes" data-sparse={sparse || undefined}>
                 {books.map((book) =>
                   'entry_kind' in book ? (
                     <li key={`series:${book.series_name}`}>
@@ -3117,21 +3128,21 @@ export function Bookshelf({
                         aria-label={`${book.series_name} · ${t('bookshelf.seriesCount', { count: book.book_count })}`}
                         onClick={() => openSeries(book.series_name)}
                       >
-                        <div className="bookshelf-series-stack" aria-hidden="true">
-                          <div className="bookshelf-card-cover">
-                            {book.has_cover && book.cover_book_id ? (
-                              <img
-                                src={`/api/v1/books/${book.cover_book_id}/cover`}
-                                alt=""
-                                loading="lazy"
-                              />
-                            ) : (
-                              <span className="book-cover-monogram">
-                                {book.series_name.slice(0, 1)}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                        <BookCoverCard
+                          className="bookshelf-card-cover bookshelf-series-stack"
+                          title={book.series_name}
+                          author={book.authors.join(' · ')}
+                          src={
+                            book.has_cover && book.cover_book_id
+                              ? `/api/v1/books/${book.cover_book_id}/cover`
+                              : undefined
+                          }
+                          badge={
+                            resume?.series_name === book.series_name ? undefined : (
+                              <Icon name="book" />
+                            )
+                          }
+                        />
                         <div className="bookshelf-card-body">
                           <strong>{book.series_name}</strong>
                           <small className="tnum">
@@ -3165,6 +3176,30 @@ export function Bookshelf({
                           )}
                         </div>
                       </button>
+                      {!selecting && resume?.series_name === book.series_name && (
+                        <ControlRow
+                          className="bookshelf-card-actions"
+                          role="group"
+                          aria-label={book.series_name}
+                        >
+                          <button
+                            type="button"
+                            className="primary"
+                            aria-label={resumeLabel || undefined}
+                            title={resumeLabel || undefined}
+                            onClick={() => resumeBook(resume, resume.resume_kind!)}
+                          >
+                            <Icon name={resume.resume_kind === 'reading' ? 'book' : 'play'} />
+                            <span>
+                              {t(
+                                resume.resume_kind === 'reading'
+                                  ? 'bookshelf.continueReading'
+                                  : 'bookshelf.continueListening',
+                              )}
+                            </span>
+                          </button>
+                        </ControlRow>
+                      )}
                     </li>
                   ) : (
                     <li key={book.id}>
@@ -3180,19 +3215,41 @@ export function Bookshelf({
                         }}
                       >
                         {selecting && <span className="bookshelf-card-check" aria-hidden="true" />}
-                        <div className="bookshelf-card-cover" aria-hidden="true">
-                          {book.has_cover ? (
-                            <img src={`/api/v1/books/${book.id}/cover`} alt="" loading="lazy" />
-                          ) : (
-                            <span className="book-cover-monogram">{book.title.slice(0, 1)}</span>
-                          )}
-                        </div>
+                        <BookCoverCard
+                          className="bookshelf-card-cover"
+                          title={book.title}
+                          author={book.authors?.join(' · ')}
+                          src={book.has_cover ? `/api/v1/books/${book.id}/cover` : undefined}
+                          progress={
+                            book.resume_kind === 'listening'
+                              ? book.listening_progress?.overall_ratio
+                              : book.reading_progress?.overall_ratio
+                          }
+                        />
                         <div className="bookshelf-card-body">
                           <strong>{book.title}</strong>
                           {book.subtitle && <span>{book.subtitle}</span>}
                           {!!book.authors?.length && (
                             <span className="bookshelf-card-authors">
                               {book.authors.join(' · ')}
+                            </span>
+                          )}
+                          {sparse && (book.ebook_summary || book.audiobook_summary) && (
+                            <span className="shelf-edition tnum">
+                              {[
+                                book.ebook_summary?.format.toUpperCase(),
+                                book.ebook_summary &&
+                                  t(
+                                    book.ebook_summary.format === 'pdf'
+                                      ? 'pdf.pages'
+                                      : 'bookshelf.chapterCount',
+                                    { count: book.ebook_summary.chapter_count },
+                                  ),
+                                book.audiobook_summary &&
+                                  time(book.audiobook_summary.total_duration_ms / 1000),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </span>
                           )}
                           {book.resume_kind ? (
@@ -3210,38 +3267,51 @@ export function Bookshelf({
                           )}
                         </div>
                       </button>
-                      {!selecting && book.resume_kind && (
+                      {!selecting && (book.resume_kind || sparse) && (
                         <ControlRow
                           className="bookshelf-card-actions"
                           role="group"
                           aria-label={book.title}
                         >
-                          {book.reading_progress && (
-                            <button
-                              type="button"
-                              className={book.resume_kind === 'reading' ? 'primary' : undefined}
-                              onClick={() => resumeBook(book, 'reading')}
-                            >
-                              {t(
-                                book.reading_progress.completed
-                                  ? 'bookshelf.readAgain'
-                                  : 'bookshelf.continueReading',
-                              )}
-                            </button>
-                          )}
-                          {book.listening_progress && (
-                            <button
-                              type="button"
-                              className={book.resume_kind === 'listening' ? 'primary' : undefined}
-                              onClick={() => resumeBook(book, 'listening')}
-                            >
-                              {t(
-                                book.listening_progress.completed
-                                  ? 'bookshelf.listenAgain'
-                                  : 'bookshelf.continueListening',
-                              )}
-                            </button>
-                          )}
+                          {(['reading', 'listening'] as const).map((kind) => {
+                            const reading = kind === 'reading';
+                            const progress = reading
+                              ? book.reading_progress
+                              : book.listening_progress;
+                            if (
+                              !progress &&
+                              !(sparse && (reading ? book.has_ebook : book.has_audiobook))
+                            )
+                              return null;
+                            const label = reading
+                              ? progress?.completed
+                                ? t('bookshelf.readAgain')
+                                : progress
+                                  ? t('bookshelf.continueReading')
+                                  : t('bookshelf.read')
+                              : progress?.completed
+                                ? t('bookshelf.listenAgain')
+                                : progress
+                                  ? t('bookshelf.continueListening')
+                                  : t('bookshelf.listen');
+                            return (
+                              <button
+                                key={kind}
+                                type="button"
+                                title={label}
+                                className={
+                                  (book.resume_kind ??
+                                    (book.has_ebook ? 'reading' : 'listening')) === kind
+                                    ? 'primary'
+                                    : undefined
+                                }
+                                onClick={() => resumeBook(book, kind)}
+                              >
+                                <Icon name={reading ? 'book' : 'play'} />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
                         </ControlRow>
                       )}
                       {!selecting && bookActions(book, 'card')}
@@ -3272,6 +3342,6 @@ export function Bookshelf({
           )}
         </>
       )}
-    </section>
+    </BrowseShell>
   );
 }

@@ -12,8 +12,7 @@
 .sharing-stack .muted {
   line-height: 1.6;
 }
-.sharing-stack :is(input:not([type='checkbox']), textarea),
-.bookshelf-heading .book-upload-target {
+.sharing-stack :is(input:not([type='checkbox']), textarea) {
   color: var(--text);
   font: inherit;
   background-color: var(--surface-input);
@@ -86,12 +85,6 @@
 .sharing-stack [role='alert'] {
   color: var(--danger);
 }
-.bookshelf-heading .book-upload-target {
-  flex: 0 1 7rem;
-  text-overflow: ellipsis;
-  padding-inline-end: 36px;
-}
-
 .playlist-editor.sharing-dialog .scroll-dialog-body > label {
   margin: 0;
   gap: 4px;

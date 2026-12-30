@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ListeningRecap } from './book-listening-recap';
 import { useArtworkBackdrop } from './cover';
-import { DefaultArtwork } from './default-artwork';
+import { ArtworkPlaceholder } from './ui/presentation';
 import { Icon } from './icons';
 import { api, time } from './api';
 import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
@@ -612,7 +612,11 @@ export default function BookStage({
                 onLoad={(event) => paint(event.currentTarget)}
               />
             ) : (
-              <DefaultArtwork title={book.title} />
+              <ArtworkPlaceholder
+                kind="book"
+                title={book.title}
+                author={book.authors?.join(' · ')}
+              />
             )}
           </div>
           <div>
