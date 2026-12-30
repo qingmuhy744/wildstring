@@ -102,11 +102,11 @@ def test_android_source():
     '''
     scan = CHECK["kotlin_findings"]
     hits = list(scan(f"{UI}/Page.kt", sample))
-    assert [line for _, line, _ in hits] == [6, 9, 9, 10, 10]
-    assert len(list(scan(f"{UI}/designsystem/WildStringMotion.kt", sample))) == 3
+    assert [line for _, line, _ in hits] == [6, 7, 9, 9, 10, 10]
+    assert len(list(scan(f"{UI}/designsystem/WildStringMotion.kt", sample))) == 4
     assert len(list(scan(f"{UI}/designsystem/WildStringColors.kt", sample))) == 4
-    assert len(list(scan(f"{UI}/designsystem/WildStringShapes.kt", sample))) == 4
-    assert len(list(scan("other/WildStringShapes.kt", sample))) == 5
+    assert len(list(scan(f"{UI}/designsystem/WildStringShapes.kt", sample))) == 5
+    assert len(list(scan("other/WildStringShapes.kt", sample))) == 6
 
 
 def test_tighten_rejects_substitution_and_duplicates(tmp_path, capsys):

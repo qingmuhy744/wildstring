@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import androidx.activity.BackEventCompat
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -150,7 +151,7 @@ class CatalogBrowseLayoutTest {
             assertEquals(anchor, song.fetchSemanticsNode().boundsInRoot)
             clock.autoAdvance = true
             star.performClick()
-            fun event(progress: Float) = androidx.activity.BackEventCompat(0f, 300f, progress, androidx.activity.BackEventCompat.EDGE_LEFT)
+            fun event(progress: Float) = BackEventCompat(0f, 300f, progress, BackEventCompat.EDGE_LEFT)
             compose.runOnIdle { dispatcher.dispatchOnBackStarted(event(0f)) }
             compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.45f)) }
             compose.waitUntil(5000) { (edge("assistant-toolbar") ?: 0f) > 1f }
@@ -173,6 +174,46 @@ class CatalogBrowseLayoutTest {
             assertEquals(reads, fixture.detailReads.get())
         } finally {
             clock.autoAdvance = true
+            shell("settings put global $scale $original")
+            compose.runOnIdle { vm.settings.interfaceAnimations(true); vm.repository.session.invalidate() }
+        } }
+    }
+
+    @Test fun phonePersonalPredictiveBackCanCancelThenRestoreTheScrolledGrid() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        val scale = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+        val original = android.provider.Settings.Global.getFloat(compose.activity.contentResolver, scale, 1f)
+        Fixture().use { fixture -> try {
+            shell("settings put global $scale 1")
+            compose.waitUntil(5_000) { android.animation.ValueAnimator.areAnimatorsEnabled() }
+            connect(vm, fixture)
+            compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+            compose.onNodeWithTag("catalog-albums").performClick()
+            loaded(vm, "albums")
+            compose.onNodeWithTag("album-grid").performScrollToIndex(6)
+            val album = compose.onNodeWithTag("album-cover-6", true)
+            val anchor = album.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithTag("nav-mine").performClick()
+            loaded(vm, "playlists")
+            val personal = compose.onNodeWithTag("personal-shortcuts")
+            val front = personal.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val dispatcher = compose.runOnIdle { activity().onBackPressedDispatcher }
+            fun event(progress: Float) = BackEventCompat(0f, 300f, progress, BackEventCompat.EDGE_LEFT)
+            compose.runOnIdle { dispatcher.dispatchOnBackStarted(event(0f)) }
+            compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.45f)) }
+            // The previous page is revealed before the user commits a back gesture.
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("album-grid", true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("mine", vm.state.value.tab)
+            compose.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("album-grid", true).fetchSemanticsNodes().isEmpty() }
+            assertEquals(front, personal.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            compose.runOnIdle { dispatcher.dispatchOnBackStarted(event(0f)) }
+            compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.75f)) }
+            compose.runOnIdle { dispatcher.onBackPressed() }
+            loaded(vm, "albums")
+            personal.assertDoesNotExist()
+            assertEquals(anchor, album.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        } finally {
             shell("settings put global $scale $original")
             compose.runOnIdle { vm.settings.interfaceAnimations(true); vm.repository.session.invalidate() }
         } }

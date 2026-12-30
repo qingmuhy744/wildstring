@@ -4,7 +4,6 @@ import android.content.Intent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,6 +26,7 @@ import com.wildstring.app.diagnostics.CrashReport
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 @Suppress("DEPRECATION")
 @Composable
@@ -116,7 +116,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = false),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = WildStringShapes.row,
                             color = MaterialTheme.colorScheme.surfaceContainerHighest
                         ) {
                             val vScroll = rememberScrollState()

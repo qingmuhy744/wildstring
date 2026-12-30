@@ -723,7 +723,7 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("podcast-explore-12345").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-follow").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("podcast-explore-follow").performClick()
-                compose.waitUntil(10_000) { vm.state.value.podcastId == "explore-show" }
+                compose.waitUntil(10_000) { vm.navigation.radio.selectedId == "explore-show" }
                 compose.onNodeWithTag("podcast-explore").assertDoesNotExist()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-episode-explore-episode").fetchSemanticsNodes().isNotEmpty() }
                 val additions = fixture.requests.filter { it.first.startsWith("POST /api/v1/podcasts?") }
@@ -735,7 +735,7 @@ class RecommendationExperienceTest {
                 assertEquals("12345", added.text("itunes_id"))
                 assertNull(vm.state.value.current)
                 compose.onNodeWithTag("nav-podcast").performClick()
-                compose.waitUntil(10_000) { vm.state.value.podcastId == null }
+                compose.waitUntil(10_000) { vm.navigation.radio.selectedId == null }
                 compose.onNodeWithTag("podcast-list").assertIsDisplayed()
                 compose.onNodeWithTag("podcast-episode-explore-episode").assertDoesNotExist()
             } finally { cleanup(vm) }
@@ -756,7 +756,7 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { !compose.onNodeWithTag("podcast-explore").isDisplayed() }
                 assertEquals(1, fixture.requests.count { it.first == "POST /api/v1/podcasts?library_id=family" })
                 assertFalse(fixture.podcastAdded)
-                assertNull(vm.state.value.podcastId)
+                assertNull(vm.navigation.radio.selectedId)
             } finally { cleanup(vm) }
         }
     }

@@ -24,6 +24,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import com.wildstring.app.ui.designsystem.PdfColors
 
 internal const val PDF_SCROLL_IDLE_MS = 160L
 
@@ -107,26 +108,26 @@ internal class PdfPageView(
     private val density = resources.displayMetrics.density
     private val lensFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x17BC5438
+        color = PdfColors.lensFill
     }
     private val lensStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0x8CBC5438.toInt()
+        color = PdfColors.lensStroke
         strokeWidth = 1.5f * density
         pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
     }
     private val highlightFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x38BC5438
+        color = PdfColors.searchFill
     }
     private val highlightStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0x99BC5438.toInt()
+        color = PdfColors.searchStroke
         strokeWidth = 1.2f * density
     }
     private val selectionBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0xB3626457.toInt()
+        color = PdfColors.selectionBorder
         strokeWidth = 1.25f * density
         pathEffect = DashPathEffect(floatArrayOf(5 * density, 3 * density), 0f)
     }
@@ -505,7 +506,7 @@ internal class PdfPageView(
                 val radius = if (erasing) 12f * this@PdfPageView.density else max(2f, pens.current.width * paper.width() / 1600f)
                 paint.style = if (erasing) Paint.Style.STROKE else Paint.Style.FILL
                 paint.strokeWidth = this@PdfPageView.density
-                paint.color = if (erasing) 0xff665f59.toInt() else pens.current.color or 0xaa000000.toInt()
+                paint.color = if (erasing) PdfColors.eraser else pens.current.color or 0xaa000000.toInt()
                 canvas.drawCircle(it.x, it.y, radius, paint)
             }
             if (polygon.isNotEmpty()) {

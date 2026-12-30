@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -30,6 +29,9 @@ import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 /** Library access alone does not imply the library has anything to play. */
 internal val MusicState.hasHomeMusic: Boolean
@@ -135,7 +137,7 @@ internal fun DiscoveryPage(
                                         vm.toggle()
                                     }
                                     openPlayer()
-                                }) { Cover(vm, track.coverId, "", Modifier.size(64.dp)) }
+                                }) { Cover(vm, track.coverId, "", Modifier.size(WildStringSizes.discoveryArt)) }
                         }
                         if (episode != null) item("podcast") {
                             HomeCard("home-resume-podcast", width, episode.title ?: episode.podcastTitle,
@@ -148,7 +150,7 @@ internal fun DiscoveryPage(
                             val action = stringResource(if (read) R.string.books_continue_reading_action else R.string.books_continue_listening_action)
                             HomeCard("home-resume-book", width, book.title,
                                 listOfNotNull(action, progress?.chapterTitle).joinToString(" · "), read,
-                                onClick = { openBook(book, true) }) { BookCoverThumb(vm, book, Modifier.size(44.dp, 64.dp)) }
+                                onClick = { openBook(book, true) }) { BookCoverThumb(vm, book, Modifier.size(44.dp, WildStringSizes.discoveryArt)) }
                         }
                     }
                 }
@@ -169,7 +171,7 @@ internal fun DiscoveryPage(
                             val song = item.track
                             val reason = localizeRecommendationReason(item.reason)
                             val active = song.id == state.current?.id
-                            Row(Modifier.weight(1f).heightIn(min = 64.dp).testTag("home-daily-${song.id}")
+                            Row(Modifier.weight(1f).heightIn(min = WildStringSizes.trackRow).testTag("home-daily-${song.id}")
                                 .catalogInput({ trackActions(song) }, Modifier.clickable(onClickLabel = stringResource(R.string.play_named, song.title),
                                     onClick = tactile { vm.play(entries.map { it.track }, index); openPlayer() }))
                                 .padding(vertical = 4.dp),
@@ -261,9 +263,9 @@ private fun DailyPreviewHeader(
     val entries = batch?.items.orEmpty()
     val name = stringResource(R.string.daily_playlist_name, batch?.date.orEmpty())
     val saved = stringResource(R.string.daily_saved)
-    Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp)) {
+    Column(Modifier.padding(start = 20.dp, end = 12.dp, top = WildStringSpacing.related)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("home-open-daily").clickable(onClick = expand),
+            Row(Modifier.weight(1f).heightIn(min = WildStringSizes.touchTarget).testTag("home-open-daily").clickable(onClick = expand),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.daily_recommendations), Modifier.semantics { heading() }.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -290,7 +292,7 @@ private fun DailyPreviewHeader(
 @Composable
 private fun EpisodeArt(vm: MusicViewModel, episode: HomeEpisode) {
     LibraryArtwork(vm, "podcast", episode.coverUrl?.takeIf(String::isNotBlank)?.let { vm.repository.podcastArtwork(episode.podcastId) },
-        Modifier.size(64.dp))
+        Modifier.size(WildStringSizes.discoveryArt))
 }
 
 @Composable
@@ -298,9 +300,9 @@ private fun HomeCard(
     tag: String, width: Dp, title: String, subtitle: String, read: Boolean = false,
     onClick: () -> Unit, artwork: @Composable () -> Unit,
 ) {
-    Surface(onClick, Modifier.width(width).testTag(tag), shape = RoundedCornerShape(16.dp),
+    Surface(onClick, Modifier.width(width).testTag(tag), shape = WildStringShapes.panel,
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(WildStringSpacing.related), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             artwork()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
@@ -326,7 +328,7 @@ private fun CoverCard(modifier: Modifier, title: String, names: List<String>, ar
 
 @Composable
 private fun SectionHeading(title: String, viewAll: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp).heightIn(min = 48.dp),
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = WildStringSpacing.related).heightIn(min = WildStringSizes.touchTarget),
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (viewAll != null) TextButton(viewAll) { Text(stringResource(R.string.view_all)) }

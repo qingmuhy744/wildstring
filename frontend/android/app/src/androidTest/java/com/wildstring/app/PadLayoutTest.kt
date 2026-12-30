@@ -423,7 +423,7 @@ class PadLayoutTest {
             window(700, 1000)
             compose.onNodeWithTag("navigation-rail").assertIsDisplayed()
             compose.onNodeWithTag("podcast-single-pane").assertIsDisplayed()
-            assertEquals("show-0", vm.state.value.podcastId)
+            assertEquals("show-0", vm.navigation.radio.selectedId)
             compose.onNodeWithText(episode, substring = true).assertIsDisplayed()
             capture("pad-narrow-podcast-dark")
             window(390, 844)

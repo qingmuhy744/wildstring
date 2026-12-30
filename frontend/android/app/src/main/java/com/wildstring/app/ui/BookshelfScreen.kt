@@ -35,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -155,6 +154,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.source
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.ReaderColors
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt: String, allowedMime: (String) -> String): MultipartBody.Part {
     val resolver = contentResolver
@@ -228,7 +231,7 @@ internal fun BookshelfScreen(
     var chooseUpload by rememberSaveable(owner) { mutableStateOf(false) }
     // Returning to the shelf restores the displayed libraries, keeping independent filters.
     var filters by rememberSaveable(owner, stateSaver = Saver<ShelfFilters, ShelfFilters>(
-        save = { if (vm.state.value.tab == "mine") it else it.withLibrary(null) },
+        save = { if (vm.state.value.tab == "mine" || vm.navigation.screen != LibraryLayer.Browser) it else it.withLibrary(null) },
         restore = { it },
     )) {
         mutableStateOf(ShelfFilters())
@@ -522,7 +525,7 @@ internal fun BookshelfScreen(
         vm.setReadingBook(false)
         onCloseDetail()
     }
-    BackHandler(selectedId != null && !isActivelyReading) { closeDetail() }
+    BackHandler(foreground && selectedId != null && !isActivelyReading) { closeDetail() }
     val browsing = foreground && selectedId == null && !isActivelyReading
     BackHandler(browsing && filters.library != null) { filters = filters.withLibrary(null) }
     BackHandler(browsing && !searchNotesMode && filters.series != null) { filters = filters.copy(series = null) }
@@ -623,7 +626,7 @@ internal fun BookshelfScreen(
                 }
             } else if (book == null) {
                 if (!phone) {
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(WildStringSpacing.optical))
                     PadShelfSearch(search, searchNotesMode, onUpload, uploadEnabled, find)
                 }
 
@@ -790,7 +793,7 @@ internal fun BookshelfScreen(
                                     Modifier.fillMaxWidth().testTag("books-local-note-hit-${hit.bookId}-${hit.page}").clickable {
                                         openReader(hit.bookId, hit.page)
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                 ) {
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -818,12 +821,12 @@ internal fun BookshelfScreen(
                                     Modifier.fillMaxWidth().testTag("books-note-hit-${hit.id}").clickable {
                                         openReader(hit.bookId, hit.page ?: hit.spineIndex ?: 0)
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                 ) {
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (thumb != null) {
-                                            Box(Modifier.size(72.dp, 46.dp).background(lightColors.surface, RoundedCornerShape(6.dp)).padding(4.dp)) {
+                                            Box(Modifier.size(72.dp, 46.dp).background(lightColors.surface, WildStringShapes.smallCover).padding(4.dp)) {
                                                 Image(checkNotNull(thumb).asImageBitmap(), null, Modifier.fillMaxSize())
                                             }
                                         }
@@ -869,7 +872,7 @@ internal fun BookshelfScreen(
                         items(6) {
                             Surface(
                                 Modifier.fillMaxWidth().height(cardHeight),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = WildStringShapes.card,
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {}
@@ -1082,7 +1085,7 @@ private fun RowScope.BookshelfGridCard(
     Surface(
         onClick = onClick,
         modifier = Modifier.weight(1f).fillMaxHeight().testTag(cardTag),
-        shape = RoundedCornerShape(14.dp),
+        shape = WildStringShapes.card,
         color = if (isActiveAudio) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
             1.dp,
@@ -1098,7 +1101,6 @@ private fun RowScope.BookshelfGridCard(
                 vm = vm,
                 book = coverBook,
                 modifier = Modifier.size(width = 52.dp, height = 74.dp),
-                cornerRadius = 8.dp,
                 monogramSize = 20.sp,
                 cacheRevision = coverRevision,
             )
@@ -1401,7 +1403,7 @@ private fun BookDetailScreen(
         val overview: @Composable () -> Unit = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = WildStringShapes.panel,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -1442,7 +1444,7 @@ private fun BookDetailScreen(
                                                     else -> onListen(null)
                                                 }
                                             },
-                                            shape = RoundedCornerShape(999.dp),
+                                            shape = WildStringShapes.pill,
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             modifier = actionModifier,
                                             colors = if (reading != listeningPrimary) ButtonDefaults.buttonColors()
@@ -1469,7 +1471,6 @@ private fun BookDetailScreen(
                             vm = vm,
                             book = book,
                             modifier = if (sideBySide) Modifier.size(100.dp, 140.dp) else Modifier.size(80.dp, 112.dp),
-                            cornerRadius = 8.dp,
                             monogramSize = 30.sp,
                             cacheRevision = coverRevision,
                         )
@@ -1577,7 +1578,7 @@ private fun BookDetailScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = WildStringShapes.panel,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
@@ -1586,13 +1587,13 @@ private fun BookDetailScreen(
                             val audioCount = displayedAudioChapters?.size ?: 0
                             val ebookCount = if (pdf) null else ebookChapters?.size
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = WildStringShapes.compact,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(3.dp),
+                                    Modifier.fillMaxWidth().padding(WildStringShapes.segmentInset),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     listOf(
@@ -1604,7 +1605,7 @@ private fun BookDetailScreen(
                                             Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 42.dp)
-                                                .clip(RoundedCornerShape(7.dp))
+                                                .clip(WildStringShapes.segment)
                                                 .background(if (selectedTab) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                                                 .semantics { selected = selectedTab }
                                                 .clickable(role = Role.Tab, onClick = tactile(TactileKind.Select) { chapterTab = tabKey })
@@ -1956,7 +1957,7 @@ private fun BookEditDialog(
     fun CoverPicker() {
         val label = stringResource(R.string.books_cover)
         Box(
-            Modifier.size(84.dp, 120.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.size(84.dp, 120.dp).clip(WildStringShapes.cover)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .testTag("books-cover-picker").semantics { contentDescription = label }
                 .clickable(enabled = !uploading && !busy, role = Role.Button, onClick = onPickCover),
@@ -2095,7 +2096,7 @@ private fun BookEditDialog(
                             sourceSelector(Modifier.weight(1f))
                             FilledTonalButton(
                                 enabled = !busy && selectedSources.isNotEmpty(),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = WildStringShapes.control,
                                 modifier = Modifier.widthIn(min = 132.dp).heightIn(min = 46.dp).testTag("books-metadata-search-btn"),
                                 onClick = runMetadataSearch,
                             ) {
@@ -2108,7 +2109,7 @@ private fun BookEditDialog(
                         sourceSelector(Modifier.fillMaxWidth())
                         FilledTonalButton(
                             enabled = !busy && selectedSources.isNotEmpty(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = WildStringShapes.control,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("books-metadata-search-btn"),
                             onClick = runMetadataSearch,
                         ) {
@@ -2148,7 +2149,7 @@ private fun BookEditDialog(
                                     },
                                     enabled = snapshot?.isValidDraft(draft) == true &&
                                         !busy && comparison == null && retryMetadata == null,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -2174,7 +2175,7 @@ private fun BookEditDialog(
                 if (canAttachEbook) {
                     OutlinedButton(
                         enabled = !uploading && !busy,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = WildStringShapes.control,
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = onAttachEbook,
                     ) { Text(stringResource(R.string.books_attach_ebook)) }
@@ -2315,7 +2316,7 @@ private fun BookEditDialog(
                 }
             }
         }
-        val shape = if (isPad) RoundedCornerShape(24.dp) else androidx.compose.ui.graphics.RectangleShape
+        val shape = if (isPad) WildStringShapes.floatingPanel else androidx.compose.ui.graphics.RectangleShape
         Surface(
             modifier = Modifier.then(
                 if (isPad) Modifier.safeDrawingPadding().padding(24.dp).widthIn(max = 640.dp).heightIn(max = 800.dp)
@@ -2588,15 +2589,9 @@ private fun BookMetadataConflictPanel(
 
 private val customAnnotationColor = Regex("#[0-9a-fA-F]{6}")
 
-internal fun annotationHighlightColorOrNull(color: String): Color? = when (color) {
-    "amber" -> Color(0xFFECCB84)
-    "terracotta" -> Color(0xFFE1AD99)
-    "sage" -> Color(0xFFC1C8AA)
-    "stone" -> Color(0xFFD4C8BB)
-    else -> if (customAnnotationColor.matches(color)) {
-        Color(0xFF000000 or color.drop(1).toLong(16))
-    } else null
-}
+internal fun annotationHighlightColorOrNull(color: String): Color? =
+    ReaderColors.annotations[color]?.highlight
+        ?: if (customAnnotationColor.matches(color)) ReaderColors.opaqueRgb(color.drop(1).toInt(16)) else null
 
 @Composable
 internal fun BookChoicePill(
@@ -2613,7 +2608,7 @@ internal fun BookChoicePill(
     else MaterialTheme.colorScheme.outlineVariant
     val textColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
     else MaterialTheme.colorScheme.onSurface
-    val shape = RoundedCornerShape(999.dp)
+    val shape = WildStringShapes.pill
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -3460,7 +3455,7 @@ private fun BookReading(
                                                                 if (previousSpine != null) {
                                                                     OutlinedButton(
                                                                         onClick = tactile(TactileKind.Select) { moveTo(previousSpine) },
-                                                                        shape = RoundedCornerShape(10.dp),
+                                                                        shape = WildStringShapes.control,
                                                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                                                                     ) {
@@ -3488,7 +3483,7 @@ private fun BookReading(
                                                                 if (nextSpine != null) {
                                                                     FilledTonalButton(
                                                                         onClick = tactile(TactileKind.Select) { advanceFromEnd(nextSpine) },
-                                                                        shape = RoundedCornerShape(10.dp),
+                                                                        shape = WildStringShapes.control,
                                                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                                                                     ) {
@@ -3729,7 +3724,7 @@ private fun BookReading(
                         } else null,
                     )
 
-                    BackHandler { readerBack("system") }
+                    BackHandler(enabled = foreground) { readerBack("system") }
 
                     }
 
@@ -4134,7 +4129,7 @@ internal fun EbookContentsRow(
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(WildStringShapes.row)
             .background(if (active && inReader) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
             .semantics { selected = active }
             .clickable(role = Role.Button, onClick = tactile(TactileKind.Select) { onOpen(chapter.contentsTarget) })
@@ -4186,14 +4181,9 @@ private fun AnnotationNoteCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val accent = when (annotation.color) {
-        "amber" -> Color(0xFFC58A1C)
-        "terracotta" -> Color(0xFFBC5438)
-        "sage" -> Color(0xFF6C8052)
-        else -> Color(0xFF8A7F72)
-    }
+    val accent = ReaderColors.annotations[annotation.color]?.accent ?: ReaderColors.stone.accent
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = WildStringShapes.card,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -4202,7 +4192,7 @@ private fun AnnotationNoteCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Box(Modifier.width(3.dp).fillMaxHeight().background(accent, RoundedCornerShape(2.dp)))
+            Box(Modifier.width(3.dp).fillMaxHeight().background(accent, WildStringShapes.pill))
             Column(
                 Modifier.weight(1f).clickable(onClick = onJump),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -4398,7 +4388,7 @@ private fun BookCompanionAudioBar(
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
     } else Modifier.fillMaxWidth().background(palette)
     Column(bar.testTag("book-reader-audio-bar")) {
-        if (!tablet) Box(Modifier.fillMaxWidth().height(2.dp)) {
+        if (!tablet) Box(Modifier.fillMaxWidth().height(WildStringSizes.miniProgress)) {
             if (fraction > 0f) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)))
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(MaterialTheme.colorScheme.primary))
@@ -4422,7 +4412,7 @@ private fun BookCompanionAudioBar(
             Row(
                 Modifier.weight(1f)
                     .heightIn(min = 48.dp)
-                    .clip(if (tablet) CircleShape else RoundedCornerShape(8.dp))
+                    .clip(if (tablet) CircleShape else WildStringShapes.row)
                     .testTag("book-reader-audio-open")
                     .clickable(role = Role.Button, onClickLabel = stringResource(R.string.reader_open_player)) {
                         if (!isThisBookAudio) vm.bookPlayback.open(book, autoplay = false)

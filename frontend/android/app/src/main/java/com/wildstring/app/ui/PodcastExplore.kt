@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -39,6 +38,8 @@ import com.wildstring.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.searchFieldColors
 
 @Composable internal fun PodcastExploreDialog(vm: MusicViewModel, libraries: List<SharingSpace>, onDismiss: () -> Unit, onFollowed: (String) -> Unit) {
     var libraryId by remember { mutableStateOf<String?>(null) }
@@ -147,8 +148,8 @@ import kotlinx.coroutines.launch
                         inputTransformation = InputTransformation.maxLength(512),
                         label = { Text(stringResource(R.string.pod_exp_search_label_rss)) },
                         lineLimits = TextFieldLineLimits.SingleLine,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent),
+                        shape = WildStringShapes.control,
+                        colors = searchFieldColors(),
                         trailingIcon = {
                             if (input.text.isNotEmpty() && !busy) {
                                 IconButton({ input.clearText(); selected = null }) {
@@ -191,7 +192,7 @@ import kotlinx.coroutines.launch
                                             supportingContent = { Text(listOf(item.author, if (item.followed) followedBadge else if (item.explicit) explicitBadge else item.genres.joinToString(" · ")).filter { it.isNotEmpty() }.joinToString("\n"), maxLines = 2) },
                                             leadingContent = { PodcastDirectoryArtwork(vm, item, Modifier.size(56.dp)) },
                                             colors = ListItemDefaults.colors(containerColor = if (selected?.feedUrl == item.feedUrl) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
-                                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).testTag("podcast-explore-${item.itunesId}")
+                                            modifier = Modifier.clip(WildStringShapes.row).testTag("podcast-explore-${item.itunesId}")
                                                 .selectable(selected = selected?.feedUrl == item.feedUrl, enabled = !busy, role = Role.Button) { selected = item },
                                         )
                                     }
@@ -293,7 +294,7 @@ import kotlinx.coroutines.launch
 
 @Composable private fun PodcastDirectoryArtwork(vm: MusicViewModel, item: PodcastDirectoryResult, modifier: Modifier) {
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    Box(modifier.clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(WildStringShapes.cover), contentAlignment = Alignment.Center) {
         Icon(Icons.Default.Podcasts, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         vm.repository.podcastDirectoryArtwork(item)?.let { artwork ->
             AsyncImage(

@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Repeat
@@ -29,6 +28,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.wildstring.app.R
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private val MusicPlayMode.icon get() = when (this) {
     MusicPlayMode.Sequential -> Icons.AutoMirrored.Filled.PlaylistPlay
@@ -110,20 +110,20 @@ internal fun PlaybackModeButton(vm: MusicViewModel, state: MusicState, phone: Bo
                 }
             }
             Popup(position, onDismissRequest = { choices = false }, properties = PopupProperties(focusable = choices)) {
-                Surface(shape = RoundedCornerShape(18.dp), shadowElevation = 3.dp) {
+                Surface(shape = WildStringShapes.modePicker, shadowElevation = 3.dp) {
                     if (index != null) ModePreview(current.advance(index), index)
-                    else Row(Modifier.testTag("mode-options").selectableGroup().padding(horizontal = 4.dp)) {
+                    else Row(Modifier.testTag("mode-options").selectableGroup().padding(horizontal = WildStringShapes.modeInset)) {
                         MusicPlayMode.entries.forEach { mode ->
                             val selected = mode == current
-                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                            Box(Modifier.size(48.dp).clip(WildStringShapes.modeOption)
                                 .selectable(selected, role = Role.RadioButton, onClick = {
                                     choices = false
                                     if (!selected) {
                                         feedback(TactileKind.Select)
                                         vm.setPlaybackMode(mode)
                                     }
-                                }).padding(4.dp)
-                                .then(if (selected) Modifier.background(colors.primaryContainer, RoundedCornerShape(14.dp)) else Modifier),
+                                }).padding(WildStringShapes.modeInset)
+                                .then(if (selected) Modifier.background(colors.primaryContainer, WildStringShapes.modeOption) else Modifier),
                                 contentAlignment = Alignment.Center) {
                                 Icon(mode.icon, stringResource(mode.label), tint = if (selected) colors.primary else colors.onSurfaceVariant)
                             }
@@ -148,7 +148,7 @@ private fun ModePreview(mode: MusicPlayMode, index: Int) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             repeat(MusicPlayMode.entries.size) {
-                Box(Modifier.size(9.dp, 3.dp).background(if (index == it) accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)))
+                Box(Modifier.size(9.dp, 3.dp).background(if (index == it) accent else MaterialTheme.colorScheme.outlineVariant, WildStringShapes.pill))
             }
         }
     }

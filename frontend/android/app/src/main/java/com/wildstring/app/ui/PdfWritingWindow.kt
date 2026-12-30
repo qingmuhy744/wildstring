@@ -3,7 +3,6 @@ package com.wildstring.app.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Close
@@ -21,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.wildstring.app.R
 import kotlinx.coroutines.CancellationException
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 internal class WritingWindow(private val aspect: Float) {
     var center by mutableStateOf(Offset(.5f, .5f))
@@ -96,7 +96,7 @@ internal fun ColumnScope.PdfWritingWindow(
         val controlsAlign = if (pens.x < 0.5f) Alignment.TopEnd else Alignment.TopStart
         Surface(
             modifier = Modifier.align(controlsAlign).padding(10.dp).testTag("pdf-lens-controls"),
-            shape = RoundedCornerShape(20.dp),
+            shape = WildStringShapes.floatingPanel,
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {

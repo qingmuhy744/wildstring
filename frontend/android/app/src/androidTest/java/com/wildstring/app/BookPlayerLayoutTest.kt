@@ -78,9 +78,22 @@ class BookPlayerLayoutTest {
                 compose.waitUntil(10_000) { vm.bookPlayback.positionMs.value == 2_000L }
                 val mini = compose.onNodeWithTag("book-mini-player-open")
                 val cover = compose.onNodeWithTag("book-player-cover")
-                mini.performClick()
-                compose.waitForIdle()
                 val clock = compose.mainClock
+                val miniTop = compose.onNodeWithTag("book-mini-player-cover", true).fetchSemanticsNode().positionInRoot.y
+                clock.autoAdvance = false
+                try {
+                    mini.performClick()
+                    val opening = listOf(miniTop) + List(26) {
+                        clock.advanceTimeByFrame()
+                        cover.fetchSemanticsNode().positionInRoot.y
+                    }
+                    val issues = MotionAssertions.continuousCurve("book artwork", opening) +
+                        MotionAssertions.staysPut("settled artwork", opening.takeLast(5))
+                    assertTrue("$issues $opening", opening.first() - opening.last() > MotionAssertions.MIN_TRAVEL_PX && issues.isEmpty())
+                } finally {
+                    clock.autoAdvance = true
+                }
+                compose.waitForIdle()
                 val bounds = cover.fetchSemanticsNode().boundsInRoot
                 val play = compose.onNodeWithTag("book-audio-play-toggle").fetchSemanticsNode().boundsInRoot
                 val smallPull = with(compose.density) { 38.dp.toPx() }

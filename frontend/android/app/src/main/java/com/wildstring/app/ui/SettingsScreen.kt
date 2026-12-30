@@ -13,7 +13,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.BuildConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable internal fun delayed(active: Boolean, delayMs: Long): Boolean {
     var visible by remember { mutableStateOf(false) }
@@ -147,6 +148,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         key(settingsOwner) {
             SettingsPage(back = { if (wide || section == null || section == initialSection) back() else { section = null; message = null } }, bottomBar = bottomBar,
                 backEnabled = foreground, section = activeSection,
+                handleSystemBack = !wide && section != null && section != initialSection,
                 motion = preferences.interfaceAnimations && playbackMotionAllowed(),
                 snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
                 sidebarScrollState = sidebarScroll, sidebar = sidebar) { displayed ->
@@ -553,7 +555,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 }
             }
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(WildStringSpacing.related))
             }
         }
     }
@@ -595,7 +597,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         if (sha.isNotBlank()) {
             Column(
                 Modifier.fillMaxWidth().testTag("about-hash-$title")
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(WildStringShapes.row)
                     .clickable(role = Role.Button) { copy(sha) }
                     .defaultMinSize(minHeight = 48.dp)
                     .padding(vertical = 6.dp),
@@ -610,6 +612,9 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
 
 @Composable
 private fun ThemeChoices(value: String, change: (String) -> Unit) {
+    val previewHeight = 58.dp
+    val titleStroke = 4.dp
+    val subtitleStroke = 3.dp
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.settings_day_night), style = MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth().selectableGroup().testTag("setting-day-night"),
@@ -625,7 +630,7 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
                     .testTag("setting-theme-$mode").padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.fillMaxWidth().height(58.dp).clip(MaterialTheme.shapes.extraSmall)
+                    Box(Modifier.fillMaxWidth().height(previewHeight).clip(MaterialTheme.shapes.extraSmall)
                         .background(if (mode == "dark") darkColors.surfaceVariant else lightColors.surfaceVariant)) {
                         if (mode == "system") Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight()
                             .fillMaxWidth(.5f).background(darkColors.surfaceVariant))
@@ -638,8 +643,8 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
                             }
                             val tint = if (mode == "light") lightColors.onSurface else darkColors.onSurface
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.fillMaxWidth().height(4.dp).background(tint, RoundedCornerShape(2.dp)))
-                                Box(Modifier.fillMaxWidth(.65f).height(3.dp).background(tint.copy(alpha = .5f), RoundedCornerShape(2.dp)))
+                                Box(Modifier.fillMaxWidth().height(titleStroke).background(tint, WildStringShapes.pill))
+                                Box(Modifier.fillMaxWidth(.65f).height(subtitleStroke).background(tint.copy(alpha = .5f), WildStringShapes.pill))
                             }
                         }
                         if (selected) Icon(Icons.Default.CheckCircle, null, Modifier.align(Alignment.TopEnd)

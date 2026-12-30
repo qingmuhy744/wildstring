@@ -62,9 +62,6 @@ def kotlin_findings(file: str, text: str):
         if name == "Color":
             if not re.match(r"(?:\w+=)?0[xX]", args):
                 continue
-            # The alpha mask for a user's ink or annotation is not a palette colour.
-            if re.match(r"0xff000000(?:\.toInt\(\))? or [a-z_]", args, re.I):
-                continue
         rule = f"{name}({args})"
         yield file, text.count("\n", 0, match.start()) + 1, f"{rule} @ {scope}" if scope else rule
 

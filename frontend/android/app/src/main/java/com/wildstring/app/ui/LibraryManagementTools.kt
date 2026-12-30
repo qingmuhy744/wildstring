@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,6 +36,9 @@ import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.SkeletonBlock
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 internal fun obj(vararg values: Pair<String, Any?>): JsonObject = JsonObject().apply { values.forEach { (key, value) ->
     when(value) { null -> add(key, JsonNull.INSTANCE); is JsonElement -> add(key, value); is Boolean -> addProperty(key, value); is Number -> addProperty(key, value); else -> addProperty(key, value.toString()) }
@@ -213,7 +215,7 @@ private fun RestoreFileValue(label: Int, checked: Boolean, enabled: Boolean, onC
 private fun EditorLoading(action: FeatureAction, load: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
     if (action.busy || action.message == null) {
-        repeat(3) { SkeletonBlock(Modifier.fillMaxWidth().height(56.dp)) }
+        repeat(3) { SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control) }
     } else {
         OutlinedButton({ scope.launch { action.run(load) } }) { Text(stringResource(R.string.retry)) }
     }
@@ -292,7 +294,7 @@ private fun OnlineMetadataMatcher(
             updates["album"],
             fields.text("release_date").take(4).ifBlank { null },
         ).joinToString(" · ")
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Surface(Modifier.fillMaxWidth(), shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(updates["title"] ?: track.title, style = MaterialTheme.typography.titleSmall)
                 if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
@@ -552,7 +554,7 @@ internal fun LyricsEditorPanel(vm: MusicViewModel, track: Track, leave: () -> Un
                 stringResource(R.string.lib_mgmt_lyric_status_none)
             }
 
-            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = WildStringShapes.row, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(statusText, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (hasCandidate || hasOverride) {

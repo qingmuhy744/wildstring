@@ -1628,7 +1628,6 @@
     <string name="vm_server_or_account_changed">服务器或账号已变化。</string>
     <string name="vm_session_changed">会话已变化。</string>
     <string name="vm_syncing_selected_playlists">正在同步已选歌单…</string>
-    <string name="vm_title_assistant">AI 助手</string>
     <string name="vm_title_library">曲库</string>
     <string name="vm_title_mine">我的</string>
     <string name="vm_title_music">音乐</string>

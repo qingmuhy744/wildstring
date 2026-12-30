@@ -1,9 +1,8 @@
 package com.wildstring.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -156,7 +155,8 @@ internal fun BoxScope.BookReaderPanel(
                     if (freeY > 0f) vertical = (vertical + delta.y / freeY).coerceIn(0f, 1f)
                 }
             }
-        if (!pinned && !companion) Box(Modifier.matchParentSize().drawBehind { drawRect(Color.Black, alpha = 0.2f * progress.value) }
+        val scrim = MaterialTheme.colorScheme.scrim
+        if (!pinned && !companion) Box(Modifier.matchParentSize().drawBehind { drawRect(scrim, alpha = 0.2f * progress.value) }
             .then(if (visible) Modifier.pointerInput(close) { detectTapGestures { close() } } else Modifier))
         Surface(
             Modifier.align(Alignment.TopEnd)
@@ -203,7 +203,7 @@ internal fun BoxScope.BookReaderDialog(
     Box(Modifier.matchParentSize()) {
         Box(
             Modifier.matchParentSize()
-                .background(Color.Black.copy(alpha = 0.32f))
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
                 .pointerInput(close) { detectTapGestures { close() } },
         )
         Surface(
@@ -325,7 +325,7 @@ private fun State<Float>.isRevealed(): Boolean = remember(this) { computedStateO
 @Composable
 internal fun readerRevealProgress(visible: Boolean, animate: Boolean, label: String): State<Float> {
     val target = if (visible) 1f else 0f
-    return if (animate) animateFloatAsState(target, tween(240, easing = FastOutSlowInEasing), label = label)
+    return if (animate) animateFloatAsState(target, WildStringMotion.stage, label = label)
     else rememberUpdatedState(target)
 }
 

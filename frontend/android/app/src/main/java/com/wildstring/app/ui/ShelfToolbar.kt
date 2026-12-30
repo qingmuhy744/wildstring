@@ -1,7 +1,6 @@
 package com.wildstring.app.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -15,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -28,6 +26,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.searchFieldColors
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 @Composable
 internal fun PhoneShelfMenu(
@@ -92,7 +93,7 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
     // Keep the keyboard closed when returning from a search result.
     LaunchedEffect(Unit) { if (!find.value && search.text.isEmpty()) requester.requestFocus() }
     Row(
-        Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp).testTag("books-search-bar"),
+        Modifier.fillMaxWidth().height(WildStringSizes.phoneToolbar).padding(horizontal = 4.dp).testTag("books-search-bar"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -101,17 +102,12 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
         }
         OutlinedTextField(
             state = search,
-            modifier = Modifier.weight(1f).height(48.dp).testTag("books-search").focusRequester(requester).focusOnFind(find),
+            modifier = Modifier.weight(1f).height(WildStringSizes.touchTarget).testTag("books-search").focusRequester(requester).focusOnFind(find),
             placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             lineLimits = TextFieldLineLimits.SingleLine,
-            shape = RoundedCornerShape(12.dp),
+            shape = WildStringShapes.control,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = colors.surfaceContainerHigh,
-                focusedContainerColor = colors.surfaceContainerHigh,
-                unfocusedBorderColor = Color.Transparent,
-                focusedBorderColor = colors.primary,
-            ),
+            colors = searchFieldColors(container = colors.surfaceContainerHigh),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             onKeyboardAction = { focus.clearFocus() },
         )
@@ -131,13 +127,13 @@ internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: ((
     ) {
         OutlinedTextField(
             state = search,
-            modifier = Modifier.weight(1f).height(56.dp).testTag("books-search").focusOnFind(find),
+            modifier = Modifier.weight(1f).height(WildStringSizes.formControl).testTag("books-search").focusOnFind(find),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             placeholder = { Text(stringResource(if (notes) R.string.shelf_find_notes else R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             lineLimits = TextFieldLineLimits.SingleLine,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             onKeyboardAction = { focus.clearFocus() },
-            shape = RoundedCornerShape(10.dp),
+            shape = WildStringShapes.control,
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
                 if (search.text.isNotEmpty()) {
@@ -146,18 +142,13 @@ internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: ((
                     }
                 }
             },
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                unfocusedBorderColor = Color.Transparent,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-            ),
+            colors = searchFieldColors(),
         )
         if (onUpload != null) {
             FilledTonalButton(
                 enabled = uploadEnabled,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.height(56.dp).testTag("books-upload-button"),
+                shape = WildStringShapes.control,
+                modifier = Modifier.height(WildStringSizes.formControl).testTag("books-upload-button"),
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 onClick = onUpload,
             ) {

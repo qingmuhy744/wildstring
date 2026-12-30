@@ -51,6 +51,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.ReaderColors
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.PdfColors.penColors
 
 private const val STICKY_TEXT_LIMIT = 8_000
 
@@ -333,7 +337,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(WildStringSpacing.related))
             if (initial == null) {
                 if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
@@ -374,7 +378,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                 }
             }
             error?.let { Text(it, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error) }
-            if (small) Spacer(Modifier.height(4.dp))
+            if (small) Spacer(Modifier.height(WildStringSpacing.inline))
         }
     }
     if (split && !fullScreen) {
@@ -480,7 +484,7 @@ private fun StickyTools(
                         Box(Modifier.size(48.dp).clip(CircleShape)
                             .selectable(pen.color == color, role = Role.RadioButton) { choose(pen.copy(color = color)) }
                             .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(28.dp).background(Color(0xff000000.toInt() or color), CircleShape))
+                            Box(Modifier.size(28.dp).background(ReaderColors.opaqueRgb(color), CircleShape))
                             if (pen.color == color) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = Color.White)
                         }
                     }
@@ -495,7 +499,7 @@ private fun StickyTools(
             colors = toggleColors) {
             EraserIcon(stringResource(R.string.pdf_eraser))
         }
-        VerticalDivider(Modifier.height(22.dp).padding(horizontal = 4.dp))
+        VerticalDivider(Modifier.height(WildStringSizes.toolDivider).padding(horizontal = WildStringSpacing.inline))
         IconButton(undo, Modifier.testTag("sticky-undo"), enabled = enabled && canUndo) {
             Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.pdf_undo))
         }

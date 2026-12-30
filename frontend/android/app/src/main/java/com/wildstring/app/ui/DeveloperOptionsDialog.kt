@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 import com.wildstring.app.diagnostics.DiagnosticLog
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Suppress("DEPRECATION")
 @Composable
@@ -48,10 +49,10 @@ internal fun DeveloperOptionsDialog(dismiss: () -> Unit) {
                 DiagnosticSwitch(R.string.diagnostics_switch, "debug-log", enabled, DiagnosticLog::enable)
                 Text(stringResource(R.string.diagnostics_explain), style = MaterialTheme.typography.bodySmall)
                 if (enabled) {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(WildStringSpacing.section))
                     DiagnosticSwitch(R.string.diagnostics_detail, "debug-detail", until > 0L, DiagnosticLog::detail)
                     Text(stringResource(R.string.diagnostics_detail_hint), style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(WildStringSpacing.group))
                     TextButton({ cleared = false; preview = DiagnosticLog.report() }, Modifier.testTag("preview-log")) {
                         Text(stringResource(R.string.diagnostics_preview))
                     }

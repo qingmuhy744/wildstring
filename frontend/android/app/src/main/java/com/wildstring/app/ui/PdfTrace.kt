@@ -114,8 +114,9 @@ private data class TrialPoint(val x: Float, val y: Float, val pressure: Float, v
 
 @Composable
 internal fun PenSample(brush: PdfBrush) {
+    val sampleHeight = 76.dp
     val strokes = remember { mutableStateListOf<List<TrialPoint>>() }
-    Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium)
+    Box(Modifier.fillMaxWidth().height(sampleHeight).clip(MaterialTheme.shapes.medium)
         .background(lightColors.background), contentAlignment = Alignment.CenterStart) {
         if (brush.nib == Nib.Marker) {
             Text(stringResource(R.string.pdf_sample), Modifier.padding(start = 24.dp), color = lightColors.onBackground)

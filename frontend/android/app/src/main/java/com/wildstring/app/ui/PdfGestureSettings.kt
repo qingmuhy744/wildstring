@@ -66,6 +66,7 @@ private fun PreferenceSwitch(name: Int, value: Boolean, hint: Int? = null, chang
 
 @Composable
 private fun PageTurns(pens: PdfPens) {
+    val tapZonePreviewHeight = 60.dp
     val prefs = pens.gestures
     val colors = MaterialTheme.colorScheme
     val modes = listOf(PageTurn.Tap to R.string.pdf_tap, PageTurn.Swipe to R.string.pdf_swipe,
@@ -92,7 +93,7 @@ private fun PageTurns(pens: PdfPens) {
             Text(stringResource(R.string.pdf_edge) + " " + prefs.edgePercent + "%",
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
         }
-        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).height(60.dp)) {
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).height(tapZonePreviewHeight)) {
             for (side in -1..1) {
                 val label = stringResource(when (side) {
                     -1 -> R.string.pdf_tap_previous

@@ -26,7 +26,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.wildstring.app.R
 import com.wildstring.app.data.Track
 
+// Share one system observer across the app, including queue rows. A standalone screen
+// can also be hosted without the app shell.
+internal val LocalSystemMotion = compositionLocalOf<Boolean?> { null }
+
 @Composable internal fun playbackMotionAllowed(): Boolean {
+    LocalSystemMotion.current?.let { return it }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }

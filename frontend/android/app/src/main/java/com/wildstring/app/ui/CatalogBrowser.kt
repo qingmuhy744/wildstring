@@ -3,8 +3,6 @@ package com.wildstring.app.ui
 
 import com.wildstring.app.R
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,11 +42,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.exp
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.SkeletonLine
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 /** The rail and the grid share these so the two columns can never overlap. */
 internal val ALPHABET_RAIL_WIDTH = 28.dp
 internal val ALPHABET_RAIL_GAP = 4.dp
-internal val CATALOG_TOOLBAR_HEIGHT = 48.dp
+internal val CATALOG_TOOLBAR_HEIGHT = WildStringSizes.touchTarget
 
 internal val MusicState.isMusicRoot: Boolean
     get() = tab == "library" && collection == null && !canGoBack
@@ -84,7 +85,7 @@ internal data class TrackSelection(
 /** One absolute slot per server result. Placeholders cannot start playback or open an item. */
 @Composable internal fun CatalogBrowser(
     vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, header: @Composable () -> Unit,
-    play: (Track, Int) -> Unit, actions: (Track) -> Unit, select: (Track) -> Unit,
+    foreground: Boolean, play: (Track, Int) -> Unit, actions: (Track) -> Unit, select: (Track) -> Unit,
     selection: TrackSelection?, selectionEnabled: Boolean, toggleSelection: (Track) -> Unit,
     albumArtist: String?,
     playlistActions: (Playlist) -> Unit = {},
@@ -101,7 +102,8 @@ internal data class TrackSelection(
     val indexed = state.total > 5 && groups.isNotEmpty() && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val albumGrid = state.kind == "albums"
     var jumpJob by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(tabReselections, state.tab) {
+    LaunchedEffect(tabReselections, state.tab, foreground) {
+        if (!foreground) return@LaunchedEffect
         tabReselections.collect { tab ->
             if (tab == state.tab) {
                 jumpJob?.cancel()
@@ -116,7 +118,8 @@ internal data class TrackSelection(
         }
     }
     // Page ownership lives in the ViewModel; changing visible positions never changes the route.
-    LaunchedEffect(state.contentKey, albumGrid, state.total, state.loading, state.window.pages.keys, state.rangeErrors.keys) {
+    LaunchedEffect(foreground, state.contentKey, albumGrid, state.total, state.loading, state.window.pages.keys, state.rangeErrors.keys) {
+        if (!foreground) return@LaunchedEffect
         snapshotFlow {
             var first = state.total
             var last = -1
@@ -271,9 +274,9 @@ internal data class TrackSelection(
             Text(stringResource(R.string.load_failed_retry), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             Text(error, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         } else {
-            Box(Modifier.fillMaxWidth(.6f).height(12.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(4.dp)))
-            Spacer(Modifier.height(9.dp))
-            Box(Modifier.fillMaxWidth(.35f).height(9.dp).background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(4.dp)))
+            SkeletonLine(widthFraction = .6f)
+            Spacer(Modifier.height(WildStringSpacing.inline))
+            SkeletonLine(widthFraction = .35f)
         }
     }
 }
@@ -281,7 +284,6 @@ internal data class TrackSelection(
 /** The rail rests quieter than the list and returns to full strength for a moment after use. */
 internal val ALPHABET_RAIL_IDLE_ALPHA = .35f
 internal const val ALPHABET_RAIL_IDLE_DELAY_MS = 1_200L
-internal const val ALPHABET_RAIL_FADE_MS = 180
 private const val ALPHABET_RAIL_DISABLED_ALPHA = .6f
 private val AlphabetRailLetterHeight = 14.dp
 
@@ -313,8 +315,10 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
         idle = false
         if (!hovered && !scrolling) { delay(ALPHABET_RAIL_IDLE_DELAY_MS); idle = true }
     }
-    val railAlpha by animateFloatAsState(if (idle) ALPHABET_RAIL_IDLE_ALPHA else 1f,
-        tween(if (motionAllowed) ALPHABET_RAIL_FADE_MS else 0), label = "alphabet-fade")
+    val scheme = MaterialTheme.motionScheme
+    val railAlpha = if (motionAllowed) animateFloatAsState(
+        if (idle) ALPHABET_RAIL_IDLE_ALPHA else 1f, scheme.fastEffectsSpec(), label = "alphabet-fade",
+    ) else null
     fun select(y: Float) {
         if (groups.isEmpty()) return
         val index = (y / height * groups.size).toInt().coerceIn(groups.indices)
@@ -329,7 +333,7 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
     }
     Box(modifier.hoverable(interactions)) {
         Column(Modifier.fillMaxSize()
-            .onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { alpha = railAlpha }
+            .onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { alpha = railAlpha?.value ?: 1f }
             .testTag("alphabet-rail").semantics {
                 stateDescription = resources.getString(if (idle) R.string.alphabet_rail_idle else R.string.alphabet_rail_active)
             }.pointerInput(Unit) {
@@ -350,7 +354,7 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
                 val active = group.key == activeKey
                 val lift = if (motionAllowed) {
                     val target = preview?.let { alphabetLift(index - it) } ?: 0f
-                    animateFloatAsState(target, spring(dampingRatio = .9f, stiffness = 700f), label = "alphabet-lift")
+                    animateFloatAsState(target, scheme.defaultSpatialSpec(), label = "alphabet-lift")
                 } else null
                 Box(Modifier.fillMaxWidth().weight(1f).testTag("alphabet-${group.key}")
                     .semantics { contentDescription = resources.getString(R.string.jump_to, group.key); selected = active }
@@ -377,12 +381,12 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
         preview?.let { index ->
             val top = (previewY - bubbleSize / 2).coerceIn(0f, (height - bubbleSize).coerceAtLeast(0f))
             val animatedTop = if (motionAllowed) animateFloatAsState(
-                top, spring(dampingRatio = 1f, stiffness = 1_600f), label = "alphabet-bubble",
+                top, scheme.fastSpatialSpec(), label = "alphabet-bubble",
             ) else null
             Surface(Modifier.align(Alignment.TopStart).requiredSize(72.dp).graphicsLayer {
                 translationX = -(bubbleSize + 4.dp.toPx())
                 translationY = animatedTop?.value ?: top
-            }.testTag("alphabet-preview"), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+            }.testTag("alphabet-preview"), shape = WildStringShapes.card, color = MaterialTheme.colorScheme.primaryContainer) {
                 Box(contentAlignment = Alignment.Center) { Text(groups[index].key, style = MaterialTheme.typography.headlineLarge) }
             }
         }

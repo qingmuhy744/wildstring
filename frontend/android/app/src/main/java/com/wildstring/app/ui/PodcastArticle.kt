@@ -12,7 +12,7 @@ import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.View
 import android.widget.TextView
-import androidx.compose.animation.core.tween
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
@@ -137,7 +137,7 @@ internal fun PodcastArticleViewport(
                 val target = if (first == 0 && textY < scroll.viewportSize) 0
                     else textY + first - scroll.viewportSize / 4
                 scope.launch {
-                    if (motionAllowed) scroll.animateScrollTo(target.coerceIn(0, scroll.maxValue), tween(240))
+                    if (motionAllowed) scroll.animateScrollTo(target.coerceIn(0, scroll.maxValue), WildStringMotion.stage)
                     else scroll.scrollTo(target)
                 }
             },

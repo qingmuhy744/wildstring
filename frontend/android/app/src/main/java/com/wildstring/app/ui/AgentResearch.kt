@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
             }
             ActionStatus(action)
         }
-        if (action.busy && preferences == null) item { AgentSkeleton(Modifier.height(240.dp)) }
+        if (action.busy && preferences == null) item { AgentSkeleton(cardCount = 2) }
         item {
             HorizontalDivider()
             Text(stringResource(R.string.research_context_memory), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)

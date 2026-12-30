@@ -4,7 +4,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wildstring.app.R
 import com.wildstring.app.data.Track
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 @Composable
 internal fun MusicSheetHeader(
@@ -50,7 +50,7 @@ internal fun MusicSheetHeader(
     val compact = favorite != null
     Row(Modifier.fillMaxWidth().testTag("music-sheet-header").padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 8.dp),
         verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top) {
-        Cover(vm, coverId, title, Modifier.size(if (compact) 48.dp else 64.dp).clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
+        Cover(vm, coverId, title, Modifier.size(if (compact) 48.dp else 64.dp)
             .testTag("music-sheet-cover").clearAndSetSemantics {})
         Column(Modifier.weight(1f).padding(start = if (compact) 12.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, Modifier.testTag("music-sheet-title").semantics { heading() },
@@ -135,7 +135,7 @@ internal fun TrackInfoSheet(
         }
     }) {
         Row(Modifier.fillMaxWidth().testTag("music-sheet-header"), verticalAlignment = Alignment.CenterVertically) {
-            Cover(vm, track.coverId, track.title, Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
+            Cover(vm, track.coverId, track.title, Modifier.size(64.dp)
                 .testTag("music-sheet-cover").clearAndSetSemantics {})
             Text(track.title, Modifier.weight(1f).padding(start = 14.dp).testTag("music-sheet-title").semantics { heading() },
                 fontFamily = FontFamily.Default, style = MaterialTheme.typography.titleLarge)
@@ -191,7 +191,7 @@ internal fun TrackInfoSheet(
                         if (supportsRichMetadataFilters && value.codePointCount(0, value.length) <= 128) {
                             Box(Modifier.metadataTarget(field, value, tactile { follow { navigate(value) } }),
                                 contentAlignment = Alignment.Center) {
-                                Text(value, Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(50))
+                                Text(value, Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, WildStringShapes.pill)
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                                     color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
                             }
@@ -220,7 +220,7 @@ internal fun TrackInfoSheet(
 private fun RowScope.InfoAction(
     @StringRes label: Int, icon: ImageVector, enabled: Boolean = true, active: Boolean? = null, action: () -> Unit,
 ) {
-    Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp))
+    Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(WildStringShapes.control)
         .semantics { if (active != null) selected = active }
         .clickable(enabled = enabled, role = Role.Button, onClick = tactile(action)).padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {

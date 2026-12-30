@@ -3,8 +3,8 @@ package com.wildstring.app.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -68,7 +68,6 @@ internal fun rememberPlayerDismissScroll(
     }
 }
 
-private const val OverlayExitMs = 160
 private val LocalPhonePlayerDrag = compositionLocalOf<State<Float>?> { null }
 private val LocalMiniActionsAlpha = compositionLocalOf<State<Float>?> { null }
 
@@ -93,12 +92,12 @@ internal fun PlayerTransitionLayout(
         translate(top = drag.value.roundToInt().toFloat()) { this@drawWithContent.drawContent() }
     }) {
         val slide = music && LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
-        val transition = if (motion && music && !slide) PlayerTransition(this, expanded) else null
+        val transition = if (motion && !slide) PlayerTransition(this, expanded) else null
         // Fading overlays can expose both action rows at once. The opaque phone page
         // covers the mini controls until they should be visible, even mid-drag.
         val actionsAlpha = if (motion && !slide) animateFloatAsState(
             if (expanded) 0f else 1f,
-            if (expanded) androidx.compose.animation.core.snap() else tween(80, delayMillis = OverlayExitMs),
+            if (expanded) snap() else WildStringMotion.restoreMiniActions,
             label = "mini-actions",
         ) else null
         CompositionLocalProvider(
@@ -113,13 +112,6 @@ internal fun PlayerTransitionLayout(
     }
 }
 
-private val playerBounds = BoundsTransform { _, _ ->
-    spring(
-        dampingRatio = 1f, stiffness = 2_000f,
-        visibilityThreshold = androidx.compose.ui.geometry.Rect(.5f, .5f, .5f, .5f),
-    )
-}
-
 @Composable
 internal fun Modifier.playerElement(key: String): Modifier {
     val transition = LocalPlayerTransition.current ?: return this
@@ -127,10 +119,10 @@ internal fun Modifier.playerElement(key: String): Modifier {
         val state = rememberSharedContentState(key)
         // Remounting the artwork after lyrics must not replay the overlay entrance.
         if (transition.overlay != null) {
-            this@playerElement.sharedElement(state, transition.overlay, boundsTransform = playerBounds)
+            this@playerElement.sharedElement(state, transition.overlay, boundsTransform = WildStringMotion.playerBounds)
         } else {
             this@playerElement.sharedElementWithCallerManagedVisibility(
-                state, visible = !transition.expanded, boundsTransform = playerBounds,
+                state, visible = !transition.expanded, boundsTransform = WildStringMotion.playerBounds,
             )
         }
     }
@@ -144,14 +136,14 @@ internal fun PlayerOverlay(visible: MutableTransitionState<Boolean>, motion: Boo
         modifier = Modifier.fillMaxSize(),
         enter = when {
             !motion -> EnterTransition.None
-            drag != null -> slideInVertically(tween(240)) { it }
-            else -> fadeIn(tween(200))
+            drag != null -> slideInVertically(WildStringMotion.pageEnter) { it }
+            else -> fadeIn(WildStringMotion.overlayEnter)
         },
         exit = when {
             !motion -> ExitTransition.None
             // PlayerTransitionLayout still draws the user's pull until disposal.
-            drag != null -> slideOutVertically(tween(200)) { (it - drag.value.roundToInt()).coerceAtLeast(0) }
-            else -> fadeOut(tween(OverlayExitMs))
+            drag != null -> slideOutVertically(WildStringMotion.pageExit) { (it - drag.value.roundToInt()).coerceAtLeast(0) }
+            else -> fadeOut(WildStringMotion.overlayExit)
         },
         label = "player-overlay",
     ) {
