@@ -415,7 +415,7 @@
   grid-template-columns: minmax(220px, 0.7fr) minmax(0, 2fr);
   gap: 24px;
 }
-.workspace-two-column > .workspace-card {
+.workspace-two-column > :is(.ws-split-side, .ws-split-body) > .workspace-card {
   margin: 0;
 }
 .notification-popover {
@@ -813,13 +813,13 @@
 .assistant-page .assistant-workspace {
   gap: 0;
 }
-.assistant-workspace > .workspace-card {
+.assistant-workspace > :is(.ws-split-side, .ws-split-body) > .workspace-card {
   padding: 0 0 10px 18px;
 }
-.assistant-workspace.no-sessions > .workspace-card {
+.assistant-workspace.no-sessions > :is(.ws-split-side, .ws-split-body) > .workspace-card {
   padding-inline-start: 0;
 }
-.assistant-workspace > aside.workspace-card {
+.assistant-workspace > :is(.ws-split-side, .ws-split-body) > aside.workspace-card {
   border-inline-end: 1px solid var(--border);
   padding-inline: 0 18px;
 }
@@ -954,7 +954,7 @@
   height: calc(100dvh - var(--player-bar-height, 0px));
 }
 .assistant-page,
-.assistant-page .workspace-two-column > .workspace-card {
+.assistant-page .workspace-two-column > :is(.ws-split-side, .ws-split-body) > .workspace-card {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -985,7 +985,7 @@
   }
 }
 @media (max-width: 800px) {
-  .assistant-workspace > aside.workspace-card {
+  .assistant-workspace > :is(.ws-split-side, .ws-split-body) > aside.workspace-card {
     border-inline-end: 0;
     border-bottom: 1px solid var(--border);
     padding: 0;
@@ -993,7 +993,7 @@
   .assistant-workspace .assistant-history-head {
     margin-bottom: 0;
   }
-  .assistant-workspace > div.workspace-card {
+  .assistant-workspace > :is(.ws-split-side, .ws-split-body) > div.workspace-card {
     padding: 0 0 6px;
   }
   .assistant-workspace .workspace-card-head {
@@ -1468,9 +1468,6 @@
 }
 .network-checks small {
   color: var(--muted);
-}
-.sidebar .nav-button:not(.nav-current) .notification-count {
-  color: var(--accent-text);
 }
 .workspace-card label > textarea,
 .workspace-form textarea {
@@ -2257,4 +2254,27 @@ dialog.book-note-picker .scroll-dialog-body > label + label {
   white-space: normal;
   overflow-wrap: anywhere;
   padding: 2px 4px;
+}
+.assistant-workspace .ws-split-side,
+.assistant-workspace .ws-split-body {
+  display: flex;
+  flex-direction: column;
+}
+.assistant-workspace .ws-split-side {
+  background: var(--surface-low);
+  border-radius: var(--radius-md);
+}
+.assistant-workspace .ws-split-body {
+  background: var(--bg);
+}
+.assistant-workspace > :is(.ws-split-side, .ws-split-body) > .workspace-card {
+  flex: 1;
+  min-inline-size: 0;
+}
+.assistant-workspace > .ws-split-side > aside.workspace-card {
+  border-inline-end: 0;
+  padding-inline: 12px;
+}
+.reader-chat .ws-split-body {
+  display: contents;
 }

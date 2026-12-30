@@ -1,4 +1,4 @@
-import { Select } from './ui/controls';
+import { FilterPill } from './ui/presentation';
 import { api } from './api';
 import i18n from './i18n';
 import type { Role, Space } from './sharing';
@@ -44,7 +44,7 @@ export function PodcastLibraryPicker({
       {!all && libraries.length === 1 ? (
         <strong title={libraries[0].name}>{libraries[0].name}</strong>
       ) : (
-        <Select
+        <FilterPill
           aria-label={label}
           value={selected}
           onValueChange={change}

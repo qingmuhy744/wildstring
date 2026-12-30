@@ -1,3 +1,4 @@
+import { TwoPaneSplitShell } from './ui/presentation';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -763,22 +764,25 @@ export function Assistant({
         <ControlRow className="workspace-actions">{refresh}</ControlRow>
       )}
       {!sessions.unsupported && (
-        <div
+        <TwoPaneSplitShell
           className={`workspace-two-column ${reader ? '' : 'assistant-workspace'} ${showHistory && !reader ? '' : 'no-sessions'}`}
+          sidebar={
+            showHistory &&
+            !reader && (
+              <aside
+                className="workspace-card"
+                id="assistant-history"
+                aria-label={t('assistant.recent')}
+              >
+                <div className="assistant-history-head">
+                  <h2>{t('assistant.recent')}</h2>
+                  {newChat}
+                </div>
+                {sessionList}
+              </aside>
+            )
+          }
         >
-          {showHistory && !reader && (
-            <aside
-              className="workspace-card"
-              id="assistant-history"
-              aria-label={t('assistant.recent')}
-            >
-              <div className="assistant-history-head">
-                <h2>{t('assistant.recent')}</h2>
-                {newChat}
-              </div>
-              {sessionList}
-            </aside>
-          )}
           <div className="workspace-card">
             {reader && showHistory && (
               <section className="reader-history-drawer" aria-label={t('companion.history')}>
@@ -1229,7 +1233,7 @@ export function Assistant({
                     )}
             </p>
           </div>
-        </div>
+        </TwoPaneSplitShell>
       )}
       {historyAction && (
         <ConversationActionDialog

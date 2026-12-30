@@ -1,31 +1,28 @@
 import { useState } from 'react';
-import { Icon } from './icons';
+import { ArtworkPlaceholder } from './ui/presentation';
 
 export function PodcastCover({
   src,
   title,
+  name,
   onError,
   onLoad,
 }: {
   src?: string;
   title?: string;
+  name?: string;
   onError?: () => void;
   onLoad?: () => void;
 }) {
   const [image, setImage] = useState<{ src: string; loaded: boolean }>();
   const loaded = image?.src === src ? image?.loaded : undefined;
+  const placeholder = <ArtworkPlaceholder kind="podcast" title={title || name} />;
   if (!src?.startsWith('/api/v1/podcasts/') || loaded === false) {
-    return title ? (
-      <span className="podcast-search-artwork placeholder" aria-hidden="true">
-        {title.slice(0, 1)}
-      </span>
-    ) : (
-      <Icon name="podcast" />
-    );
+    return title ? <span className="podcast-search-artwork">{placeholder}</span> : placeholder;
   }
   return (
     <>
-      {onError && !loaded && <Icon name="podcast" />}
+      {onError && !loaded && placeholder}
       <img
         className={title ? 'podcast-search-artwork' : undefined}
         src={src}

@@ -873,10 +873,8 @@
   background: var(--surface-subtle);
   color: var(--muted);
 }
-.home-section h2 {
-  margin: 0 0 12px;
-  font-size: var(--text-lg);
-  font-weight: 600;
+.home-section .ws-section-heading {
+  margin-block-end: 12px;
 }
 .home-additions,
 .home-grid {
@@ -965,23 +963,17 @@
   border-radius: var(--radius-sm);
   margin-bottom: 4px;
 }
-.home-book-cover {
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  background: var(--surface-subtle);
-  color: var(--muted);
-  aspect-ratio: 2 / 3;
-}
-.home-book-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
 .home-row .home-book-cover {
-  width: 40px;
+  --book-width-in-frame: 40px;
   margin: 0 6px;
-  border-radius: calc(var(--radius-sm) - 2px);
+}
+.home-row .ws-art-book > * {
+  display: none;
+}
+.home-row .ws-art-book > svg {
+  display: block;
+  align-self: center;
+  grid-row: 1/-1;
 }
 .music-discovery .discovery-sections {
   margin: 16px 0 12px;

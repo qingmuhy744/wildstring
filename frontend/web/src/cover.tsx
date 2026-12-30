@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { offlineCover, usingOfflineAccess } from './offline';
-import { DefaultArtwork } from './default-artwork';
+import { ArtworkPlaceholder } from './ui/presentation';
 
 const podcastCovers = new Map<string, string>();
 
@@ -90,10 +90,17 @@ export function Cover({
   return (
     <span className={`cover ${className}`} aria-hidden="true">
       {hasFailed ? (
-        <DefaultArtwork title={title} />
+        <ArtworkPlaceholder
+          kind={trackId.startsWith('podcast_ep_') ? 'podcast' : 'music'}
+          title={title}
+        />
       ) : (
         <>
-          <DefaultArtwork title={title} style={{ position: 'absolute', inset: 0 }} />
+          <ArtworkPlaceholder
+            kind={trackId.startsWith('podcast_ep_') ? 'podcast' : 'music'}
+            title={title}
+            style={{ position: 'absolute', inset: 0 }}
+          />
           <img
             src={src}
             alt=""

@@ -2,7 +2,7 @@ import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
 import { EditHistory } from './edit-history';
-import { DefaultArtwork } from './default-artwork';
+import { ArtworkPlaceholder } from './ui/presentation';
 import { Icon } from './icons';
 import { ModalShell } from './ui/overlays';
 import { splitMultiValue } from './metadata-parser';
@@ -565,10 +565,13 @@ export function AlbumEditor({
                         onError={() => setExistingFailed(true)}
                       />
                     ) : (
-                      <DefaultArtwork
-                        title={title || record?.primary_title || initialTitle}
-                        interactive={!coverReadOnly}
-                      />
+                      <ArtworkPlaceholder title={title || record?.primary_title || initialTitle}>
+                        {!coverReadOnly && (
+                          <span className="default-artwork-hint">
+                            {t('defaultArtwork.changeCover')}
+                          </span>
+                        )}
+                      </ArtworkPlaceholder>
                     )}
                     {!coverReadOnly && (
                       <div className="cover-hover-overlay">
