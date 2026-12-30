@@ -97,7 +97,7 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 	var remote *driveUploadedBook
 	var rollback func()
 	if space.StorageBackend == "gdrive" {
-		service := &driveService{s: s, client: driveHTTPClient}
+		service := s.drive()
 		remote, err = service.beginBookUpload(r, u, sub.LibraryID, sub.FileName, sub.ContentType, data)
 		if err != nil {
 			return err

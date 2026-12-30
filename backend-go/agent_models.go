@@ -34,12 +34,13 @@ ALTER TABLE go_agent_messages ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DE
 `
 
 type modelOptions struct {
-	Protocol        string `json:"protocol"`
-	Provider        string `json:"provider"`
-	Reasoning       string `json:"reasoning_effort"`
-	MaxOutputTokens int    `json:"max_output_tokens"`
-	NativeSearch    bool   `json:"native_search"`
-	StreamOutput    bool   `json:"stream_output"`
+	Protocol         string `json:"protocol"`
+	Provider         string `json:"provider"`
+	Reasoning        string `json:"reasoning_effort"`
+	MaxOutputTokens  int    `json:"max_output_tokens"`
+	NativeSearch     bool   `json:"native_search"`
+	StreamOutput     bool   `json:"stream_output"`
+	DirectConnection bool   `json:"direct_connection"`
 }
 
 type modelConnection struct {
@@ -54,6 +55,7 @@ type modelConnection struct {
 	BackgroundAllowed   bool    `json:"background_allowed"`
 	DailyBudget         int     `json:"daily_call_budget"`
 	DailyCallsUsed      int     `json:"daily_calls_used"`
+	Timezone            string  `json:"timezone"`
 	DailyCallsRemaining int     `json:"daily_calls_remaining"`
 	Enabled             bool    `json:"enabled"`
 	Version             int     `json:"version"`
@@ -119,8 +121,8 @@ func loadAgentConnection(ctx context.Context, db queryable, id, userID string, m
 	err := db.QueryRow(ctx, `SELECT c.id,c.name,c.shared,c.background_allowed AND ($3 OR a.background_allowed),c.base_url,c.model,
  c.secret_ref,c.timeout,c.daily_call_budget,c.enabled,c.options,c.version,c.created_at,a.enabled,coalesce(usage.calls,0)
  FROM go_agent_connections c JOIN go_agent_access a ON a.id=$2
- LEFT JOIN go_agent_connection_usage usage ON usage.connection_id=c.id AND usage.day=(now() AT TIME ZONE 'UTC')::date
- WHERE c.id=$1 AND a.active AND (a.owner OR (NOT $3 AND c.shared AND c.enabled))`, id, userID, manage).Scan(&c.ID, &c.Name, &c.Shared, &c.BackgroundAllowed, &c.BaseURL, &c.Model, &c.SecretRef, &c.Timeout, &c.DailyBudget, &c.Enabled, &c.modelOptions, &c.Version, &c.CreatedAt, &authorized, &c.DailyCallsUsed)
+ LEFT JOIN go_agent_connection_usage usage ON usage.connection_id=c.id AND usage.day=$4
+ WHERE c.id=$1 AND a.active AND (a.owner OR (NOT $3 AND c.shared AND c.enabled))`, id, userID, manage, agentUsageDay(time.Now())).Scan(&c.ID, &c.Name, &c.Shared, &c.BackgroundAllowed, &c.BaseURL, &c.Model, &c.SecretRef, &c.Timeout, &c.DailyBudget, &c.Enabled, &c.modelOptions, &c.Version, &c.CreatedAt, &authorized, &c.DailyCallsUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, failure(404, "ai_connection_not_found")
 	}
@@ -138,6 +140,7 @@ func loadAgentConnection(ctx context.Context, db queryable, id, userID string, m
 			return c, failure(403, "ai_background_denied")
 		}
 	}
+	c.Timezone = agentUsageZone.String()
 	c.DailyCallsRemaining = max(0, c.DailyBudget-c.DailyCallsUsed)
 	c.HasAPIKey = c.SecretRef != nil
 	return c, nil
@@ -392,25 +395,20 @@ func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, 
 			req.Header.Set("Authorization", "Bearer "+secret)
 		}
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	client := http.Client{Timeout: time.Duration(c.Timeout) * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if s.agentTransport != nil {
-		client.Transport = s.agentTransport
+	transport := s.agentTransport
+	if transport == nil && c.DirectConnection {
+		transport = directHTTP()
 	}
+	client := s.outboundClient(time.Duration(c.Timeout)*time.Second, transport)
 	day, err := s.reserveAgentCall(ctx, u.ID, c)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
 		if err != nil {
-			// The request context may already have timed out.
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			_, refundErr := s.db.Exec(cleanup, `UPDATE go_agent_user_usage SET calls=calls-1 WHERE user_id=$1 AND day=$2`, u.ID, day)
-			if refundErr != nil {
-				err = errors.Join(err, refundErr)
-			}
+			err = s.refundAgentUsage(ctx, err, `WITH personal AS (
+ UPDATE go_agent_user_usage SET calls=GREATEST(0,calls-1) WHERE user_id=$1 AND day=$2)
+ UPDATE go_agent_connection_usage SET calls=GREATEST(0,calls-1) WHERE connection_id=$3 AND day=$2`, u.ID, day, c.ID)
 		}
 	}()
 	resp, err := client.Do(req)

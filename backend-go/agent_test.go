@@ -71,6 +71,8 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &server{db: db}
+	stopBackground := s.startBackground()
+	defer stopBackground()
 	mux := http.NewServeMux()
 	s.registerAgent(mux)
 	s.registerAgentMCP(mux)

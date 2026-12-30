@@ -27,7 +27,7 @@ func (s *server) uploadDriveAudiobook(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	account, err := d.account(r, accountID)
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,24 +24,72 @@ import (
 
 func TestProviderPreviewCache(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var cache providerPreviewCache
+		var s server
+		t.Cleanup(s.startBackground())
 		var calls atomic.Int32
-		load := func() (*providerImage, error) {
+		load := func(context.Context) (*providerImage, error) {
 			calls.Add(1)
 			return &providerImage{}, nil
 		}
 		var group sync.WaitGroup
 		for range 3 {
-			group.Go(func() { _, _ = cache.get("album.jpg", load) })
+			group.Go(func() { _, _ = s.cachedProviderPreview(t.Context(), "album.jpg", load) })
 		}
 		group.Wait()
 		if calls.Load() != 1 {
 			t.Fatal("parallel previews downloaded the same cover more than once")
 		}
 		time.Sleep(6 * time.Minute)
-		_, _ = cache.get("album.jpg", load)
+		_, _ = s.cachedProviderPreview(t.Context(), "album.jpg", load)
 		if calls.Load() != 2 {
 			t.Fatal("expired preview was reused")
+		}
+	})
+}
+
+func TestProviderPreviewCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s server
+		t.Cleanup(s.startBackground())
+		var calls atomic.Int32
+		unblock := make(chan struct{})
+		load := func(ctx context.Context) (*providerImage, error) {
+			calls.Add(1)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-unblock:
+				return &providerImage{sha: "shared"}, nil
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		first := make(chan error, 1)
+		go func() {
+			_, err := s.cachedProviderPreview(ctx, "art", load)
+			first <- err
+		}()
+		synctest.Wait()
+		second := make(chan *providerImage, 1)
+		go func() {
+			image, _ := s.cachedProviderPreview(t.Context(), "art", load)
+			second <- image
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled request: %v", err)
+		}
+		close(unblock)
+		if got := <-second; got == nil || got.sha != "shared" || calls.Load() != 1 {
+			t.Fatalf("second request got %+v after %d downloads", got, calls.Load())
+		}
+		start := time.Now()
+		_, err := s.cachedProviderPreview(t.Context(), "stalled", func(ctx context.Context) (*providerImage, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 20*time.Second {
+			t.Fatalf("shared download ended after %v: %v", time.Since(start), err)
 		}
 	})
 }

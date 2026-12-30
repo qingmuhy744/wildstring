@@ -215,15 +215,13 @@ func TestDriveOAuthFixture(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
-	d := &driveService{s: s, client: &http.Client{Transport: transport}}
+	s.driveTransport = transport
+	d := s.drive()
 	mux := http.NewServeMux()
 	d.register(mux)
 	s.registerBooks(mux)
 	s.registerMainParity(mux)
 	mux.HandleFunc("POST /api/v1/manage/library/upload", s.protected(s.uploadMusic))
-	previousClient := driveHTTPClient
-	driveHTTPClient = d.client
-	defer func() { driveHTTPClient = previousClient }()
 	mux.HandleFunc("GET /api/v1/tracks/{track}/stream", s.protected(func(w http.ResponseWriter, r *http.Request, u user) error {
 		_, err := d.streamTrack(w, r, u, r.PathValue("track"))
 		return err

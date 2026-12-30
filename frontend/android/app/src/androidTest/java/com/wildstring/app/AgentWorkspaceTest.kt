@@ -85,7 +85,7 @@ class AgentWorkspaceTest {
                         assertEquals(setOf("search_enabled"), body.keySet())
                         searchEnabled = body.flag("search_enabled")
                     }
-                    return@synchronized json("""{"enabled":$aiEnabled,"daily_limit":10,"used_today":${10-remaining},"remaining":$remaining,"background_allowed":false,"search_available":$aiEnabled,"search_enabled":$searchEnabled}""")
+                    return@synchronized json("""{"enabled":$aiEnabled,"daily_limit":10,"timezone":"Asia/Shanghai","used_today":${10-remaining},"remaining":$remaining,"background_allowed":false,"search_available":$aiEnabled,"search_enabled":$searchEnabled}""")
                 }
                 if (path == "/api/v1/agent/assistant-preferences") return@synchronized json("""{"retention_days":30,"context_summary":true,"long_term_memory":true}""")
                 if (path == "/api/v1/agent/memories" || path == "/api/v1/agent/memories/memory-one") {
@@ -105,6 +105,13 @@ class AgentWorkspaceTest {
                     val noticeDraftStatusJson = noticeDraftStatus?.let { "\"$it\"" } ?: "null"
                     val noticeVersionJson = if (noticeDraftStatus != null) version.toString() else "null"
                     return@synchronized json("""{"items":[{"id":"notice-one","event_id":"event-one","event_type":"$noticeEventType","title":"$noticeTitle","summary":"$noticeSummary","severity":"info","draft_id":"draft-one","draft_status":$noticeDraftStatusJson,"draft_version":$noticeVersionJson,"draft_revertible":$noticeDraftRevertible,"trace_id":"$trace","created_at":"2026-10-17T12:00:00Z","read_at":${if (read) "\"2026-10-17T12:01:00Z\"" else "null"},"version":${if (read) 2 else 1}}],"total":1,"limit":100,"offset":0,"unread_count":${if (read) 0 else 1},"high_watermark":${if (read) 2 else 1},"next_cursor":"c${if (read) 2 else 1}"}""")
+                }
+                if (path == "/api/v1/agent/connections/test" && request.method == "PATCH") {
+                    val connection = JsonParser.parseString(connections).asJsonArray.first().asJsonObject
+                    connection.addProperty("direct_connection", body.flag("direct_connection"))
+                    connection.addProperty("version", body.number("version") + 1)
+                    connections = "[$connection]"
+                    return@synchronized json(connection.toString())
                 }
                 if (path == "/api/v1/agent/connections") return@synchronized json("""{"items":$connections,"total":${JsonParser.parseString(connections).asJsonArray.size()},"limit":100,"offset":0}""").setBodyDelay(350, java.util.concurrent.TimeUnit.MILLISECONDS)
                 if (path == "/api/v1/agent/conversations" && request.method == "GET") return@synchronized json("""{"items":$history,"total":${JsonParser.parseString(history).asJsonArray.size()},"limit":100,"offset":0}""")
@@ -211,6 +218,27 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("agent-chat-send").assertIsNotEnabled()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
+    @Test fun ownerCanChangeRouteOfDisabledModelWithoutSharingOrSendingCredentials() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.connections = """[{"id":"test","name":"本地模型","model":"example","version":3,"enabled":false,"direct_connection":false}]"""
+            connect(vm, fixture)
+            compose.runOnIdle { vm.settings.appearance("light") }
+            compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
+            compose.onNodeWithTag("setting-category-account").performScrollTo().performClick()
+            compose.onNodeWithTag("setting-model-routing").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("本地模型").fetchSemanticsNodes().isNotEmpty() }
+            val toggle = compose.onNodeWithText("本地模型")
+            toggle.assertIsOff()
+            capture("model-route-light-phone.png")
+            toggle.performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("本地模型") and isOn()).fetchSemanticsNodes().isNotEmpty() }
+            val sent = fixture.requests.single { it.first == "PATCH /api/v1/agent/connections/test" }.second
+            assertEquals(jsonBody("version" to 3, "direct_connection" to true), sent)
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("model-route-dark-phone.png", dark = true)
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
+    }
     @Test fun researchSettingsAndExplicitMemoryCanBeSavedEditedAndDeleted() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -222,6 +250,7 @@ class AgentWorkspaceTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasTestTag("ai-search-enabled") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithText(uiString(R.string.ai_usage_reset, "Asia/Shanghai")).assertExists()
             compose.onNodeWithTag("ai-search-enabled").performScrollTo().assertIsOff().performClick()
             compose.waitUntil(10_000) { fixture.searchEnabled }
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("ai-search-enabled") and isOn()).fetchSemanticsNodes().isNotEmpty() }

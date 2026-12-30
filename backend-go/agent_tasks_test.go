@@ -57,6 +57,8 @@ func TestInspectionTasksAndSchedules(t *testing.T) {
 		}
 	}
 	s := &server{db: db}
+	stopBackground := s.startBackground()
+	defer stopBackground()
 	mux := http.NewServeMux()
 	s.registerAgentTasks(mux)
 	s.registerAgentNotifications(mux)

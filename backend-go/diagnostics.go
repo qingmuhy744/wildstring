@@ -46,13 +46,13 @@ var diagnosticLevels = map[string]int{"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERRO
 
 const diagnosticMaxEvents = 10000
 
-func (s *server) startDiagnostics(ctx, setup context.Context) error {
+func (s *server) startDiagnostics(setup context.Context) error {
 	d := &diagnosticState{Module: "outbound", Events: make(chan diagnosticEvent, 512)}
 	if err := s.db.QueryRow(setup, "SELECT level,capture_stack FROM go_diagnostic_settings WHERE id").Scan(&d.Level, &d.Stack); err != nil {
 		return err
 	}
 	s.diagnostics = d
-	go func() {
+	s.spawn(func(ctx context.Context) {
 		timer := time.NewTicker(15 * time.Minute)
 		defer timer.Stop()
 		for {
@@ -67,7 +67,7 @@ func (s *server) startDiagnostics(ctx, setup context.Context) error {
 				 OR id < coalesce((SELECT id FROM go_diagnostic_events ORDER BY id DESC OFFSET $1 LIMIT 1),0)`, diagnosticMaxEvents-1)
 			}
 		}
-	}()
+	})
 	return nil
 }
 

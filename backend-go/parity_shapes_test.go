@@ -77,7 +77,7 @@ func TestParityShapesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.dummyHash = hash
-	if err := s.startDiagnostics(ctx, ctx); err != nil {
+	if err := s.startDiagnostics(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h := s.handler(t.TempDir())

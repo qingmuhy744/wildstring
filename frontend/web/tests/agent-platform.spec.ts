@@ -714,6 +714,7 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   let connection: any = {
     id: 'model-test',
     name: '服务模型',
+    direct_connection: false,
     base_url: 'https://model.example/v1',
     model: 'test-model',
     timeout: 30,
@@ -755,10 +756,17 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await login(page);
   await manageTab(page, 'AI 服务');
   await page.getByRole('button', { name: '编辑连接', exact: true }).click();
+  const direct = page.getByRole('checkbox', { name: '强制直连' });
+  await expect(direct).not.toBeChecked();
+  await direct.check();
   await page.getByLabel('连接名称', { exact: true }).fill('重命名服务模型');
   await page.getByRole('button', { name: '保存连接修改', exact: true }).click();
   await expect.poll(() => edited?.name).toBe('重命名服务模型');
   expect(edited.version).toBe(2);
+  expect(edited.direct_connection).toBe(true);
+  await page.getByRole('button', { name: '编辑连接', exact: true }).click();
+  await expect(direct).toBeChecked();
+  await captureThemes(page, direct.locator('xpath=ancestor::div[1]'), info, 'model-routing');
   expect(edited.id).toBeUndefined();
   expect(edited.capabilities).toBeUndefined();
   expect(edited.api_key).toBeUndefined();
@@ -1712,6 +1720,7 @@ for (const { width, height } of [
           enabled: true,
           daily_limit: 200,
           used_today: 26,
+          timezone: 'Europe/Berlin',
           remaining: 174,
           background_allowed: false,
           search_available: false,
@@ -1860,7 +1869,7 @@ for (const { width, height } of [
     await expectSelectArrow(select);
     const quota = panel.locator('.model-budget-chip');
     await expect(quota).toHaveText('今日余 174/200');
-    await expect(quota).toHaveAttribute('title', /00:00 UTC/);
+    await expect(quota).toHaveAttribute('title', /00:00.*Europe\/Berlin/);
     // At the narrowest two-column width the quota used to obscure the model.
     if (width === 1024) await page.setViewportSize({ width: 801, height });
     const modelBox = (await select.boundingBox())!;
@@ -2052,7 +2061,7 @@ test('没有可用模型时隐藏助手与提问，设置仍可用，停用最�
     }),
   );
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.locator('.assistant-page')).toContainText('00:00 UTC');
+  await expect(page.locator('.assistant-page')).toContainText('服务器当地时间 00:00');
   await page.locator('.assistant-page textarea').fill('测试限额');
   await expect(
     page.locator('.assistant-page').getByRole('button', { name: '发送', exact: true }),

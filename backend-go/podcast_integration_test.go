@@ -560,7 +560,7 @@ func TestPodcastNetworkPolicy(t *testing.T) {
 	}
 	t.Setenv("HTTP_PROXY", proxy.URL)
 	t.Setenv("NO_PROXY", "local.example")
-	s.initPodcastHTTP(ctx)
+	s.initOutboundHTTP(ctx)
 	feed, _ := feedURL("http://feeds.example/feed")
 	check := func(want int32) {
 		t.Helper()
@@ -594,7 +594,7 @@ func TestPodcastNetworkPolicy(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "")
 	t.Setenv("ALL_PROXY", "")
 	restarted := &server{db: s.db, media: s.media}
-	restarted.initPodcastHTTP(ctx)
+	restarted.initOutboundHTTP(ctx)
 	s = restarted
 	check(4)
 }

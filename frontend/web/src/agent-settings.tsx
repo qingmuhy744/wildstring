@@ -41,6 +41,7 @@ const empty = {
   max_output_tokens: 8192,
   native_search: false,
   stream_output: true,
+  direct_connection: false,
 };
 const isOwner = (user: User) => user.profile === 'owner';
 export function AgentConnections() {
@@ -71,6 +72,7 @@ export function AgentConnections() {
       max_output_tokens: item.max_output_tokens || 2048,
       native_search: item.native_search || false,
       stream_output: item.stream_output !== false,
+      direct_connection: item.direct_connection,
     });
     setError('');
     setNotice('');
@@ -340,6 +342,16 @@ export function AgentConnections() {
                     onChange={(e) => setForm({ ...form, stream_output: e.target.checked })}
                   />
                   <HelpLabel hint="aiStream">{t('agentSettings.streamOutput')}</HelpLabel>
+                </label>
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    checked={form.direct_connection}
+                    onChange={(e) => setForm({ ...form, direct_connection: e.target.checked })}
+                  />
+                  <HelpLabel text={t('agentSettings.directHint')}>
+                    {t('agentSettings.direct')}
+                  </HelpLabel>
                 </label>
                 {((form.protocol === 'responses' &&
                   ['openai', 'deepseek', 'qwen'].includes(form.provider)) ||

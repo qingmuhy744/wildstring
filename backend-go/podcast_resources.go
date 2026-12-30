@@ -86,8 +86,9 @@ func lockPodcastResources(ctx context.Context, tx pgx.Tx) error {
 const podcastReferenceCount = `(SELECT count(*) FROM (
 	SELECT r.user_id FROM podcast_saved_episodes r WHERE r.episode_id=e.id
 	UNION SELECT a.user_id FROM podcast_automatic_saves a WHERE a.episode_id=e.id
-) reference_users)`
-const podcastFavoriteCount = `(SELECT count(*) FROM podcast_favorites f WHERE f.episode_id=e.id)`
+) reference_users JOIN podcast_visible_access v USING(user_id) WHERE v.show_id=e.show_id)`
+const podcastFavoriteCount = `(SELECT count(*) FROM podcast_favorites f JOIN podcast_visible_access v USING(user_id)
+	WHERE f.episode_id=e.id AND v.show_id=e.show_id)`
 const podcastResourceActive = `(EXISTS(SELECT 1 FROM podcast_resource_leases l WHERE l.episode_id=e.id AND l.expires_at>now())
 	OR EXISTS(SELECT 1 FROM podcast_download_jobs j WHERE j.episode_id=e.id AND j.status IN ('queued','downloading')))`
 
@@ -183,9 +184,12 @@ func (s *server) listPodcastResources(w http.ResponseWriter, r *http.Request, u 
    SELECT episode_id,count(*) AS n FROM (
      SELECT episode_id,user_id FROM podcast_saved_episodes JOIN selected ON id=episode_id
      UNION SELECT episode_id,user_id FROM podcast_automatic_saves JOIN selected ON id=episode_id
-   ) users GROUP BY episode_id
+   ) users JOIN selected sel ON sel.id=users.episode_id
+   JOIN podcast_visible_access v ON v.user_id=users.user_id AND v.show_id=sel.show_id
+   GROUP BY episode_id
  ), favorites AS (
-   SELECT episode_id,count(*) AS n FROM podcast_favorites JOIN selected ON id=episode_id GROUP BY episode_id
+   SELECT episode_id,count(*) AS n FROM podcast_favorites f JOIN selected sel ON sel.id=f.episode_id
+   JOIN podcast_visible_access v ON v.user_id=f.user_id AND v.show_id=sel.show_id GROUP BY episode_id
  ), active AS (
    SELECT episode_id FROM podcast_resource_leases l JOIN selected s ON s.id=l.episode_id WHERE expires_at>now()
    UNION SELECT episode_id FROM podcast_download_jobs j JOIN selected s ON s.id=j.episode_id WHERE status IN ('queued','downloading')
@@ -460,7 +464,7 @@ func (s *server) acquirePodcastMedia(ctx context.Context, r *http.Request, u use
 		if err = tx.Commit(ctx); err != nil {
 			return nil, nil, origin, title, err
 		}
-		origin.drive = &driveService{s: s, client: driveHTTPClient}
+		origin.drive = s.drive()
 		origin.account, err = origin.drive.account(r, account)
 		return nil, nil, origin, title, err
 	}

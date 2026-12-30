@@ -3,6 +3,10 @@ package com.wildstring.app.ui
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -55,7 +59,8 @@ import kotlinx.coroutines.launch
                 Text(stringResource(R.string.ai_access_denied), style = MaterialTheme.typography.bodySmall)
             } else {
                 Text(aiUsage(access), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
-                Text(stringResource(if (access.remaining == 0L) R.string.ai_limit_reached else R.string.ai_usage_reset), style = MaterialTheme.typography.bodySmall)
+                if (access.remaining == 0L) Text(stringResource(R.string.ai_limit_reached), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.ai_usage_reset, access.timezone), style = MaterialTheme.typography.bodySmall)
                 if (access.searchAvailable) {
                     val searchLabel = stringResource(R.string.research_enable)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -124,4 +129,72 @@ import kotlinx.coroutines.launch
         }
     }
     deleting?.let { memory -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text(stringResource(R.string.research_memory_delete_title)) }, text = { Text(memory.text("content")) }, confirmButton = { TextButton({ scope.launch { action.run { vm.agent.request("memories/${memory.text("id")}", "DELETE"); if (editing?.text("id") == memory.text("id")) { editing = null; content = "" }; deleting = null; memories = vm.agent.all("memories") } } }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("agent-memory-delete-confirm")) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deleting = null }) { Text(stringResource(R.string.cancel)) } }) }
+}
+
+@Composable
+internal fun ModelRoutingSettings(vm: MusicViewModel, account: String?) = key(account) {
+    var open by remember { mutableStateOf(false) }
+    val title = stringResource(R.string.ai_model_network)
+    SettingsAction(title, Icons.Default.Dns, tag = "model-routing") { open = true }
+    if (open) {
+        val refresh = LocalRefreshAiAccess.current
+        ModelRoutingDialog(
+            load = { vm.agent.all("connections") },
+            save = { id, version, direct ->
+                vm.agent.request("connections/$id", "PATCH", jsonBody("version" to version, "direct_connection" to direct))
+                    .also { refresh() }
+            },
+            dismiss = { open = false },
+        )
+    }
+}
+
+@Composable
+internal fun ModelRoutingDialog(
+    load: suspend () -> List<JsonObject>,
+    save: suspend (String, Long, Boolean) -> JsonObject,
+    dismiss: () -> Unit,
+) {
+    var connections by remember { mutableStateOf<List<JsonObject>?>(null) }
+    val action = remember { FeatureAction() }
+    val scope = rememberCoroutineScope()
+    suspend fun reload() = action.run {
+        connections = load().filter { !it.flag("read_only") }
+        action.message = null
+    }
+    LaunchedEffect(Unit) { reload() }
+    AlertDialog(
+        onDismissRequest = { if (!action.busy) dismiss() },
+        title = { Text(stringResource(R.string.ai_model_network)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (connections?.isEmpty() == true) Text(stringResource(R.string.ai_no_models))
+                if (!connections.isNullOrEmpty()) Text(stringResource(R.string.ai_direct_hint))
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    items(connections.orEmpty(), key = { it.text("id") }) { item ->
+                        val direct = item.flag("direct_connection")
+                        ListItem(
+                            headlineContent = { Text(item.text("name")) },
+                            supportingContent = { Text(item.text("model")) },
+                            trailingContent = { Switch(checked = direct, onCheckedChange = null, enabled = !action.busy) },
+                            modifier = Modifier.toggleable(direct, enabled = !action.busy, role = Role.Switch) { checked ->
+                                scope.launch {
+                                    action.run {
+                                        val updated = save(item.text("id"), item.number("version"), checked)
+                                        connections = connections?.map { if (it === item) updated else it }
+                                        action.message = null
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                ActionStatus(action)
+            }
+        },
+        dismissButton = {
+            if (!action.busy && action.message != null) TextButton({ scope.launch { reload() } }) { Text(stringResource(R.string.refresh)) }
+        },
+        confirmButton = { TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.close)) } },
+    )
 }

@@ -268,8 +268,8 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	writeJSON(w, 202, doc)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	s.spawn(func(base context.Context) {
+		ctx, cancel := context.WithTimeout(base, 150*time.Second)
 		defer cancel()
 		request := r.Clone(context.WithValue(ctx, agentBackgroundKey{}, true))
 		drafts := []string{}
@@ -320,8 +320,10 @@ func (s *server) agentGenerateBookBatch(w http.ResponseWriter, r *http.Request, 
 			errorCode = "book_curation_failed"
 		}
 		finished := object{"job_id": job, "library_id": library, "mode": input.Mode, "status": status, "candidate_count": len(ids), "draft_ids": drafts, "summary": "Book curation finished.", "error_code": errorCode, "tool_calls": 0, "trace_id": job}
-		_, _ = s.db.Exec(context.Background(), `UPDATE go_agent_book_jobs SET state=$3 WHERE id=$1 AND user_id=$2`, job, u.ID, finished)
-	}()
+		finish, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer done()
+		_, _ = s.db.Exec(finish, `UPDATE go_agent_book_jobs SET state=$3 WHERE id=$1 AND user_id=$2`, job, u.ID, finished)
+	})
 	return nil
 }
 func (s *server) agentGetBookJob(w http.ResponseWriter, r *http.Request, u user) error {

@@ -97,7 +97,7 @@ func (s *server) scanMusicNow(w http.ResponseWriter, r *http.Request, u user) er
 		data, _ := json.Marshal(object{"collection": "music", "library_id": library})
 		copy := r.Clone(ctx)
 		copy.Body = io.NopCloser(bytes.NewReader(data))
-		service := &driveService{s: s, client: driveHTTPClient}
+		service := s.drive()
 		return service.syncMusicLibrary(w, copy, u)
 	}
 	id, err := agentID()
@@ -112,13 +112,13 @@ func (s *server) scanMusicNow(w http.ResponseWriter, r *http.Request, u user) er
 		}
 		return err
 	}
-	go func() {
-		worker, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
+	s.spawn(func(base context.Context) {
+		worker, cancel := context.WithTimeout(base, time.Hour)
 		defer cancel()
 		if err := s.performMusicJob(worker, id); err != nil && worker.Err() == nil {
 			s.diagnosticEmit(worker, "WARNING", "music.scan.failed", "", object{}, err)
 		}
-	}()
+	})
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {

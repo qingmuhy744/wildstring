@@ -269,7 +269,7 @@ export function AccountSettings({
 }
 
 type ManagedUser = User & {
-  ai: Pick<AiAccess, 'enabled' | 'daily_limit' | 'background_allowed' | 'used_today'>;
+  ai: Pick<AiAccess, 'enabled' | 'daily_limit' | 'background_allowed' | 'used_today' | 'timezone'>;
 };
 type UserAction =
   { kind: 'create' } | { kind: 'edit' | 'ai' | 'reset' | 'toggle'; user: ManagedUser };
@@ -413,7 +413,13 @@ function AccountDialog({
   );
   const available = libraries.value?.filter((l) => l.enabled);
   const [ai, setAi] = useState(
-    user?.ai ?? { enabled: false, daily_limit: null, background_allowed: false, used_today: 0 },
+    user?.ai ?? {
+      enabled: false,
+      daily_limit: null,
+      background_allowed: false,
+      used_today: 0,
+      timezone: '',
+    },
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<React.ReactNode>();
@@ -658,7 +664,7 @@ function AccountDialog({
                 />
                 {t('aiAccess.background')}
               </label>
-              <p className="muted">{t('aiAccess.reset')}</p>
+              <p className="muted">{t('aiAccess.reset', { timezone: ai.timezone })}</p>
             </>
           )}
         </div>

@@ -79,7 +79,6 @@ func newTranscodeCache(ctx context.Context, db *pgxpool.Pool, dir string) *trans
 			c.bytes += info.Size()
 		}
 	}
-	go c.housekeep()
 	return c
 }
 func (c *transcodeCache) housekeep() {

@@ -79,6 +79,16 @@ test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({
   await chooseOption(search.getByRole('combobox', { name: '搜索服务', exact: true }), 'tavily');
   await search.getByLabel('搜索 API Key', { exact: true }).fill('synthetic-browser-search-key');
   await search.getByLabel('每日搜索请求上限').fill('12');
+  const testSearch = search.getByRole('button', { name: '测试搜索（不计入额度）' });
+  await expect(testSearch).toBeDisabled();
+  await search.getByLabel('启用联网搜索').uncheck();
+  await search.getByRole('button', { name: '保存搜索设置', exact: true }).click();
+  await expect(testSearch).toBeEnabled();
+  await page.route('**/api/v1/agent/search-settings/test', (r) =>
+    r.fulfill({ json: { sources: [{ title: 'Example' }] } }),
+  );
+  await testSearch.click();
+  await expect(search).toContainText('搜索接口已返回可核对来源');
   await search.getByLabel('启用联网搜索').check();
   await search.getByRole('button', { name: '保存搜索设置', exact: true }).click();
   await expect(search).toContainText('联网搜索设置已保存');

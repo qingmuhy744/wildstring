@@ -197,6 +197,7 @@ export interface AiAccess {
   enabled: boolean;
   daily_limit: number | null;
   used_today: number;
+  timezone: string;
   remaining: number | null;
   background_allowed: boolean;
   search_available: boolean;
@@ -216,6 +217,7 @@ export interface ManagedConnection extends AgentConnection {
   reasoning_effort?: string;
   max_output_tokens?: number;
   native_search?: boolean;
+  direct_connection: boolean;
   stream_output?: boolean;
   base_url: string;
   timeout: number;

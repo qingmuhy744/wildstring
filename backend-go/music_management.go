@@ -365,9 +365,6 @@ func (s *server) musicJob(w http.ResponseWriter, r *http.Request, u user) error 
 	return nil
 }
 func (s *server) runMusicJobs(ctx context.Context) {
-	go s.runMusicLoudness(ctx)
-	go s.runMusicWatches(ctx)
-	go s.runScheduledRecommendations(ctx)
 	_, _ = s.db.Exec(ctx, `UPDATE music_jobs SET status='interrupted',finished_at=now(),error='server_restarted' WHERE status='running'`)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

@@ -34,7 +34,7 @@
 
 在「管理中心 → 音乐库与导入 → 存储与曲库」添加自建 Google Cloud Web OAuth 客户端，启用 Drive API，并登记界面显示的回调地址 `/api/v1/remote-storage/callback`。推荐 `drive.file` 托管上传，留空目录 ID 可创建专用目录，填已有 ID 时需要该 OAuth 客户端已有权限。已有文件目录使用 `drive.readonly`，填入文件夹 ID，并将 OAuth 同意屏幕发布到 In Production 以避免 Testing 模式下的短期刷新令牌。权限类别见 [Google Drive OAuth scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。
 
-账号配置、授权、测试、解除绑定、建库、同步及缓存维护由所有者操作。写请求使用客户端标头。所有 Google 请求使用固定官方 HTTPS 地址和服务端出站代理策略。回调落地页在同源提交一次性授权结果，服务端验证发起授权的所有者会话、有效期、随机 state 和由服务端计算的回调地址。OAuth Client Secret、访问令牌及刷新令牌存放在 `storage-secrets/` 下权限为 `0600` 的文件内，SQLite 只保存文件引用。备份和恢复时应配套保留数据库及该目录的权限。
+账号配置、授权、测试、解除绑定、建库、同步及缓存维护由所有者操作。写请求使用客户端标头。所有 Google 请求使用固定官方 HTTPS 地址和管理中心的「联网代理」配置。回调落地页在同源提交一次性授权结果，服务端验证发起授权的所有者会话、有效期、随机 state 和由服务端计算的回调地址。OAuth Client Secret、访问令牌及刷新令牌存放在 `storage-secrets/` 下权限为 `0600` 的文件内，SQLite 只保存文件引用。备份和恢复时应配套保留数据库及该目录的权限。
 
 管理 API 前缀为 `/api/v1/remote-storage`：
 
@@ -73,12 +73,7 @@
 
 用户可通过 `PUT /api/v1/podcasts/episodes/{id}/favorite` 对单集进行收藏（`favorite: bool` 或 `loved: bool`，缺省默认为 true）或取消收藏。当前用户收藏的全部单集 ID 列表由 `GET /api/v1/podcasts/favorites/ids` 提供，单集详情列表由 `GET /api/v1/podcasts/favorites` 提供。
 
-**服务端音频防清理保护语义**：
-1. **收藏即保护**：系统内只要有**任意一位用户**收藏了某单集（即 `EXISTS (SELECT 1 FROM podcast_favorites WHERE episode_id = ?)`），其对应的底层音频文件即获得永久保留保护。
-2. **冻结零引用计时**：在 `synchronize()`、`downloaded()`、`release()` 及单集收藏变更时，若单集存在任一用户的收藏记录，其资源状态表中的 `zero_since` 强制保持为 `NULL`，不进入零引用保留倒计时。
-3. **清理程序防护拦截**：无论是定时自动清理还是管理员发起的显式清理（`POST /api/v1/podcasts/resources/cleanup`），资源候选行均检查 `favorite_count`。若 `favorite_count > 0`（即存在用户收藏），清理程序直接跳过该单集及其底层音频文件，绝对不会删除。
-4. **释放与恢复**：只有当**所有用户**均取消对该单集的收藏，且该单集无其他有效下载/缓存引用时，`zero_since` 才会恢复打点，并在超过设定的零引用保留天数后方可被自动清理。
-5. **去重与合并兼容**：当播客或单集发生去重合并（`_merge_episode`）时，`podcast_favorites` 记录自动无损迁移至合并后的目标单集，保证用户收藏与清理保护不因数据去重丢失。
+系统按 `podcast_visible_access` 统计仍有权限的用户的下载引用和收藏。只要有有效收藏，定时和手动清理都跳过该音频。最后一份有效引用或收藏消失时开始计算零引用保留期，明确设置的保护及正在使用的音频继续受保护。节目从全部库移除或用户失去访问权后，保留个人记录，但旧记录不再阻止缓存回收。合并单集时迁移收藏关系。
 
 播客库管理员对库内节目的 `POST /api/v1/podcasts/{id}/download-all` 同样为当前操作者建立全部单集的手动引用，已有音频直接复用，缺少的音频进入共享队列；不替其他用户建立保存记录，重复提交不重复保留或下载。
 

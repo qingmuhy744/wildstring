@@ -173,7 +173,6 @@ func applyReviewItem(ctx context.Context, tx pgx.Tx, args []any, actor string, i
 	if track.Status != "available" {
 		return entry, failure(409, "metadata_version_conflict")
 	}
-	args[2] = track.LibraryID
 	var current object
 	if err = json.Unmarshal(track.Metadata, &current); err != nil {
 		return entry, err
@@ -206,6 +205,10 @@ func applyReviewItem(ctx context.Context, tx pgx.Tx, args []any, actor string, i
 			return entry, err
 		}
 		diff, fill, _ := providerDiff(current, values)
+		origin := source.Provider + ":"
+		if source.SourceURL != nil {
+			origin += *source.SourceURL
+		}
 		var keys []string
 		for _, f := range groups[sid] {
 			if source.Digest != f.Digest {
@@ -223,7 +226,7 @@ func applyReviewItem(ctx context.Context, tx pgx.Tx, args []any, actor string, i
 			}
 			keys = append(keys, f.Field)
 			changes[f.Field] = value
-			after.Origins[f.Field] = source.Provider + ":" + *source.SourceURL
+			after.Origins[f.Field] = origin
 		}
 		var match struct {
 			ReleaseID string `json:"release_id"`

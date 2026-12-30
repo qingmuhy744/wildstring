@@ -106,6 +106,8 @@ func TestBookHTTPFixture(t *testing.T) {
 	}
 	defer root.Close()
 	s := &server{db: db, media: root}
+	stopBackground := s.startBackground()
+	defer stopBackground()
 	mux := http.NewServeMux()
 	s.registerBooks(mux)
 	s.registerSharing(mux)

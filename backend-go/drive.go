@@ -24,7 +24,10 @@ const driveAboutURL = "https://www.googleapis.com/drive/v3/about?fields=user%28e
 const driveRevokeURL = "https://oauth2.googleapis.com/revoke"
 
 var driveMutex sync.Mutex
-var driveHTTPClient = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func (s *server) drive() *driveService {
+	return &driveService{s: s, client: s.outboundClient(20*time.Second, s.driveTransport)}
+}
 
 type driveService struct {
 	s      *server
@@ -50,8 +53,7 @@ type driveToken struct {
 }
 
 func (s *server) registerDrive(mux *http.ServeMux) {
-	d := &driveService{s: s, client: driveHTTPClient}
-	d.register(mux)
+	s.drive().register(mux)
 }
 func (d *driveService) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/remote-storage/accounts", d.s.protected(d.owner(d.list)))

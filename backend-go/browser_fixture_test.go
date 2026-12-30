@@ -38,7 +38,7 @@ func TestBrowserFixture(t *testing.T) {
 	s.dataDir = t.TempDir()
 	s.catalogCache = newCatalogCache()
 	s.transcoding = newTranscodeCache(ctx, s.db, filepath.Join(s.media.Name(), "cache", "transcoding"))
-	must(s.startDiagnostics(ctx, ctx))
+	must(s.startDiagnostics(ctx))
 	must(bootstrapOwner(ctx, s.db, "disposable-browser-test-password"))
 	var err error
 	s.dummyHash, err = hashPassword("unused-browser-password")
@@ -100,7 +100,7 @@ func TestBrowserFixture(t *testing.T) {
 	if base := os.Getenv("WILDSTRING_DRIVE_FIXTURE"); base != "" {
 		remote, err := url.Parse(base)
 		must(err)
-		driveHTTPClient.Transport = driveMockTransport(func(r *http.Request) (*http.Response, error) {
+		s.driveTransport = driveMockTransport(func(r *http.Request) (*http.Response, error) {
 			u := *r.URL
 			u.Host = remote.Host
 			u.Scheme = remote.Scheme

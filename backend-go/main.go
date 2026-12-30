@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -46,6 +47,10 @@ var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema 
 	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema
 
 type server struct {
+	baseCtx           context.Context
+	bgWG              sync.WaitGroup
+	driveTransport    http.RoundTripper
+	outbound          outboundTransport
 	db                *pgxpool.Pool
 	qr                qrLogins
 	media             *os.Root
@@ -238,7 +243,9 @@ func run() error {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
 	s := &server{db: db, media: media, dataDir: dataDir, catalogCache: newCatalogCache()}
-	s.initPodcastHTTP(setup)
+	stopBackground := s.startBackground()
+	defer stopBackground()
+	s.initOutboundHTTP(setup)
 	switch strings.ToLower(os.Getenv("WILDSTRING_COOKIE_SECURE")) {
 	case "1", "true", "t", "yes", "y", "on":
 		s.secureCookie = true
@@ -252,7 +259,7 @@ func run() error {
 	if err := s.recoverMusicMigrations(setup); err != nil {
 		return fmt.Errorf("recover music library migrations: %w", err)
 	}
-	if err := s.startDiagnostics(ctx, setup); err != nil {
+	if err := s.startDiagnostics(setup); err != nil {
 		return fmt.Errorf("initialize diagnostics: %w", err)
 	}
 	if err := s.recoverAgentRuns(setup); err != nil {
@@ -267,7 +274,7 @@ func run() error {
 	if err := s.recoverAgentBookJobs(setup); err != nil {
 		return fmt.Errorf("recover bookshelf curation: %w", err)
 	}
-	s.transcoding = newTranscodeCache(ctx, db, filepath.Join(mediaDir, "cache", "transcoding"))
+	s.transcoding = newTranscodeCache(s.baseCtx, db, filepath.Join(mediaDir, "cache", "transcoding"))
 	s.dummyHash, err = hashPassword("wildstring-unused-dummy-password")
 	if err != nil {
 		return err
@@ -281,44 +288,67 @@ func run() error {
 		Addr:    resolveListenAddr(),
 		Handler: s.handler(webDir), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 75 * time.Second,
 	}
-	go func() {
-		<-ctx.Done()
-		shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
-		defer done()
-		_ = httpServer.Shutdown(shutdown)
-	}()
-	var wg sync.WaitGroup
-	startWorker := func(fn func(context.Context)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			fn(ctx)
-		}()
-	}
-	startWorker(s.backfillMediaSizes)
-	startWorker(s.runPodcastJobs)
-	s.artworkJobs = make(chan string, 64)
-	startWorker(s.runPodcastArtwork)
-	startWorker(s.runPodcastRefresh)
-	startWorker(s.processPodcastCleanup)
-	startWorker(s.runPodcastBackfill)
-	startWorker(s.runPluginLyricJobs)
-	startWorker(s.runMusicJobs)
-	startWorker(s.runBookWatches)
-	startWorker(s.runProviders)
-	startWorker(s.runLyricScans)
-	startWorker(s.runAgentScheduler)
-	startWorker(s.runAgentDeliveries)
-	startWorker(s.runAssistantRetention)
-	log.Printf("WildString Go server listening on %s", httpServer.Addr)
-	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		stop()
-		wg.Wait()
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
 		return err
 	}
-	stop()
-	wg.Wait()
-	return nil
+	s.spawn(s.backfillMediaSizes)
+	s.spawn(s.runPodcastJobs)
+	s.artworkJobs = make(chan string, 64)
+	s.spawn(s.runPodcastArtwork)
+	s.spawn(s.runPodcastRefresh)
+	s.spawn(s.processPodcastCleanup)
+	s.spawn(s.runPodcastBackfill)
+	s.spawn(s.runPluginLyricJobs)
+	s.spawn(s.runMusicJobs)
+	s.spawn(s.runMusicLoudness)
+	s.spawn(s.runMusicWatches)
+	s.spawn(s.runScheduledRecommendations)
+	s.spawn(s.runCoverCleanup)
+	s.bgWG.Go(s.transcoding.housekeep)
+	s.spawn(s.runBookWatches)
+	s.spawn(s.runProviders)
+	s.spawn(s.runLyricScans)
+	s.spawn(s.runAgentScheduler)
+	s.spawn(s.runAgentDeliveries)
+	s.spawn(s.runAssistantRetention)
+	log.Printf("WildString Go server listening on %s", listener.Addr())
+	return serveHTTP(ctx, httpServer, listener)
+}
+
+// Request cancellation must not interrupt accepted work. Stop producers first,
+// then cancel and join the workers before closing the media root or database.
+func (s *server) startBackground() func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.baseCtx = ctx
+	return func() {
+		cancel()
+		s.bgWG.Wait()
+	}
+}
+
+func (s *server) spawn(fn func(context.Context)) {
+	s.bgWG.Go(func() { fn(s.baseCtx) })
+}
+
+func serveHTTP(ctx context.Context, srv *http.Server, listener net.Listener) error {
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
+			return err
+		}
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
 }
 
 func main() {

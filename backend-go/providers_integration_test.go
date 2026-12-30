@@ -60,7 +60,9 @@ func isolatedContractServer(t *testing.T) (context.Context, *server) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = media.Close() })
-	return ctx, &server{db: db, media: media, podcastHTTP: podcastHTTP()}
+	s := &server{db: db, media: media, podcastHTTP: podcastHTTP()}
+	t.Cleanup(s.startBackground())
+	return ctx, s
 }
 
 func TestProvidersAndLastfmPostgres(t *testing.T) {
@@ -84,9 +86,7 @@ func TestProvidersAndLastfmPostgres(t *testing.T) {
 	 VALUES('song','demo','song.mp3',1,1,'song','song','{"title":"Song","artists":["Tester"],"album_id":"album","duration_ms":60000,"status":"available","format":"mp3"}')`); err != nil {
 		t.Fatal(err)
 	}
-	workerCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if err = s.startDiagnostics(workerCtx, ctx); err != nil {
+	if err = s.startDiagnostics(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var delivery atomic.Int64

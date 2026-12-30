@@ -467,7 +467,7 @@ func (s *server) openDriveBookInput(r *http.Request, book, kind string, index in
 	if err != nil {
 		return nil, nil, err
 	}
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	account, err := d.account(r, accountID)
 	if err != nil {
 		return nil, nil, err
@@ -504,7 +504,7 @@ func (s *server) streamDriveBook(w http.ResponseWriter, r *http.Request, bookID,
 	if !available {
 		return true, failure(404, "remote_storage_file_not_found")
 	}
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	account, err := d.account(r, accountID)
 	if err != nil {
 		return true, err

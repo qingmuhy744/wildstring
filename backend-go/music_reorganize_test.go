@@ -208,6 +208,16 @@ func TestMusicReorganize(t *testing.T) {
 		t.Fatal("old directory not cleaned", err)
 	}
 
+	add("single", "old/album/CD01/song.mp3", "Solo", "Single")
+	write("old/keep.txt", []byte("keep"))
+	call("POST", "tracks/single/reorganize-file", "", 200)
+	if _, err := s.media.Stat("old/album"); !os.IsNotExist(err) {
+		t.Fatal("single-track move left empty album folders", err)
+	}
+	if data, err := s.media.ReadFile("old/keep.txt"); err != nil || string(data) != "keep" {
+		t.Fatal("single-track move removed unrelated files", err)
+	}
+
 	for _, tc := range []struct {
 		count, albums int
 		mixed         bool
