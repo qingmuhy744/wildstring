@@ -524,7 +524,7 @@ dialog > .dialog-title-bar > h2 {
     padding: 16px 20px;
     gap: 8px;
   }
-  .sign-in .theme-control span {
+  .sign-in .theme-control > span {
     display: none;
   }
   .sign-in .brand {
