@@ -134,6 +134,7 @@ internal fun recommendationIssue(code: String): String = when {
     val daily = batch?.batch
     val noAccess = current.librariesSupported && current.libraries.none { it.displayed }
     val loading = batch?.busy != false && !noAccess
+    val showSkeleton = delayedSkeleton(loading && daily == null)
     var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
     val connections = LocalAssistantModels.current
     var connectionsError by remember { mutableStateOf<String?>(null) }
@@ -238,7 +239,7 @@ internal fun recommendationIssue(code: String): String = when {
                 }
             }
         }
-        if (loading && daily == null) recommendationPlaceholders(columns)
+        if (showSkeleton) recommendationPlaceholders(columns)
         itemsIndexed(entries, key = { _, entry -> entry.track.id }, contentType = { _, _ -> "track" }) { index, item ->
             val track = item.track
             val active = current.current?.id == track.id

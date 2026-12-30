@@ -161,8 +161,10 @@ internal fun PlaylistOrder(vm: MusicViewModel, playlist: Playlist, dismiss: () -
     GuardEditor(dirty)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         ActionStatus(action)
-        if (action.busy && tracks.isEmpty()) CatalogSkeleton("tracks", Modifier.weight(1f))
-        else QueueList(tracks.mapIndexed { index, t -> QueueRow(t.id, t.id, t.title, t.artist, index) }, null, Modifier.weight(1f),
+        if (action.busy && tracks.isEmpty()) {
+            if (delayedSkeleton(true)) CatalogSkeleton("tracks", Modifier.weight(1f))
+            else Spacer(Modifier.weight(1f))
+        } else QueueList(tracks.mapIndexed { index, t -> QueueRow(t.id, t.id, t.title, t.artist, index) }, null, Modifier.weight(1f),
                 onPlay = {}, onRemove = { row ->
                     if (!action.busy) tracks.firstOrNull { it.id == row.trackId }?.let { track -> scope.launch { action.run {
                         vm.removePlaylistTrack(track, record)

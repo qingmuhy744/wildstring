@@ -10,7 +10,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -21,6 +22,21 @@ import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+
+@Composable
+internal fun delayed(active: Boolean, delayMs: Long): Boolean {
+    if (!active) return false
+    var visible by remember(delayMs) { mutableStateOf(false) }
+    LaunchedEffect(delayMs) {
+        delay(delayMs)
+        visible = true
+    }
+    return visible
+}
+
+/** Skip placeholders when the initial request finishes within the first few frames. */
+@Composable
+internal fun delayedSkeleton(active: Boolean): Boolean = delayed(active, 150)
 
 @Composable
 internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: String = "", musicRoot: Boolean = false) {

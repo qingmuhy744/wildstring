@@ -6,6 +6,9 @@ import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import android.content.ComponentName
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -299,6 +302,8 @@ class MusicViewModel @Inject constructor(
     private fun cancelRanges() { rangeJobs.values.forEach { it.cancel() }; rangeJobs.clear() }
     suspend fun cacheUsage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { val (metadata, art) = repository.cache.usage(); Triple(metadata, art + repository.bookCacheBytes(), audioCache.bytes()) }
     internal val bookDirectories = BookDirectories()
+    internal var shelf by mutableStateOf(ShelfSnapshot(repository.session.cacheScope()))
+        private set
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
     internal val handwritingModels = HandwritingModelManager(viewModelScope)
     internal val readerFonts = ReaderFontManager(viewModelScope, context, repository)
@@ -314,7 +319,10 @@ class MusicViewModel @Inject constructor(
         }
         bookDirectories.clear()
         repository.clearBookshelfStorage()
-        if (owner == repository.session.cacheScope()) { pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); podcastBrowser.reset(); imageLoader.memoryCache?.clear() }
+        if (owner == repository.session.cacheScope()) {
+            shelf = ShelfSnapshot(owner)
+            pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); podcastBrowser.reset(); imageLoader.memoryCache?.clear()
+        }
     }
     private fun requireOwner(owner: String?) { if (owner == null || owner != repository.session.cacheScope()) throw CancellationException(AppLanguage.string(R.string.vm_server_or_account_changed)) }
     private suspend fun invalidateCatalog(owner: String? = repository.session.cacheScope()) {
@@ -379,9 +387,14 @@ class MusicViewModel @Inject constructor(
         settings.bindAccount(repository.session.activeServerId, repository.session.account?.id)
         viewModelScope.launch { state.map { it.connected to it.account?.id }.distinctUntilChanged().collect { (connected, _) -> cast.onSessionActive(connected); if (connected) refreshLibraries() } }
         viewModelScope.launch { podcastProgress.queueChanges.collect { podcastQueues.refresh() } }
-        viewModelScope.launch { repository.libraryAccessChanges.collect { bookDirectories.clear(); refreshLibraries(recheck = true) } }
+        viewModelScope.launch { repository.libraryAccessChanges.collect {
+            bookDirectories.clear()
+            shelf = ShelfSnapshot(repository.session.cacheScope())
+            refreshLibraries(recheck = true)
+        } }
         viewModelScope.launch { repository.session.profiles.collect { owner ->
             bookDirectories.clear()
+            shelf = ShelfSnapshot(owner)
             repository.selectLibrary(null)
             pdfDrafts.changeOwner()
             inkRecognition.changeOwner()
@@ -815,6 +828,9 @@ class MusicViewModel @Inject constructor(
         requireOwner(owner)
         val previous = state.value.sharing.data?.spaces
         val changed = previous != null && next.data != null && previous != next.data.spaces
+        if (changed && previous.filter { it.kind == "book" } != next.data.spaces.filter { it.kind == "book" }) {
+            shelf = ShelfSnapshot(owner)
+        }
         if (changed && previous.filter { it.kind == "podcast" } != next.data.spaces.filter { it.kind == "podcast" }) {
             podcastBrowser.reset()
             repository.clearDiscoveryCache()

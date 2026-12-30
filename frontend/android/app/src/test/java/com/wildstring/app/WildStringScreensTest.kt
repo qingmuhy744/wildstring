@@ -1,22 +1,15 @@
 package com.wildstring.app
 
 import android.app.Application
-import android.content.ComponentName
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.room.Room
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.wildstring.app.data.*
-import com.wildstring.app.playback.*
 import com.wildstring.app.ui.MusicState
-import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.QueueRow
 import com.wildstring.app.ui.WildStringApp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +20,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -52,39 +44,7 @@ class WildStringScreensTest {
         val vm = compose.runOnUiThread {
             val activity = compose.activity
             activity.enableEdgeToEdge()
-            val context = activity.application
-            AppLanguage.install(context)
-            shadowOf(context).declareComponentUnbindable(ComponentName(context, PlaybackService::class.java))
-            val session = SessionStore(context).apply {
-                configure("https://screens.invalid/", false)
-                write("wildstring_session=synthetic; Path=/; Max-Age=3600")
-                bindAccount(library.account)
-            }
-            val settings = AppSettings(context)
-            val cache = ClientCache(context, session, settings)
-            val client = library.client
-            val database = Room.inMemoryDatabaseBuilder(context, QueueDatabase::class.java).build()
-            val downloads = OfflineDownloads(context, session, client)
-            val repo = Repository(context, session, client, database, cache, settings, downloads)
-            val images = library.images(context)
-            // A paused UI never reads audio. Avoid opening Media3's separate on-disk cache and database.
-            val audioCache = Shadow.newInstanceOf(AudioCache::class.java)
-            val factory = viewModelFactory {
-                initializer {
-                    MusicViewModel(
-                        repo, images, settings, CastSessionBinding(), PlaybackSharing(context, repo),
-                        PodcastProgress(context, repo), SleepTimer(), audioCache,
-                        PlaybackHealth(), PlaybackResolver(session, client, cache, downloads), context,
-                    ).apply {
-                        // The Compose rule destroys the activity and clears this ViewModel after each test.
-                        addCloseable {
-                            images.shutdown()
-                            database.close()
-                        }
-                    }
-                }
-            }
-            ViewModelProvider(activity, factory)[MusicViewModel::class.java]
+            library.createViewModel(activity)
         }
         compose.waitUntil(15_000) {
             shadowOf(Looper.getMainLooper()).idle()

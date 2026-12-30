@@ -923,7 +923,7 @@ private fun PodcastQueuePicker(
     val listError = browser.listError
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (cloud.queueLoading || cloud.queue.isNotEmpty() || (shows.isEmpty() && browser.listLoading)) {
-            repeat(2) { SkeletonLine(widthFraction = .75f) }
+            if (delayedSkeleton(true)) repeat(2) { SkeletonLine(widthFraction = .75f) }
             return@Column
         }
         if (cloud.queueError != null) {
@@ -978,7 +978,7 @@ private fun PodcastQueuePicker(
         }
         if (recent.isEmpty()) {
             if (!loaded || id in browser.loadingDetails) {
-                repeat(2) { SkeletonLine(widthFraction = .75f) }
+                if (delayedSkeleton(true)) repeat(2) { SkeletonLine(widthFraction = .75f) }
             } else if (id !in browser.detailErrors) {
                 Text(stringResource(R.string.pod_scr_no_episodes), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onBrowse) { Text(stringResource(R.string.podcast_browse_shows)) }
@@ -1115,6 +1115,7 @@ private fun PodcastListView(
     queueHeader: @Composable () -> Unit = {},
     selectedId: String? = null,
 ) {
+    val showSkeleton = delayedSkeleton(podcasts.isEmpty() && loading && loadError == null)
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val followsHeader: @Composable () -> Unit = {
         Row(
@@ -1156,7 +1157,7 @@ private fun PodcastListView(
             ) {
                 item { queueHeader() }
                 if (phone) item { followsHeader() }
-                if (podcasts.isEmpty() && loading) items(4) {
+                if (showSkeleton) items(4) {
                     Surface(shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             SkeletonBlock(Modifier.size(44.dp))
@@ -1384,6 +1385,7 @@ private fun PodcastDetailView(
         sortedPodcastEpisodes(list, sortDescending)
     }
 
+    val showSkeleton = delayedSkeleton(sortedEpisodes.isEmpty() && loading && loadError == null)
     val context = androidx.compose.ui.platform.LocalContext.current
     val shareTitle = stringResource(R.string.pod_scr_share_show)
     var editingInfo by rememberSaveable(podcast.id) { mutableStateOf(false) }
@@ -1657,7 +1659,7 @@ private fun PodcastDetailView(
                 if (loadError != null) item {
                     PodcastStatusCard(loadError, onRefresh, stringResource(R.string.retry), tag = "podcast-detail-error")
                 }
-                if (sortedEpisodes.isEmpty() && loading) {
+                if (showSkeleton) {
                     items(4) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {

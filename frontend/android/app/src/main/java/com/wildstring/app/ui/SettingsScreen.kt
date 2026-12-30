@@ -47,16 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.BuildConfig
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
-
-@Composable internal fun delayed(active: Boolean, delayMs: Long): Boolean {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(active) { visible = false; if (active) { delay(delayMs); visible = true } }
-    return active && visible
-}
 
 private val LocalSettingsFeedback = staticCompositionLocalOf<() -> Unit> { {} }
 

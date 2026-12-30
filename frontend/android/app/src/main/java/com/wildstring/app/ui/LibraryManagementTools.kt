@@ -215,7 +215,7 @@ private fun RestoreFileValue(label: Int, checked: Boolean, enabled: Boolean, onC
 private fun EditorLoading(action: FeatureAction, load: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
     if (action.busy || action.message == null) {
-        repeat(3) { SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control) }
+        if (delayedSkeleton(true)) repeat(3) { SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control) }
     } else {
         OutlinedButton({ scope.launch { action.run(load) } }) { Text(stringResource(R.string.retry)) }
     }

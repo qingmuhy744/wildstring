@@ -53,6 +53,7 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
     var selected by remember { mutableStateOf<PodcastDirectoryResult?>(null) }
     var preview by remember { mutableStateOf<PodcastFeedPreview?>(null) }
     var loading by remember { mutableStateOf(initialCached == null) }
+    val showSkeleton = delayedSkeleton(loading && page == null)
     var previewing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -196,7 +197,7 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
                                                 .selectable(selected = selected?.feedUrl == item.feedUrl, enabled = !busy, role = Role.Button) { selected = item },
                                         )
                                     }
-                                    if (loading) item { PodcastExploreResultsSkeleton() }
+                                    if (showSkeleton) item { PodcastExploreResultsSkeleton() }
                                     if (!loading && error == null && page?.results?.isEmpty() == true) item { Text(stringResource(R.string.pod_exp_no_results)) }
                                 }
                             }
@@ -210,7 +211,7 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
-                                        if (loading) PodcastExplorePreviewSkeleton()
+                                        if (showSkeleton) PodcastExplorePreviewSkeleton()
                                     } else {
                                         val titleText = preview?.title?.takeIf { it.isNotBlank() } ?: selected?.title ?: trimmedQuery
                                         val feedUrlToSubscribe = activeFeedUrl.orEmpty()
