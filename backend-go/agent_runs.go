@@ -240,9 +240,13 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 	if 2*time.Duration(timeout)*time.Second > budget {
 		budget = 2 * time.Duration(timeout) * time.Second
 	}
-	background, cancel := context.WithTimeout(context.Background(), budget)
-	work := agentRunWork{Reader: reader, UserID: u.ID, ConversationID: id, RunID: runID, ReplyID: replyID, Content: body.Content, Locale: body.Locale, ConnectionID: selected, MaxCalls: maxCalls, PriorDrafts: previous, Request: r.Clone(background)}
-	go func() { defer cancel(); s.agentExecuteRun(background, work) }()
+	work := agentRunWork{Reader: reader, UserID: u.ID, ConversationID: id, RunID: runID, ReplyID: replyID, Content: body.Content, Locale: body.Locale, ConnectionID: selected, MaxCalls: maxCalls, PriorDrafts: previous, Request: r.Clone(s.baseCtx)}
+	s.spawn(func(base context.Context) {
+		background, cancel := context.WithTimeout(base, budget)
+		defer cancel()
+		work.Request = work.Request.WithContext(background)
+		s.agentExecuteRun(background, work)
+	})
 	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") || r.URL.Query().Get("stream") == "1" {
 		return s.agentStream(w, r, u, id, runID, 0)
 	}

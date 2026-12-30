@@ -20,6 +20,7 @@ internal class AiAccess(value: JsonObject) {
     val enabled = value.flag("enabled")
     val dailyLimit = value.get("daily_limit")?.takeUnless { it.isJsonNull }?.asLong
     val usedToday = value.number("used_today")
+    val timezone = value.text("timezone")
     val remaining = value.get("remaining")?.takeUnless { it.isJsonNull }?.asLong
     val searchAvailable = value.flag("search_available")
     val searchEnabled = value.flag("search_enabled")

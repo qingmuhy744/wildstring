@@ -42,15 +42,16 @@ type agentSearchConfig struct {
 	Version    int     `json:"version"`
 	Configured bool    `json:"has_api_key"`
 	Requests   int     `json:"requests_today"`
+	Timezone   string  `json:"timezone"`
 	Secret     *string `json:"-"`
 	test       bool
 }
 
 func (s *server) loadAgentSearch(ctx context.Context) (agentSearchConfig, error) {
-	cfg := agentSearchConfig{Provider: "deepseek", Budget: 100}
+	cfg := agentSearchConfig{Provider: "deepseek", Budget: 100, Timezone: agentUsageZone.String()}
 	err := s.db.QueryRow(ctx, `SELECT provider,enabled,daily_budget,version,secret_ref,
-	 coalesce((SELECT requests FROM go_agent_search_usage WHERE day=(now() AT TIME ZONE 'UTC')::date),0)
-	 FROM go_agent_search_settings`).Scan(&cfg.Provider, &cfg.Enabled, &cfg.Budget, &cfg.Version, &cfg.Secret, &cfg.Requests)
+	 coalesce((SELECT requests FROM go_agent_search_usage WHERE day=$1),0)
+	 FROM go_agent_search_settings`, agentUsageDay(time.Now())).Scan(&cfg.Provider, &cfg.Enabled, &cfg.Budget, &cfg.Version, &cfg.Secret, &cfg.Requests)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, nil
 	}
@@ -191,7 +192,7 @@ func (s *server) agentTestSearch(w http.ResponseWriter, r *http.Request, u user)
 }
 
 func (s *server) agentResearchTool(ctx context.Context, u user, state *agentResearchState, name, raw string) (object, []object, error) {
-	if state == nil || !state.settings.Enabled {
+	if state == nil {
 		return nil, nil, failure(409, "search_not_configured")
 	}
 	var args map[string]string
@@ -208,10 +209,7 @@ func (s *server) agentResearchTool(ctx context.Context, u user, state *agentRese
 		if err != nil {
 			return nil, nil, err
 		}
-		rawItems, ok := value["results"].([]any)
-		if !ok {
-			return nil, nil, failure(502, "search_invalid_response")
-		}
+		rawItems := remoteItems(value["results"])
 		items := []object{}
 		for _, raw := range rawItems[:min(len(rawItems), 5)] {
 			item := remoteObject(raw)
@@ -256,70 +254,67 @@ func (s *server) agentResearchTool(ctx context.Context, u user, state *agentRese
 		if err != nil {
 			return nil, nil, err
 		}
-		body := remoteText(value["content"])
-		if state.settings.Provider == "tavily" {
-			for _, v := range remoteItems(value["results"]) {
-				body = remoteText(remoteObject(v)["raw_content"])
-				if body != "" {
-					break
-				}
-			}
-		}
-		content := []rune(body)
-		if len(content) == 0 {
-			return nil, nil, failure(502, "webpage_unavailable")
-		}
+		content := []rune(remoteText(value["content"]))
 		return object{"source_id": source["id"], "url": source["url"], "content": string(content[:min(16000, len(content))]),
 			"truncated": len(content) > 16000}, nil, nil
 	}
 	return nil, nil, failure(422, "agent_invalid_input")
 }
 
-func (s *server) agentSearchRequest(ctx context.Context, u user, settings agentSearchConfig, operation, value string) (object, error) {
-	if !settings.Enabled || settings.Secret == nil {
+func (s *server) agentSearchRequest(ctx context.Context, u user, settings agentSearchConfig, operation, value string) (answer object, err error) {
+	if (!settings.Enabled && !settings.test) || settings.Secret == nil {
 		return nil, failure(409, "search_not_configured")
 	}
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= time.Second {
 		return nil, failure(429, "ai_run_time_budget_exhausted")
 	}
-	key := importID(u.ID, settings.Provider, operation, value, strconv.Itoa(settings.Version))
+	key := importID("search-v2", u.ID, settings.Provider, operation, value, strconv.Itoa(settings.Version))
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	var oldVersion int
-	var enabled bool
 	var budget int
 	var ref string
-	err = tx.QueryRow(ctx, `SELECT s.version,s.enabled,s.daily_budget,coalesce(s.secret_ref,'') FROM go_agent_search_settings s JOIN go_agent_access a ON a.id=$1
- WHERE a.active AND ((a.enabled AND a.search_enabled) OR ($2 AND a.owner)) FOR UPDATE OF s`, u.ID, settings.test).Scan(&oldVersion, &enabled, &budget, &ref)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!enabled || oldVersion != settings.Version || ref == "")) {
+	err = tx.QueryRow(ctx, `SELECT s.version,s.daily_budget,s.secret_ref FROM go_agent_search_settings s JOIN go_agent_access a ON a.id=$1
+ WHERE a.active AND s.secret_ref IS NOT NULL
+ AND CASE WHEN $2 THEN a.owner ELSE a.enabled AND a.search_enabled AND s.enabled END
+ FOR UPDATE OF s`, u.ID, settings.test).Scan(&oldVersion, &budget, &ref)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && oldVersion != settings.Version) {
 		return nil, failure(409, "search_settings_changed")
 	}
 	if err != nil {
 		return nil, err
 	}
-	var cached object
-	err = tx.QueryRow(ctx, "SELECT value FROM go_agent_search_cache WHERE cache_key=$1 AND user_id=$2 AND expires_at>now()", key, u.ID).Scan(&cached)
-	if err == nil {
-		return cached, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	tag, err := tx.Exec(ctx, `INSERT INTO go_agent_search_usage
-	 SELECT (now() AT TIME ZONE 'UTC')::date,1 WHERE $1::int>0
-	 ON CONFLICT(day) DO UPDATE SET requests=go_agent_search_usage.requests+1 WHERE go_agent_search_usage.requests<$1`, budget)
-	if err != nil {
-		return nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, failure(429, "search_daily_budget_exhausted")
+	day := agentUsageDay(time.Now())
+	if !settings.test {
+		var cached object
+		err = tx.QueryRow(ctx, "SELECT value FROM go_agent_search_cache WHERE cache_key=$1 AND user_id=$2 AND expires_at>now()", key, u.ID).Scan(&cached)
+		if err == nil {
+			return cached, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO go_agent_search_usage
+	 SELECT $2::date,1 WHERE $1::int>0
+	 ON CONFLICT(day) DO UPDATE SET requests=go_agent_search_usage.requests+1 WHERE go_agent_search_usage.requests<$1`, budget, day)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil, failure(429, "search_daily_budget_exhausted")
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil && !settings.test {
+			err = s.refundAgentUsage(ctx, err, `UPDATE go_agent_search_usage SET requests=GREATEST(0,requests-1) WHERE day=$1`, day)
+		}
+	}()
 	exposed, err := os.ReadFile(filepath.Join(agentSecretsDir(), ref))
 	if err != nil {
 		return nil, failure(503, "agent_secret_unavailable")
@@ -369,7 +364,6 @@ func (s *server) agentSearchRequest(ctx context.Context, u user, settings agentS
 	if bytes.Contains(raw, exposed) {
 		return nil, failure(502, "ai_sensitive_response")
 	}
-	var answer object
 	if json.Unmarshal(raw, &answer) != nil || answer == nil || answer["error"] != nil {
 		return nil, failure(502, "search_invalid_response")
 	}
@@ -378,7 +372,29 @@ func (s *server) agentSearchRequest(ctx context.Context, u user, settings agentS
 	if len(keyJSON) > 2 && bytes.Contains(serialized, keyJSON[1:len(keyJSON)-1]) {
 		return nil, failure(502, "ai_sensitive_response")
 	}
+	if operation == "search" {
+		if remoteItems(answer["results"]) == nil {
+			return nil, failure(502, "search_invalid_response")
+		}
+	} else {
+		body := remoteText(answer["content"])
+		if settings.Provider == "tavily" {
+			for _, item := range remoteItems(answer["results"]) {
+				body = remoteText(remoteObject(item)["raw_content"])
+				if body != "" {
+					break
+				}
+			}
+		}
+		if body == "" {
+			return nil, failure(502, "webpage_unavailable")
+		}
+		answer = object{"content": body}
+	}
 	answer["_retrieved_at"] = time.Now().UTC()
+	if settings.test {
+		return answer, nil
+	}
 	_, err = s.db.Exec(ctx, `INSERT INTO go_agent_search_cache VALUES($1,$2,$3,now()+interval '15 minutes')
 	 ON CONFLICT(cache_key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at`, key, u.ID, answer)
 	return answer, err

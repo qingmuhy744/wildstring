@@ -27,6 +27,8 @@ SQLite 迁移也从音频和同目录图片恢复封面，分碟目录还会检�
 
 ### 封面缓存
 
+缩略图写入同目录临时文件后原子替换。读取损坏的 JPEG 时重新生成。启动及每小时清理超过 30 天未使用的磁盘缩略图，超过 512 MiB 时优先淘汰最旧项。外部来源原图另行回收，保留曲目、封面覆盖、历史版本和审批草案引用的图片，新文件至少保留 24 小时。
+
 曲目、书籍、播客和播客目录的封面请求先校验会话及对应资源的访问权限。成功响应和 `304 Not Modified` 都返回 `ETag`、`Cache-Control: private, max-age=600, stale-while-revalidate=86400`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `X-Content-Type-Options: nosniff`。客户端可在同一凭据和库选择下复用封面 10 分钟，之后 24 小时内可边显示旧图边后台重验。更换封面后客户端可能短暂显示旧图。
 
 曲目封面的弱 `ETag` 与缩略图缓存键均按托管路径、文件大小、修改时间和尺寸档位生成。`If-None-Match` 命中时直接返回 304，保留 `X-Wildstring-Cover-Source`，跳过缩略图读取和生成。音频串流（`/stream`）与歌词（`/lyrics`）继续要求认证并返回 `private, no-store`。

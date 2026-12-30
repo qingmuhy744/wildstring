@@ -67,12 +67,8 @@ func TestDrivePodcastSaveAndRelay(t *testing.T) {
 		}
 		return w.Result(), nil
 	})
-	client := &http.Client{Transport: transport}
-	previous := driveHTTPClient
-	driveHTTPClient = client
-	defer func() { driveHTTPClient = previous }()
-	s := &server{media: root, db: db, podcastHTTP: client}
-	d := &driveService{s: s, client: client}
+	s := &server{media: root, db: db, podcastHTTP: &http.Client{Transport: transport}, driveTransport: transport}
+	d := s.drive()
 	if err = d.saveSecret("acct.token", driveToken{AccessToken: "synthetic", RefreshToken: "refresh", ExpiresAt: time.Now().Unix() + 3600}); err != nil {
 		t.Fatal(err)
 	}

@@ -68,7 +68,7 @@ func TestImportSQLiteAssistantAndInspections(t *testing.T) {
 	if _, err := importSQLite(ctx, s.db, sqliteImportOptions{sqlitePath: fx.SQLitePath, dataDir: fx.DataDir, mediaDir: s.media.Name()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.startDiagnostics(ctx, ctx); err != nil {
+	if err := s.startDiagnostics(ctx); err != nil {
 		t.Fatal(err)
 	}
 	app := httptest.NewServer(s.handler(t.TempDir()))

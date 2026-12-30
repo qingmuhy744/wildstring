@@ -119,7 +119,9 @@ function PersonalAiUsage() {
                 : t('aiAccess.limitValue', { count: access.daily_limit })}
             </p>
             <p className="muted">
-              {access.remaining === 0 ? t('errors.ai_daily_limit_exhausted') : t('aiAccess.reset')}
+              {access.remaining === 0
+                ? t('errors.ai_daily_limit_exhausted')
+                : t('aiAccess.reset', { timezone: access.timezone })}
             </p>
             {access.search_available && (
               <label className="workspace-check">

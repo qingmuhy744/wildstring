@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS go_agent_book_drafts (
 CREATE TABLE IF NOT EXISTS go_agent_book_jobs (
  id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE, state jsonb NOT NULL
 );
+ALTER TABLE go_agent_book_jobs ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE go_agent_book_drafts ADD COLUMN IF NOT EXISTS preview_digest text;
 CREATE TABLE IF NOT EXISTS go_agent_draft_audit (id bigserial PRIMARY KEY,user_id text NOT NULL REFERENCES users ON DELETE CASCADE,draft_id text NOT NULL,action text NOT NULL,object_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE book_audio_files ADD COLUMN IF NOT EXISTS embedded_chapters jsonb NOT NULL DEFAULT '[]';

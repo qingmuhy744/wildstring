@@ -300,14 +300,12 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 		if err := d.saveSecret(id+".token", driveToken{AccessToken: "access", RefreshToken: "refresh", ExpiresAt: time.Now().Unix() + 3600}); err != nil {
 			t.Fatal(err)
 		}
-		oldClient := driveHTTPClient
-		defer func() { driveHTTPClient = oldClient }()
-		driveHTTPClient = &http.Client{Transport: driveMockTransport(func(r *http.Request) (*http.Response, error) {
+		s.driveTransport = driveMockTransport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.String() != driveFilesURL+"/f1?alt=media" {
 				t.Fatalf("wrong Drive source: %v", r.URL)
 			}
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(audio)), Request: r}, nil
-		})}
+		})
 		available, _ := json.Marshal(call(s.listTranscriptionWorkers, nil, "", 200)["book_libraries"])
 		if !bytes.Contains(available, []byte(id)) {
 			t.Fatal("missing Drive book library")

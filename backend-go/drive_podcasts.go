@@ -55,7 +55,7 @@ func (s *server) uploadPodcast(ctx context.Context, temp, name, contentType stri
 	if err := s.db.QueryRow(ctx, `SELECT coalesce(podcast_account_id,''),coalesce(podcast_folder_id,'') FROM drive_server_settings`).Scan(&account, &folder); err != nil || account == "" {
 		return nil, err
 	}
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	if err != nil {
 		return nil, err

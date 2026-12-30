@@ -184,12 +184,22 @@ func (s *server) reorganizeMusicFile(w http.ResponseWriter, r *http.Request, u u
 	moved, err := s.moveMusicTrack(ctx, storage, id, t, files)
 	if moved != nil {
 		_, _ = s.writeMusicPortable(ctx, t.LibraryID, map[string]bool{musicAlbumFolder(t.RelativePath): true, musicAlbumFolder(suggested): true})
+		removeEmptyMusicFolders(storage, t.LibraryID, filepath.Dir(t.RelativePath))
 	}
 	if err != nil {
 		return err
 	}
 	writeJSON(w, 200, object{"status": "organized", "changed": true, "old_path": t.RelativePath, "new_path": suggested, "moved_sidecars": moved})
 	return nil
+}
+
+func removeEmptyMusicFolders(storage *os.Root, library, dir string) {
+	root := filepath.Join("imported", importID(library))
+	for ; dir != "." && dir != "imported" && dir != root; dir = filepath.Dir(dir) {
+		if err := storage.Remove(dir); err != nil {
+			break
+		}
+	}
 }
 
 type musicMoveFile struct{ from, to string }

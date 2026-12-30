@@ -80,6 +80,8 @@ func TestMetadataReviewAtomicAcceptance(t *testing.T) {
 	}
 	defer root.Close()
 	s := &server{db: db, media: root}
+	stopBackground := s.startBackground()
+	defer stopBackground()
 	mux := http.NewServeMux()
 	s.registerAgentReview(mux)
 	s.registerAgentCoverDrafts(mux)
@@ -608,4 +610,49 @@ func TestReviewFusionDecisions(t *testing.T) {
 	run(`UPDATE music_metadata SET version=version+1 WHERE track_id='second'`)
 	call("undo", object{"undo_id": rejected["undo_id"]}, 409)
 	check(`SELECT count(*)=4 FROM music_provider_suggestions WHERE status='rejected'`)
+}
+
+func TestMetadataReviewAcceptAcrossLibraries(t *testing.T) {
+	s, mux := readerTestServer(t)
+	s.registerAgentReview(mux)
+	ctx := t.Context()
+	_, err := s.db.Exec(ctx, `
+	 INSERT INTO libraries(id,name) VALUES ('one','First'),('two','Second');
+	 INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','one','editor'),('owner','two','editor');
+	 INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+	 SELECT id,id,id||'.mp3',1,1,id,id,'{"status":"available","title":"Song","duration_ms":1200,"format":"mp3"}' FROM libraries;
+	 INSERT INTO music_provider_suggestions(id,track_id,metadata_version,provider,source_url,fields,match)
+	 SELECT id,id,1,'demo','','{"label":"New label"}',jsonb_build_object('input_fingerprint',$1::text) FROM tracks`,
+		pgx.QueryExecModeSimpleProtocol, agentLookupFingerprint(object{"title": "Song", "duration_ms": 1200}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []agentReviewItem
+	for _, id := range []string{"one", "two"} {
+		candidate, err := agentReviewCandidate(ctx, s.db, id, id, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, agentReviewItem{TrackID: id, MetadataVersion: 1, Fields: []reviewField{{"label", id, candidate.Digest}}})
+	}
+	raw, _ := json.Marshal(reviewRequest{Items: items, IdempotencyKey: "across-libraries"})
+	for _, library := range []string{"one", ""} {
+		r := httptest.NewRequest("POST", "/api/v1/agent/metadata-review/accept?library_id="+library, bytes.NewReader(raw))
+		r.Header.Set("X-Wildstring-Client", "web")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var result struct{ Status string }
+		want, count := "conflict", 0
+		if library == "" {
+			want, count = "applied", 2
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Status != want {
+			t.Fatalf("library=%q: %d %s", library, w.Code, w.Body)
+		}
+		var changed int
+		if err := s.db.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE metadata->>'label'='New label'`).Scan(&changed); err != nil || changed != count {
+			t.Fatalf("library=%q: changed %d tracks: %v", library, changed, err)
+		}
+	}
 }

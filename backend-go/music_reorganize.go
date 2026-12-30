@@ -191,11 +191,7 @@ func (s *server) runMusicReorganize(ctx context.Context, id, library string, opt
 				plan.problem(options.Folder, "reorganize_sidecar_failed")
 			}
 			for folder := range old {
-				for dir := folder; dir != "." && dir != "imported" && dir != filepath.Join("imported", importID(library)); dir = filepath.Dir(dir) {
-					if err := storage.Remove(dir); err != nil {
-						break
-					}
-				}
+				removeEmptyMusicFolders(storage, library, folder)
 			}
 		}
 		if plan.Counts["errors"] > 0 {

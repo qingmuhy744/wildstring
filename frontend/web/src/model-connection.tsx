@@ -121,7 +121,7 @@ export function ModelConnectionChoice({
             access.remaining == null
               ? t('aiAccess.unlimited')
               : t('modelConnection.remaining', { count: access.remaining }),
-            t('aiAccess.reset'),
+            t('aiAccess.reset', { timezone: access.timezone }),
           ].join(' ')
         : t('modelConnection.selectHint');
   return (

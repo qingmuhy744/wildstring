@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
@@ -100,8 +101,8 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, u user) error
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT `+userColumns+`,a.enabled,a.background_allowed,a.daily_limit,coalesce(d.calls,0)
  FROM users u JOIN go_agent_access a ON a.id=u.id
- LEFT JOIN go_agent_user_usage d ON d.user_id=u.id AND d.day=(now() AT TIME ZONE 'UTC')::date
- ORDER BY lower(u.username),u.id`)
+ LEFT JOIN go_agent_user_usage d ON d.user_id=u.id AND d.day=$1
+ ORDER BY lower(u.username),u.id`, agentUsageDay(time.Now()))
 	if err != nil {
 		return err
 	}
@@ -109,16 +110,18 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, u user) error
 	type account struct {
 		user
 		AI struct {
-			Enabled           bool `json:"enabled"`
-			BackgroundAllowed bool `json:"background_allowed"`
-			DailyLimit        *int `json:"daily_limit"`
-			UsedToday         int  `json:"used_today"`
+			Enabled           bool   `json:"enabled"`
+			BackgroundAllowed bool   `json:"background_allowed"`
+			DailyLimit        *int   `json:"daily_limit"`
+			UsedToday         int    `json:"used_today"`
+			Timezone          string `json:"timezone"`
 		} `json:"ai"`
 	}
 	items := []account{}
 	for rows.Next() {
 		var record account
 		a := &record.AI
+		a.Timezone = agentUsageZone.String()
 		if err := rows.Scan(append(record.fields(), &a.Enabled, &a.BackgroundAllowed, &a.DailyLimit, &a.UsedToday)...); err != nil {
 			return err
 		}

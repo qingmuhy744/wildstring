@@ -65,6 +65,8 @@ func TestAgentRunDisconnectRetryAndRecovery(t *testing.T) {
 	}))
 	defer provider.Close()
 	s := &server{db: db}
+	stopBackground := s.startBackground()
+	defer stopBackground()
 	mux := http.NewServeMux()
 	s.registerAgent(mux)
 	s.registerAgentModels(mux)

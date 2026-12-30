@@ -301,16 +301,25 @@ func agentHistorySources(message agentHistoryMessage) []object {
 	return result
 }
 
+func (s *server) pruneAssistantHistory(ctx context.Context, now time.Time) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM go_agent_conversations c WHERE
+ c.updated_at<now()-make_interval(days=>coalesce((SELECT retention_days FROM go_agent_assistant_preferences p WHERE p.user_id=c.user_id),30))
+ AND NOT EXISTS(SELECT 1 FROM go_agent_runs r WHERE r.conversation_id=c.id AND r.status='running');
+ DELETE FROM go_agent_search_cache WHERE expires_at<=now();
+ DELETE FROM go_agent_search_sources WHERE expires_at<=now();
+ DELETE FROM go_agent_review_receipts WHERE created_at<now()-interval '180 days';
+ DELETE FROM go_agent_book_jobs WHERE state->>'status' IN ('completed','failed') AND created_at<now()-interval '30 days';
+ DELETE FROM go_agent_user_usage WHERE day<$1::date;
+ DELETE FROM go_agent_connection_usage WHERE day<$1::date;
+ DELETE FROM go_agent_search_usage WHERE day<$1::date`, pgx.QueryExecModeSimpleProtocol, agentUsageDay(now).AddDate(0, 0, -7))
+	return err
+}
+
 func (s *server) runAssistantRetention(ctx context.Context) {
 	interval := time.NewTicker(time.Hour)
 	defer interval.Stop()
 	for {
-		_, err := s.db.Exec(ctx, `DELETE FROM go_agent_conversations c WHERE
-		 c.updated_at<now()-make_interval(days=>coalesce((SELECT retention_days FROM go_agent_assistant_preferences p WHERE p.user_id=c.user_id),30))
-		 AND NOT EXISTS(SELECT 1 FROM go_agent_runs r WHERE r.conversation_id=c.id AND r.status='running');
-		 DELETE FROM go_agent_search_cache WHERE expires_at<=now();
-		 DELETE FROM go_agent_user_usage WHERE day<(now() AT TIME ZONE 'UTC')::date-7;
-		 DELETE FROM go_agent_search_usage WHERE day<(now() AT TIME ZONE 'UTC')::date-7`)
+		err := s.pruneAssistantHistory(ctx, time.Now())
 		if err != nil && ctx.Err() == nil {
 			s.diagnosticEmit(ctx, "WARNING", "agent.retention.failed", "agent", object{}, err)
 		}

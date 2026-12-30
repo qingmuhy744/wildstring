@@ -26,12 +26,15 @@ type providerPreviewCache struct {
 
 type providerPreviewEntry struct {
 	expires time.Time
-	load    func() (*providerImage, error)
+	ready   chan struct{}
+	image   *providerImage
+	err     error
 }
 
 // Multiple suggestions can point to the same album art. Share downloads and
 // decoded previews, but always check access and the current cover per track.
-func (cache *providerPreviewCache) get(raw string, load func() (*providerImage, error)) (*providerImage, error) {
+func (s *server) cachedProviderPreview(ctx context.Context, raw string, load func(context.Context) (*providerImage, error)) (*providerImage, error) {
+	cache := &s.providerPreviews
 	key := tokenHash(raw)
 	cache.mu.Lock()
 	entry := cache.entries[key]
@@ -49,20 +52,33 @@ func (cache *providerPreviewCache) get(raw string, load func() (*providerImage, 
 			}
 			delete(cache.entries, oldest)
 		}
-		entry = &providerPreviewEntry{expires: now.Add(5 * time.Minute), load: sync.OnceValues(load)}
+		entry = &providerPreviewEntry{expires: now.Add(5 * time.Minute), ready: make(chan struct{})}
 		cache.entries[key] = entry
+		s.spawn(func(base context.Context) {
+			// A caller may leave while other requests still need this download.
+			shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			defer cancel()
+			stop := context.AfterFunc(base, cancel)
+			defer stop()
+			entry.image, entry.err = load(shared)
+			if entry.err != nil && !errors.Is(entry.err, errProviderCoverGone) {
+				cache.mu.Lock()
+				if cache.entries[key] == entry {
+					delete(cache.entries, key)
+				}
+				cache.mu.Unlock()
+			}
+			close(entry.ready)
+		})
 	}
 	cache.mu.Unlock()
 
-	image, err := entry.load()
-	if err != nil && !errors.Is(err, errProviderCoverGone) {
-		cache.mu.Lock()
-		if cache.entries[key] == entry {
-			delete(cache.entries, key)
-		}
-		cache.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-entry.ready:
+		return entry.image, entry.err
 	}
-	return image, err
 }
 
 func (s *server) fetchProviderPreview(ctx context.Context, raw string) (*providerImage, error) {
@@ -94,8 +110,8 @@ func (s *server) fetchProviderPreview(ctx context.Context, raw string) (*provide
 }
 
 func (s *server) providerPreview(ctx context.Context, candidate providerCoverSuggestion) (*providerImage, error) {
-	image, err := s.providerPreviews.get(candidate.URL, func() (*providerImage, error) {
-		return s.fetchProviderPreview(ctx, candidate.URL)
+	image, err := s.cachedProviderPreview(ctx, candidate.URL, func(shared context.Context) (*providerImage, error) {
+		return s.fetchProviderPreview(shared, candidate.URL)
 	})
 	if err == nil {
 		same, err := s.matchesProviderCover(ctx, candidate, image)

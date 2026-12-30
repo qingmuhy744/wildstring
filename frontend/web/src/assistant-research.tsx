@@ -14,6 +14,7 @@ interface SearchSettings {
   version: number;
   has_api_key: boolean;
   requests_today: number;
+  timezone: string;
 }
 interface Memory {
   id: string;
@@ -167,7 +168,10 @@ export function SearchService() {
             </label>
           </div>
           <p className="muted tnum">
-            {t('assistantResearch.requestsTodayInfo', { count: search.value?.requests_today ?? 0 })}
+            {t('assistantResearch.requestsTodayInfo', {
+              count: search.value.requests_today,
+              timezone: search.value.timezone,
+            })}
           </p>
           <ControlRow className="workspace-actions">
             <button className="primary" disabled={busy || !search.value}>
@@ -175,7 +179,13 @@ export function SearchService() {
             </button>
             <button
               type="button"
-              disabled={busy || !search.value?.enabled}
+              disabled={
+                busy ||
+                !search.value.has_api_key ||
+                clearKey ||
+                !!key ||
+                search.value.provider !== provider
+              }
               onClick={() =>
                 void act(async () => {
                   const result = await api<{ sources: unknown[] }>('/agent/search-settings/test', {

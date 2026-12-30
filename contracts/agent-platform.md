@@ -73,7 +73,7 @@
 
 `GET /notifications?limit=&offset=&cursor=` 返回 `{items,total,limit,offset,next_cursor,unread_count,high_watermark}`。`cursor` 是上次响应的 next_cursor；全量首次不传，增量按收件箱变更序列递增返回，包含跨设备已读变化及草案状态更新。游标过期 410 `notification_cursor_expired`，应全量重拉。item：`id,event_id,event_type,title,summary,severity:info|warning|error,task_id,draft_id,draft_status,draft_version,draft_kind,draft_revertible,trace_id,created_at,read_at,version,detail_route`（关联草案时 `draft_status` 为 `pending|approved|applied|rejected|reverted`，否则为 `null`；`draft_revertible` 仅当 `draft_status='applied'` 且存在服务端回滚快照时为 `true`）。
 
-Android 横屏平板从右上角弹出通知，其他布局保留独立页面。Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。过期历史和草案幂等键按[保留契约](history-retention.md)清理。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。`GET /notification-preferences` 和 `PUT /notification-preferences {telegram_enabled:false,event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai}`。站内不关闭。`GET /deliveries`；`POST /deliveries/{id}/retry {acknowledge_unknown:true?}`，unknown 必须明确确认。投递字段 `id,event_id,target_id,status,attempt,next_attempt_at,error_code,message_id,trace_id`。
+Android 横屏平板从右上角弹出通知，其他布局保留独立页面。Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。`GET /notification-preferences` 和 `PUT /notification-preferences {telegram_enabled:false,event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai}`。站内不关闭。`GET /deliveries`；`POST /deliveries/{id}/retry {acknowledge_unknown:true?}`，unknown 必须明确确认。投递字段 `id,event_id,target_id,status,attempt,next_attempt_at,error_code,message_id,trace_id`。
 
 ## Telegram
 
@@ -93,19 +93,20 @@ Android 横屏平板从右上角弹出通知，其他布局保留独立页面。
 
 ### 账号授权与用量
 
-`GET /access` 返回本人 `{enabled,daily_limit,used_today,remaining,background_allowed,search_available,search_enabled}`。服务器所有者可用 `GET /api/v1/manage/users/{user}/ai-access` 查看单个账号，`PUT` 提交 `{enabled,daily_limit,background_allowed}`，响应字段相同。
+`GET /access` 返回本人 `{enabled,daily_limit,used_today,remaining,background_allowed,search_available,search_enabled,timezone}`。服务器所有者可用 `GET /api/v1/manage/users/{user}/ai-access` 查看单个账号，`PUT` 提交 `{enabled,daily_limit,background_allowed}`，响应字段相同。
 
 - `enabled` 表示账号的 AI 授权，独立于库角色。未单独设置时普通成员默认关闭 AI 和后台调用，所有者默认启用两者。停用或撤销后保留个人历史和本地检索能力。
-- `daily_limit` 为 1–10000 或 `null`（不限）。`used_today` 按账号跨模型累计，`remaining` 为非负剩余次数，不限时返回 `null`。所有日额度于 UTC 00:00 重置。
-- 助手、摘要、工具续轮、阅读与听书问答、书目整理、推荐、巡检及连接测试每发起一次模型请求，就在同一事务预占个人额度和该连接的全服预算。上游报错、超时或协议解析失败会释放原日期的个人额度，连接预算按已发起的请求计。两项上限互不替代。
+- `daily_limit` 为 1–10000 或 `null`（不限）。`used_today` 按账号跨模型累计，`remaining` 为非负剩余次数，不限时返回 `null`。
+- 个人、连接和独立检索额度统一在家庭时区的当地零点重置。`timezone` 返回服务启动时读取的 IANA 时区（环境变量 `TZ`，未设置或无法识别时使用 `Asia/Shanghai`）。切换时区或升级时保留历史日期汇总，不重新分配历史调用。
+- 助手、摘要、工具续轮、阅读与听书问答、书目整理、推荐、巡检及连接测试每发起一次模型请求，就在同一事务预占个人额度和该连接的全服预算。上游报错、超时、取消或协议解析失败时，在预占日期同时退回两项额度。两项上限互不替代。
 - 缺少授权返回 403 `ai_access_denied`，后台权限不足返回 403 `ai_background_denied`，模型不可见返回 404 `ai_connection_not_found`。个人或连接额度耗尽分别为 429 `ai_daily_limit_exhausted` 和 `ai_daily_budget_exhausted`。已启动的会话在运行记录内返回失败码。支持本地降级的推荐按[推荐契约](recommendations.md)返回警告。
 - `PUT /access {search_enabled}` 只修改本人联网意愿，默认关闭。开启需账号已获 AI 授权且 `search_available=true`，即已启用服务器检索服务或有获准使用的原生联网模型。未配置返回 409 `search_not_configured`。关闭后不再使用联网检索，已保存的会话和来源继续可读。
 
 ### 服务器模型
 
-所有模型连接由服务器所有者统一管理。仅所有者可 `POST /connections {name,base_url,model,api_key?,timeout?,shared?,background_allowed?,daily_call_budget?,enabled?}`、`PATCH /connections/{id}`（带 `version`）、`DELETE /connections/{id}` 和 `POST /connections/{id}/test {}`。可以指定局域网模型地址。连接的 `shared` 和 `background_allowed` 默认关闭，`daily_call_budget` 是全服共用的单连接请求上限，范围 0–10000，0 表示禁止调用。连接测试返回文本与工具能力标志、检测时间。密钥只能写入或清除。
+所有模型连接由服务器所有者统一管理。仅所有者可 `POST /connections {name,base_url,model,api_key?,timeout?,shared?,background_allowed?,daily_call_budget?,direct_connection?,enabled?}`、`PATCH /connections/{id}`（带 `version`）、`DELETE /connections/{id}` 和 `POST /connections/{id}/test {}`。可以指定局域网模型地址。模型默认跟随管理中心的[联网代理](metadata-providers.md)，与 Google Drive 一样在保存后对新请求生效。全局代理设置读取失败时，跟随该设置的请求会失败，不会自行改为直连。单个连接可设 `direct_connection=true` 强制直连。新建和升级前已有的连接默认均为 `false`，编辑时省略该项会保留原值。模型请求不跟随重定向。连接的 `shared` 和 `background_allowed` 默认关闭，`daily_call_budget` 是全服共用的单连接请求上限，范围 0–10000，0 表示禁止调用。连接测试返回文本与工具能力标志、检测时间。密钥只能写入或清除。
 
-`GET /connections` 对所有者返回全部管理配置（包括未启用连接、`has_api_key`、版本和创建时间），以及每条连接的全服当日统计 `daily_calls_used` 和 `daily_calls_remaining`。`shared=false` 的连接只允许所有者使用。普通成员须已获授权，且只收到已启用和共享的 `{id,name,model,enabled,read_only:true,background_allowed}`。其中后台标志取账号与连接许可的交集，不包含端点、密钥状态、供应商配置或全服预算。无权使用 AI 的普通成员收到空列表。
+`GET /connections` 对所有者返回全部管理配置（包括未启用连接、`has_api_key`、版本和创建时间），以及每条连接的全服当日统计 `daily_calls_used`、`daily_calls_remaining` 及其 `timezone`。`shared=false` 的连接只允许所有者使用。普通成员须已获授权，且只收到已启用和共享的 `{id,name,model,enabled,read_only:true,background_allowed}`。其中后台标志取账号与连接许可的交集，不包含端点、密钥状态、供应商配置或全服预算。无权使用 AI 的普通成员收到空列表。
 
 Web 和 Android 在账号获准且至少有一个启用的模型连接时显示助手及「问 AI」。未配置时保留本地搜索、推荐和整理。发送与重试使用当前显示的模型。停用或删除最后一条连接后关闭助手，不删除历史。普通站内助手核对有声书时，服务端为已授权的 `get_book_detail` 结果补充 `transcript_coverage`，包含可见章节数、音频签名相符的已完成章节数以及 `text_included=false`。无权据此读取正文。外部工具的输入、输出和授权均未修改。
 
@@ -158,7 +159,7 @@ Web 和 Android 在账号获准且至少有一个启用的模型连接时显示�
 
 模型连接可选 `protocol`、`provider`、`reasoning_effort`、`max_output_tokens`、`native_search` 和 `stream_output`，编辑时未提交的选项保留原值。原生搜索只在本人允许联网时启用，属于模型调用。阅读、摘要和推荐不使用聊天联网工具。
 
-`GET/PUT /search-settings` 与 `POST /search-settings/test` 仅供服务器所有者使用。读取返回 `{provider,enabled,daily_budget,version,has_api_key,requests_today}`，更新提交 `{provider,enabled,daily_budget,version,api_key?,clear_api_key?}`。支持 `tavily`、`deepseek`。独立检索的全服每日总预算为 0–10000，请求测试、搜索与读取均计入，命中本人缓存时免计。用尽返回 429 `search_daily_budget_exhausted`。密钥不回传。
+`GET/PUT /search-settings` 与 `POST /search-settings/test` 仅供服务器所有者使用。读取返回 `{provider,enabled,daily_budget,version,has_api_key,requests_today,timezone}`，更新提交 `{provider,enabled,daily_budget,version,api_key?,clear_api_key?}`。支持 `tavily`、`deepseek`。独立检索的全服每日总预算为 0–10000，搜索与读取共用。命中本人缓存时免计，上游失败、超时、取消或返回无效响应时退回预占日期的额度。所有者保存密钥后即可测试，即便服务未启用或额度为零。每次测试直接请求上游，不读写日常检索缓存，不占应用预算，也不改变服务启用状态或本人联网意愿。供应商可能计费。用尽返回 429 `search_daily_budget_exhausted`。密钥不回传。
 
 MCP 仍需 `web:search`。只读的 `get_search_settings` 仅返回本人 `{available,enabled}`，不含服务器连接和用量。使用 `search_web` 和 `read_webpage` 还要有有效的服务器检索配置、账号 AI 授权与本人联网许可，命中缓存也重新核验。来源按账号隔离。
 
@@ -168,6 +169,9 @@ MCP 仍需 `web:search`。只读的 `get_search_settings` 仅返回本人 `{avai
 
 详细执行和验证边界见[助手联网与记忆](../docs/architecture/assistant-research.md)。
 
+### 助手记录清理
+
+服务启动时和此后每小时，清理超过本人保留期且没有运行中任务的对话、已过期的检索缓存和来源。个人、模型连接与独立检索的用量保留当天及此前七个日历日。已完成或失败的书目整理任务自创建起保留 30 天，升级前缺少创建时间的记录从升级起算。删除任务不影响生成的草案。
 
 ## 用户选择应用方式（现行行为）
 
@@ -181,9 +185,9 @@ MCP 仍需 `web:search`。只读的 `get_search_settings` 仅返回本人 `{avai
 
 `POST /metadata-review/accept` 接收 `{items, idempotency_key, fill_only?}`。每曲一次出现，最多 500 首。各项包含 `track_id`、`metadata_version`、`fields: [{field, suggestion_id, candidate_digest}]`。不同字段可来自不同候选。`fill_only: true` 时只允许当前为空的字段，不允许封面。单曲可附加 `cover_suggestion_id`、`cover_digest`（候选摘要）、`cover_sha256`（预览响应头）与 `apply_cover_to_album`。只换封面时传空字段数组。选中整张专辑时，封面范围为改资料前同库同专辑所有可用歌曲，其他曲目的文字建议保留。图片内容变化需重新预览。
 
-服务端复核版本、查询依据、来源、发行锁与权限。同批同事务，发生冲突整批不落库。成功返回 `{status:"applied",items,undo_id}`，每首只增加一次资料版本，写一条含来源和封面的编辑历史。当前曲已用候选标记为已应用，其余待处理候选结束。相同幂等键和内容只提交一次。冲突返回 `{status:"conflict",conflicts}` 或相应的 HTTP 错误。
+服务端复核版本、查询依据、来源、发行锁与权限。同批同事务，发生冲突整批不落库。成功返回 `{status:"applied",items,undo_id}`，每首只增加一次资料版本，写一条含来源和封面的编辑历史。当前曲已用候选标记为已应用，其余待处理候选结束。核对收据（含幂等键和撤销凭据）自创建起保留 180 天，由助手定时清理。保留期内相同幂等键和内容只提交一次。冲突返回 `{status:"conflict",conflicts}` 或相应的 HTTP 错误。
 
-`POST /metadata-review/reject` 传 `{track_ids:[…]}` 或 `{album_id}`，忽略目标歌曲全部有效建议，返回 `{status:"ignored",ignored_count,undo_id}`。保留原资料并记住[相同内容](metadata-providers.md)。`POST /metadata-review/undo` 传 `{undo_id}`，仅原操作者仍有权限、被处理的歌曲版本仍一致时可一次撤销整批。恢复刚忽略的候选，或恢复应用前资料、来源、封面和候选。撤销应用会递增版本，避免覆盖后续编辑。成功返回 `{status:"undone"}`。
+`POST /metadata-review/reject` 传 `{track_ids:[…]}` 或 `{album_id}`，忽略目标歌曲全部有效建议，返回 `{status:"ignored",ignored_count,undo_id}`。保留原资料并记住[相同内容](metadata-providers.md)。`POST /metadata-review/undo` 传 `{undo_id}`，仅在收据保留期内、原操作者仍有权限、被处理的歌曲版本仍一致且所需[编辑历史](history-retention.md)仍在时可一次撤销整批。恢复刚忽略的候选，或恢复应用前资料、来源、封面和候选。撤销应用会递增版本，避免覆盖后续编辑。成功返回 `{status:"undone"}`。
 
 `POST /metadata-review/stale/purge` 清理有编辑权且在请求库范围内的过期和无变化待处理候选，返回 `purged_count` 和 `remaining_pending`。清理将状态改为 `stale`，保留其他有效建议。
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -239,14 +240,16 @@ func TestPodcastResourcePageAndSizeUpgrade(t *testing.T) {
 	if _, err := s.db.Exec(ctx, `
  ALTER TABLE podcast_episodes RENAME COLUMN file_size TO media_bytes;
  DROP INDEX podcast_follows_show,playlist_tracks_track,book_listening_user;
- INSERT INTO users(id,username,password_hash,profile) VALUES('a','a','','owner'),('b','b','','user');
+ INSERT INTO users(id,username,password_hash,profile) VALUES('a','a','','owner'),('b','b','','user'),('revoked','revoked','','user');
  INSERT INTO podcast_shows(id,title,metadata) VALUES('s','Programme','{}');
+ INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family','s');
+ INSERT INTO podcast_library_members(library_id,user_id) VALUES('family','a'),('family','b');
  INSERT INTO podcast_episodes(id,show_id,relative_path,metadata,published_at,media_bytes) VALUES
   ('a','s','one.mp3','{}',now(),123),('b','s','one.mp3','{"title":"Second"}',now(),123),
   ('c','s','two.mp3','{}',now(),45),('not-downloaded','s','','{}',now(),NULL);
- INSERT INTO podcast_saved_episodes VALUES('a','b'),('b','b');
+ INSERT INTO podcast_saved_episodes VALUES('a','b'),('b','b'),('revoked','b');
  INSERT INTO podcast_automatic_saves VALUES('a','b');
- INSERT INTO podcast_favorites(user_id,episode_id) VALUES('a','b');
+ INSERT INTO podcast_favorites(user_id,episode_id) VALUES('a','b'),('revoked','b');
  INSERT INTO podcast_resource_leases VALUES('active','b',now()+interval '1 hour');
  INSERT INTO podcast_resource_state(episode_id,protected,version) VALUES('b',true,3);
  `); err != nil {
@@ -298,5 +301,54 @@ func TestPodcastResourcePageAndSizeUpgrade(t *testing.T) {
 		if b.ID != "b" || b.ShowID != "s" || b.Size != 123 || b.Title != "Second" || !b.Protected || b.Version != 3 || b.References != 2 || b.Favorites != 1 || !b.Active || b.Status != "downloaded" {
 			t.Fatalf("%+v", b)
 		}
+	}
+}
+
+func TestPodcastCleanupAfterLibraryRemoval(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if err := s.media.MkdirAll("podcasts", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const path = "podcasts/episode.mp3"
+	if err := s.media.WriteFile(path, []byte("shared"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `
+	 INSERT INTO users(id,username,password_hash,profile) VALUES('listener','listener','','user');
+	 INSERT INTO podcast_shows(id,title,metadata) VALUES('s','Programme','{}');
+	 INSERT INTO podcast_libraries(id,name) VALUES('second','Other');
+	 INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family','s'),('second','s');
+	 INSERT INTO podcast_library_members(library_id,user_id,displayed) VALUES('family','listener',true),('second','listener',false);
+	 INSERT INTO podcast_episodes(id,show_id,relative_path,metadata,published_at) VALUES('ep','s','podcasts/episode.mp3','{}',now());
+	 INSERT INTO podcast_saved_episodes VALUES('listener','ep');
+	 INSERT INTO podcast_automatic_saves VALUES('listener','ep');
+	 INSERT INTO podcast_favorites(user_id,episode_id) VALUES('listener','ep');
+	 UPDATE podcast_resource_settings SET enabled=true,retention_days=1;
+	 DELETE FROM podcast_libraries WHERE id='family'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, visible := range []bool{true, false} {
+		if !visible {
+			if _, err := s.db.Exec(ctx, `DELETE FROM podcast_libraries WHERE id='second'`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := s.episodeCleanup(ctx, false, true, "")
+		if err != nil || result.DeletedCount != 0 {
+			t.Fatalf("premature cleanup: %+v %v", result, err)
+		}
+		var held bool
+		if err := s.db.QueryRow(ctx, `SELECT zero_since IS NULL FROM podcast_resource_state WHERE episode_id='ep'`).Scan(&held); err != nil || held != visible {
+			t.Fatalf("visible=%t, protected=%t: %v", visible, held, err)
+		}
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE podcast_resource_state SET zero_since=now()-interval '2 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := s.episodeCleanup(ctx, false, true, ""); err != nil || result.DeletedCount != 1 {
+		t.Fatalf("expired resource retained: %+v %v", result, err)
+	}
+	if _, err := s.media.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("orphaned file left behind: %v", err)
 	}
 }

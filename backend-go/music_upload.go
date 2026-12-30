@@ -283,7 +283,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	if remoteAccount != nil {
-		drive := &driveService{s: s, client: driveHTTPClient}
+		drive := s.drive()
 		return drive.uploadDriveMusic(w, r, u, library, *remoteAccount, *remoteFolder, source, name, header.Size, lyrics)
 	}
 	if lyrics {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestAssistantResearchAndMemory(t *testing.T) {
@@ -41,18 +43,21 @@ func TestAssistantResearchAndMemory(t *testing.T) {
 	client := newRSSFixtureClient(t, backend.URL)
 	client.request("POST", "/auth/login", object{"username": "admin", "password": password}, 200)
 	client.request("POST", "/agent/search-settings/test", nil, 409)
-	settings := client.request("PUT", "/agent/search-settings", object{"version": 0, "provider": "tavily", "enabled": true, "daily_budget": 3, "api_key": secret}, 200)
+	settings := client.request("PUT", "/agent/search-settings", object{"version": 0, "provider": "tavily", "enabled": true, "daily_budget": 2, "api_key": secret}, 200)
 	if settings["has_api_key"] != true || settings["api_key"] != nil {
 		t.Fatalf("unexpected settings %v", settings)
 	}
-	client.request("PUT", "/agent/search-settings", object{"version": 1, "provider": "deepseek", "enabled": true, "daily_budget": 3}, 422)
+	client.request("PUT", "/agent/search-settings", object{"version": 1, "provider": "deepseek", "enabled": true, "daily_budget": 2}, 422)
 	check := client.request("POST", "/agent/search-settings/test", nil, 200)
 	if len(check["sources"].([]any)) != 1 {
 		t.Fatalf("unexpected validated sources %v", check)
 	}
 	client.request("POST", "/agent/search-settings/test", nil, 200)
-	if live.Load() != 1 {
-		t.Fatal("identical research request bypassed cache")
+	if live.Load() != 2 {
+		t.Fatal("connectivity test reused an earlier result")
+	}
+	if got := client.request("GET", "/agent/search-settings", nil, 200); got["requests_today"] != float64(0) || got["timezone"] != agentUsageZone.String() {
+		t.Fatalf("owner probe charged against the search budget: %v", got)
 	}
 	memory := client.request("POST", "/agent/memories", object{"content": "An expressly saved synthetic listening preference."}, 200)
 	memoryID := memory["id"].(string)
@@ -138,20 +143,20 @@ func TestAssistantResearchAndMemory(t *testing.T) {
 	items := conversation["messages"].([]any)
 	last := remoteObject(items[len(items)-1])
 	sources := remoteItems(last["sources"])
-	if last["content"] != "I found the relevant recording." || len(sources) != 1 || remoteObject(sources[0])["url"] != "https://music.example.org/work?q=recording" || live.Load() != 3 {
+	if last["content"] != "I found the relevant recording." || len(sources) != 1 || remoteObject(sources[0])["url"] != "https://music.example.org/work?q=recording" || live.Load() != 4 {
 		t.Fatalf("research answer or source capture failed: %v", last)
 	}
 	options, err := s.loadAgentSearch(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.agentSearchRequest(ctx, user{ID: "admin"}, options, "search", "a fourth uncharged request"); err == nil || err.Error() != "search_daily_budget_exhausted" {
+	if _, err = s.agentSearchRequest(ctx, user{ID: "admin"}, options, "search", "one request over budget"); err == nil || err.Error() != "search_daily_budget_exhausted" {
 		t.Fatalf("daily guard failed: %v", err)
 	}
 	search := remoteObject(client.request("POST", "/agent/tools/search_web", object{"query": "Synthetic recording catalog"}, 200)["result"])
 	sourceID := remoteObject(remoteItems(search["sources"])[0])["id"]
 	read := remoteObject(client.request("POST", "/agent/tools/read_webpage", object{"source_id": sourceID}, 200)["result"])
-	if read["untrusted_content"] != true || !strings.Contains(remoteText(read["content"]), "cited local fixture") || live.Load() != 3 {
+	if read["untrusted_content"] != true || !strings.Contains(remoteText(read["content"]), "cited local fixture") || live.Load() != 4 {
 		t.Fatalf("MCP research did not reuse the account's authorized source and cached response: %v", read)
 	}
 	if _, err = s.db.Exec(ctx, "UPDATE go_agent_search_sources SET expires_at=now()-interval '1 second' WHERE id=$1", sourceID); err != nil {
@@ -195,7 +200,7 @@ func TestServerSearchAccess(t *testing.T) {
 	path := "/manage/users/" + created["id"].(string) + "/ai-access"
 	owner.request("PUT", path, object{"enabled": true, "daily_limit": 10, "background_allowed": false}, 200)
 	member.request("GET", "/manage/users", nil, 403)
-	if _, err := s.db.Exec(t.Context(), `INSERT INTO go_agent_user_usage(user_id,day,calls) VALUES ($1,(now() AT TIME ZONE 'UTC')::date,3),($1,(now() AT TIME ZONE 'UTC')::date-1,8)`, created["id"]); err != nil {
+	if _, err := s.db.Exec(t.Context(), `INSERT INTO go_agent_user_usage(user_id,day,calls) VALUES ($1,$2::date,3),($1,$2::date-1,8)`, created["id"], agentUsageDay(time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	list := owner.request("GET", "/manage/users", nil, 200)["items"].([]any)
@@ -203,7 +208,7 @@ func TestServerSearchAccess(t *testing.T) {
 		row := item.(map[string]any)
 		a := row["ai"].(map[string]any)
 		if row["id"] == created["id"] {
-			if a["enabled"] != true || a["background_allowed"] != false || a["daily_limit"] != float64(10) || a["used_today"] != float64(3) {
+			if a["timezone"] != agentUsageZone.String() || a["enabled"] != true || a["background_allowed"] != false || a["daily_limit"] != float64(10) || a["used_today"] != float64(3) {
 				t.Fatal(a)
 			}
 		} else if a["daily_limit"] != nil || a["used_today"] != float64(0) {
@@ -211,7 +216,13 @@ func TestServerSearchAccess(t *testing.T) {
 		}
 	}
 	member.request("PUT", "/agent/access", optIn, 409)
-	owner.request("PUT", "/agent/search-settings", object{"provider": "tavily", "api_key": "synthetic-search-credential", "enabled": true, "daily_budget": 1}, 200)
+	owner.request("PUT", "/agent/search-settings", object{"provider": "tavily", "api_key": "synthetic-search-credential", "enabled": false, "daily_budget": 0}, 200)
+	owner.request("POST", "/agent/search-settings/test", nil, 200)
+	member.request("PUT", "/agent/access", optIn, 409)
+	if got := owner.request("GET", "/agent/search-settings", nil, 200); got["enabled"] != false || got["requests_today"] != float64(0) || calls.Load() != 1 {
+		t.Fatal("a disabled server search must remain disabled and uncharged after an owner probe")
+	}
+	owner.request("PUT", "/agent/search-settings", object{"version": 1, "provider": "tavily", "enabled": true, "daily_budget": 1}, 200)
 	args := object{"query": "synthetic"}
 	member.request("POST", "/agent/tools/search_web", args, 403)
 	access := member.request("PUT", "/agent/access", optIn, 200)
@@ -240,7 +251,7 @@ func TestServerSearchAccess(t *testing.T) {
 	member.request("POST", "/agent/tools/search_web", args, 200)
 	owner.request("PUT", "/agent/access", optIn, 200)
 	owner.request("POST", "/agent/tools/search_web", args, 429)
-	if got := owner.request("GET", "/agent/search-settings", nil, 200); got["requests_today"] != float64(1) || calls.Load() != 1 {
+	if got := owner.request("GET", "/agent/search-settings", nil, 200); got["requests_today"] != float64(1) || calls.Load() != 2 {
 		t.Fatalf("global budget: %v", got)
 	}
 	member.request("PUT", "/agent/access", object{"search_enabled": false}, 200)
@@ -251,5 +262,59 @@ func TestServerSearchAccess(t *testing.T) {
 	owner.request("PUT", path, object{"enabled": false, "daily_limit": nil, "background_allowed": false}, 200)
 	if !strings.Contains(mcp(search), "ai_access_denied") {
 		t.Fatal("MCP bypassed AI revocation")
+	}
+}
+
+func TestAgentSearchRefunds(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	t.Setenv("WILDSTRING_GO_AGENT_SECRETS_DIR", t.TempDir())
+	ref, err := agentStoreSecret("synthetic-search-credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(ctx, `INSERT INTO users(id,username,profile,password_hash,ai_search_enabled)
+	 VALUES ('owner','owner','owner','x',true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(ctx, `INSERT INTO go_agent_search_settings VALUES(true,'tavily',true,1,$1,1)`, ref); err != nil {
+		t.Fatal(err)
+	}
+	config, err := s.loadAgentSearch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, operation string
+		status          int
+		body            string
+		want            error
+	}{
+		{"unavailable", "search", 503, "", failure(502, "search_unavailable")},
+		{"timeout", "search", 0, "", failure(502, "search_unavailable")},
+		{"invalid result", "search", 200, `{"results":{}}`, failure(502, "search_invalid_response")},
+		{"no content", "fetch", 200, `{"results":[]}`, failure(502, "webpage_unavailable")},
+		{"success", "search", 200, `{"results":[]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request, cancel := context.WithCancel(ctx)
+			defer cancel()
+			s.providerTransport = contractTransport(func(*http.Request) (*http.Response, error) {
+				if tc.status == 0 {
+					cancel()
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			if _, err := s.agentSearchRequest(request, user{ID: "owner"}, config, tc.operation, "synthetic"); err != tc.want {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			want := 0
+			if tc.want == nil {
+				want = 1
+			}
+			if state, err := s.loadAgentSearch(ctx); err != nil || state.Requests != want {
+				t.Fatalf("used=%d, want %d, err=%v", state.Requests, want, err)
+			}
+		})
 	}
 }

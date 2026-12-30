@@ -41,23 +41,41 @@ DO $$ BEGIN
  END IF;
 END $$;` + agentSearchSettingsSchema
 
+var agentUsageZone = agentLocation()
+
+func agentLocation() *time.Location {
+	zone, err := time.LoadLocation(environment("TZ", "Asia/Shanghai"))
+	if err != nil || zone == time.Local {
+		return time.FixedZone("Asia/Shanghai", 8*3600)
+	}
+	return zone
+}
+
+// Use the local date as a PostgreSQL DATE, independent of the database timezone.
+// A reservation keeps this exact date even if it is refunded after midnight.
+func agentUsageDay(at time.Time) time.Time {
+	year, month, day := at.In(agentUsageZone).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
 type agentAccess struct {
-	Enabled           bool `json:"enabled"`
-	DailyLimit        *int `json:"daily_limit"`
-	UsedToday         int  `json:"used_today"`
-	Remaining         *int `json:"remaining"`
-	BackgroundAllowed bool `json:"background_allowed"`
-	SearchAvailable   bool `json:"search_available"`
-	SearchEnabled     bool `json:"search_enabled"`
+	Timezone          string `json:"timezone"`
+	Enabled           bool   `json:"enabled"`
+	DailyLimit        *int   `json:"daily_limit"`
+	UsedToday         int    `json:"used_today"`
+	Remaining         *int   `json:"remaining"`
+	BackgroundAllowed bool   `json:"background_allowed"`
+	SearchAvailable   bool   `json:"search_available"`
+	SearchEnabled     bool   `json:"search_enabled"`
 	externalSearch    bool
 }
 
 func (s *server) loadAgentAccess(ctx context.Context, id string) (agentAccess, error) {
-	var a agentAccess
+	a := agentAccess{Timezone: agentUsageZone.String()}
 	err := s.db.QueryRow(ctx, `SELECT a.enabled,a.daily_limit,coalesce(d.calls,0),a.background_allowed,a.search_enabled,
  a.enabled AND EXISTS(SELECT FROM go_agent_search_settings WHERE enabled AND secret_ref IS NOT NULL),
  a.enabled AND EXISTS(SELECT FROM go_agent_connections c WHERE c.enabled AND (c.shared OR a.owner) AND c.options->>'native_search'='true')
- FROM go_agent_access a LEFT JOIN go_agent_user_usage d ON d.user_id=a.id AND d.day=(now() AT TIME ZONE 'UTC')::date WHERE a.id=$1`, id).Scan(
+ FROM go_agent_access a LEFT JOIN go_agent_user_usage d ON d.user_id=a.id AND d.day=$2 WHERE a.id=$1`, id, agentUsageDay(time.Now())).Scan(
 		&a.Enabled, &a.DailyLimit, &a.UsedToday, &a.BackgroundAllowed, &a.SearchEnabled, &a.externalSearch, &a.SearchAvailable)
 	a.SearchAvailable = a.externalSearch || a.SearchAvailable
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -133,9 +151,9 @@ func (s *server) agentAccess(w http.ResponseWriter, r *http.Request, u user) err
 type agentBackgroundKey struct{}
 
 // Reserve both counters in a short transaction. Never hold a database connection
-// while a provider is running. The two counters use the same UTC start date.
+// while a provider is running. The two counters share one calendar day.
 func (s *server) reserveAgentCall(ctx context.Context, id string, c modelConnection) (time.Time, error) {
-	var day time.Time
+	day := agentUsageDay(time.Now())
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return day, err
@@ -143,9 +161,9 @@ func (s *server) reserveAgentCall(ctx context.Context, id string, c modelConnect
 	defer tx.Rollback(ctx)
 	var limit *int
 	var background bool
-	err = tx.QueryRow(ctx, `SELECT a.daily_limit,a.background_allowed AND c.background_allowed,(now() AT TIME ZONE 'UTC')::date
+	err = tx.QueryRow(ctx, `SELECT a.daily_limit,a.background_allowed AND c.background_allowed
  FROM go_agent_access a JOIN go_agent_connections c ON c.id=$2
- WHERE a.id=$1 AND a.active AND a.enabled AND (a.owner OR c.shared) AND c.enabled AND c.version=$3 FOR SHARE OF c`, id, c.ID, c.Version).Scan(&limit, &background, &day)
+ WHERE a.id=$1 AND a.active AND a.enabled AND (a.owner OR c.shared) AND c.enabled AND c.version=$3 FOR SHARE OF c`, id, c.ID, c.Version).Scan(&limit, &background)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return day, failure(403, "ai_access_denied")
 	}
@@ -174,4 +192,14 @@ func (s *server) reserveAgentCall(ctx context.Context, id string, c modelConnect
 		return day, failure(429, "ai_daily_budget_exhausted")
 	}
 	return day, tx.Commit(ctx)
+}
+
+func (s *server) refundAgentUsage(ctx context.Context, cause error, query string, args ...any) error {
+	// Provider timeouts can cancel the original request before the refund.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := s.db.Exec(cleanup, query, args...); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }

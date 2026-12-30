@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -493,13 +492,25 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 	return nil
 }
 
+func validCachedThumbnail(data []byte, size int) bool {
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width > size || cfg.Height > size {
+		return false
+	}
+	// A truncated scan can have a complete header.
+	_, err = jpeg.Decode(bytes.NewReader(data))
+	return err == nil
+}
+
 func (s *server) coverThumbnail(ctx context.Context, f *os.File, cacheKey string, size int) ([]byte, error) {
 	if data, ok := globalCoverCache.get(cacheKey); ok {
 		return data, nil
 	}
+	diskPath := coverCacheDir + "/" + cacheKey + ".jpg"
 	if s.media != nil {
-		diskPath := filepath.Join(s.media.Name(), "cache", "covers", cacheKey+".jpg")
-		if cached, readErr := os.ReadFile(diskPath); readErr == nil && len(cached) > 0 && len(cached) <= 8<<20 {
+		if cached, readErr := readPortableAsset(s.media, diskPath, 8<<20); readErr == nil && validCachedThumbnail(cached, size) {
+			now := time.Now()
+			_ = s.media.Chtimes(diskPath, now, now)
 			globalCoverCache.set(cacheKey, cached)
 			return cached, nil
 		}
@@ -522,10 +533,7 @@ func (s *server) coverThumbnail(ctx context.Context, f *os.File, cacheKey string
 	}
 	globalCoverCache.set(cacheKey, data)
 	if s.media != nil {
-		cacheDir := filepath.Join(s.media.Name(), "cache", "covers")
-		if os.MkdirAll(cacheDir, 0700) == nil {
-			_ = os.WriteFile(filepath.Join(cacheDir, cacheKey+".jpg"), data, 0600)
-		}
+		_ = publishPortableAsset(s.media, diskPath, data)
 	}
 	return data, nil
 }

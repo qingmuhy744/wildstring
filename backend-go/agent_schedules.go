@@ -226,7 +226,7 @@ func (s *server) agentDueSchedules(ctx context.Context) {
 			return
 		}
 		if taskID != "" {
-			go s.agentProcessTask(ctx, taskID)
+			s.spawn(func(ctx context.Context) { s.agentProcessTask(ctx, taskID) })
 		}
 	}
 }

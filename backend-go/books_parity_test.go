@@ -83,6 +83,7 @@ func openParityTestDB(t *testing.T) (*server, *http.ServeMux, user, string) {
 	t.Cleanup(func() { _ = root.Close() })
 
 	s := &server{db: db, media: root}
+	t.Cleanup(s.startBackground())
 	mux := http.NewServeMux()
 	s.registerBooks(mux)
 	s.registerMainParity(mux)

@@ -642,7 +642,7 @@ func (d *driveService) driveTrack(r *http.Request, u user, id string, selected b
 	return true, track, account, fileID, err
 }
 func (s *server) streamDriveTrack(w http.ResponseWriter, r *http.Request, u user, id string) (bool, error) {
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	return d.streamTrack(w, r, u, id)
 }
 func (d *driveService) streamTrack(w http.ResponseWriter, r *http.Request, u user, id string) (bool, error) {
@@ -685,7 +685,7 @@ func (d *driveService) streamTrack(w http.ResponseWriter, r *http.Request, u use
 	return true, d.serveDriveMedia(w, r, a, "music", library, fileID, version, track.Size)
 }
 func (s *server) drivePlayback(w http.ResponseWriter, r *http.Request, u user, id string) (bool, error) {
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	handled, track, _, _, err := d.driveTrack(r, u, id, true)
 	if !handled || err != nil {
 		return handled, err
@@ -780,7 +780,7 @@ func (s *server) openMusicAnalysisFile(ctx context.Context, id string, track tra
 	if err != nil {
 		return nil, nil, err
 	}
-	d := &driveService{s: s, client: driveHTTPClient}
+	d := s.drive()
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	if err != nil {
 		return nil, nil, err
