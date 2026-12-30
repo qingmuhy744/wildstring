@@ -41,11 +41,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
             if (owner == vm.repository.session.cacheScope()) version = value
         } catch (error: CancellationException) { throw error } catch (_: Exception) { /* Older servers retain the default avatar. */ }
     }
-    Surface(modifier.clip(CircleShape), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+    Surface(modifier.clip(CircleShape), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
         if (version != null && accountId != null && !failed) AsyncImage(
             model = ImageRequest.Builder(LocalContext.current).data(vm.repository.url("api", "v1", "auth", "avatar").toHttpUrl().newBuilder().addQueryParameter("v", version).addQueryParameter("account", accountId).build()).memoryCacheKey("$owner:avatar:$version").build(),
             imageLoader = vm.imageLoader, contentDescription = stringResource(R.string.user_avatar), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
-        else Icon(Icons.Default.Person, null, Modifier.padding(12.dp).fillMaxSize(), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        else Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Icon(Icons.Default.Person, null, Modifier.fillMaxSize(.62f), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
     }
 }
 

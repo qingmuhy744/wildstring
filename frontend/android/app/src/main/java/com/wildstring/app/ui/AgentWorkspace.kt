@@ -61,6 +61,7 @@ import java.time.format.DateTimeFormatter
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.TwoPaneSplitShell
 
 internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
     listOf(before.text("album_title"), before.getAsJsonArray("artists")?.joinToString(" / ") { it.asString }.orEmpty(),
@@ -1074,9 +1075,9 @@ internal fun catalogGapArtist(content: String): String? {
             .then(if (pageChrome) Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)) else Modifier),
     ) {
         val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
-        Row(Modifier.fillMaxSize().testTag(if (split) "agent-two-pane" else "agent-single-pane")) {
-            if (split) {
-                Column(Modifier.width(240.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        TwoPaneSplitShell(if (split) 240.dp else null,
+            Modifier.fillMaxSize().testTag(if (split) "agent-two-pane" else "agent-single-pane"), sidebar = {
+                Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.agent_ws_history), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                         IconButton({ scope.launch { action.run { conversations = loadConversationsWithSummarizedTitles(); action.message = null } } }, enabled = !action.busy) {
@@ -1085,9 +1086,8 @@ internal fun catalogGapArtist(content: String): String? {
                     }
                     historyContent(Modifier.weight(1f).fillMaxWidth())
                 }
-                VerticalDivider()
-            }
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+            }) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                     val showBack = pageChrome && (playback.canGoBack || onBack != null)
                     Row(

@@ -188,6 +188,8 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             supportingContent = { Text(state.server) }, leadingContent = { Icon(Icons.Default.AccountCircle, null) })
                         SettingsAction(stringResource(R.string.settings_servers), Icons.Default.Dns) { servers = true }
                         if (state.account != null) SettingsAction(stringResource(R.string.settings_profile), Icons.Default.Badge) { profile = true }
+                        if (state.account != null) SettingsAction(stringResource(R.string.login_devices), Icons.Default.QrCodeScanner,
+                            tag = "login-devices") { feature = "login-devices" }
                         if (state.account != null) AvatarSettings(vm)
                         if (state.account != null) SettingsAction(stringResource(R.string.settings_change_password), Icons.Default.Lock) { password = true }
                         SettingsAction(stringResource(R.string.logout), Icons.AutoMirrored.Filled.Logout) { logout = true }

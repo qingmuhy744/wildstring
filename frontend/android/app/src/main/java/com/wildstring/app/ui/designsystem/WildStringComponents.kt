@@ -14,8 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,7 +23,7 @@ import androidx.compose.ui.unit.dp
 internal fun searchFieldColors(
     container: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
     focusedContainer: Color = container,
-    border: Color = Color.Transparent,
+    border: Color = MaterialTheme.colorScheme.outlineVariant,
 ) = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = container,
     focusedContainerColor = focusedContainer,
@@ -36,12 +34,11 @@ internal fun searchFieldColors(
 )
 
 @Composable
-internal fun CatalogChip(
+internal fun FilterPill(
     label: String,
     active: Boolean,
     click: () -> Unit,
     modifier: Modifier,
-    mode: Boolean = false,
     trailing: ImageVector? = null,
     trailingDescription: String? = null,
 ) {
@@ -49,12 +46,11 @@ internal fun CatalogChip(
     Surface(
         onClick = click,
         modifier = modifier.widthIn(min = WildStringSizes.touchTarget, max = 200.dp).semantics {
-            if (mode) role = Role.Tab
             selected = active
         },
         shape = WildStringShapes.pill,
-        color = if (!active) colors.surfaceContainerLow else if (mode) colors.onSurface else colors.primaryContainer,
-        contentColor = if (!active) colors.onSurface else if (mode) colors.surface else colors.onPrimaryContainer,
+        color = if (!active) colors.surfaceContainerLow else colors.primaryContainer,
+        contentColor = if (!active) colors.onSurface else colors.onPrimaryContainer,
         border = if (active) null else BorderStroke(1.dp, colors.outlineVariant),
     ) {
         Row(

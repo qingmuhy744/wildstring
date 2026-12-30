@@ -47,6 +47,12 @@ internal val appShapes = Shapes(
     extraLarge = WildStringShapes.floatingPanel,
 )
 
+@Composable
+internal fun tonalActionColors() = ButtonDefaults.filledTonalButtonColors(
+    containerColor = MaterialTheme.colorScheme.primaryContainer,
+    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+)
+
 internal val lightColors = WildStringColors.materialScheme(dark = false)
 internal val darkColors = WildStringColors.materialScheme(dark = true)
 

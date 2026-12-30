@@ -29,15 +29,14 @@ import com.wildstring.app.R
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.searchFieldColors
 import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.SearchButton
+import com.wildstring.app.ui.designsystem.PageHeader
 
 @Composable
 internal fun PhoneShelfMenu(
-    onUpload: (() -> Unit)?,
-    uploadEnabled: Boolean,
     onAssistant: (() -> Unit)?,
     unread: Int,
     onNotifications: () -> Unit,
-    onPersonal: () -> Unit,
     onSettings: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -64,10 +63,6 @@ internal fun PhoneShelfMenu(
                     onClick = { expanded = false; action() },
                 )
             }
-            if (onUpload != null) {
-                item("books-upload-button", R.string.books_upload, Icons.Default.UploadFile, onUpload, uploadEnabled)
-                HorizontalDivider()
-            }
             if (onAssistant != null) item("nav-assistant", R.string.nav_assistant, Icons.Default.AutoAwesome, onAssistant)
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.notifications)) },
@@ -78,7 +73,6 @@ internal fun PhoneShelfMenu(
                 modifier = Modifier.testTag("open-notifications"),
                 onClick = { expanded = false; onNotifications() },
             )
-            item("nav-mine", R.string.nav_mine, Icons.Default.Person, onPersonal)
             item("books-settings", R.string.settings_title, Icons.Default.Settings, onSettings)
         }
     }
@@ -118,43 +112,74 @@ internal fun PhoneShelfSearch(search: TextFieldState, notes: Boolean, onClose: (
 }
 
 @Composable
-internal fun PadShelfSearch(search: TextFieldState, notes: Boolean, onUpload: (() -> Unit)?, uploadEnabled: Boolean, find: MutableState<Boolean>) {
+internal fun ShelfSearchField(
+    search: TextFieldState,
+    notes: Boolean,
+    find: MutableState<Boolean>,
+    modifier: Modifier = Modifier,
+) {
     val focus = LocalFocusManager.current
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedTextField(
-            state = search,
-            modifier = Modifier.weight(1f).height(WildStringSizes.formControl).testTag("books-search").focusOnFind(find),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text(stringResource(if (notes) R.string.shelf_find_notes else R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            onKeyboardAction = { focus.clearFocus() },
-            shape = WildStringShapes.control,
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = {
-                if (search.text.isNotEmpty()) {
-                    IconButton({ search.clearText() }) {
-                        Icon(Icons.Default.Close, stringResource(R.string.clear_search))
-                    }
+    OutlinedTextField(
+        state = search,
+        modifier = modifier.height(WildStringSizes.formControl).testTag("books-search").focusOnFind(find),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        placeholder = { Text(stringResource(if (notes) R.string.shelf_find_notes else R.string.books_find), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        lineLimits = TextFieldLineLimits.SingleLine,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        onKeyboardAction = { focus.clearFocus() },
+        shape = WildStringShapes.control,
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        trailingIcon = {
+            if (search.text.isNotEmpty()) {
+                IconButton({ search.clearText() }) {
+                    Icon(Icons.Default.Close, stringResource(R.string.clear_search))
                 }
-            },
-            colors = searchFieldColors(),
-        )
-        if (onUpload != null) {
-            FilledTonalButton(
-                enabled = uploadEnabled,
-                shape = WildStringShapes.control,
-                modifier = Modifier.height(WildStringSizes.formControl).testTag("books-upload-button"),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                onClick = onUpload,
-            ) {
-                Icon(Icons.Default.UploadFile, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.books_upload), maxLines = 1, softWrap = false)
+            }
+        },
+        colors = searchFieldColors(),
+    )
+}
+
+@Composable
+internal fun ShelfHeader(
+    vm: MusicViewModel,
+    search: TextFieldState,
+    notes: Boolean,
+    find: MutableState<Boolean>,
+    onSearch: () -> Unit,
+    onUpload: (() -> Unit)?,
+    uploadEnabled: Boolean,
+    phoneMenu: @Composable () -> Unit,
+) {
+    val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
+    PageHeader(stringResource(R.string.nav_books),
+        modifier = Modifier.padding(start = 16.dp, end = if (phone) 4.dp else 16.dp).testTag("books-header"),
+        search = {
+            if (phone) SearchButton(stringResource(R.string.books_search), Modifier.testTag("books-open-search"), onSearch)
+            else ShelfSearchField(search, notes, find, Modifier.weight(2f))
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onUpload != null) {
+                if (phone) FilledTonalIconButton(onUpload, Modifier.testTag("books-upload-button"),
+                    enabled = uploadEnabled, colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )) {
+                    Icon(Icons.Default.UploadFile, stringResource(R.string.books_upload))
+                } else FilledTonalButton(
+                    onClick = onUpload, enabled = uploadEnabled, colors = tonalActionColors(),
+                    shape = WildStringShapes.control, contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.height(WildStringSizes.formControl).testTag("books-upload-button"),
+                ) {
+                    Icon(Icons.Default.UploadFile, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.books_upload), maxLines = 1, softWrap = false)
+                }
+            }
+            if (phone) {
+                ProfileButton(vm, vm::openPersonalPage)
+                phoneMenu()
             }
         }
     }

@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.StateFlow
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
@@ -485,7 +484,6 @@ internal fun BookMiniPlayer(
                         book = book,
                         modifier = Modifier.playerElement("book-cover").testTag("book-mini-player-cover").size(width = 32.dp, height = 44.dp),
                         shape = WildStringShapes.smallCover,
-                        monogramSize = 16.sp,
                     )
                     Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                         Text(

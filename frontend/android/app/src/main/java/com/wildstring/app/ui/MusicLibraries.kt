@@ -32,10 +32,10 @@ import coil.request.ImageRequest
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.launch
-import com.wildstring.app.ui.designsystem.CatalogChip
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringShapes
 
-private val sections = linkedMapOf("music" to R.string.nav_music, "book" to R.string.nav_books, "podcast" to R.string.nav_radio)
+private val sections = linkedMapOf("music" to R.string.nav_music, "book" to R.string.nav_books, "podcast" to R.string.nav_podcast)
 
 @Composable
 private fun SpaceCover(vm: MusicViewModel, space: SharingSpace, modifier: Modifier) {
@@ -85,7 +85,7 @@ internal fun SongLibraryFilter(libraries: List<MusicLibrary>, library: MusicLibr
         }
     }
     if (library != null) {
-        CatalogChip(
+        FilterPill(
             library.name, active = true, click = { select(null) },
             modifier = Modifier.widthIn(max = chipWidth).padding(end = 8.dp).testTag("music-clear-library"),
             trailing = Icons.Default.Close, trailingDescription = stringResource(R.string.track_info_clear_filter),

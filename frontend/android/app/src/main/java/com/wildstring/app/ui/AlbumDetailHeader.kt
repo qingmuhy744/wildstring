@@ -25,6 +25,7 @@ import com.wildstring.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.DetailHeroShell
 
 internal fun MusicState.albumCount(album: Album?): Int =
     if (albumFilter != null) total else album?.trackCount ?: total
@@ -98,7 +99,7 @@ internal fun AlbumDetailHeader(
             Icon(Icons.Outlined.Info, info, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    Column(Modifier.fillMaxWidth().testTag("album-detail")
+    DetailHeroShell(Modifier.fillMaxWidth().testTag("album-detail")
         .padding(horizontal = if (side) 20.dp else 16.dp, vertical = if (side) 20.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (side) 16.dp else 8.dp)) {
         if (side) {

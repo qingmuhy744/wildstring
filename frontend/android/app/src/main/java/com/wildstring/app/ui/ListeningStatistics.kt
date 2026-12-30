@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -137,13 +138,37 @@ internal fun StatisticsPanel(vm: MusicViewModel) {
 }
 
 @Composable
-private fun ListeningTotals(summary: ListeningSummary?, number: NumberFormat) {
+internal fun ProfileShortcuts(vm: MusicViewModel, open: (String) -> Unit) {
+    val owner = vm.repository.session.cacheScope()
+    val downloads by vm.repository.downloads.entries.collectAsStateWithLifecycle()
+    var summary by remember(owner) { mutableStateOf<ListeningSummary?>(null) }
+    LaunchedEffect(owner) {
+        summary = loadStatistics { vm.repository.api().listeningSummary() }.getOrNull()
+    }
+    MobileShortcuts(
+        horizontalPadding = 0.dp,
+        totals = mapOf(
+            "recent" to (summary?.playedTracks?.let { stringResource(R.string.track_count, it) } ?: "—"),
+            "offline" to stringResource(R.string.track_count, downloads.count { it.state == "complete" }),
+            "statistics" to listeningDuration(summary),
+        ),
+        open = open,
+    )
+}
+
+@Composable
+private fun listeningDuration(summary: ListeningSummary?): String {
     val minutes = summary?.listenedMs?.div(60_000)
-    val duration = when {
+    return when {
         minutes == null -> "—"
         minutes >= 60 -> stringResource(R.string.statistics_hours_minutes, minutes / 60, minutes % 60)
         else -> stringResource(R.string.statistics_duration_minutes, minutes)
     }
+}
+
+@Composable
+private fun ListeningTotals(summary: ListeningSummary?, number: NumberFormat) {
+    val duration = listeningDuration(summary)
     val metrics = listOf(
         R.string.statistics_play_count to summary?.playCount,
         R.string.statistics_played_tracks to summary?.playedTracks?.toLong(),
