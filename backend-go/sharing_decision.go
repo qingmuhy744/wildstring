@@ -105,6 +105,9 @@ func (s *server) submissionDecision(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	if v.Status == "published" {
+		if v.Kind == "podcast" {
+			s.schedulePodcastArtwork(published)
+		}
 		s.invalidateCatalogCache()
 	}
 	if v.Kind == "music" && (v.Status == "published" || v.Status == "withdrawn") {

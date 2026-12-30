@@ -242,6 +242,7 @@ func (s *server) saveProviderConfig(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	saved = true
+	s.podcastRoutes.configure(body.ProxyMode, creds.ProxyURL)
 	if previous != creds && oldRef != nil {
 		_ = s.media.Remove(*oldRef)
 	}

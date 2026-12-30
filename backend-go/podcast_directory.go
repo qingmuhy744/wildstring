@@ -519,24 +519,40 @@ func (s *server) discoverDirectory(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 
-func (s *server) verifiedDirectoryID(ctx context.Context, id *string, urls ...string) string {
-	if id == nil || !itunesIDPattern.MatchString(*id) {
-		return ""
+// Apple IDs from clients are hints. Require both the ID and a matching feed
+// before associating directory artwork with a permanent show.
+func (s *server) verifiedDirectoryItem(ctx context.Context, id string, urls ...string) (string, string) {
+	if id == "" {
+		return "", ""
 	}
-	listings, _, err := s.lookupDirectory(ctx, []string{*id}, "")
-	if err != nil {
-		return ""
-	}
-	for _, listing := range listings {
+	match := func(listing itunesListing) (podcastDirectoryHit, bool) {
 		item, ok := directoryResult(listing)
-		if !ok || item.iTunes != *id {
-			continue
+		if ok && item.iTunes == id {
+			for _, address := range urls {
+				if item.feedKey == feedIdentityOf(address) {
+					return item, true
+				}
+			}
 		}
-		for _, address := range urls {
-			if u, err := feedURL(address); err == nil && item.feedKey == podcastFeedIdentity(u) {
-				return *id
+		return podcastDirectoryHit{}, false
+	}
+	var cached itunesListing
+	err := s.db.QueryRow(ctx, `SELECT item FROM podcast_directory_cache c,
+        LATERAL jsonb_array_elements(c.payload->'results') item
+        WHERE c.expires_at>now() AND item->>'collectionId'=$1
+        ORDER BY c.expires_at DESC LIMIT 1`, id).Scan(&cached)
+	if err == nil {
+		if item, ok := match(cached); ok {
+			return id, item.artwork
+		}
+	}
+	listings, _, err := s.lookupDirectory(ctx, []string{id}, "")
+	if err == nil {
+		for _, listing := range listings {
+			if item, ok := match(listing); ok {
+				return id, item.artwork
 			}
 		}
 	}
-	return ""
+	return "", ""
 }

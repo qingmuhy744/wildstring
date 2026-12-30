@@ -11,8 +11,8 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -53,7 +53,8 @@ func normalizedPicture(content []byte, longest int, square bool) ([]byte, error)
 func (s *server) registerPodcastArtwork(ctx context.Context, raw string) (string, error) {
 	key := tokenHash(raw)
 	_, err := s.db.Exec(ctx, `INSERT INTO podcast_artwork_sources(key,url,expires_at) VALUES($1,$2,now()+interval '1 hour')
-		ON CONFLICT(key) DO UPDATE SET expires_at=excluded.expires_at`, key, raw)
+		ON CONFLICT(key) DO UPDATE SET expires_at=excluded.expires_at,
+        image=CASE WHEN podcast_artwork_sources.expires_at>now() THEN podcast_artwork_sources.image END`, key, raw)
 	if err != nil {
 		return "", err
 	}
@@ -142,44 +143,119 @@ func (s *server) directoryCover(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 
+type showArtworkSource struct {
+	id, cover, feed, itunes string
+}
+
+const showArtworkQuery = `SELECT p.id,coalesce(p.metadata->>'upstream_cover',''),p.feed_url,coalesce(p.itunes_id,'')`
+
 func (s *server) programmeCover(w http.ResponseWriter, r *http.Request, u user) error {
-	id := r.PathValue("show")
-	ctx := r.Context()
-	var imageURL string
+	var source showArtworkSource
 	var saved []byte
-	var current bool
-	err := s.db.QueryRow(ctx, `SELECT coalesce(p.metadata->>'upstream_cover',''),c.image,
-        coalesce(c.source_url=p.metadata->>'upstream_cover' AND c.fetched_at>now()-interval '7 days',false)
+	err := s.db.QueryRow(r.Context(), showArtworkQuery+`,c.image
         FROM podcast_shows p LEFT JOIN podcast_show_artwork c ON c.show_id=p.id WHERE p.id=$1
-        AND EXISTS(SELECT 1 FROM podcast_visible_access a WHERE a.show_id=p.id AND a.user_id=$2)`,
-		id, u.ID).Scan(&imageURL, &saved, &current)
+        AND EXISTS(SELECT FROM podcast_visible_access a WHERE a.show_id=p.id AND a.user_id=$2)`,
+		r.PathValue("show"), u.ID).Scan(&source.id, &source.cover, &source.feed, &source.itunes, &saved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_artwork_not_found")
 	}
 	if err != nil {
 		return err
 	}
-	if !current && strings.TrimSpace(imageURL) != "" {
-		key, err := s.registerPodcastArtwork(ctx, imageURL)
+	// Even an out-of-date image is immediately usable without internet.
+	if len(saved) == 0 {
+		saved, err = s.fetchShowArtwork(r.Context(), source)
 		if err != nil {
 			return err
 		}
-		fresh, err := s.loadPodcastArtwork(ctx, key)
-		if err == nil {
-			_, err = s.db.Exec(ctx, `INSERT INTO podcast_show_artwork(show_id,source_url,image) VALUES ($1,$2,$3)
-                ON CONFLICT(show_id) DO UPDATE SET source_url=excluded.source_url,image=excluded.image,fetched_at=now()`, id, imageURL, fresh)
-			if err != nil {
-				return err
-			}
-			saved = fresh
-		} else if len(saved) == 0 {
-			return err
-		}
-	}
-	if len(saved) == 0 {
-		return failure(404, "podcast_artwork_not_found")
 	}
 	privateJPEG(w, r, saved, coverCacheControl)
+	return nil
+}
+
+func (s *server) fetchShowArtwork(ctx context.Context, source showArtworkSource) ([]byte, error) {
+	fetch := func(address string) ([]byte, error) {
+		key, err := s.registerPodcastArtwork(ctx, address)
+		if err != nil {
+			return nil, err
+		}
+		return s.loadPodcastArtwork(ctx, key)
+	}
+	var image []byte
+	err := failure(404, "podcast_artwork_not_found")
+	address := source.cover
+	if address != "" {
+		image, err = fetch(address)
+	}
+	if err != nil && source.itunes != "" && ctx.Err() == nil {
+		_, alternate := s.verifiedDirectoryItem(ctx, source.itunes, source.feed)
+		if alternate != "" && alternate != address {
+			address = alternate
+			image, err = fetch(address)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.db.Exec(ctx, `INSERT INTO podcast_show_artwork(show_id,source_url,image)
+        SELECT id,$2,$3 FROM podcast_shows WHERE id=$1 AND coalesce(metadata->>'upstream_cover','')=$4
+        ON CONFLICT(show_id) DO UPDATE SET source_url=excluded.source_url,image=excluded.image,fetched_at=now()`,
+		source.id, address, image, source.cover)
+	return image, err
+}
+
+// Queue after commit. An hourly pass also covers imports, missed notifications
+// and failures while offline. The HTTP handler never waits for a refresh.
+func (s *server) schedulePodcastArtwork(id string) {
+	select {
+	case s.artworkJobs <- id:
+	default:
+	}
+}
+
+func (s *server) runPodcastArtwork(ctx context.Context) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	id := ""
+	for {
+		if err := s.refreshPodcastArtwork(ctx, id); err != nil && ctx.Err() == nil {
+			log.Printf("podcast artwork refresh: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			id = ""
+		case id = <-s.artworkJobs:
+		}
+	}
+}
+
+func (s *server) refreshPodcastArtwork(ctx context.Context, id string) error {
+	rows, err := s.db.Query(ctx, showArtworkQuery+`
+        FROM podcast_shows p LEFT JOIN podcast_show_artwork c ON c.show_id=p.id
+        WHERE ($1='' OR p.id=$1) AND EXISTS(SELECT FROM podcast_library_shows WHERE show_id=p.id)
+        AND (coalesce(p.metadata->>'upstream_cover','')<>'' OR p.itunes_id IS NOT NULL)
+        AND (c.show_id IS NULL OR c.fetched_at<=now()-interval '7 days'
+            OR ($1<>'' AND coalesce(p.metadata->>'upstream_cover','')<>'' AND c.source_url<>p.metadata->>'upstream_cover'))`, id)
+	if err != nil {
+		return err
+	}
+	sources, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (showArtworkSource, error) {
+		var a showArtworkSource
+		err := row.Scan(&a.id, &a.cover, &a.feed, &a.itunes)
+		return a, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Failed upstream requests leave the last good copy untouched.
+		_, _ = s.fetchShowArtwork(ctx, source)
+	}
 	return nil
 }
 

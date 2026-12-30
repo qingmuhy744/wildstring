@@ -56,6 +56,7 @@ type feedEpisode struct {
 
 type loadedFeed struct {
 	url, input, verifiedID, title, author, description, cover string
+	directoryCover                                            string
 	serial                                                    bool
 	episodes                                                  []feedEpisode
 }
@@ -345,7 +346,9 @@ func (s *server) subscribeRSSAddress(ctx context.Context, u user, a mediaSpace, 
 		if strings.ContainsAny(feed.url, "?#") {
 			return "", "", "", failure(422, "public_feed_required")
 		}
-		feed.verifiedID = s.verifiedDirectoryID(ctx, body.ItunesID, input.String(), feed.url)
+		if body.ItunesID != nil {
+			feed.verifiedID, feed.directoryCover = s.verifiedDirectoryItem(ctx, *body.ItunesID, input.String(), feed.url)
+		}
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -426,7 +429,11 @@ func (s *server) subscribeRSSAddress(ctx context.Context, u user, a mediaSpace, 
 			return "", "", "", err
 		}
 	}
-	return id, title, status, tx.Commit(ctx)
+	err = tx.Commit(ctx)
+	if err == nil && status == "added" {
+		s.schedulePodcastArtwork(id)
+	}
+	return id, title, status, err
 }
 
 func addPodcastSubscription(ctx context.Context, tx pgx.Tx, actor, show string) error {
@@ -508,6 +515,17 @@ func storeRSSFeed(ctx context.Context, tx pgx.Tx, feed loadedFeed, id string, bo
 			return "", err
 		}
 		initial = result.RowsAffected() == 1
+		// Promote a validated preview while it is still cached. Never do a
+		// network fetch inside the subscription transaction.
+		if initial && (feed.cover != "" || feed.directoryCover != "") {
+			_, err = tx.Exec(ctx, `INSERT INTO podcast_show_artwork(show_id,source_url,image)
+                SELECT $1,url,image FROM podcast_artwork_sources
+                WHERE key IN ($2,$3) AND image IS NOT NULL AND expires_at>now()
+                ORDER BY key=$2 DESC LIMIT 1`, id, tokenHash(feed.cover), tokenHash(feed.directoryCover))
+			if err != nil {
+				return "", err
+			}
+		}
 	}
 	for _, key := range []string{feedIdentityOf(feed.url), feedIdentityOf(feed.input)} {
 		if key == "" {
@@ -582,7 +600,10 @@ func (s *server) refreshFeed(ctx context.Context, feed loadedFeed, id string) er
 	if err = reconcilePodcastDownloads(ctx, tx, id, ""); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err == nil {
+		s.schedulePodcastArtwork(id)
+	}
+	return err
 }
 
 func (s *server) refreshStoredRSS(ctx context.Context, id string) error {
