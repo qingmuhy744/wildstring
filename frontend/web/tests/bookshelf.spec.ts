@@ -1,4 +1,7 @@
 import {
+  waitForEntrance,
+  inspectOptions,
+  chooseOption,
   openBookLibrary,
   grantRole,
   newTestShelf,
@@ -347,24 +350,25 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
   await grid.locator('[data-book-id="' + id + '"]').click();
   await page.getByRole('button', { name: '编辑书籍' }).click();
   const select = page.getByRole('combobox', { name: '合并版本' });
-  await expect(select.getByRole('option')).toHaveText([
-    /选择/,
-    /旧桥.*林川.*小雪.*有声书.*1:00:00.*余声/,
-    /旧桥.*林川.*小雪.*有声书.*1:00:00.*陆遥/,
-  ]);
-  await select.selectOption('voice-2');
+  await inspectOptions(select, async (options) => {
+    await expect(options).toHaveText([
+      /选择/,
+      /旧桥.*林川.*小雪.*有声书.*1:00:00.*余声/,
+      /旧桥.*林川.*小雪.*有声书.*1:00:00.*陆遥/,
+    ]);
+  });
+  await chooseOption(select, 'voice-2');
+  await expect(select).toContainText('陆遥');
+  expect(await select.evaluate((el) => new FormData(el.closest('form')!).get('book'))).toBe(
+    'voice-2',
+  );
   await select.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await captureExperience(page, 'book-pairing');
   if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {
-    // Native popups are outside browser screenshots. Expand the same options for evidence only.
-    await select.evaluate((el: HTMLSelectElement) => {
-      el.size = el.options.length;
-      el.scrollIntoView({ block: 'center' });
+    await inspectOptions(select, async (options) => {
+      await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
+      await captureExperience(page, 'book-pairing-options');
     });
-    await captureExperience(page, 'book-pairing-options');
-    await page
-      .getByRole('listbox', { name: '合并版本' })
-      .evaluate((el) => el.removeAttribute('size'));
   }
 });
 
@@ -517,7 +521,7 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     });
     await expect(stage.getByText(/下天的风/)).toHaveCount(0);
     const panel = stage.locator('.book-recap');
-    await expect(panel.getByRole('combobox')).toHaveValue(/.+/);
+    await expect(panel.getByRole('combobox')).toHaveAttribute('data-value', /.+/);
     await page.route('**/audiobook/recap', (route) => {
       const request = route.request().postDataJSON();
       return route.fulfill({
@@ -549,7 +553,7 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     await stage.getByRole('button', { name: '重新匹配原文' }).click();
     await expect(stage.getByRole('button', { name: /夏天的风/ })).toBeVisible();
     await stage.getByRole('button', { name: '逐字稿', exact: true }).click();
-    await stage.getByRole('combobox', { name: '转写模式' }).selectOption('pingshu');
+    await chooseOption(stage.getByRole('combobox', { name: '转写模式' }), 'pingshu');
     await stage.getByRole('button', { name: '重新转写' }).click();
     await expect(stage.getByText(/成功后将替换/)).toBeVisible();
     await stage.getByRole('button', { name: '重新转写' }).click();
@@ -840,7 +844,8 @@ test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMob
       await page.emulateMedia({ colorScheme: theme });
       const activeStyle = await ebookTab.evaluate((el) => {
         const s = getComputedStyle(el);
-        return { bg: s.backgroundColor, weight: Number(s.fontWeight) };
+        const indicator = el.querySelector('.ws-indicator')!;
+        return { bg: getComputedStyle(indicator).backgroundColor, weight: Number(s.fontWeight) };
       });
       const inactiveStyle = await audioTab.evaluate((el) => {
         const s = getComputedStyle(el);
@@ -1011,6 +1016,7 @@ test('长章滚动到后段只测量可见文字并保存首行锚点', async ({
   const saved = page.waitForResponse(
     (r) => r.url().endsWith(`/books/${id}/reading-progress`) && r.request().method() === 'PUT',
   );
+  await waitForEntrance(reader);
   const reads = await reader.getByRole('article').evaluate(async (article) => {
     const viewport = article.parentElement!;
     const measure = Range.prototype.getClientRects;
@@ -1272,16 +1278,16 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
   });
   expect(checkpoint.status()).toBe(200);
   if (info.project.name === 'mobile') {
-    await page.getByLabel('浏览方式').selectOption('books');
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
   } else {
     await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
   }
-  const status = page.getByLabel('阅读状态');
-  await status.selectOption('unread');
+  const status = page.getByRole('combobox', { name: '阅读状态' });
+  await chooseOption(status, 'unread');
   await expect(page.getByRole('button', { name: title, exact: false })).toHaveCount(0);
-  await status.selectOption('in_progress');
+  await chooseOption(status, 'in_progress');
   await expect(page.getByRole('button', { name: title, exact: false })).toBeVisible();
-  await status.selectOption('all');
+  await chooseOption(status, 'all');
   const resume = page.getByRole('button', { name: `继续阅读《${title}》`, exact: true });
   await expect(resume).toBeVisible();
   await expect(
@@ -1500,7 +1506,7 @@ test('阅读位置在滚动、分页和视口重排之间保留到字符', async
   await reader.getByRole('button', { name: '分页', exact: true }).click();
   await markerVisible();
   await reader.getByRole('button', { name: '排版', exact: true }).click();
-  await reader.getByRole('combobox', { name: '字体' }).selectOption('sans-serif');
+  await chooseOption(reader.getByRole('combobox', { name: '字体' }), 'sans-serif');
   await reader.getByRole('slider', { name: '字号' }).press('End');
   await reader.getByRole('slider', { name: '行距' }).press('End');
   await reader.getByRole('button', { name: '排版', exact: true }).click();
@@ -1603,13 +1609,17 @@ test('服务端托管外部阅读字体上传、应用与删除', async ({ page 
     await expect(dialog).toBeHidden();
     await expect(reader.getByRole('button', { name: '管理字体', exact: true })).toBeFocused();
     const fontSelect = reader.getByRole('combobox', { name: '字体' });
-    await expect(fontSelect.locator('option', { hasText: '测试书宋' })).toHaveCount(1);
+    await inspectOptions(fontSelect, async (options) => {
+      await expect(options.filter({ hasText: '测试书宋' })).toHaveCount(1);
+    });
     await reader.getByRole('button', { name: '管理字体', exact: true }).click();
     page.once('dialog', (d) => d.accept());
     await dialog.getByRole('button', { name: '删除字体 测试书宋' }).click();
     await expect(dialog.getByText('尚未上传外部阅读字体。')).toBeVisible();
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-    await expect(fontSelect.locator('option', { hasText: '测试书宋' })).toHaveCount(0);
+    await inspectOptions(fontSelect, async (options) => {
+      await expect(options.filter({ hasText: '测试书宋' })).toHaveCount(0);
+    });
   } finally {
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
@@ -1630,7 +1640,8 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   const id = (await library.json()).id;
 
   async function openShelf() {
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
   }
 
@@ -1655,7 +1666,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   await expect(page.getByRole('button', { name: '迁移书库存储' })).toHaveCount(0);
 
   await expect(page.getByRole('button', { name: '上传电子书', exact: true })).toBeDisabled();
-  await page.getByLabel('上传目标').selectOption(id);
+  await chooseOption(page.getByRole('combobox', { name: '上传目标' }), id);
   page.once('dialog', (entry) => entry.accept());
   const directTitle = `直传书目-${info.project.name}-${Date.now()}`;
   const [chooser] = await Promise.all([
@@ -1683,7 +1694,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
     await route.fulfill({ status: 422, json: { detail: 'hardlink_cross_device' } });
   });
   const error = panel.getByRole('alert');
-  await panel.getByLabel('目标存储模式').selectOption('hardlink');
+  await chooseOption(panel.getByRole('combobox', { name: '目标存储模式' }), 'hardlink');
   await expect(panel.getByText('/audiobooks/source', { exact: false })).toBeVisible();
   await panel.getByRole('button', { name: '迁移书库存储', exact: true }).click();
   await expect(error).toContainText('同一挂载卷');
@@ -1799,7 +1810,8 @@ test('校对有声书章节标题后立即写入侧车', async ({ page }, info) 
     expect(scan.status()).toBe(200);
     const [book] = (await (await page.request.get(`/api/v1/books?library_id=${id}`)).json()).items;
     expect(book.has_audiobook).toBe(true);
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
     await openBookLibrary(page, id);
     await page.getByRole('button', { name: book.title, exact: false }).click();
@@ -1923,7 +1935,8 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect
       .poll(() => page.evaluate(() => navigator.mediaSession.playbackState))
       .toBe('playing');
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('tracks');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'tracks');
     else await page.locator('.sidebar').getByRole('button', { name: '歌曲' }).first().click();
     await expect(playerBar).toContainText(audioBook.title);
     await expect(page.locator('.book-audio-dock')).toHaveCount(0);
@@ -1968,14 +1981,17 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
       .filter({ hasText: visitorCreds.username })
       .getByRole('button', { name: '添加为只读' })
       .click();
-    await expect(space.getByLabel(visitorCreds.username + ' 的库角色')).toHaveValue('viewer');
+    await expect(
+      space.getByRole('combobox', { name: visitorCreds.username + ' 的库角色' }),
+    ).toHaveAttribute('data-value', 'viewer');
 
     await page.request.post('/api/v1/auth/logout', { headers });
     expect(
       (await page.request.post('/api/v1/auth/login', { headers, data: visitorCreds })).status(),
     ).toBe(200);
     await page.reload();
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
     await expect(page.getByRole('button', { name: title, exact: false })).toBeVisible();
     await page.getByRole('button', { name: audioBook.title, exact: false }).click();
@@ -2052,7 +2068,8 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       await route.continue();
     });
 
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
     await openBookLibrary(page, lib.id);
     await page
@@ -2118,10 +2135,10 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       const rate = controls.getByRole('combobox', { name: '播放倍速' });
       const timer = controls.getByRole('combobox', { name: '睡眠定时' });
       await expect(rate).toBeFocused();
-      await rate.selectOption('1.5');
+      await chooseOption(rate, '1.5');
       await page.keyboard.press('Tab');
       await expect(timer).toBeFocused();
-      await timer.selectOption('15');
+      await chooseOption(timer, '15');
       await expect
         .poll(() => audioEl.evaluate((node: HTMLAudioElement) => node.playbackRate))
         .toBe(1.5);
@@ -2136,12 +2153,12 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       await expect(controls).not.toBeVisible();
       await expect(more).toBeFocused();
       await more.tap();
-      await expect(timer).toHaveValue('15');
-      await timer.selectOption('0');
+      await expect(timer).toHaveAttribute('data-value', '15');
+      await chooseOption(timer, '0');
       await more.tap();
       await expect(controls).not.toBeVisible();
     } else {
-      await playerBar.getByRole('combobox', { name: '播放倍速' }).selectOption('1.5');
+      await chooseOption(playerBar.getByRole('combobox', { name: '播放倍速' }), '1.5');
       await playerBar.getByRole('button', { name: '睡眠定时设置' }).click();
       const timer = playerBar.getByRole('combobox', { name: '睡眠定时' });
       await expect(timer).toBeVisible();
@@ -2152,7 +2169,7 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       await page.emulateMedia({ colorScheme: 'dark' });
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
       await page.screenshot({ scale: 'css', path: info.outputPath('audiobook-controls-dark.png') });
-      await timer.selectOption('15');
+      await chooseOption(timer, '15');
     }
     const [saveResponse] = await Promise.all([
       page.waitForResponse(
@@ -2241,7 +2258,8 @@ test('书架支持超过 100 本书的分页加载与服务端搜索筛选', asy
     await route.fulfill({ json: { items: entries(pageOneBooks), total: 101, has_more: true } });
   });
 
-  if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
+  if (info.project.name === 'mobile')
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
   else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
 
   const loadMore = page.getByRole('button', { name: '加载更多', exact: true });
@@ -2480,9 +2498,9 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     await panel.getByRole('button', { name, exact: true }).click();
     await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
     await capture('policy', '.music-library-manager form');
-    const mode = panel.getByLabel('外部侧车兼容');
+    const mode = panel.getByRole('combobox', { name: '外部侧车兼容' });
     const rules = panel.getByLabel('扫描忽略规则');
-    await mode.selectOption('off');
+    await chooseOption(mode, 'off');
     await rules.fill('*.nfo.txt');
     const save = () =>
       Promise.all([
@@ -2493,7 +2511,7 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     expect((await off.json()).external_metadata_mode).toBe('off');
     expect((await off.json()).ignore_patterns).toEqual(['*.nfo.txt']);
     await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
-    await mode.selectOption('sanitized');
+    await chooseOption(mode, 'sanitized');
     const [sanitized] = await save();
     expect((await sanitized.json()).external_metadata_mode).toBe('sanitized');
 
@@ -2555,7 +2573,7 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     await panel.getByRole('button', { name: '放弃草稿，载入最新配置', exact: true }).click();
     await expect(rules).toHaveValue('*.nfo.txt\nRelease.txt');
     await panel.getByRole('button', { name: '取消', exact: true }).click();
-    await queue.getByLabel('状态').selectOption('ignored');
+    await chooseOption(queue.getByRole('combobox', { name: '状态' }), 'ignored');
     await expect(queue.locator('details')).toHaveCount(2);
     await expect(queue.getByText('北岸手记/RELEASE.TXT', { exact: true })).toBeVisible();
 
@@ -2570,7 +2588,7 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
       { times: 1 },
     );
     try {
-      await queue.getByLabel('状态').selectOption('pending');
+      await chooseOption(queue.getByRole('combobox', { name: '状态' }), 'pending');
       await expect(queue.getByRole('status')).toHaveText('正在加载…');
     } finally {
       releaseQueue();
@@ -2591,7 +2609,10 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     const ebook = accordion.locator('details').filter({ hasText: '短篇.txt' });
     await ebook.locator('summary').click();
     await ebook.getByRole('button', { name: '作为电子书导入' }).click();
-    await expect(ebook.getByLabel('目标书目')).toHaveValue(/.+/);
+    await expect(ebook.getByRole('combobox', { name: '目标书目' })).toHaveAttribute(
+      'data-value',
+      /.+/,
+    );
     await capture('detail', '.book-intake-detail');
     await ebook.getByRole('button', { name: '确认导入' }).click();
     await expect(detail.getByRole('button', { name: '阅读', exact: true })).toBeVisible();
@@ -2807,7 +2828,7 @@ test('有声书章节批量编辑、音轨排序和隐藏章连播', async ({ pa
       await expect(editor.getByRole('region', { name: view, exact: true })).toBeVisible();
     }
 
-    if (isMobile) await page.getByLabel('浏览方式').selectOption('books');
+    if (isMobile) await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
     await openBookLibrary(page, id);
     await page.route(

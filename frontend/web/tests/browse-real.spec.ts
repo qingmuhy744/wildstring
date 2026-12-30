@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, test, section } from './helpers';
+import { waitForEntrance, chooseOption, audio, test, section } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_BROWSE_LIBRARY !== '1', '独立的连续浏览曲库夹具');
 
@@ -166,7 +166,7 @@ test('专辑与艺人远跳、角色及搜索切换重建字母分组', async ({
   await rail.getByRole('button', { name: '定位到 Z', exact: true }).click();
   await expect(page.locator('.album-card').first()).toContainText('最后专辑');
   await tab(page, '艺人');
-  await page.getByLabel('艺人参与角色').selectOption('artist');
+  await chooseOption(page.getByRole('combobox', { name: '艺人参与角色' }), 'artist');
   await rail.getByRole('button', { name: '定位到 Z', exact: true }).click();
   await expect(page.locator('.artist-card').first()).toContainText('最后艺人');
   await page.getByLabel('搜索曲库', { exact: true }).fill('北京');
@@ -362,6 +362,7 @@ test('曲目资料仅滚动正文，关闭最后一个模态窗口后恢复原�
   const close = dialog.getByRole('button', { name: '关闭曲目资料' });
   const heading = dialog.getByRole('heading', { name: '曲目资料', exact: true });
   const icon = close.locator('svg');
+  await waitForEntrance(dialog);
   const frame = (await dialog.boundingBox())!;
   const title = (await heading.boundingBox())!;
   const hit = (await close.boundingBox())!;

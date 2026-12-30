@@ -25,7 +25,7 @@
   gap: 0.5rem;
 }
 
-.book-intake .book-intake-header select {
+.book-intake .book-intake-header .ws-select {
   width: auto;
 }
 
@@ -59,7 +59,7 @@
 .book-intake-preview {
   margin: 0;
   padding: 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -70,18 +70,18 @@
   margin: 0;
 }
 
-.book-intake-confirm textarea,
-.book-intake-confirm select {
+.book-intake-confirm .ws-select {
+  width: 100%;
+}
+
+.book-intake-confirm textarea {
   width: 100%;
   min-width: 0;
   padding: 0.7rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   background-color: var(--surface-input);
   color: var(--text);
-}
-.book-intake-confirm select {
-  padding-right: 36px;
 }
 
 .book-intake-actions button,

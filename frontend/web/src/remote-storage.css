@@ -51,7 +51,7 @@
   flex-direction: column;
   min-width: 0;
 }
-.drive-server-grid :is(input, select) {
+.drive-server-grid :is(input) {
   min-height: 48px;
 }
 .drive-server-grid h3,
@@ -68,7 +68,7 @@
 .drive-server-grid meter {
   min-width: 60px;
   flex: 1;
-  height: 12px;
+  height: calc(var(--spacing) * 3);
 }
 .drive-server-grid meter::-webkit-meter-optimum-value {
   background: var(--accent);

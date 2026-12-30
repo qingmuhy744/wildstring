@@ -1,4 +1,12 @@
-import { openBookLibrary, audio, manageTab, section, test } from './helpers';
+import {
+  inspectOptions,
+  chooseOption,
+  openBookLibrary,
+  audio,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
@@ -72,7 +80,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await expect(accounts.getByRole('button', { name: '添加账号' })).toBeVisible();
   await accounts.getByRole('button', { name: '添加账号' }).click();
   await accounts.getByLabel('账号名称').fill(accountName);
-  await accounts.getByLabel('授权模式').selectOption('drive_readonly');
+  await chooseOption(accounts.getByRole('combobox', { name: '授权模式' }), 'drive_readonly');
   await accounts.getByLabel('Client ID').fill('browser-client-id');
   await accounts.getByLabel('Client secret').fill('browser-fixture-secret');
   await accounts.getByRole('button', { name: '保存账号' }).scrollIntoViewIfNeeded();
@@ -91,14 +99,18 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await cache.getByRole('button', { name: '保存缓存上限' }).click();
   await expect(accounts.getByText('缓存上限已保存。')).toBeVisible();
   const target = accounts.getByRole('form', { name: '播客存储' }).getByRole('combobox');
-  await expect(target.getByRole('option')).toHaveCount(1);
+  await inspectOptions(target, async (options) => {
+    await expect(options).toHaveCount(1);
+  });
   await cache.scrollIntoViewIfNeeded();
   await visual(page, info, 'vps');
   const music = page.getByRole('region', { name: '音乐库配置', exact: true });
   const musicName = `我的云端音乐 ${info.project.name}`;
   await music.getByRole('button', { name: '新建音乐库', exact: true }).click();
-  await music.getByLabel('存储后端').selectOption('gdrive');
-  await music.getByLabel('Google Drive 账号').selectOption({ label: accountName });
+  await chooseOption(music.getByRole('combobox', { name: '存储后端' }), 'gdrive');
+  await chooseOption(music.getByRole('combobox', { name: 'Google Drive 账号' }), {
+    label: accountName,
+  });
   await music.getByLabel('Drive 文件夹 ID').fill('cloud-music');
   await expect(music.getByLabel('本机缓存上限（MB）')).toHaveValue('2048');
   await music.getByLabel('库名称', { exact: true }).fill(musicName);
@@ -134,8 +146,10 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   const bookName = `我的云端书库 ${info.project.name}`;
   await manageTab(page, '书库与存储');
   await books.getByRole('button', { name: '新建书库', exact: true }).click();
-  await books.getByLabel('存储后端').selectOption('gdrive');
-  await books.getByLabel('Google Drive 账号').selectOption({ label: accountName });
+  await chooseOption(books.getByRole('combobox', { name: '存储后端' }), 'gdrive');
+  await chooseOption(books.getByRole('combobox', { name: 'Google Drive 账号' }), {
+    label: accountName,
+  });
   await books.getByLabel('Drive 文件夹 ID').fill('cloud-books');
   await books.getByRole('textbox', { name: '名称', exact: true }).fill(bookName);
   await books.getByRole('button', { name: '新建书库', exact: true }).click();
@@ -271,7 +285,7 @@ test('可写 Drive 书库直传多轨有声书，配对原文后重新同步保�
   await page.goto('/');
   await section(page, '书架');
   await openBookLibrary(page, library_id);
-  await page.getByLabel('上传目标').selectOption(library_id);
+  await chooseOption(page.getByRole('combobox', { name: '上传目标' }), library_id);
   page.once('dialog', (entry) => entry.accept());
   const upload = page.getByRole('button', { name: '上传有声书' });
   await expect(upload).toBeVisible();

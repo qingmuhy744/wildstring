@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { visibleInterval } from './visible-interval';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -70,15 +71,15 @@ export function StorageActions({
     }
   }
   return (
-    <div className="library-storage-actions">
-      <div className="button-row">
+    <ControlRow className="library-storage-actions">
+      <ControlRow className="button-row">
         {children}
         {!!library.sources?.length && (
           <button type="button" disabled={busy} onClick={() => void probe()}>
             {t(busy ? 'common.loading' : 'libraryStorage.probe')}
           </button>
         )}
-      </div>
+      </ControlRow>
       {error && <p role="alert">{error}</p>}
       {result && (
         <div role="status">
@@ -93,7 +94,7 @@ export function StorageActions({
           })}
         </div>
       )}
-    </div>
+    </ControlRow>
   );
 }
 
@@ -364,18 +365,20 @@ export function LibraryStorage({
         }}
       >
         <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
-        <select
+        <Select
+          aria-label={t('bookshelf.storage')}
           id={`${id}-mode`}
           value={mode}
           disabled={busy || moving}
-          onChange={(event) => {
-            setMode(event.target.value as 'copy' | 'hardlink');
+          onValueChange={(selectedValue) => {
+            setMode(selectedValue as 'copy' | 'hardlink');
             setReview(null);
           }}
-        >
-          <option value="copy">{t('bookshelf.copy')}</option>
-          <option value="hardlink">{t('bookshelf.hardlink')}</option>
-        </select>
+          items={[
+            { value: 'copy', label: t('bookshelf.copy') },
+            { value: 'hardlink', label: t('bookshelf.hardlink') },
+          ]}
+        />
         <label htmlFor={`${id}-target`}>{t('libraryStorage.newManagedDirLabel')}</label>
         <div className="library-storage-target">
           <input
@@ -408,7 +411,7 @@ export function LibraryStorage({
             busy={busy || moving}
           />
         )}
-        <div className="rebind-actions">
+        <ControlRow className="rebind-actions">
           <button
             type="submit"
             className={review ? 'primary' : undefined}
@@ -433,7 +436,7 @@ export function LibraryStorage({
               {t('musicRebind.cancelReview')}
             </button>
           )}
-        </div>
+        </ControlRow>
       </form>
       {picking && (
         <FolderPicker

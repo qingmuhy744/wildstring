@@ -1,4 +1,4 @@
-import { captureThemes, grantRole, login, section, manageTab } from './helpers';
+import { chooseOption, captureThemes, grantRole, login, section, manageTab } from './helpers';
 import { expect, test, type Page } from '@playwright/test';
 
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -41,7 +41,7 @@ test('所有者可调整播客搜索区域与成人内容过滤', async ({ page 
 
   await card.getByRole('button', { name: '移除美国' }).click();
   await card.getByRole('button', { name: '下移台湾' }).click();
-  await card.getByLabel('添加区域').selectOption('hk');
+  await chooseOption(card.getByRole('combobox', { name: '添加区域' }), 'hk');
   await card.getByRole('button', { name: '添加', exact: true }).click();
   await expect(regions.getByRole('listitem')).toHaveText([/中国大陆/, /台湾/, /香港/]);
   const explicit = card.getByRole('checkbox', { name: '从搜索结果中隐藏含成人内容的节目' });
@@ -126,7 +126,7 @@ test('节目管理忽略个人隐藏，读取失败不显示零计数，选库�
     await expect(all.getByRole('button', { name: '同步活跃节目' })).toHaveCount(0);
     const scoped = page.getByRole('region', { name: '节目管理' });
     const picker = page.getByRole('combobox', { name: '选择播客库' });
-    await picker.selectOption(library.id);
+    await chooseOption(picker, library.id);
     await expect(scoped.getByText('午后广播测试')).toHaveCount(0);
     await expect(scoped.getByRole('button', { name: '全部 (0)' })).toBeVisible();
     const addition = await page.request.post('/api/v1/podcasts?library_id=' + library.id, {
@@ -134,19 +134,19 @@ test('节目管理忽略个人隐藏，读取失败不显示零计数，选库�
       data: { feed_url: feed.podcast.feed_url },
     });
     expect(addition.ok()).toBeTruthy();
-    await picker.selectOption('');
+    await chooseOption(picker, '');
     await expect(all.getByText('午后广播测试')).toHaveCount(1);
     await expect(all.getByText(/试听与访谈 · 年度选集/)).toBeVisible();
     await captureThemes(page, all, info, 'all-shows', { viewport: true });
     await page.setViewportSize({ width: 900, height: 720 });
-    await picker.selectOption(library.id);
+    await chooseOption(picker, library.id);
     await expect(scoped.getByRole('button', { name: '立即同步' })).toBeVisible();
     await captureThemes(page, scoped, info, 'library-shows-narrow', { viewport: true });
     await scoped.getByRole('button', { name: '午后广播测试的更多操作' }).click();
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('menuitem', { name: '从库中移除' }).click();
     await expect(scoped.getByRole('button', { name: '全部 (0)' })).toBeVisible();
-    await picker.selectOption('family');
+    await chooseOption(picker, 'family');
     await expect(scoped.getByText('午后广播测试')).toBeVisible();
   } finally {
     await display(true);

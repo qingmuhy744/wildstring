@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, type Lyrics } from './api';
@@ -278,7 +279,7 @@ export function LyricsAlignment({
     (!jobId && timed && !revision && text === source?.text);
   return (
     <section className="lyrics-alignment" aria-label={t('lyricsAlignment.title')} aria-busy={busy}>
-      <div className="alignment-controls">
+      <ControlRow className="alignment-controls">
         <strong>{t('lyricsAlignment.title')}</strong>
         {preview && jobId !== 'manual' && (
           <button type="button" className="text-button" onClick={reset} disabled={busy}>
@@ -288,7 +289,7 @@ export function LyricsAlignment({
         <button type="button" className="text-button" onClick={close} disabled={busy}>
           {t(preview ? 'lyricsAlignment.keep' : 'lyricsAlignment.back')}
         </button>
-      </div>
+      </ControlRow>
       {busy && <p role="status">{t('lyricsEditor.processing')}</p>}
       {error && (
         <p role="alert" className="error">
@@ -306,7 +307,7 @@ export function LyricsAlignment({
         </p>
       )}
       {job && !preview && (
-        <div role="status" className="alignment-controls">
+        <ControlRow role="status" className="alignment-controls">
           <span>{t(`lyricsAlignment.${job.status}`)}</span>
           {job.worker_name && <span>{job.worker_name}</span>}
           {['separating', 'aligning'].includes(job.stage) && (
@@ -347,50 +348,54 @@ export function LyricsAlignment({
               {t('lyricsAlignment.restart')}
             </button>
           )}
-        </div>
+        </ControlRow>
       )}
       {differentDraft && <p role="alert">{t('lyricsAlignment.newDraft')}</p>}
       {source && !jobId && !revision && !text?.trim() && !busy && (
         <p>{t('lyricsAlignment.empty')}</p>
       )}
       {source && (job?.status === 'queued' || (!jobId && (revision || text?.trim()))) && (
-        <div className="alignment-controls">
+        <ControlRow className="alignment-controls">
           {!owner || workers.length ? (
             <>
               {owner && (
                 <label>
                   {t('lyricsAlignment.schedule')}
-                  <select
+                  <Select
+                    aria-label={t('lyricsAlignment.schedule')}
                     value={mode}
                     disabled={busy}
-                    onChange={(e) => setMode(e.target.value as Mode)}
-                  >
-                    <option value="after_episode">{t('lyricsAlignment.after_episode')}</option>
-                    <option value="after_chunk" disabled={!workers.some((w) => w.after_chunk)}>
-                      {t('lyricsAlignment.after_chunk')}
-                    </option>
-                    <option value="dedicated">{t('lyricsAlignment.dedicated')}</option>
-                  </select>
+                    onValueChange={(selectedValue) => setMode(selectedValue as Mode)}
+                    items={[
+                      { value: 'after_episode', label: t('lyricsAlignment.after_episode') },
+                      {
+                        value: 'after_chunk',
+                        label: t('lyricsAlignment.after_chunk'),
+                        disabled: !workers.some((w) => w.after_chunk),
+                      },
+                      { value: 'dedicated', label: t('lyricsAlignment.dedicated') },
+                    ]}
+                  />
                 </label>
               )}
               {owner && mode === 'dedicated' && (
                 <label>
                   {t('lyricsAlignment.worker')}
-                  <select
+                  <Select
+                    aria-label={t('lyricsAlignment.worker')}
                     value={worker}
                     disabled={busy}
-                    onChange={(e) => setWorker(e.target.value)}
-                  >
-                    {!workers.some((w) => w.id === worker) && (
-                      <option value="">{t('lyricsAlignment.choose')}</option>
-                    )}
-                    {workers.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.name}
-                        {!w.online ? t('lyricsAlignment.offline') : ''}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setWorker}
+                    items={[
+                      ...(!workers.some((w) => w.id === worker)
+                        ? [{ value: '', label: t('lyricsAlignment.choose') }]
+                        : []),
+                      ...workers.map((w) => ({
+                        value: w.id,
+                        label: `${w.name}${!w.online ? t('lyricsAlignment.offline') : ''}`,
+                      })),
+                    ]}
+                  />
                 </label>
               )}
               {!supported && <span>{t('lyricsAlignment.unsupported')}</span>}
@@ -415,10 +420,10 @@ export function LyricsAlignment({
               </>
             )
           )}
-        </div>
+        </ControlRow>
       )}
       {showOffset && (
-        <div className="alignment-controls">
+        <ControlRow className="alignment-controls">
           <label>
             {t('lyricsAlignment.offset')}
             <input
@@ -435,12 +440,12 @@ export function LyricsAlignment({
           >
             {t('lyricsAlignment.shift')}
           </button>
-        </div>
+        </ControlRow>
       )}
       {preview && (
         <>
           {preview.suggested_offset_ms !== null && (
-            <div className="alignment-controls">
+            <ControlRow className="alignment-controls">
               <span>
                 {t('lyricsAlignment.suggestion', { offset: preview.suggested_offset_ms })}
               </span>
@@ -468,7 +473,7 @@ export function LyricsAlignment({
                     : 'lyricsAlignment.realign',
                 )}
               </button>
-            </div>
+            </ControlRow>
           )}
           <p>
             {t('lyricsAlignment.diff', {
@@ -534,7 +539,7 @@ export function LyricsAlignment({
               </li>
             ))}
           </ol>
-          <div className="alignment-controls">
+          <ControlRow className="alignment-controls">
             <button
               type="button"
               className="primary"
@@ -551,7 +556,7 @@ export function LyricsAlignment({
                   : 'lyricsAlignment.apply',
               )}
             </button>
-          </div>
+          </ControlRow>
         </>
       )}
     </section>

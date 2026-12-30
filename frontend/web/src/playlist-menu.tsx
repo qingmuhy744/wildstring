@@ -1,12 +1,10 @@
-import { useContextMenu } from './context-menu';
+import { CollectionMenu, type MenuAction } from './ui/overlays';
 import { useTranslation } from 'react-i18next';
 import type { Playlist } from './api';
-import { Icon } from './icons';
 
 export function PlaylistMenu({
   playlist,
-  x,
-  y,
+  anchor,
   following,
   onClose,
   onOpen,
@@ -15,8 +13,7 @@ export function PlaylistMenu({
   onFollow,
 }: {
   playlist: Playlist;
-  x: number;
-  y: number;
+  anchor: HTMLElement | DOMRect;
   following: boolean;
   onClose: () => void;
   onOpen: () => void;
@@ -25,39 +22,26 @@ export function PlaylistMenu({
   onFollow: () => void;
 }) {
   const { t } = useTranslation();
-  const menu = useContextMenu(onClose);
+  const actions: MenuAction[] = [
+    { label: t('playlistMenu.open'), icon: 'playlist', run: onOpen },
+    {
+      label: t(following ? 'playlistMenu.disableAutoDownload' : 'playlistMenu.enableAutoDownload'),
+      icon: 'download',
+      run: onFollow,
+    },
+  ];
+  if (playlist.kind !== 'favorites')
+    actions.push(
+      { label: t('playlistMenu.edit'), icon: 'edit', run: onEdit },
+      { label: t('playlistMenu.delete'), icon: 'remove', danger: true, run: onDelete },
+    );
   return (
-    <div
-      className="playlist-context"
-      role="menu"
-      aria-label={t('playlistMenu.ariaLabel', { name: playlist.name })}
-      ref={menu}
-      style={{
-        left: Math.max(8, Math.min(x, window.innerWidth - 228)),
-        top: Math.max(8, Math.min(y, window.innerHeight - 260)),
-      }}
-    >
-      <strong>{playlist.name}</strong>
-      <button role="menuitem" onClick={onOpen}>
-        <Icon name="playlist" />
-        {t('playlistMenu.open')}
-      </button>
-      <button role="menuitem" onClick={onFollow}>
-        <Icon name="download" />
-        {following ? t('playlistMenu.disableAutoDownload') : t('playlistMenu.enableAutoDownload')}
-      </button>
-      {playlist.kind !== 'favorites' && (
-        <>
-          <button role="menuitem" onClick={onEdit}>
-            <Icon name="edit" />
-            {t('playlistMenu.edit')}
-          </button>
-          <button role="menuitem" className="error" onClick={onDelete}>
-            <Icon name="remove" />
-            {t('playlistMenu.delete')}
-          </button>
-        </>
-      )}
-    </div>
+    <CollectionMenu
+      label={t('playlistMenu.ariaLabel', { name: playlist.name })}
+      title={playlist.name}
+      anchor={anchor}
+      actions={actions}
+      onClose={onClose}
+    />
   );
 }

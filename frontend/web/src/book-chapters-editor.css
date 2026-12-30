@@ -4,21 +4,11 @@
   max-block-size: calc(100dvh - 2rem);
   padding: 0;
   overflow: hidden;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: var(--modal-shadow);
 }
 
 .book-chapter-dialog[open] {
   display: flex;
   flex-direction: column;
-}
-
-.book-chapter-dialog::backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
 }
 
 .book-editor-tabs,
@@ -31,9 +21,6 @@
   margin: 0;
   font-family: var(--font-display);
   font-weight: 600;
-}
-
-.book-editor-column h3 {
   font-size: 1.05rem;
 }
 
@@ -71,7 +58,7 @@
   border-inline-start: 1px solid var(--border);
 }
 
-.book-editor-tabs.book-segmented {
+.book-editor-tabs {
   display: none;
 }
 
@@ -109,7 +96,7 @@
   max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
@@ -133,7 +120,7 @@
   display: grid;
   gap: 0.375rem;
   padding: 0.5rem;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
 }
 
@@ -166,7 +153,7 @@
 }
 
 @media (max-width: 760px) {
-  .book-editor-tabs.book-segmented {
+  .book-editor-tabs {
     display: flex;
   }
 

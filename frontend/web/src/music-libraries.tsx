@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { InitialMember } from './sharing-access';
 import { hasRole, useSpaces, type Role } from './sharing';
 import { MusicUploader } from './music-uploader';
@@ -480,15 +481,19 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               {!editing && (
                 <>
                   <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
-                  <select
+                  <Select
+                    aria-label={t('bookshelf.storage')}
                     id={`${id}-mode`}
                     value={storageMode}
                     disabled={formLocked}
-                    onChange={(event) => setStorageMode(event.target.value as 'copy' | 'hardlink')}
-                  >
-                    <option value="copy">{t('bookshelf.copy')}</option>
-                    <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                  </select>
+                    onValueChange={(selectedValue) =>
+                      setStorageMode(selectedValue as 'copy' | 'hardlink')
+                    }
+                    items={[
+                      { value: 'copy', label: t('bookshelf.copy') },
+                      { value: 'hardlink', label: t('bookshelf.hardlink') },
+                    ]}
+                  />
                   <label htmlFor={`${id}-managed`}>{t('musicLibraries.managedDirLabel')}</label>
                   <input
                     id={`${id}-managed`}
@@ -543,7 +548,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                   {enabledChanged && (
                     <fieldset>
                       <legend>{t('editRecovery.confirmEnabled')}</legend>
-                      <div className="edit-recovery-actions">
+                      <ControlRow size="lg" className="edit-recovery-actions">
                         {[true, false].map((enabled) => (
                           <button
                             key={String(enabled)}
@@ -555,10 +560,10 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                             {t(enabled ? 'editRecovery.enabled' : 'editRecovery.disabled')}
                           </button>
                         ))}
-                      </div>
+                      </ControlRow>
                     </fieldset>
                   )}
-                  <div className="edit-recovery-actions">
+                  <ControlRow size="lg" className="edit-recovery-actions">
                     <button
                       type="button"
                       className="primary"
@@ -576,12 +581,12 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                     >
                       {t('editRecovery.discardConfig')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </>
               )}
             </RecoveryPanel>
           )}
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             {!recovery && (
               <button type="submit" className="primary" disabled={formLocked}>
                 {busy ? t('musicLibraries.saving') : t('musicLibraries.saveLibrary')}
@@ -594,7 +599,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
             >
               {t('common.cancel')}
             </button>
-          </div>
+          </ControlRow>
         </form>
       )}
       {picker && (
@@ -625,7 +630,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
           <h3 className="library-detail-title" tabIndex={-1} ref={viewTitle}>
             {selected.name}
           </h3>
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             {canScan(selected) && (
               <button
                 type="button"
@@ -646,7 +651,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
             <button type="button" disabled={busy} onClick={() => show('edit', selected)}>
               {t('libraryLifecycle.edit')}
             </button>
-          </div>
+          </ControlRow>
           <dl className="library-overview">
             <dt>{t('libraryLifecycle.state')}</dt>
             <dd>
@@ -685,11 +690,11 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
           ) : (
             <LibraryStorage key={selected.id} library={selected} onChanged={load} />
           )}
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             <button type="button" disabled={busy} onClick={() => void toggleEnabled(selected)}>
               {toggleLabel(selected)}
             </button>
-          </div>
+          </ControlRow>
           <section className="book-library-section" aria-labelledby={`${id}-danger`}>
             <h3 id={`${id}-danger`}>{t('bookshelf.dangerActions')}</h3>
             <button

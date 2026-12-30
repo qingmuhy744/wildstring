@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -131,21 +132,22 @@ export function PodcastSearchSettings() {
           <div className="podcast-search-settings-add">
             <label>
               <span>{t('podcastSearchSettings.addRegionLabel')}</span>
-              <select
+              <Select
+                aria-label={t('podcastSearchSettings.addRegionLabel')}
                 value={adding}
                 disabled={busy || regions.length >= saved.max_regions}
-                onChange={(event) => setAdding(event.target.value)}
-              >
-                <option value="">{t('podcastSearchSettings.selectRegionPrompt')}</option>
-                {available.map((code) => (
-                  <option key={code} value={code}>
-                    {t('podcastSearchSettings.regionOption', {
+                onValueChange={setAdding}
+                items={[
+                  { value: '', label: t('podcastSearchSettings.selectRegionPrompt') },
+                  ...available.map((code) => ({
+                    value: code,
+                    label: t('podcastSearchSettings.regionOption', {
                       region: regionName(code),
                       code: code.toUpperCase(),
-                    })}
-                  </option>
-                ))}
-              </select>
+                    }),
+                  })),
+                ]}
+              />
             </label>
             <button
               type="button"
@@ -177,14 +179,14 @@ export function PodcastSearchSettings() {
             <span>{t('podcastSearchSettings.filterExplicit')}</span>
           </label>
           <p className="muted">{t('podcastSearchSettings.filterExplicitHelp')}</p>
-          <div className="podcast-search-settings-actions">
+          <ControlRow className="podcast-search-settings-actions">
             <button type="button" disabled={busy} onClick={() => void save(regions)}>
               {busy ? t('podcastSearchSettings.saving') : t('podcastSearchSettings.saveButton')}
             </button>
             <button type="button" disabled={busy} onClick={() => void save(null)}>
               {t('podcastSearchSettings.restoreDefault')}
             </button>
-          </div>
+          </ControlRow>
         </>
       )}
       {message && <p role="status">{message}</p>}

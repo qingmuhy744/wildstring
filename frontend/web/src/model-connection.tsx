@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useTranslation } from 'react-i18next';
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
@@ -128,27 +129,25 @@ export function ModelConnectionChoice({
       <div className="model-connection-label">
         <label>
           {!compact && <HelpLabel text={t('modelConnection.help')}>{text}</HelpLabel>}
-          <select
+          <Select
             aria-label={text}
             value={value}
             disabled={disabled}
-            onChange={(event) => onChange(event.target.value)}
-          >
-            {!modelsOnly && <option value="local">{t('modelConnection.local')}</option>}
-            {items
-              .filter((item) => item.enabled || item.id === value)
-              .map((item) => (
-                <option key={item.id} value={item.id} disabled={!item.enabled}>
-                  {connectionLabel(item)}
-                  {item.enabled ? '' : t('modelConnection.disabled')}
-                </option>
-              ))}
-            {value !== 'local' && !selected && (
-              <option value={value} disabled>
-                {t('modelConnection.unavailable')}
-              </option>
-            )}
-          </select>
+            onValueChange={onChange}
+            items={[
+              ...(!modelsOnly ? [{ value: 'local', label: t('modelConnection.local') }] : []),
+              ...items
+                .filter((item) => item.enabled || item.id === value)
+                .map((item) => ({
+                  value: item.id,
+                  label: `${connectionLabel(item)}${item.enabled ? '' : t('modelConnection.disabled')}`,
+                  disabled: !item.enabled,
+                })),
+              ...(value !== 'local' && !selected
+                ? [{ value: value, label: t('modelConnection.unavailable'), disabled: true }]
+                : []),
+            ]}
+          />
         </label>
         {compact && selected && access.remaining != null && (
           <span

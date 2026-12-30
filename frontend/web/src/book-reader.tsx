@@ -1,3 +1,5 @@
+import { indicatorSpring } from './ui/motion';
+import { ControlRow, Select } from './ui/controls';
 import { useModelConnections } from './model-connection';
 import {
   useCheckpoint,
@@ -8,7 +10,7 @@ import {
   type BookAudioSession,
 } from './book-session';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { useOverlayMotion } from './overlay-motion';
+import { useOverlayMotion } from './ui/motion';
 import {
   useEffect,
   useLayoutEffect,
@@ -95,7 +97,7 @@ export function BookAlignmentNotice({
           percent: Math.round(progress.overall_ratio * 100),
         })}
       </span>
-      <div className="book-align-actions">
+      <ControlRow className="book-align-actions">
         <button type="button" onClick={onAlign} disabled={disabled}>
           {method === 'ratio'
             ? t('bookshelf.alignRatio', { percent: Math.round(progress.overall_ratio * 100) })
@@ -106,7 +108,7 @@ export function BookAlignmentNotice({
         <button type="button" onClick={onDismiss}>
           {dismissLabel ?? t('bookshelf.alignIgnore')}
         </button>
-      </div>
+      </ControlRow>
     </div>
   );
 }
@@ -573,7 +575,11 @@ export function BookReader({
   const [draftColor, setDraftColor] = useState<Color>('amber');
   const [customColor, setCustomColor] = useState<CustomColor>(() => {
     const stored = localStorage.getItem(CUSTOM_COLOR_KEY) || '';
-    return isCustomColor(stored) ? stored : '#b6845c';
+    return isCustomColor(stored)
+      ? stored
+      : (getComputedStyle(document.documentElement)
+          .getPropertyValue('--annotation-custom')
+          .trim() as CustomColor);
   });
   const [draftNote, setDraftNote] = useState('');
   const [activeMark, setActiveMark] = useState<{
@@ -871,13 +877,15 @@ export function BookReader({
       range.setEnd(pos.node, end);
     } else range.selectNode(block);
     const rect = range.getBoundingClientRect();
+    // Range rectangles include the window's entrance transform. Scroll offsets don't.
+    const scale = viewport.offsetWidth ? box.width / viewport.offsetWidth : 1;
     if (mode === 'paginated') {
       const column = Math.floor(
-        (viewport.scrollLeft + rect.left - box.left + 1) / viewport.clientWidth,
+        (viewport.scrollLeft + (rect.left - box.left) / scale + 1) / viewport.clientWidth,
       );
       viewport.scrollLeft = Math.max(0, column * viewport.clientWidth);
     } else {
-      viewport.scrollTop += rect.top - box.top;
+      viewport.scrollTop += (rect.top - box.top) / scale;
     }
     restoredViewport.current = {
       left: viewport.scrollLeft,
@@ -1329,7 +1337,12 @@ export function BookReader({
             )}
             <strong className="book-reader-title">{book.title}</strong>
           </div>
-          <div className="book-reader-top-end" role="toolbar" aria-label={t('bookshelf.read')}>
+          <ControlRow
+            size="md"
+            className="book-reader-top-end"
+            role="toolbar"
+            aria-label={t('bookshelf.read')}
+          >
             <div
               className="book-segmented reader-mode"
               role="group"
@@ -1346,7 +1359,7 @@ export function BookReader({
                     layoutId="reader-mode"
                     layoutDependency={mode}
                     aria-hidden="true"
-                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    transition={indicatorSpring}
                   />
                 )}
                 {t('bookshelf.scroll')}
@@ -1362,7 +1375,7 @@ export function BookReader({
                     layoutId="reader-mode"
                     layoutDependency={mode}
                     aria-hidden="true"
-                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    transition={indicatorSpring}
                   />
                 )}
                 {t('bookshelf.pages')}
@@ -1430,7 +1443,7 @@ export function BookReader({
                 {t('bookshelf.listen')}
               </button>
             )}
-          </div>
+          </ControlRow>
         </div>
       </header>
       {readingMatch && (
@@ -1642,7 +1655,7 @@ export function BookReader({
                               >
                                 {annotation.selected_text}
                               </button>
-                              <div className="book-annotation-card-actions">
+                              <ControlRow className="book-annotation-card-actions">
                                 <button
                                   type="button"
                                   className="bookshelf-note-edit"
@@ -1665,7 +1678,7 @@ export function BookReader({
                                 >
                                   {t('bookshelf.delete')}
                                 </button>
-                              </div>
+                              </ControlRow>
                             </div>
                             {editingAnnId === annotation.id ? (
                               <form
@@ -1687,14 +1700,14 @@ export function BookReader({
                                   editingAnnNote,
                                   setEditingAnnNote,
                                 )}
-                                <div className="book-annotation-editor-actions">
+                                <ControlRow size="sm" className="book-annotation-editor-actions">
                                   <button type="button" onClick={() => setEditingAnnId(null)}>
                                     {t('bookshelf.cancel')}
                                   </button>
                                   <button type="submit" className="primary">
                                     {t('bookshelf.save')}
                                   </button>
-                                </div>
+                                </ControlRow>
                               </form>
                             ) : annotation.note ? (
                               <p className="book-annotation-note">{annotation.note}</p>
@@ -1773,7 +1786,7 @@ export function BookReader({
                 <div className="book-appearance-panel">
                   <strong>{t('bookshelf.appearance')}</strong>
                   <div className="book-type-font">
-                    <select
+                    <Select
                       aria-label={t('bookshelf.font')}
                       value={
                         font.startsWith('custom:') &&
@@ -1781,16 +1794,16 @@ export function BookReader({
                           ? 'serif'
                           : font
                       }
-                      onChange={(event) => changeType({ font: event.target.value })}
-                    >
-                      <option value="serif">{t('bookshelf.serif')}</option>
-                      <option value="sans-serif">{t('bookshelf.sans')}</option>
-                      {fontsData.items.map((item) => (
-                        <option key={item.id} value={`custom:${item.id}`}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(selectedValue) => changeType({ font: selectedValue })}
+                      items={[
+                        { value: 'serif', label: t('bookshelf.serif') },
+                        { value: 'sans-serif', label: t('bookshelf.sans') },
+                        ...fontsData.items.map((item) => ({
+                          value: `custom:${item.id}`,
+                          label: item.name,
+                        })),
+                      ]}
+                    />
                     <button
                       type="button"
                       aria-pressed={dark}
@@ -1896,7 +1909,8 @@ export function BookReader({
           )}
         </AnimatePresence>
         {selection && (
-          <div
+          <ControlRow
+            size="sm"
             className={`book-highlight-bar is-${selection.anchor.placement}${draftNoteMode ? ' is-composing' : ''}`}
             style={{ left: `${selection.anchor.x}px`, top: `${selection.anchor.y}px` }}
             role="toolbar"
@@ -1911,7 +1925,7 @@ export function BookReader({
                 }}
               >
                 {annotationFields(draftColor, setDraftColor, draftNote, setDraftNote, true)}
-                <div className="book-annotation-editor-actions">
+                <ControlRow size="sm" className="book-annotation-editor-actions">
                   <button
                     type="button"
                     onClick={() => {
@@ -1924,7 +1938,7 @@ export function BookReader({
                   <button type="submit" className="primary">
                     {t('bookshelf.save')}
                   </button>
-                </div>
+                </ControlRow>
               </form>
             ) : (
               <>
@@ -1991,10 +2005,11 @@ export function BookReader({
                 )}
               </>
             )}
-          </div>
+          </ControlRow>
         )}
         {!selection && activeMark && (
-          <div
+          <ControlRow
+            size="sm"
             className={`book-highlight-bar is-${activeMark.anchor.placement} is-composing`}
             style={{ left: `${activeMark.anchor.x}px`, top: `${activeMark.anchor.y}px` }}
             role="dialog"
@@ -2017,7 +2032,7 @@ export function BookReader({
                 editingAnnNote,
                 setEditingAnnNote,
               )}
-              <div className="book-annotation-editor-actions">
+              <ControlRow size="sm" className="book-annotation-editor-actions">
                 <button
                   type="button"
                   onClick={() => void removeAnnotation(activeMark.annotation.id)}
@@ -2030,9 +2045,9 @@ export function BookReader({
                 <button type="submit" className="primary">
                   {t('bookshelf.save')}
                 </button>
-              </div>
+              </ControlRow>
             </form>
-          </div>
+          </ControlRow>
         )}
         <div
           ref={scroll}

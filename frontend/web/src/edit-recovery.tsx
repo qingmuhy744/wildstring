@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, NetworkError } from './api';
@@ -185,7 +186,12 @@ export function FieldChoices({
           {detail?.(key)}
         </FieldComparison>
       ))}
-      <div className="edit-recovery-actions" role="group" aria-label={group.map(label).join(' / ')}>
+      <ControlRow
+        size="lg"
+        className="edit-recovery-actions"
+        role="group"
+        aria-label={group.map(label).join(' / ')}
+      >
         {(['mine', 'server'] as const).map((choice) => (
           <button
             key={choice}
@@ -197,7 +203,7 @@ export function FieldChoices({
             {t(`editRecovery.choose.${choice}`, { field: group.map(label).join(' / ') })}
           </button>
         ))}
-      </div>
+      </ControlRow>
     </div>
   ));
 }

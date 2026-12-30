@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
@@ -296,7 +297,7 @@ export function PodcastTranscript({
   }, [segments, position, following]);
   return (
     <section className="episode-transcript" aria-label={t('podcastStage.transcript')}>
-      <div className="transcript-toolbar" aria-busy={actionBusy}>
+      <ControlRow className="transcript-toolbar" aria-busy={actionBusy}>
         {segments && <strong>{t('podcastStage.speakers', { count: speakers.length })}</strong>}
         {onLoad && (
           <input
@@ -424,25 +425,22 @@ export function PodcastTranscript({
               onChange={(e) => setQuery(e.target.value)}
             />
             {speakers.length > 1 && (
-              <select
+              <Select
                 aria-label={t('podcastStage.speakerFilter')}
                 value={speaker}
-                onChange={(e) => setSpeaker(e.target.value)}
-              >
-                <option value="">{t('podcastStage.allSpeakers')}</option>
-                {speakers.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setSpeaker}
+                items={[
+                  { value: '', label: t('podcastStage.allSpeakers') },
+                  ...speakers.map((s) => ({ value: s, label: s })),
+                ]}
+              />
             )}
             <span className="tnum" role="status">
               {t('podcastStage.matches', { count: segments.length })}
             </span>
           </div>
         )}
-      </div>
+      </ControlRow>
       {finding && segments?.length === 0 && <p>{t('podcastStage.noneFound')}</p>}
       {error && <p role="alert">{t('podcastStage.fileError')}</p>}
       {!error && remoteError && (

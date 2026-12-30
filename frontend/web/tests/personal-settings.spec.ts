@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
+  chooseOption,
   login,
   grantRole,
   manageTab,
@@ -219,9 +220,15 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
       .filter({ hasText: /^(全部歌曲|专辑)$/ })
       .first(),
   ).toContainText('专辑');
-  await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('large');
+  await expect(settings.getByRole('combobox', { name: '歌曲列表大小' })).toHaveAttribute(
+    'data-value',
+    'large',
+  );
   await personalCategory(page, 'downloads');
-  await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('192');
+  await expect(page.getByRole('combobox', { name: '默认下载音质', exact: true })).toHaveAttribute(
+    'data-value',
+    '192',
+  );
   await leaveSettings(page);
   await section(page, '管理中心');
   await expect(sidebar.getByRole('button', { name: '播客', exact: true })).toHaveCount(0);
@@ -237,11 +244,17 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   settings = await personalSettings(page, 'appearance');
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
   await expect(settings.getByRole('radio', { name: '跟随系统' })).toBeChecked();
-  await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('medium');
+  await expect(settings.getByRole('combobox', { name: '歌曲列表大小' })).toHaveAttribute(
+    'data-value',
+    'medium',
+  );
   await settings.getByRole('radio', { name: '浅色' }).check();
   await personalCategory(page, 'downloads');
-  await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('0');
-  await page.getByLabel('默认下载音质', { exact: true }).selectOption('320');
+  await expect(page.getByRole('combobox', { name: '默认下载音质', exact: true })).toHaveAttribute(
+    'data-value',
+    '0',
+  );
+  await chooseOption(page.getByRole('combobox', { name: '默认下载音质', exact: true }), '320');
   await leaveSettings(page);
   await signOut(page);
   await signIn(page, 'admin', 'disposable-browser-test-password');
@@ -253,7 +266,13 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await settings.getByRole('button', { name: '恢复默认', exact: true }).click();
   await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
   await expect(settings.getByRole('radio', { name: '深色' })).toBeChecked();
-  await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('large');
+  await expect(settings.getByRole('combobox', { name: '歌曲列表大小' })).toHaveAttribute(
+    'data-value',
+    'large',
+  );
   await personalCategory(page, 'downloads');
-  await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('192');
+  await expect(page.getByRole('combobox', { name: '默认下载音质', exact: true })).toHaveAttribute(
+    'data-value',
+    '192',
+  );
 });

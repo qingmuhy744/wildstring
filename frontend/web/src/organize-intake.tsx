@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -124,18 +125,16 @@ export function OrganizeIntake({
           {book && (
             <>
               {books && books.length > 1 && (
-                <select
+                <Select
                   className="organize-book-select tnum"
                   aria-label={t('organizeIntake.books')}
                   value={book.id}
-                  onChange={(event) => setBookId(event.target.value)}
-                >
-                  {books.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.pending_skipped_count ?? 0})
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={setBookId}
+                  items={books.map((item) => ({
+                    value: item.id,
+                    label: `${item.name} (${item.pending_skipped_count ?? 0})`,
+                  }))}
+                />
               )}
               <BookIntakeQueue
                 key={book.id}

@@ -25,6 +25,9 @@
   .ws-tab:is([aria-selected='true'], :enabled:hover) {
     color: var(--text);
   }
+  .ws-tab[aria-selected='true'] {
+    font-weight: 600;
+  }
   .ws-tab:focus-visible {
     outline-offset: -2px;
   }
@@ -52,4 +55,17 @@
   .ws-state[data-state='error'] strong {
     color: var(--danger);
   }
+}
+
+/* Only actionable controls intercept gestures over a passive notice. */
+[data-sonner-toast] button {
+  pointer-events: auto;
+}
+.feedback-toast button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--accent-text);
+  min-block-size: var(--control-sm);
 }

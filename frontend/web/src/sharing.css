@@ -13,13 +13,12 @@
   line-height: 1.6;
 }
 .sharing-stack :is(input:not([type='checkbox']), textarea),
-.sharing-line select,
 .bookshelf-heading .book-upload-target {
   color: var(--text);
   font: inherit;
   background-color: var(--surface-input);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding-block: 8px;
   padding-inline-start: 12px;
   max-width: 100%;
@@ -96,14 +95,11 @@
 .playlist-editor.sharing-dialog .scroll-dialog-body > label {
   margin: 0;
   gap: 4px;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .playlist-editor.sharing-dialog .scroll-dialog-body > label.sharing-line {
   flex-direction: row;
   gap: 8px;
-}
-.sharing-stack > .sharing-line > select {
-  padding-inline-end: 36px;
 }
 .sharing-dialog .scroll-dialog-body > * {
   flex-shrink: 0;
@@ -124,12 +120,12 @@
   border-top: 1px solid var(--border);
 }
 .space-switch strong {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .space-switch input {
   width: 18px;
-  height: 18px;
+  height: calc(var(--spacing) * 4.5);
   margin: 0;
 }
 .storage-space + .storage-space {
@@ -143,7 +139,7 @@
   aspect-ratio: 1;
   flex: none;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   background: var(--surface-subtle);
 }
@@ -181,12 +177,12 @@
 }
 .storage-confirm input {
   width: 16px;
-  height: 16px;
+  height: var(--icon-size);
   margin: 0;
 }
 .storage-confirm .muted {
   padding-inline-start: 24px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .podcast-library-create {
   align-items: end;

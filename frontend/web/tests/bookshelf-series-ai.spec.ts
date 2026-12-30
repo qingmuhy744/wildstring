@@ -1,4 +1,12 @@
-import { openBookLibrary, login, manageTab, section, test } from './helpers';
+import {
+  inspectOptions,
+  chooseOption,
+  openBookLibrary,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -193,13 +201,15 @@ test('书架默认折叠系列，可展开、返回、筛选和平铺', async ({
   await page.getByRole('button', { name: /返回书架/ }).click();
   await expect(card).toBeVisible();
 
-  const filter = page.getByLabel('全部系列');
-  await expect(filter.locator('option', { hasText: `${series} (3)` })).toBeAttached();
+  const filter = page.getByRole('combobox', { name: '全部系列' });
+  await inspectOptions(filter, async (options) => {
+    await expect(options.filter({ hasText: `${series} (3)` })).toBeAttached();
+  });
   await page.getByRole('searchbox', { name: '查找书籍' }).fill('远方车站');
   await expect(listTitles).toHaveText(['远方车站']);
-  await filter.selectOption(series);
+  await chooseOption(filter, series);
   await expect(listTitles).toHaveText(titles);
-  await filter.selectOption('');
+  await chooseOption(filter, '');
   await page.getByRole('button', { name: '平铺全部' }).click();
   await expect(listTitles).toHaveCount(4);
   await page.getByRole('button', { name: '按系列' }).click();

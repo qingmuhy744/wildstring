@@ -29,7 +29,7 @@
   justify-content: center;
   gap: 16px;
 }
-.pdf-reader :is(button, select) {
+.pdf-reader :is(button) {
   min-height: 36px;
   min-width: 36px;
   padding: 4px 10px;
@@ -103,7 +103,7 @@
   text-align: start;
   width: 100%;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   color: var(--text);
   padding: 8px 10px;
@@ -158,7 +158,7 @@
   color: var(--text);
   box-shadow: var(--modal-shadow);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 .pdf-contents > div:first-child,
@@ -179,7 +179,7 @@
   min-height: 42px;
   font-size: 0.875rem;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
 }

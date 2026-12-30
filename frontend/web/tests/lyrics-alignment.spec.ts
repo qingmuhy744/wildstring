@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { audio, captureThemes, login, test } from './helpers';
+import { chooseOption, audio, captureThemes, login, test } from './helpers';
 
 test('临时歌词校准可重新调度、试听、明确应用和恢复', async ({ page }, info) => {
   await login(page);
@@ -39,12 +39,12 @@ test('临时歌词校准可重新调度、试听、明确应用和恢复', async
     await field.fill('作词：测试\n雨落\n雨落');
     await dialog.getByRole('button', { name: '生成逐字时间' }).click();
     const panel = dialog.getByRole('region', { name: '歌词时间校准' });
-    const mode = panel.getByLabel('执行时机');
-    await expect(mode).toHaveValue('after_episode');
-    await mode.selectOption('after_chunk');
+    const mode = panel.getByRole('combobox', { name: '执行时机' });
+    await expect(mode).toHaveAttribute('data-value', 'after_episode');
+    await chooseOption(mode, 'after_chunk');
     await panel.getByRole('button', { name: '开始校准' }).click();
     await expect(panel.getByText('等待校准', { exact: true })).toBeVisible();
-    await mode.selectOption('dedicated');
+    await chooseOption(mode, 'dedicated');
     await captureThemes(page, panel, info, 'lyrics-schedule', { viewport: true });
     const rescheduled = page.waitForResponse(
       (r) => r.url().endsWith('/schedule') && r.request().method() === 'PATCH',

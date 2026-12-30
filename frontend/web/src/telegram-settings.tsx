@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -142,14 +143,18 @@ export function TelegramSettings() {
                 </label>
                 <label>
                   {t('telegramSettings.minSeverityLabel')}
-                  <select
+                  <Select
+                    aria-label={t('telegramSettings.minSeverityLabel')}
                     value={prefs.min_severity}
-                    onChange={(e) => setPrefs({ ...prefs, min_severity: e.target.value })}
-                  >
-                    <option value="info">{t('telegramSettings.severityInfo')}</option>
-                    <option value="warning">{t('telegramSettings.severityWarning')}</option>
-                    <option value="error">{t('telegramSettings.severityError')}</option>
-                  </select>
+                    onValueChange={(selectedValue) =>
+                      setPrefs({ ...prefs, min_severity: selectedValue })
+                    }
+                    items={[
+                      { value: 'info', label: t('telegramSettings.severityInfo') },
+                      { value: 'warning', label: t('telegramSettings.severityWarning') },
+                      { value: 'error', label: t('telegramSettings.severityError') },
+                    ]}
+                  />
                 </label>
                 <label>
                   <HelpLabel hint="telegramQuiet">{t('telegramSettings.quietTimezone')}</HelpLabel>
@@ -220,7 +225,7 @@ export function TelegramSettings() {
                         : t('telegramSettings.targetDisabled')}
                     </small>
                   </div>
-                  <div className="workspace-actions">
+                  <ControlRow className="workspace-actions">
                     {target.verified && (
                       <>
                         <button
@@ -269,7 +274,7 @@ export function TelegramSettings() {
                     >
                       {t('telegramSettings.deleteTarget')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </div>
                 {!target.verified && (
                   <div className="workspace-inline">
@@ -361,14 +366,15 @@ export function TelegramSettings() {
                 </label>
                 <label>
                   {t('telegramSettings.proxyPolicyLabel')}
-                  <select
+                  <Select
                     aria-label={t('telegramSettings.proxyPolicyAria')}
                     value={proxy}
-                    onChange={(e) => setProxy(e.target.value)}
-                  >
-                    <option value="inherit">{t('telegramSettings.proxyInherit')}</option>
-                    <option value="direct">{t('telegramSettings.proxyDirect')}</option>
-                  </select>
+                    onValueChange={setProxy}
+                    items={[
+                      { value: 'inherit', label: t('telegramSettings.proxyInherit') },
+                      { value: 'direct', label: t('telegramSettings.proxyDirect') },
+                    ]}
+                  />
                 </label>
                 <div className="span-all">
                   <button className="primary" disabled={busy}>

@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, type Lyrics } from './api';
@@ -104,18 +105,16 @@ export function ReviewLyrics({
           <div className="review-lyric-body">
             <div className="review-section-heading">
               {comparison.items.length > 1 ? (
-                <select
+                <Select
                   aria-label={t('metadataReview.lyricSource')}
-                  value={index}
+                  value={String(index)}
                   disabled={disabled}
-                  onChange={(e) => setIndex(Number(e.target.value))}
-                >
-                  {comparison.items.map((item, i) => (
-                    <option key={item.id} value={i}>
-                      {name(item)}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(selectedValue) => setIndex(Number(selectedValue))}
+                  items={comparison.items.map((item, i) => ({
+                    value: String(i),
+                    label: name(item),
+                  }))}
+                />
               ) : (
                 <span>{name(candidate)}</span>
               )}

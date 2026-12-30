@@ -1,5 +1,7 @@
+import { Tabs } from './ui/feedback';
+import { ControlRow, Select } from './ui/controls';
 import type { Player } from './player';
-import { Menu } from '@base-ui/react/menu';
+import { Menu, MenuSurface } from './ui/overlays';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -45,19 +47,17 @@ function ActionSelect({
   const { t } = useTranslation();
   const normalizedValue = normalizeDeliveryAction(value);
   const selectNode = (
-    <select
+    <Select
       className="podcast-select"
       aria-label={ariaLabel || label}
       value={normalizedValue}
       disabled={disabled}
-      onChange={(event) => onChange(event.target.value as NewEpisodeAction)}
-    >
-      {ACTION_KEYS.map((item) => (
-        <option key={item.value} value={item.value}>
-          {t(`podcastInbox.${item.key}`)}
-        </option>
-      ))}
-    </select>
+      onValueChange={(selectedValue) => onChange(selectedValue as NewEpisodeAction)}
+      items={ACTION_KEYS.map((item) => ({
+        value: item.value,
+        label: t(`podcastInbox.${item.key}`),
+      }))}
+    />
   );
   if (hideLabel) return selectNode;
   return (
@@ -129,39 +129,33 @@ export function PodcastFollowMenu({
           <Icon name="down" />
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Positioner
-            className="menu-positioner"
+          <MenuSurface
             align="start"
-            sideOffset={4}
-            collisionPadding={8}
+            className="podcast-follow-menu"
+            aria-label={t('podcastInbox.followedStatus')}
           >
-            <Menu.Popup
-              className="row-action-menu podcast-follow-menu"
-              aria-label={t('podcastInbox.followedStatus')}
-            >
-              {action && (
-                <Menu.RadioGroup
-                  aria-label={t('podcastInbox.deliveryLabel')}
-                  value={action}
-                  onValueChange={save}
-                  disabled={saving}
-                >
-                  <div className="podcast-rule-heading">{t('podcastInbox.deliveryLabel')}</div>
-                  {ACTION_KEYS.map((item) => (
-                    <Menu.RadioItem key={item.value} value={item.value} closeOnClick>
-                      {item.value === 'ignore'
-                        ? t('podcastInbox.followOnly')
-                        : t(`podcastInbox.${item.key}`)}
-                      <Menu.RadioItemIndicator aria-hidden="true">✓</Menu.RadioItemIndicator>
-                    </Menu.RadioItem>
-                  ))}
-                </Menu.RadioGroup>
-              )}
-              <Menu.Item nativeButton render={<button type="button" />} onClick={onAutoDownload}>
-                {t('podcasts.autoDownload')}
-              </Menu.Item>
-            </Menu.Popup>
-          </Menu.Positioner>
+            {action && (
+              <Menu.RadioGroup
+                aria-label={t('podcastInbox.deliveryLabel')}
+                value={action}
+                onValueChange={save}
+                disabled={saving}
+              >
+                <div className="podcast-rule-heading">{t('podcastInbox.deliveryLabel')}</div>
+                {ACTION_KEYS.map((item) => (
+                  <Menu.RadioItem key={item.value} value={item.value} closeOnClick>
+                    {item.value === 'ignore'
+                      ? t('podcastInbox.followOnly')
+                      : t(`podcastInbox.${item.key}`)}
+                    <Menu.RadioItemIndicator aria-hidden="true">✓</Menu.RadioItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            )}
+            <Menu.Item nativeButton render={<button type="button" />} onClick={onAutoDownload}>
+              {t('podcasts.autoDownload')}
+            </Menu.Item>
+          </MenuSurface>
         </Menu.Portal>
       </Menu.Root>
       {status === 'error' && (
@@ -500,31 +494,31 @@ export function PodcastInboxDialog({
                 {t(starting === 'all' ? 'podcastInbox.preparing' : 'podcastInbox.playAll')}
               </button>
             )}
-            <div
+            <Tabs
+              label={t('podcastInbox.inboxTitle')}
               className="podcast-inbox-tabs"
-              role="tablist"
-              aria-label={t('podcastInbox.inboxTitle')}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'episodes'}
-                className={`podcast-inbox-tab${tab === 'episodes' ? ' active' : ''}`}
-                onClick={() => setTab('episodes')}
-              >
-                {t('podcastInbox.pendingEpisodesTitle')} <small>{rows.length}</small>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'rules'}
-                className={`podcast-inbox-tab${tab === 'rules' ? ' active' : ''}`}
-                onClick={() => setTab('rules')}
-              >
-                {t('podcastInbox.autoQueueSectionTitle')}
-                {!prefsError && <small>{followedShows.length}</small>}
-              </button>
-            </div>
+              value={tab}
+              onValueChange={setTab}
+              items={[
+                {
+                  value: 'episodes',
+                  label: (
+                    <>
+                      {t('podcastInbox.pendingEpisodesTitle')} <small>{rows.length}</small>
+                    </>
+                  ),
+                },
+                {
+                  value: 'rules',
+                  label: (
+                    <>
+                      {t('podcastInbox.autoQueueSectionTitle')}{' '}
+                      {!prefsError && <small>{followedShows.length}</small>}
+                    </>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
         {status === 'loading' && (
@@ -554,7 +548,7 @@ export function PodcastInboxDialog({
         {status === 'ready' && conflict && tab === 'episodes' && (
           <div className="podcast-inbox-conflict" role="alert">
             <p>{t('podcastInbox.queueConflict')}</p>
-            <div className="podcast-inbox-conflict-actions">
+            <ControlRow className="podcast-inbox-conflict-actions">
               <button
                 type="button"
                 className="podcasts-action-btn primary"
@@ -579,7 +573,7 @@ export function PodcastInboxDialog({
               >
                 {t('podcastInbox.keepLocalQueue')}
               </button>
-            </div>
+            </ControlRow>
           </div>
         )}
         {status === 'ready' && queueFull && (
@@ -631,7 +625,7 @@ export function PodcastInboxDialog({
                     <strong>{item.title}</strong>
                     {item.showTitle && <span>{item.showTitle}</span>}
                   </div>
-                  <div className="podcast-inbox-actions">
+                  <ControlRow className="podcast-inbox-actions">
                     <span
                       className="podcast-inbox-reorder"
                       role="group"
@@ -676,7 +670,7 @@ export function PodcastInboxDialog({
                     >
                       {t('podcastInbox.remove')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </li>
               ))}
             </ul>
@@ -736,7 +730,7 @@ export function PodcastInboxDialog({
                   </label>
                   {selectedShows.length > 0 && (
                     <>
-                      <div className="podcast-inbox-bulk-actions">
+                      <ControlRow className="podcast-inbox-bulk-actions">
                         <span className="podcast-inbox-bulk-count">
                           {t('podcastInbox.selectedShows', { count: selectedShows.length })}
                         </span>
@@ -748,8 +742,8 @@ export function PodcastInboxDialog({
                         >
                           {t('podcastInbox.clearSelection')}
                         </button>
-                      </div>
-                      <div
+                      </ControlRow>
+                      <ControlRow
                         className="podcast-inbox-bulk-actions"
                         role="group"
                         style={{ flexBasis: '100%' }}
@@ -764,7 +758,7 @@ export function PodcastInboxDialog({
                             {t(`podcastInbox.${key}`)}
                           </button>
                         ))}
-                      </div>
+                      </ControlRow>
                     </>
                   )}
                 </div>
@@ -788,7 +782,7 @@ export function PodcastInboxDialog({
                         <div className="podcast-inbox-copy">
                           <strong>{show.title}</strong>
                         </div>
-                        <div className="podcast-inbox-actions">
+                        <ControlRow className="podcast-inbox-actions">
                           <ActionSelect
                             label={t('podcastInbox.deliveryLabel')}
                             ariaLabel={t('podcastInbox.showDeliveryAria', { title: show.title })}
@@ -797,7 +791,7 @@ export function PodcastInboxDialog({
                             value={currentAction}
                             onChange={(value) => void updateShowDelivery(show.id, value)}
                           />
-                        </div>
+                        </ControlRow>
                       </li>
                     );
                   })}

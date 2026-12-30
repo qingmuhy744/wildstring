@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
@@ -8,7 +9,7 @@ import { LoginDevices } from './login-devices';
 import type { AiAccess } from './agent-api';
 import { useModelConnections } from './model-connection';
 import { useWorkspaceResource, WorkspaceNotice, errorFeedback } from './workspace-ui';
-import { toast } from 'sonner';
+import { toast } from './ui/feedback';
 import { RowMenu } from './row-menu';
 import { DesktopDialog } from './shortcuts';
 import { libraryUser } from './library-context';
@@ -53,18 +54,17 @@ export function LanguageControl({
     <>
       <label className="theme-control language-control">
         <span>{t('language.label')}</span>
-        <select
+        <Select
           aria-label={t('language.aria')}
           value={value}
           disabled={disabled || saving}
-          onChange={(event) => void choose(event.target.value as LanguagePreference)}
-        >
-          {languagePreferences.map((option) => (
-            <option key={option} value={option} lang={option === 'auto' ? undefined : option}>
-              {t(`language.${option}`)}
-            </option>
-          ))}
-        </select>
+          onValueChange={(selectedValue) => void choose(selectedValue as LanguagePreference)}
+          items={languagePreferences.map((option) => ({
+            value: option,
+            label: t(`language.${option}`),
+            lang: option === 'auto' ? undefined : option,
+          }))}
+        />
       </label>
       {error && (
         <p className="error" role="alert">
@@ -533,14 +533,16 @@ function AccountDialog({
           {(creating || kind === 'edit') && (
             <label>
               {t('accountsAdmin.role')}
-              <select
+              <Select
+                aria-label={t('accountsAdmin.role')}
                 data-initial-focus=""
                 value={profile}
-                onChange={(e) => setProfile(e.target.value as Profile)}
-              >
-                <option value="user">{t('accountsAdmin.roleUser')}</option>
-                <option value="owner">{t('accountsAdmin.roleOwner')}</option>
-              </select>
+                onValueChange={(selectedValue) => setProfile(selectedValue as Profile)}
+                items={[
+                  { value: 'user', label: t('accountsAdmin.roleUser') },
+                  { value: 'owner', label: t('accountsAdmin.roleOwner') },
+                ]}
+              />
             </label>
           )}
           {kind === 'edit' && <p className="muted">{t('accountsAdmin.roleHint')}</p>}
@@ -660,7 +662,7 @@ function AccountDialog({
             </>
           )}
         </div>
-        <footer className="scroll-dialog-footer">
+        <ControlRow as="footer" className="scroll-dialog-footer">
           {error && (
             <span role="alert" className="error">
               {error}
@@ -681,7 +683,7 @@ function AccountDialog({
           >
             {busy ? t('accountsAdmin.processing') : submit}
           </button>
-        </footer>
+        </ControlRow>
       </form>
     </DesktopDialog>
   );

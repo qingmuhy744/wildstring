@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import {
+  chooseOption,
   expectContrast,
   login,
   mockAssistantModel,
@@ -22,7 +23,10 @@ test('主题表单可读，默认连接参数与折叠导航一致', async ({ pa
   await expect(page.getByRole('button', { name: '通知中心', exact: true })).toBeVisible();
   await manageTab(page, 'AI 服务');
   await expect(page.getByLabel('单次输出 Token 上限')).toHaveValue('8192');
-  await expect(page.getByLabel('推理强度', { exact: true })).toHaveValue('low');
+  await expect(page.getByRole('combobox', { name: '推理强度', exact: true })).toHaveAttribute(
+    'data-value',
+    'low',
+  );
   await expect(page.getByLabel('超时（秒）', { exact: true })).toHaveValue('90');
   await leaveSettings(page);
   await section(page, '助手设置');
@@ -114,7 +118,9 @@ test('迟到的设置回读不会覆盖已输入的保留天数', async ({ page 
 test('用户可以在账号设置中修改个人资料（登录 ID、昵称和邮箱）', async ({ page }, info) => {
   await login(page);
   if (info.project.name === 'mobile') {
-    await page.getByLabel('浏览方式', { exact: true }).selectOption({ label: '个人设置' });
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式', exact: true }), {
+      label: '个人设置',
+    });
   } else {
     await page.getByRole('button', { name: '个人设置', exact: true }).click();
   }

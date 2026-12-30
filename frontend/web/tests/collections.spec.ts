@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audio, captureExperience, captureThemes, login, section } from './helpers';
+import { chooseOption, audio, captureExperience, captureThemes, login, section } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function tracks(page: Page) {
@@ -33,7 +33,7 @@ async function create(page: Page, name: string, smart = false) {
   await page.getByRole('button', { name: '新建歌单' }).click();
   const editor = page.getByRole('dialog', { name: '新建歌单', exact: true });
   await editor.getByLabel('歌单名称', { exact: true }).fill(name);
-  if (smart) await editor.getByLabel('歌单类型').selectOption('smart');
+  if (smart) await chooseOption(editor.getByRole('combobox', { name: '歌单类型' }), 'smart');
   return editor;
 }
 
@@ -122,6 +122,74 @@ test('默认我喜欢歌单、心形状态与刷新后持久化', async ({ page 
     .click();
   await expect(page.getByText('「我喜欢」暂无可播放的歌曲')).toBeVisible();
 });
+
+for (const reduced of [false, true]) {
+  test(`多选条进退场保留末行和播放控件位置，减少动态效果 ${reduced}`, async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    await page.setViewportSize({ width: 900, height: 480 });
+    await login(page);
+    const frames = await page
+      .locator('.track-row')
+      .last()
+      .evaluate(async (row) => {
+        await document.fonts.ready;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        await new Promise(requestAnimationFrame);
+        const sample = () => {
+          const bar = document.querySelector('.track-selection');
+          const button = bar?.querySelector('button:last-child');
+          const box = bar?.getBoundingClientRect();
+          const play = document.querySelector('.player .play-button')!.getBoundingClientRect();
+          const player = document.querySelector('.player')!.getBoundingClientRect();
+          const last = row.getBoundingClientRect();
+          return {
+            fixed: [last.x, last.y, last.bottom, play.x, play.y, player.top, scrollY],
+            top: box?.top,
+            button: button?.getBoundingClientRect().top,
+            opacity: bar ? Number(getComputedStyle(bar).opacity) : 0,
+            clear: !box || (last.bottom < box.top && box.bottom < player.top),
+          };
+        };
+        const before = sample();
+        const record = async () => {
+          const values = [];
+          const start = performance.now();
+          do {
+            await new Promise(requestAnimationFrame);
+            values.push(sample());
+          } while (performance.now() - start < 420);
+          return values;
+        };
+        row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+        const enter = await record();
+        document.querySelector<HTMLButtonElement>('.track-selection button:last-child')!.click();
+        return { before, enter, exit: await record() };
+      });
+    await info.attach('selection-frames', {
+      body: JSON.stringify(frames),
+      contentType: 'application/json',
+    });
+    expect(frames.before.fixed.at(-1)).toBeGreaterThan(0);
+    expect(frames.enter.at(-1)!.opacity).toBe(1);
+    expect(frames.exit.at(-1)!.top).toBeUndefined();
+    for (const sequence of [frames.enter, frames.exit]) {
+      expect(sequence.every((f) => f.clear)).toBeTruthy();
+      expect(
+        sequence.every((f) => f.fixed.every((v, i) => v === frames.before.fixed[i])),
+      ).toBeTruthy();
+      const end = sequence.at(-1)!;
+      for (const frame of reduced ? sequence : sequence.slice(-3)) expect(frame).toEqual(end);
+      if (reduced) continue;
+      const shown = sequence.filter((f) => f.top !== undefined);
+      if (sequence === frames.exit) shown.reverse();
+      for (const edge of ['top', 'button'] as const) {
+        const points = shown.map((f) => f[edge]!);
+        expect(points[0] - points.at(-1)!).toBeGreaterThan(2);
+        expect(points.every((v, i) => !i || v <= points[i - 1])).toBeTruthy();
+      }
+    }
+  });
+}
 
 test('普通歌单创建、单曲与多选加入、排序移除和持久化', async ({ page }, info) => {
   await login(page);
@@ -277,12 +345,15 @@ test('可视化规则歌单、实时收藏筛选与编辑任一条件', async ({
   try {
     await page.getByRole('button', { name: '刷新曲库' }).click();
     const editor = await create(page, prefix, true);
-    await editor.getByLabel('条件 1 字段', { exact: true }).selectOption('loved');
+    await chooseOption(editor.getByRole('combobox', { name: '条件 1 字段', exact: true }), 'loved');
     await editor.getByRole('button', { name: '添加条件' }).click();
-    await editor.getByLabel('条件 2 字段', { exact: true }).selectOption('artist');
+    await chooseOption(
+      editor.getByRole('combobox', { name: '条件 2 字段', exact: true }),
+      'artist',
+    );
     await editor.getByLabel('条件 2 值', { exact: true }).fill('客席');
-    await editor.getByLabel('规则排序').selectOption('playCount');
-    await editor.getByLabel('排序方向').selectOption('desc');
+    await chooseOption(editor.getByRole('combobox', { name: '规则排序' }), 'playCount');
+    await chooseOption(editor.getByRole('combobox', { name: '排序方向' }), 'desc');
     await page.screenshot({ path: `../../artifacts/smart-editor-${info.project.name}.png` });
     await editor.getByRole('button', { name: '保存歌单', exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
@@ -294,8 +365,8 @@ test('可视化规则歌单、实时收藏筛选与编辑任一条件', async ({
     await page.getByLabel('集合更多操作').click();
     await page.getByRole('button', { name: '编辑歌单', exact: true }).click();
     const edit = page.getByRole('dialog', { name: '编辑歌单', exact: true });
-    await edit.getByLabel('条件匹配方式').selectOption('any');
-    await edit.getByLabel('条件 2 字段', { exact: true }).selectOption('title');
+    await chooseOption(edit.getByRole('combobox', { name: '条件匹配方式' }), 'any');
+    await chooseOption(edit.getByRole('combobox', { name: '条件 2 字段', exact: true }), 'title');
     await edit.getByLabel('条件 2 值', { exact: true }).fill('夜晚');
     await edit.getByRole('button', { name: '保存歌单', exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);

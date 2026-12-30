@@ -1,10 +1,10 @@
+import { ControlRow, Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { hints } from './help-content';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnostics';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export type RefreshTarget = {
   libraryId?: string;
@@ -38,8 +38,7 @@ export function MetadataRefreshDialog({
 }) {
   const { t } = useTranslation();
   const { libraryId } = target;
-  const dialog = useRef<HTMLDialogElement>(null),
-    pending = useRef(false);
+  const pending = useRef(false);
   const progress = useRef<HTMLParagraphElement>(null);
   const [mode, setMode] = useState(forceOnline ? 'all' : 'missing'),
     [force, setForce] = useState(forceOnline);
@@ -73,7 +72,6 @@ export function MetadataRefreshDialog({
       progress.current?.closest('.scroll-dialog-body')?.scrollTo(0, 0);
     }
   }, [done]);
-  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     if (!batchId) return;
     const controller = new AbortController();
@@ -164,33 +162,30 @@ export function MetadataRefreshDialog({
   const active = !!batchId && (!batch || batch.queued + batch.running > 0);
   const finished = batch ? batch.completed + batch.failed + batch.no_match + batch.stale : 0;
   return (
-    <dialog
+    <ModalShell
+      layout="custom"
       className="metadata-refresh-dialog scroll-dialog"
-      ref={dialog}
       aria-label={t('metadataRefresh.dialogAria')}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!busy) onClose();
-      }}
+      title={t('metadataRefresh.heading')}
+      closeLabel={t('metadataRefresh.closeAria')}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('metadataRefresh.heading')}
-        closeLabel={t('metadataRefresh.closeAria')}
-        onClose={onClose}
-        disabled={busy}
-      />
-
       <div className="scroll-dialog-body">
         <p>{target.label}</p>
         {!done ? (
           <fieldset className="settings-section-card" disabled={busy}>
             <label>
               {t('metadataRefresh.updateMode')}
-              <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                <option value="missing">{t('metadataRefresh.modeMissing')}</option>
-                <option value="all">{t('metadataRefresh.modeAll')}</option>
-              </select>
+              <Select
+                aria-label={t('metadataRefresh.updateMode')}
+                value={mode}
+                onValueChange={setMode}
+                items={[
+                  { value: 'missing', label: t('metadataRefresh.modeMissing') },
+                  { value: 'all', label: t('metadataRefresh.modeAll') },
+                ]}
+              />
             </label>
             <label className="check-label">
               <input
@@ -305,7 +300,7 @@ export function MetadataRefreshDialog({
           <p className="muted">{t('metadataRefresh.backgroundContinuationNotice')}</p>
         )}
       </div>
-      <footer className="scroll-dialog-footer">
+      <ControlRow as="footer" className="scroll-dialog-footer">
         <button onClick={onClose} disabled={busy}>
           {done
             ? active
@@ -327,8 +322,8 @@ export function MetadataRefreshDialog({
             {t('metadataRefresh.reviewBatch')}
           </button>
         )}
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }
 const names: Record<string, string> = { musicbrainz: 'MusicBrainz', lastfm: 'Last.fm' };

@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
@@ -89,7 +90,7 @@ export function ListeningRecap({
   ));
   return (
     <div className="book-recap">
-      <div className="book-stage-actions">
+      <ControlRow size="sm" className="book-stage-actions">
         <ModelConnectionChoice
           compact
           modelsOnly
@@ -125,7 +126,7 @@ export function ListeningRecap({
         >
           {t(question.trim() ? 'companion.askSelection' : 'bookStage.untilHere')}
         </button>
-      </div>
+      </ControlRow>
       <small className="muted">
         {t(exhausted ? 'errors.ai_daily_limit_exhausted' : 'bookStage.modelRecap')}
       </small>

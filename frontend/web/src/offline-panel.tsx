@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { Icon } from './icons';
 import { ActionLabel } from './action-label';
 import { HelpLabel } from './desktop-help';
@@ -107,7 +108,7 @@ export function OfflinePanel({
       </header>
       {records.length > 0 && (
         <>
-          <div className="toolbar-actions offline-page-actions">
+          <ControlRow size="lg" className="toolbar-actions offline-page-actions">
             {ready.length > 0 && (
               <button
                 className="primary"
@@ -128,7 +129,7 @@ export function OfflinePanel({
                 limit: offlineLimit() / 1024 / 1024,
               })}
             </span>
-          </div>
+          </ControlRow>
           {availability}
         </>
       )}
@@ -193,7 +194,7 @@ export function OfflinePanel({
                 />
               )}
             </div>
-            <div className="download-actions">
+            <ControlRow className="download-actions">
               {record.state === 'downloading' || record.state === 'queued' ? (
                 <button onClick={() => pauseDownload(record.track.id)}>
                   <ActionLabel
@@ -223,7 +224,7 @@ export function OfflinePanel({
               >
                 {t('offlinePanel.delete')}
               </button>
-            </div>
+            </ControlRow>
           </article>
         ))}
       </div>
@@ -275,21 +276,19 @@ export function OfflineSettings({ userId }: { userId: string }) {
 
         <label>
           <HelpLabel hint="offlineQuality">{t('offlinePanel.defaultQuality')}</HelpLabel>
-          <select
+          <Select
             aria-label={t('offlinePanel.defaultQualityAria')}
-            value={bitrate}
-            onChange={(e) => {
-              const value = Number(e.target.value);
+            value={String(bitrate)}
+            onValueChange={(selectedValue) => {
+              const value = Number(selectedValue);
               setBitrate(value);
               setDownloadBitrate(value);
             }}
-          >
-            {[0, 128, 192, 256, 320].map((rate) => (
-              <option key={rate} value={rate}>
-                {rate ? `AAC ${rate} kbps` : t('offlinePanel.originalQuality')}
-              </option>
-            ))}
-          </select>
+            items={[0, 128, 192, 256, 320].map((rate) => ({
+              value: String(rate),
+              label: rate ? `AAC ${rate} kbps` : t('offlinePanel.originalQuality'),
+            }))}
+          />
         </label>
         <label className="check-label">
           <input

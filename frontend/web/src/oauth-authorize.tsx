@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
@@ -113,11 +114,11 @@ export function OAuthAuthorize({
               <p role="alert" className="error">
                 {error || t('oauth.invalidFallback')}
               </p>
-              <div className="oauth-actions">
+              <ControlRow className="oauth-actions">
                 <a className="oauth-return-link" href="/">
                   {t('oauth.returnHome')}
                 </a>
-              </div>
+              </ControlRow>
             </>
           ) : (
             <form onSubmit={submit}>
@@ -194,14 +195,14 @@ export function OAuthAuthorize({
                 </p>
               )}
 
-              <div className="oauth-actions">
+              <ControlRow className="oauth-actions">
                 <button type="submit" className="primary" disabled={busy || selected.length === 0}>
                   {busy ? t('oauth.submitting') : t('oauth.approve')}
                 </button>
                 <button type="button" disabled={busy} onClick={() => void decide('deny')}>
                   {t('oauth.deny')}
                 </button>
-              </div>
+              </ControlRow>
             </form>
           )}
         </section>

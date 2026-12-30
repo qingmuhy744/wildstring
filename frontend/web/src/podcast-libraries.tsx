@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { api } from './api';
 import i18n from './i18n';
 import type { Role, Space } from './sharing';
@@ -43,14 +44,15 @@ export function PodcastLibraryPicker({
       {!all && libraries.length === 1 ? (
         <strong title={libraries[0].name}>{libraries[0].name}</strong>
       ) : (
-        <select value={selected} onChange={(event) => change(event.target.value)}>
-          {all && <option value="">{all}</option>}
-          {libraries.map((item) => (
-            <option value={item.id} key={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
+        <Select
+          aria-label={label}
+          value={selected}
+          onValueChange={change}
+          items={[
+            ...(all ? [{ value: '', label: all }] : []),
+            ...libraries.map((item) => ({ value: item.id, label: item.name })),
+          ]}
+        />
       )}
     </label>
   );

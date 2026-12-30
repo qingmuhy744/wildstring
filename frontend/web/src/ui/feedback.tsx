@@ -13,7 +13,13 @@ export function Tabs<T extends string>({
   className,
 }: {
   label: string;
-  items: readonly { value: T; label: ReactNode; disabled?: boolean; panel?: ReactNode }[];
+  items: readonly {
+    value: T;
+    label: ReactNode;
+    disabled?: boolean;
+    controls?: string;
+    panel?: ReactNode;
+  }[];
   value: T;
   onValueChange: (value: T) => void;
   className?: string;
@@ -34,6 +40,7 @@ export function Tabs<T extends string>({
             key={item.value}
             value={item.value}
             className="ws-tab"
+            aria-controls={item.controls}
             disabled={item.disabled}
           >
             {value === item.value && (
@@ -92,7 +99,16 @@ export function Feedback({ toastOptions, ...props }: ComponentProps<typeof Toast
       duration={2600}
       visibleToasts={1}
       {...props}
-      toastOptions={{ className: 'feedback-toast', ...toastOptions }}
+      toastOptions={{
+        className: 'feedback-toast',
+        style: {
+          background: 'var(--surface)',
+          color: 'var(--text)',
+          borderColor: 'var(--border)',
+          borderRadius: 'var(--radius-md)',
+        },
+        ...toastOptions,
+      }}
     />
   );
 }

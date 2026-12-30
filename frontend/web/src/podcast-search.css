@@ -44,17 +44,13 @@
   min-width: 0;
 }
 
-.podcast-search-filters > button,
-.podcast-search-filters select {
+.podcast-search-filters > button {
   min-height: 44px;
   padding: 9px 12px;
   border: 1px solid var(--podcast-line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background-color: var(--podcast-panel-raised);
   color: var(--podcast-ink);
-}
-.podcast-search-filters select {
-  padding-right: 36px;
 }
 
 .podcast-search-filters > button[aria-pressed='true'] {
@@ -68,7 +64,7 @@
   align-items: center;
   gap: 8px;
   color: var(--podcast-subtle);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .podcast-search-form input {
@@ -77,7 +73,7 @@
   box-sizing: border-box;
   min-height: 44px;
   padding: 8px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--podcast-line);
   background: var(--podcast-panel-raised);
   color: var(--podcast-ink);
@@ -167,7 +163,7 @@
   align-items: center;
   padding: 12px;
   text-align: left;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--podcast-line);
   background: var(--podcast-panel-raised);
   color: inherit;
@@ -187,8 +183,8 @@
 .podcast-search-artwork {
   flex: none;
   width: 64px;
-  height: 64px;
-  border-radius: 10px;
+  height: calc(var(--spacing) * 16);
+  border-radius: var(--radius-md);
   object-fit: cover;
   background: var(--podcast-panel-raised, var(--surface-subtle));
 }
@@ -222,7 +218,7 @@
 .podcast-search-card-author,
 .podcast-search-card-meta,
 .podcast-search-card-tags {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
   line-height: 1.35;
   min-height: 1.35em;
@@ -235,7 +231,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .podcast-search-card-tags .ellipsis {
   min-width: 0;
@@ -246,10 +242,10 @@
 .podcast-search-state,
 .podcast-search-explicit {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-micro);
   line-height: 1.4;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: calc(var(--radius-sm) - 3px);
   border: 1px solid var(--border);
   white-space: nowrap;
 }
@@ -272,7 +268,7 @@
   position: sticky;
   top: 16px;
   border: 1px solid var(--podcast-line);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   padding: 20px;
   background: var(--podcast-panel-raised);
 }
@@ -303,7 +299,7 @@
 
 .podcast-search-preview-head .podcast-search-artwork {
   width: 96px;
-  height: 96px;
+  height: calc(var(--spacing) * 24);
 }
 
 .podcast-search-preview-head h4 {
@@ -467,7 +463,7 @@ a.podcasts-action-btn {
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 
 .podcast-duplicate p {
@@ -477,7 +473,7 @@ a.podcasts-action-btn {
 .podcast-duplicate-badge {
   display: inline-block;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 0.8em;
   font-weight: 600;
 }
@@ -527,7 +523,7 @@ a.podcasts-action-btn {
 .podcast-search-retry p {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.7;
 }
 
@@ -543,7 +539,7 @@ a.podcasts-action-btn {
   color: var(--on-accent-container);
 }
 .podcast-search-card-title > .ellipsis {
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .podcast-search-controls .podcast-search-filters > button[aria-pressed='true'] {
   border-color: transparent;

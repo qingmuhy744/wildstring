@@ -4,7 +4,7 @@
   justify-content: center;
   gap: 2px;
   width: 18px;
-  height: 18px;
+  height: calc(var(--spacing) * 4.5);
   padding-block: 2px;
   box-sizing: border-box;
   flex-shrink: 0;
@@ -13,19 +13,19 @@
 }
 .playback-indicator > span {
   width: 3px;
-  height: 6px;
-  border-radius: 2px;
+  height: calc(var(--spacing) * 1.5);
+  border-radius: calc(var(--radius-sm) - 6px);
   background: currentColor;
   transform-origin: center bottom;
 }
 .playback-indicator[data-state='playing'] > span:nth-child(1) {
-  height: 10px;
+  height: calc(var(--spacing) * 2.5);
 }
 .playback-indicator[data-state='playing'] > span:nth-child(2) {
-  height: 14px;
+  height: calc(var(--spacing) * 3.5);
 }
 .playback-indicator[data-state='playing'] > span:nth-child(3) {
-  height: 12px;
+  height: calc(var(--spacing) * 3);
 }
 .playback-indicator[data-animate='true'] > span {
   animation: playback-meter 1.1s ease-in-out infinite alternate;
@@ -52,7 +52,7 @@
 .track-list .track-row.current,
 .music-discovery .discovery-track.is-current {
   background: var(--workspace-selected);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 /* A short rounded bar marks the current song without bending around the row corners. */
 .track-list .track-row.current::before,
@@ -63,7 +63,7 @@
   top: 14px;
   bottom: 14px;
   width: 3px;
-  border-radius: 3px;
+  border-radius: calc(var(--radius-sm) - 5px);
   background: var(--accent);
 }
 @media (prefers-reduced-motion: reduce) {

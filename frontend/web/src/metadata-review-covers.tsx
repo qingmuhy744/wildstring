@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { libraryUser } from './library-context';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import type { ReviewTrack } from './metadata-review';
 
 type Candidate = ReviewTrack['suggestions'][number];
@@ -101,21 +100,15 @@ export function useReviewCovers(track?: ReviewTrack) {
 
 function FullCover({ src, title, onClose }: { src: string; title: string; onClose: () => void }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [failed, setFailed] = useState(false);
-  useEffect(() => openModalDialog(dialog.current), []);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="review-full-cover"
       aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }}
+      title={title}
+      onClose={onClose}
     >
-      <DialogTitleBar title={title} onClose={onClose} />
       {failed ? (
         <div className="review-empty" role="alert">
           {t('metadataReview.coverLoadError')}
@@ -124,7 +117,7 @@ function FullCover({ src, title, onClose }: { src: string; title: string; onClos
       ) : (
         <img src={src} alt={title} onError={() => setFailed(true)} />
       )}
-    </dialog>
+    </ModalShell>
   );
 }
 

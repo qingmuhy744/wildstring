@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, listeningTime, type Track } from './api';
@@ -136,7 +137,7 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
     <section className="listening-rankings" aria-label={t('rankings.aria')}>
       <div className="discovery-heading">
         <h2>{t('rankings.aria')}</h2>
-        <div className="toolbar-actions">
+        <ControlRow size="lg" className="toolbar-actions">
           <button disabled={!rows.length || playing} onClick={() => void play()}>
             <Icon name="playlist" />
             {playing
@@ -150,9 +151,9 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
           >
             <Icon name="refresh" />
           </button>
-        </div>
+        </ControlRow>
       </div>
-      <div className="ranking-controls">
+      <ControlRow className="ranking-controls">
         <div className="workspace-tabs" role="group" aria-label={t('rankings.scopeAria')}>
           <button aria-pressed={scope === 'personal'} onClick={() => setScope('personal')}>
             {t('rankings.personal')}
@@ -167,31 +168,33 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
         </div>
         <label>
           <span className="sr-only">{t('rankings.periodAria')}</span>
-          <select
+          <Select
             aria-label={t('rankings.periodAria')}
             value={period}
             disabled={playing}
-            onChange={(event) => setPeriod(event.target.value)}
-          >
-            <option value="7d">{t('rankings.period7')}</option>
-            <option value="30d">{t('rankings.period30')}</option>
-            <option value="90d">{t('rankings.period90')}</option>
-            <option value="all">{t('rankings.periodAll')}</option>
-          </select>
+            onValueChange={setPeriod}
+            items={[
+              { value: '7d', label: t('rankings.period7') },
+              { value: '30d', label: t('rankings.period30') },
+              { value: '90d', label: t('rankings.period90') },
+              { value: 'all', label: t('rankings.periodAll') },
+            ]}
+          />
         </label>
         <label>
           <span className="sr-only">{t('rankings.metricAria')}</span>
-          <select
+          <Select
             aria-label={t('rankings.metricAria')}
             value={metric}
             disabled={playing}
-            onChange={(event) => setMetric(event.target.value)}
-          >
-            <option value="plays">{t('rankings.plays')}</option>
-            <option value="listened_ms">{t('rankings.listened')}</option>
-          </select>
+            onValueChange={setMetric}
+            items={[
+              { value: 'plays', label: t('rankings.plays') },
+              { value: 'listened_ms', label: t('rankings.listened') },
+            ]}
+          />
         </label>
-      </div>
+      </ControlRow>
       {error && (
         <p role="alert" className="error">
           {error}

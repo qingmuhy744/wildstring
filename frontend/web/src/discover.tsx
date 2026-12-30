@@ -1,5 +1,6 @@
+import { ControlRow } from './ui/controls';
 import { ActionLabel } from './action-label';
-import { toast } from 'sonner';
+import { toast } from './ui/feedback';
 import './recommendations.css';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
@@ -282,7 +283,7 @@ function Choices({
             </small>
           </button>
           {onChange && (
-            <div className="candidate-actions">
+            <ControlRow className="candidate-actions">
               {([-1, 1] as const).map((step) => {
                 const target = index + step;
                 const label = t(step < 0 ? 'discover.row.moveUp' : 'discover.row.moveDown', {
@@ -305,7 +306,7 @@ function Choices({
                   </button>
                 );
               })}
-            </div>
+            </ControlRow>
           )}
           <span className="daily-track-time">{time(track.duration_ms / 1000)}</span>
           {!feedback && <FavoriteButton track={track} favorites={favorites} />}
@@ -681,7 +682,7 @@ function DiscoveryPage({
         {discovery && (
           <section className="candidate-preview" aria-label={t('discover.ai.previewAria')}>
             {hasPicks ? (
-              <div className="candidate-toolbar">
+              <ControlRow className="candidate-toolbar">
                 <label className="candidate-name">
                   <Icon name="edit" />
                   <input
@@ -694,7 +695,7 @@ function DiscoveryPage({
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
-                <div className="candidate-controls">
+                <ControlRow className="candidate-controls">
                   <button
                     className="text-button"
                     aria-expanded={editingPrompt}
@@ -737,8 +738,8 @@ function DiscoveryPage({
                       ? t(busy)
                       : t(saveError ? 'discover.ai.retrySave' : 'discover.ai.save')}
                   </button>
-                </div>
-              </div>
+                </ControlRow>
+              </ControlRow>
             ) : (
               <h3>{discoveryTitle(discovery.title, t)}</h3>
             )}
@@ -833,7 +834,7 @@ function DiscoveryPage({
               {daily ? dailySummary(daily, t) : t('discover.daily.preparing')}
             </p>
           </div>
-          <div className="toolbar-actions daily-hero-actions">
+          <ControlRow size="lg" className="toolbar-actions daily-hero-actions">
             <button
               className="primary"
               disabled={!daily?.items.length}
@@ -920,7 +921,7 @@ function DiscoveryPage({
             >
               <Icon name="select" />
             </button>
-          </div>
+          </ControlRow>
           <RecommendationSources
             items={daily?.source_status}
             warnings={daily?.warnings}
@@ -954,7 +955,7 @@ function DiscoveryPage({
         {selecting && (
           <div className="daily-selection" role="group" aria-label={t('discover.daily.selectAria')}>
             <strong>{t('discover.daily.selected', { count: chosen.length })}</strong>
-            <div className="toolbar-actions">
+            <ControlRow size="lg" className="toolbar-actions">
               <button
                 onClick={() =>
                   setSelected(
@@ -988,7 +989,7 @@ function DiscoveryPage({
               >
                 {t('discover.daily.done')}
               </button>
-            </div>
+            </ControlRow>
           </div>
         )}
       </div>
@@ -1109,7 +1110,7 @@ export function Devices({ player, user }: { player: Player; user: User }) {
               })
             : ''}
         </p>
-        <div className="toolbar-actions">
+        <ControlRow size="lg" className="toolbar-actions">
           <button
             disabled={!!busy}
             onClick={() =>
@@ -1181,7 +1182,7 @@ export function Devices({ player, user }: { player: Player; user: User }) {
           >
             {t('discoverPage.devices.continueHere')}
           </button>
-        </div>
+        </ControlRow>
       </div>
       <p role="status">{busy || message}</p>
     </section>

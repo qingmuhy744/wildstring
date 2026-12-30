@@ -1,8 +1,8 @@
+import { ControlRow, Select } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { Icon } from './icons';
 import './import-folder-dialog.css';
 
@@ -37,7 +37,6 @@ export function ImportFolderDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [sourceId, setSourceId] = useState(initial.source_id);
   const [path, setPath] = useState(initial.path);
@@ -82,7 +81,6 @@ export function ImportFolderDialog({
     },
     [t, file?.libraryId],
   );
-  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     void load(initial.source_id, initial.path);
     return () => request.current?.abort();
@@ -122,33 +120,24 @@ export function ImportFolderDialog({
   const folders = listing?.items.filter((item) => item.kind === 'folder').length || 0;
   const audio = listing?.items.filter((item) => item.importable).length || 0;
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className={file ? 'import-folder-dialog source-file-choice' : 'import-folder-dialog'}
       aria-label={t(file ? 'musicRebind.choose' : 'importFolderDialog.dialogAria')}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
+      title={t(file ? 'musicRebind.choose' : 'importFolderDialog.title')}
+      closeLabel={t('importFolderDialog.closeAria')}
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={t(file ? 'musicRebind.choose' : 'importFolderDialog.title')}
-        closeLabel={t('importFolderDialog.closeAria')}
-        onClose={onClose}
-      />
-
       {!file && <p className="import-folder-heading">{t('importFolderDialog.description')}</p>}
       <div className="import-folder-location">
         <label>
           {t('importFolderDialog.sourceLabel')}
-          <select value={sourceId} onChange={(event) => void load(event.target.value, '.')}>
-            {sources.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          <Select
+            aria-label={t('importFolderDialog.sourceLabel')}
+            value={sourceId}
+            onValueChange={(selectedValue) => void load(selectedValue, '.')}
+            items={sources.map((item) => ({ value: item.id, label: item.name }))}
+          />
         </label>
         <form
           onSubmit={(event) => {
@@ -194,7 +183,7 @@ export function ImportFolderDialog({
           aria-label={t('importFolderDialog.fileListAria')}
           aria-busy={busy}
         >
-          <div className="import-folder-tools">
+          <ControlRow size="md" className="import-folder-tools">
             <button
               type="button"
               disabled={busy || !listing || listing.path === '.'}
@@ -219,7 +208,7 @@ export function ImportFolderDialog({
             >
               <Icon name="refresh" />
             </button>
-          </div>
+          </ControlRow>
           <div className="import-folder-list">
             {busy && !listing ? (
               <p className="muted" role="status">
@@ -345,6 +334,6 @@ export function ImportFolderDialog({
           )}
         </div>
       </footer>
-    </dialog>
+    </ModalShell>
   );
 }

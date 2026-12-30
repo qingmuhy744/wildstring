@@ -3,22 +3,15 @@
   gap: 12px;
   align-items: center;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   margin-bottom: 20px;
 }
 .management-scope span {
   flex: none;
   min-width: 3em;
 }
-.management-scope select {
-  min-width: 0;
+.management-scope .ws-select {
   width: 220px;
-  max-width: 100%;
-  padding: 10px 36px 10px 12px;
-  color: var(--text);
-  background-color: var(--surface-input);
-  border: 1px solid var(--border);
-  border-radius: 10px;
 }
 .management .management-metrics.book-scope-metrics {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -35,7 +28,7 @@
 }
 .scope-link svg {
   width: 14px;
-  height: 14px;
+  height: calc(var(--spacing) * 3.5);
   flex: none;
 }
 .scope-breakdown {
@@ -56,7 +49,7 @@
   padding: 16px 12px;
   background: transparent;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .scope-breakdown button:hover {
   background: var(--surface-subtle);
@@ -68,12 +61,12 @@
 .scope-breakdown span,
 .scope-breakdown svg {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 .scope-breakdown svg {
   width: 18px;
-  height: 18px;
+  height: calc(var(--spacing) * 4.5);
 }
 .management-library-settings {
   margin-top: 28px;
@@ -89,19 +82,18 @@
 .music-library-manager > form > h3 {
   margin: 0 0 4px;
 }
+.music-library-manager .ws-select {
+  width: 100%;
+}
 .music-library-manager input:not([type='checkbox']),
-.music-library-manager select,
 .music-library-manager textarea {
   width: 100%;
   min-width: 0;
   padding: 0.7rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   color: var(--text);
   background-color: var(--surface-input);
-}
-.music-library-manager select {
-  padding-right: 36px;
 }
 .library-management-header,
 .library-read-error {
@@ -133,7 +125,7 @@
   align-items: flex-start;
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   background: var(--surface-input);
 }
 .library-management-card:hover {
@@ -153,7 +145,7 @@
   min-width: 0;
   padding: 14px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   text-align: start;
@@ -176,7 +168,7 @@
 .library-management-card .row-menu-trigger {
   min-width: 44px;
   margin: 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 .music-library-manager .library-management-card .row-menu-trigger:hover,
 .library-management-card .row-menu-trigger[aria-expanded='true'] {
@@ -200,7 +192,7 @@
   gap: 8px 16px;
   padding: 14px 16px;
   margin: 0 0 16px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   background: var(--surface-input);
   overflow-wrap: anywhere;
 }
@@ -258,7 +250,7 @@
 .account-form .music-library-grant-option input[type='checkbox'],
 .music-library-grant-option input[type='checkbox'] {
   width: 18px;
-  height: 18px;
+  height: calc(var(--spacing) * 4.5);
   min-width: 18px;
   flex: 0 0 18px;
   margin: 0;
@@ -274,7 +266,7 @@
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .music-library-options small {
   display: block;
@@ -289,21 +281,11 @@
   justify-content: space-between;
   gap: 12px;
 }
-.source-absolute-path {
-  padding: 10px 12px;
-  border-left: 2px solid var(--accent);
-  color: var(--muted);
-}
 .server-folder-picker {
   width: min(720px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   overflow: hidden;
   padding: 0;
-  box-shadow: var(--modal-shadow);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface);
-  color: var(--text);
 }
 .server-folder-picker[open] {
   display: grid;
@@ -316,10 +298,6 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.server-folder-picker::backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
-}
 .folder-picker-body > .muted {
   margin: 0;
   line-height: 1.6;
@@ -329,7 +307,7 @@
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   color: inherit;
 }
@@ -344,7 +322,7 @@
 .folder-path-entry button,
 .folder-create-actions button,
 .folder-picker-actions button {
-  height: 44px;
+  height: var(--control-lg);
   min-height: 44px;
 }
 .folder-path-entry input {
@@ -362,7 +340,7 @@
 .folder-path-entry svg,
 .folder-picker-list > button > svg {
   width: 16px;
-  height: 16px;
+  height: var(--icon-size);
   flex: 0 0 16px;
 }
 .server-folder-picker .folder-create-form {
@@ -371,7 +349,7 @@
   margin-block: 12px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-input);
 }
 .folder-create-form label {
@@ -389,15 +367,15 @@
 }
 .folder-picker-notice {
   color: var(--success);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .folder-picker-ancestor {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .folder-picker-hint {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   margin: 0 0 14px;
 }
 .server-folder-picker nav {
@@ -416,7 +394,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .folder-picker-list {
   min-height: 140px;
@@ -433,7 +411,7 @@
   width: 100%;
   padding: 14px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-sm) - 2px);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -448,7 +426,7 @@
 .folder-picker-list > p {
   margin: 0;
   padding: 16px 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .folder-picker-list strong,
@@ -459,7 +437,7 @@
 .folder-picker-list small {
   margin-top: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .server-folder-picker footer {
   display: grid;
@@ -475,10 +453,10 @@
 }
 .folder-picker-current > span:first-child {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .folder-picker-current .storage-path {
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .folder-picker-actions {
   display: flex;
@@ -526,16 +504,6 @@
     align-self: center;
   }
 }
-.source-root-select {
-  display: grid;
-  min-width: 0;
-  gap: 0.5rem;
-}
-.source-root-select select {
-  min-width: 0;
-  width: 100%;
-  max-width: 100%;
-}
 
 .library-storage {
   margin-block: 1.5rem;
@@ -547,7 +515,7 @@
   display: grid;
   gap: 0.7rem;
   border: 1px solid var(--border);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-md);
   padding: 1rem;
   min-width: 0;
 }
@@ -560,7 +528,7 @@
   margin-top: 1rem;
   padding: 1rem;
   background: var(--surface-input);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-md);
 }
 .library-migration-status progress {
   width: 100%;
@@ -631,7 +599,7 @@ fieldset.watch-folders {
   margin: 0;
   padding: 12px 16px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
 }
 
 .library-storage-actions {
@@ -639,7 +607,7 @@ fieldset.watch-folders {
   justify-items: start;
   gap: 8px;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 
 .library-storage-current,
@@ -652,7 +620,7 @@ fieldset.watch-folders {
 .library-storage-current {
   margin-block-end: 12px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .library-storage-current > span,
 .library-storage-target > button,

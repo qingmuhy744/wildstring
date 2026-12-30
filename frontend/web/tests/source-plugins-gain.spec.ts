@@ -1,13 +1,14 @@
 import { expect } from '@playwright/test';
 import { pluginZip } from './plugin-fixture';
-import { captureThemes, login, audio, manageTab, test } from './helpers';
+import { chooseOption, captureThemes, login, audio, manageTab, test } from './helpers';
 
 const zip = pluginZip('browser-source', '浏览器合成来源');
 
 test('ZIP 导入、配置、测试、升级及导出使用真实后端', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
-  if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('manage');
+  if (info.project.name === 'mobile')
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '数据源');
   const panel = page.locator('.source-plugins');
@@ -164,7 +165,8 @@ async function pluginFixture(page: import('@playwright/test').Page, project: str
   );
   await page.addInitScript(() => localStorage.setItem('wildstring:theme', 'light'));
   await login(page);
-  if (project === 'mobile') await page.getByLabel('浏览方式').selectOption('manage');
+  if (project === 'mobile')
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '数据源');
   const panel = page.locator('.source-plugins');

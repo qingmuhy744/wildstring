@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { visibleInterval } from './visible-interval';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
@@ -302,7 +303,7 @@ export function IntakePanel({
                   )}
                 </div>
               </details>
-              <div className="intake-buttons">
+              <ControlRow className="intake-buttons">
                 <button className="primary" aria-busy={savingPreferences}>
                   {t(savingPreferences ? 'musicLibraries.saving' : 'intakePanel.saveSettings')}
                 </button>
@@ -314,7 +315,7 @@ export function IntakePanel({
                     {preferencesFeedback.text}
                   </span>
                 )}
-              </div>
+              </ControlRow>
             </fieldset>
           </form>
         </section>
@@ -327,14 +328,14 @@ export function IntakePanel({
             </h2>
             <p className="muted">{t('intakePanel.reviewDescription')}</p>
           </div>
-          <div className="toolbar-actions">
+          <ControlRow size="lg" className="toolbar-actions">
             {onOpenSettings && (
               <button onClick={onOpenSettings}>{t('organizeIntake.settings')} ↗</button>
             )}
             <button disabled={busy} onClick={() => setTick((value) => value + 1)}>
               {t('intakePanel.refreshReview')}
             </button>
-          </div>
+          </ControlRow>
         </div>
         {notice && <p role="status">{notice}</p>}
         {(error || readError) && (
@@ -391,17 +392,17 @@ export function IntakePanel({
                       )}
                     </label>
                   ))}
-                  <div className="intake-buttons">
+                  <ControlRow className="intake-buttons">
                     <button className="primary" disabled={busy}>
                       {t('intakePanel.confirmAndImport')}
                     </button>
                     <button type="button" disabled={busy} onClick={() => setEditing(null)}>
                       {t('intakePanel.cancelEdit')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </form>
               ) : (
-                <div className="intake-buttons">
+                <ControlRow className="intake-buttons">
                   {item.can_approve && (
                     <button disabled={busy} onClick={() => edit(item)}>
                       {t('intakePanel.supplementInfo')}
@@ -417,13 +418,13 @@ export function IntakePanel({
                       {t('intakePanel.ignoreItem')}
                     </button>
                   )}
-                </div>
+                </ControlRow>
               )}
             </li>
           ))}
         </ul>
         {items && items.total > items.limit && (
-          <div className="intake-buttons">
+          <ControlRow className="intake-buttons">
             <button
               disabled={offset === 0}
               onClick={() => setOffset(Math.max(0, offset - items.limit))}
@@ -439,7 +440,7 @@ export function IntakePanel({
             >
               {t('intakePanel.nextPage')}
             </button>
-          </div>
+          </ControlRow>
         )}
       </section>
     </>

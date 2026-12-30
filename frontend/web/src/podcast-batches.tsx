@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
@@ -127,7 +128,7 @@ export function BatchMonitor({ podcastId }: { podcastId: string }) {
                   .join(' · ')}
               </div>
             </div>
-            <div className="batch-controls">
+            <ControlRow className="batch-controls">
               {confirm === b.id && b.queued > 0 ? (
                 <>
                   <span>{t('compute.sure', { total: b.queued })}</span>
@@ -174,7 +175,7 @@ export function BatchMonitor({ podcastId }: { podcastId: string }) {
                   )}
                 </>
               )}
-            </div>
+            </ControlRow>
           </article>
         );
       })}

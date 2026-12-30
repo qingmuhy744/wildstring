@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  chooseOption,
   audio,
   captureExperience,
   captureThemes,
@@ -48,7 +49,7 @@ test('管理歌曲搜索失败后原地重试，保留查询参数且权限不�
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function manage(page: Page, mobile: boolean) {
-  if (mobile) await page.getByLabel('浏览方式').selectOption('manage');
+  if (mobile) await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
   await manageTab(page, '概览');
@@ -521,7 +522,7 @@ test('书库迁移提交期间更新进度，隐藏和完成后均不轮询', as
   await panel.getByRole('button', { name, exact: true }).click();
   await expect.poll(() => reads).toEqual({ migrations: 1, scans: 1 });
   await page.clock.fastForward(5100);
-  await panel.getByLabel('目标存储模式').selectOption('hardlink');
+  await chooseOption(panel.getByRole('combobox', { name: '目标存储模式' }), 'hardlink');
   const progress = panel.locator('.library-migration-status');
   try {
     await panel.getByRole('button', { name: '迁移书库存储' }).click();

@@ -1,8 +1,8 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Lyrics, type Playlist, type Track } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export function RecommendationPlaylistDialog({
   tracks,
@@ -16,14 +16,12 @@ export function RecommendationPlaylistDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef(false);
   const created = useRef<Playlist | null>(null);
   const [target, setTarget] = useState(playlists[0]?.id || 'new');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => openModalDialog(dialog.current), []);
   async function save() {
     if (pending.current) return;
     pending.current = true;
@@ -56,21 +54,15 @@ export function RecommendationPlaylistDialog({
     }
   }
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="recommendation-dialog scroll-dialog"
       aria-label={t('discover.dialog.playlist.title')}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+      title={t('discover.dialog.playlist.title')}
+      closeLabel={t('discover.dialog.playlist.close')}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('discover.dialog.playlist.title')}
-        closeLabel={t('discover.dialog.playlist.close')}
-        onClose={onClose}
-        disabled={busy}
-      />
       <form
         className="scroll-dialog-frame"
         onSubmit={(event) => {
@@ -84,18 +76,16 @@ export function RecommendationPlaylistDialog({
           </p>
           <label>
             {t('discover.dialog.playlist.target')}
-            <select
+            <Select
+              aria-label={t('discover.dialog.playlist.target')}
               value={target}
               disabled={busy || !!created.current}
-              onChange={(event) => setTarget(event.target.value)}
-            >
-              {playlists.map((list) => (
-                <option key={list.id} value={list.id}>
-                  {list.name}
-                </option>
-              ))}
-              <option value="new">{t('discover.dialog.playlist.new')}</option>
-            </select>
+              onValueChange={setTarget}
+              items={[
+                ...playlists.map((list) => ({ value: list.id, label: list.name })),
+                { value: 'new', label: t('discover.dialog.playlist.new') },
+              ]}
+            />
           </label>
           {target === 'new' && (
             <label>
@@ -112,7 +102,7 @@ export function RecommendationPlaylistDialog({
           )}
           {error && <p role="alert">{error}</p>}
         </div>
-        <div className="toolbar-actions scroll-dialog-footer">
+        <ControlRow size="lg" className="toolbar-actions scroll-dialog-footer">
           <button
             type="submit"
             className="primary"
@@ -120,9 +110,9 @@ export function RecommendationPlaylistDialog({
           >
             {busy ? t('discover.dialog.playlist.saving') : t('discover.dialog.playlist.save')}
           </button>
-        </div>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }
 
@@ -134,11 +124,9 @@ export function RecommendationLyricsDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    const closeDialog = openModalDialog(dialog.current);
     const controller = new AbortController();
     void api<Lyrics>(`/tracks/${track.id}/lyrics`, { signal: controller.signal })
       .then(setLyrics)
@@ -150,21 +138,17 @@ export function RecommendationLyricsDialog({
       });
     return () => {
       controller.abort();
-      closeDialog();
     };
   }, [track.id]);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="recommendation-dialog scroll-dialog"
       aria-label={t('discover.dialog.lyrics.aria', { title: track.title })}
-      onCancel={onClose}
+      title={t('discover.dialog.lyrics.preview')}
+      closeLabel={t('discover.dialog.lyrics.close')}
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={t('discover.dialog.lyrics.preview')}
-        closeLabel={t('discover.dialog.lyrics.close')}
-        onClose={onClose}
-      />
       <div className="scroll-dialog-header">
         <p>{track.title}</p>
         <p className="muted">{artist(track)}</p>
@@ -185,6 +169,6 @@ export function RecommendationLyricsDialog({
           ))
         )}
       </div>
-    </dialog>
+    </ModalShell>
   );
 }

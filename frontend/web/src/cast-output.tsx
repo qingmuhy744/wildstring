@@ -1,9 +1,10 @@
+import { ControlRow } from './ui/controls';
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { CastController, CastDevice, CastNode } from './cast';
 import { Icon } from './icons';
-import { toast } from 'sonner';
+import { toast } from './ui/feedback';
 
 export function castHint(control: Element, message: string) {
   toast(<span role="status">{message}</span>, {
@@ -416,7 +417,7 @@ export function CastOutputControl({
                         : `${activeVolume}%`}
                   </span>
                 </div>
-                <div className="cast-remote-volume-controls">
+                <ControlRow size="sm" className="cast-remote-volume-controls">
                   <button
                     type="button"
                     className={`cast-mute-button ${activeMuted ? 'active' : ''}`}
@@ -439,7 +440,7 @@ export function CastOutputControl({
                     {...restrictedRange(volumeUnavailable && t('cast.noVolume'))}
                     onAdjust={(value) => void cast.setRemoteVolume(value)}
                   />
-                </div>
+                </ControlRow>
               </div>
             )}
           </div>,

@@ -1,6 +1,7 @@
 import { expect, type Locator } from '@playwright/test';
 import packageInfo from '../package.json' with { type: 'json' };
 import {
+  chooseOption,
   audio,
   captureThemes,
   login,
@@ -77,15 +78,18 @@ test('管理中心首次直达概览，跨窗口宽度保留子页并一次返�
     });
   }
   await expect(categories).toBeHidden();
-  await expect(picker).toHaveValue('sources');
+  await expect(picker).toHaveAttribute('data-value', 'sources');
   const checkNarrow = await sampleNavigation(picker);
-  await picker.focus();
+  await picker.press('Enter');
+  await expect(page.getByRole('option', { name: '数据源与模型' })).toBeFocused();
   await page.keyboard.press('Home');
-  await expect(picker).toHaveValue('library');
+  await expect(page.getByRole('option', { name: '音乐库与导入' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(picker).toHaveAttribute('data-value', 'library');
   await expect(picker).toBeFocused();
   await expect(center.getByRole('region', { name: '曲库概览' })).toBeVisible();
   await checkNarrow();
-  await picker.selectOption({ label: '数据源与模型' });
+  await chooseOption(picker, { label: '数据源与模型' });
   await center.getByRole('button', { name: 'AI 服务', exact: true }).click();
   await back.click();
   await expect(center).toBeHidden();
@@ -156,10 +160,10 @@ test('个人设置直达分类、窄屏切换、记忆位置与一次返回', as
     );
   }
   await expect(categories).toBeHidden();
-  await expect(picker).toHaveValue('display');
+  await expect(picker).toHaveAttribute('data-value', 'display');
   const narrow = await sampleNavigation(picker);
-  await picker.selectOption('appearance');
-  await expect(center.getByLabel('歌曲列表大小')).toBeVisible();
+  await chooseOption(picker, 'appearance');
+  await expect(center.getByRole('combobox', { name: '歌曲列表大小' })).toBeVisible();
   await narrow();
   await leaveSettings(page);
   await page.setViewportSize({ width: 1360, height: 900 });
@@ -170,11 +174,11 @@ test('个人设置直达分类、窄屏切换、记忆位置与一次返回', as
     'page',
   );
   await page.reload();
-  await expect(center.getByLabel('歌曲列表大小')).toBeVisible();
+  await expect(center.getByRole('combobox', { name: '歌曲列表大小' })).toBeVisible();
   await page.goBack();
   await expect(current).toHaveAccessibleName('全部歌曲');
   await page.goForward();
-  await expect(center.getByLabel('歌曲列表大小')).toBeVisible();
+  await expect(center.getByRole('combobox', { name: '歌曲列表大小' })).toBeVisible();
 });
 
 test('服务器设置卡片有留白，转码字段在窄屏和明暗主题下保持对齐', async ({ page }, info) => {
@@ -282,7 +286,7 @@ test('个人设置分层导航、昼夜布局、歌词偏好与播放连续', as
   await center.getByRole('button', { name: '密码与安全', exact: true }).click();
   await expect(center.getByLabel('当前密码', { exact: true })).toBeVisible();
   await personalCategory(page, 'playback');
-  await center.getByLabel('歌词大小', { exact: true }).selectOption('large');
+  await chooseOption(center.getByRole('combobox', { name: '歌词大小', exact: true }), 'large');
   await center.getByLabel('显示歌词译文').uncheck();
   await center.getByLabel('显示歌词音译').check();
   await personalCategory(page, 'about');
@@ -290,7 +294,10 @@ test('个人设置分层导航、昼夜布局、歌词偏好与播放连续', as
     `v${packageInfo.version}`,
   );
   await personalCategory(page, 'playback');
-  await expect(center.getByLabel('歌词大小', { exact: true })).toHaveValue('large');
+  await expect(center.getByRole('combobox', { name: '歌词大小', exact: true })).toHaveAttribute(
+    'data-value',
+    'large',
+  );
   await expect(center.getByLabel('显示歌词译文')).not.toBeChecked();
   await expect(center.getByLabel('显示歌词音译')).toBeChecked();
   await leaveSettings(page);

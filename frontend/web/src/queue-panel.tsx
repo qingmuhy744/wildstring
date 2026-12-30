@@ -1,7 +1,9 @@
+import { EmptyState } from './ui/feedback';
+import { ControlRow, Select } from './ui/controls';
 import { Icon } from './icons';
 import { ReorderHandle } from './reorder-handle';
 import { motion, useIsPresent } from 'motion/react';
-import { useOverlayMotion } from './overlay-motion';
+import { useOverlayMotion } from './ui/motion';
 import { useId, useRef, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist } from './api';
@@ -24,7 +26,7 @@ export function QueuePanel({
   embedded?: boolean;
 }) {
   const present = useIsPresent();
-  const overlay = useOverlayMotion({ x: 18 });
+  const overlay = useOverlayMotion({ x: '100%' });
   const { t } = useTranslation();
   const instruction = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -102,7 +104,7 @@ export function QueuePanel({
       className={`queue-panel ${embedded ? 'embedded-queue' : ''}`}
       aria-label={t(isPodcast ? 'podcastStage.upNextAria' : 'queuePanel.ariaLabel')}
     >
-      <div className="queue-heading">
+      <ControlRow size="md" className="queue-heading">
         <div>
           <h2>
             {t(
@@ -131,7 +133,7 @@ export function QueuePanel({
         >
           <Icon name="close" />
         </button>
-      </div>
+      </ControlRow>
       <p className="sr-only" id={instruction}>
         {t('queuePanel.reorderInstruction')}
       </p>
@@ -242,7 +244,7 @@ export function QueuePanel({
           })}
         </ol>
       ) : (
-        <p className="muted">{t('queuePanel.emptyHint')}</p>
+        <EmptyState title={t('queuePanel.emptyHint')} />
       )}
       {isPodcast && !casting && player.podcastLine === 'show' && (
         <div
@@ -250,24 +252,25 @@ export function QueuePanel({
           role="group"
           aria-label={t('queuePanel.autoContinueAria')}
         >
-          <div className="queue-continuation-header">
+          <ControlRow size="sm" className="queue-continuation-header">
             <strong>{t('queuePanel.autoContinue')}</strong>
-            <select
+            <Select
               aria-label={t('queuePanel.orderAria')}
               value={!auto ? 'off' : preference.order}
-              onChange={(event) =>
+              onValueChange={(selectedValue) =>
                 player.setPodcastPreference({
                   ...preference,
-                  order: event.target.value as PodcastOrder,
+                  order: selectedValue as PodcastOrder,
                 })
               }
-            >
-              <option value="follow">{t('queuePanel.orderFollow')}</option>
-              <option value="asc">{t('queuePanel.orderAsc')}</option>
-              <option value="desc">{t('queuePanel.orderDesc')}</option>
-              <option value="off">{t('queuePanel.orderOff')}</option>
-            </select>
-          </div>
+              items={[
+                { value: 'follow', label: t('queuePanel.orderFollow') },
+                { value: 'asc', label: t('queuePanel.orderAsc') },
+                { value: 'desc', label: t('queuePanel.orderDesc') },
+                { value: 'off', label: t('queuePanel.orderOff') },
+              ]}
+            />
+          </ControlRow>
           {preview.length > 0 ? (
             <div className="queue-continuation-list">
               {preview.map((track, idx) => (

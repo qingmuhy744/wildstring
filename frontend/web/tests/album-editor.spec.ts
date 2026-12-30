@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { login, section } from './helpers';
+import { login, section, waitForEntrance } from './helpers';
 
 async function checkFixedActions(dialog: Locator, primary: Locator) {
+  await waitForEntrance(dialog);
   const body = dialog.locator('.scroll-dialog-body');
   const close = dialog.locator('.dialog-close');
   const before = await close.boundingBox();

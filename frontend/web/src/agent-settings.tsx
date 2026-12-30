@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useSpaces, hasRole } from './sharing';
 import { copyTextToClipboard } from './clipboard';
 import { setAssistantSendMode, useAssistantSendMode } from './assistant-send-mode';
@@ -162,7 +163,7 @@ export function AgentConnections() {
                     </small>
                   </div>
                   <StateBadge state={item.enabled ? 'ready' : 'disabled'} />
-                  <div className="workspace-actions">
+                  <ControlRow className="workspace-actions">
                     <button disabled={busy} onClick={() => edit(item)}>
                       {t('agentSettings.editConnection')}
                     </button>
@@ -175,7 +176,7 @@ export function AgentConnections() {
                     <button disabled={busy} onClick={() => void action(item, 'delete')}>
                       {t('agentSettings.revokeConnection')}
                     </button>
-                  </div>
+                  </ControlRow>
                   {(item.capabilities || test?.id === item.id) && (
                     <Capabilities value={test?.id === item.id ? test.value : item.capabilities!} />
                   )}
@@ -187,11 +188,11 @@ export function AgentConnections() {
             <div className="workspace-form">
               <label>
                 <HelpLabel hint="aiProtocol">{t('agentSettings.apiProtocol')}</HelpLabel>
-                <select
+                <Select
                   aria-label={t('agentSettings.apiProtocol')}
                   value={form.protocol}
-                  onChange={(e) => {
-                    const protocol = e.target.value;
+                  onValueChange={(selectedValue) => {
+                    const protocol = selectedValue;
                     setForm({
                       ...form,
                       protocol,
@@ -199,21 +200,23 @@ export function AgentConnections() {
                       native_search: false,
                     });
                   }}
-                >
-                  <option value="chat_completions">
-                    {t('agentSettings.protocolChatCompletions')}
-                  </option>
-                  <option value="responses">{t('agentSettings.protocolResponses')}</option>
-                  <option value="gemini">{t('agentSettings.protocolGemini')}</option>
-                </select>
+                  items={[
+                    {
+                      value: 'chat_completions',
+                      label: t('agentSettings.protocolChatCompletions'),
+                    },
+                    { value: 'responses', label: t('agentSettings.protocolResponses') },
+                    { value: 'gemini', label: t('agentSettings.protocolGemini') },
+                  ]}
+                />
               </label>
               <label>
                 <HelpLabel hint="aiProvider">{t('agentSettings.providerAdapter')}</HelpLabel>
-                <select
+                <Select
                   aria-label={t('agentSettings.providerAdapter')}
                   value={form.provider}
-                  onChange={(e) => {
-                    const provider = e.target.value;
+                  onValueChange={(selectedValue) => {
+                    const provider = selectedValue;
                     setForm({
                       ...form,
                       provider,
@@ -224,33 +227,28 @@ export function AgentConnections() {
                       native_search: false,
                     });
                   }}
-                >
-                  {[
+                  items={[
                     ['generic', t('agentSettings.providerGeneric')],
                     ['openai', t('agentSettings.providerOpenai')],
                     ['deepseek', t('agentSettings.providerDeepseek')],
                     ['qwen', t('agentSettings.providerQwen')],
                     ['gemini', t('agentSettings.providerGemini')],
-                  ].map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
+                  ].map(([value, label]) => ({ value: value, label: label }))}
+                />
               </label>
               <label>
                 <HelpLabel hint="reasoning">{t('agentSettings.reasoningEffort')}</HelpLabel>
-                <select
+                <Select
                   aria-label={t('agentSettings.reasoningEffort')}
                   value={form.reasoning_effort}
-                  onChange={(e) => setForm({ ...form, reasoning_effort: e.target.value })}
-                >
-                  {['auto', 'none', 'low', 'medium', 'high', 'max', 'xhigh'].map((value) => (
-                    <option key={value} value={value}>
-                      {value === 'auto' ? t('agentSettings.reasoningAuto') : value}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(selectedValue) =>
+                    setForm({ ...form, reasoning_effort: selectedValue })
+                  }
+                  items={['auto', 'none', 'low', 'medium', 'high', 'max', 'xhigh'].map((value) => ({
+                    value: value,
+                    label: value === 'auto' ? t('agentSettings.reasoningAuto') : value,
+                  }))}
+                />
               </label>
               <label>
                 <HelpLabel hint="outputTokens">{t('agentSettings.outputTokens')}</HelpLabel>
@@ -394,7 +392,7 @@ export function AgentConnections() {
                   {t('agentSettings.shareWithOthers')}
                 </label>
               </div>
-              <div className="span-all workspace-actions">
+              <ControlRow className="span-all workspace-actions">
                 <button className="primary" disabled={busy}>
                   {busy
                     ? t('agentSettings.saving')
@@ -415,7 +413,7 @@ export function AgentConnections() {
                   </button>
                 )}
                 <small className="muted">{t('agentSettings.capabilitiesNotice')}</small>
-              </div>
+              </ControlRow>
             </div>
           </form>
         </>
@@ -637,7 +635,7 @@ function OAuthConnections() {
                 </div>
               )}
             </div>
-            <div className="workspace-actions">
+            <ControlRow className="workspace-actions">
               <button
                 type="button"
                 onClick={() => void copyText(created.client_id, t('oauth.clientIdLabel'))}
@@ -657,7 +655,7 @@ function OAuthConnections() {
               <button type="button" onClick={() => setCreated(null)}>
                 {t('agentSettings.hideToken')}
               </button>
-            </div>
+            </ControlRow>
           </div>
         )}
         <form onSubmit={(e) => void createClient(e)}>
@@ -674,19 +672,20 @@ function OAuthConnections() {
             </label>
             <label>
               {t('oauth.authMethodLabel')}
-              <select
+              <Select
                 aria-label={t('oauth.authMethodLabel')}
                 value={authMethod}
-                onChange={(e) =>
+                onValueChange={(selectedValue) =>
                   setAuthMethod(
-                    e.target.value as 'client_secret_post' | 'client_secret_basic' | 'none',
+                    selectedValue as 'client_secret_post' | 'client_secret_basic' | 'none',
                   )
                 }
-              >
-                <option value="client_secret_post">{t('oauth.authMethodPost')}</option>
-                <option value="client_secret_basic">{t('oauth.authMethodBasic')}</option>
-                <option value="none">{t('oauth.authMethodNone')}</option>
-              </select>
+                items={[
+                  { value: 'client_secret_post', label: t('oauth.authMethodPost') },
+                  { value: 'client_secret_basic', label: t('oauth.authMethodBasic') },
+                  { value: 'none', label: t('oauth.authMethodNone') },
+                ]}
+              />
             </label>
             <label className="span-all">
               {t('oauth.redirectUrisLabel')}
@@ -806,10 +805,10 @@ export function ToolCredentials({ user }: { user: User }) {
             <div className="workspace-secret" role="status">
               <strong>{t('agentSettings.tokenSecretNotice')}</strong>
               <code>{token}</code>
-              <div className="workspace-actions">
+              <ControlRow className="workspace-actions">
                 <button onClick={() => void copyToken()}>{t('agentSettings.copyToken')}</button>
                 <button onClick={() => setToken('')}>{t('agentSettings.hideToken')}</button>
-              </div>
+              </ControlRow>
             </div>
           )}
           <form onSubmit={(e) => void create(e)}>
@@ -951,10 +950,15 @@ export function AssistantPreferences() {
       <p className="muted">{t('agentSettings.historySubtitle')}</p>
       <label className="assistant-send-mode">
         <span>{t('agentSettings.sendShortcut')}</span>
-        <select value={sendMode} onChange={(event) => setAssistantSendMode(event.target.value)}>
-          <option value="enter">{t('agentSettings.sendShortcutEnter')}</option>
-          <option value="mod_enter">{t('agentSettings.sendShortcutModified')}</option>
-        </select>
+        <Select
+          aria-label={t('agentSettings.sendShortcut')}
+          value={sendMode}
+          onValueChange={setAssistantSendMode}
+          items={[
+            { value: 'enter', label: t('agentSettings.sendShortcutEnter') },
+            { value: 'mod_enter', label: t('agentSettings.sendShortcutModified') },
+          ]}
+        />
       </label>
       <WorkspaceNotice error={error || prefs.error} notice={notice} />
       <div className="workspace-inline">

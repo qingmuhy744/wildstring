@@ -1,4 +1,12 @@
-import { openBookLibrary, grantRole, login, manageTab, section, test } from './helpers';
+import {
+  chooseOption,
+  openBookLibrary,
+  grantRole,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -77,12 +85,15 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     const storage = panel.getByRole('region', { name: '存储与迁移' });
     await expect(panel.locator('.library-overview')).toContainText(library.managed_root);
     await expect(panel.locator('.library-overview')).toContainText('硬链接');
-    await expect(storage.getByLabel('目标存储模式')).toHaveValue('hardlink');
+    await expect(storage.getByRole('combobox', { name: '目标存储模式' })).toHaveAttribute(
+      'data-value',
+      'hardlink',
+    );
     const migration = storage.getByRole('button', { name: '迁移书库存储', exact: true });
     await expect(migration).toBeDisabled();
-    await storage.getByLabel('目标存储模式').selectOption('copy');
+    await chooseOption(storage.getByRole('combobox', { name: '目标存储模式' }), 'copy');
     await expect(migration).toBeEnabled();
-    await storage.getByLabel('目标存储模式').selectOption('hardlink');
+    await chooseOption(storage.getByRole('combobox', { name: '目标存储模式' }), 'hardlink');
     await expect(sections.last().getByRole('button', { name: '删除书库' })).toBeVisible();
     await capture(page, info, 'storage', '.book-library-section:has(.book-migration-mode)');
 
@@ -142,7 +153,7 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     await modal.getByRole('textbox', { name: '作者' }).fill('吴编辑，周作者');
     await modal.getByRole('checkbox', { name: '标签' }).check();
     await modal.getByRole('textbox', { name: '标签' }).fill('批量整理');
-    await modal.getByLabel('标签操作').selectOption('add');
+    await chooseOption(modal.getByRole('combobox', { name: '标签操作' }), 'add');
     await capture(page, info, 'metadata', '.book-batch-dialog');
     await modal.getByRole('button', { name: '保存' }).click();
     const payload = (await tagUpdate).postDataJSON();
@@ -234,10 +245,13 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
 
     await manageTab(page, '书库与存储');
     await panel.getByRole('button', { name, exact: true }).click();
-    await storage.getByLabel('目标存储模式').selectOption('copy');
+    await chooseOption(storage.getByRole('combobox', { name: '目标存储模式' }), 'copy');
     await migration.click();
     await expect(panel.locator('.library-overview')).toContainText('独立副本', { timeout: 15000 });
-    await expect(storage.getByLabel('目标存储模式')).toHaveValue('copy');
+    await expect(storage.getByRole('combobox', { name: '目标存储模式' })).toHaveAttribute(
+      'data-value',
+      'copy',
+    );
     await expect(migration).toBeDisabled();
   } finally {
     try {

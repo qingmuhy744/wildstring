@@ -1,14 +1,12 @@
 import { copyTextToClipboard } from './clipboard';
-import { useContextMenu } from './context-menu';
+import { CollectionMenu, type MenuAction } from './ui/overlays';
 import { useTranslation } from 'react-i18next';
 import type { Album } from './api';
 import { MUSIC_QUEUE_LIMIT } from './playback-state';
-import { Icon } from './icons';
 
 export function AlbumMenu({
   album,
-  x,
-  y,
+  anchor,
   canManage,
   onClose,
   onOpen,
@@ -17,8 +15,7 @@ export function AlbumMenu({
   onNotice,
 }: {
   album: Album;
-  x: number;
-  y: number;
+  anchor: HTMLElement | DOMRect;
   canManage: boolean;
   onClose: () => void;
   onOpen: () => void;
@@ -27,71 +24,32 @@ export function AlbumMenu({
   onNotice: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const menu = useContextMenu(onClose);
-
-  // Prevent menu from overflowing right or bottom edge
-  const left = Math.min(x, window.innerWidth - 220);
-  const top = Math.min(y, window.innerHeight - 200);
-
+  const actions: MenuAction[] = [
+    { label: t('albumMenu.open'), icon: 'album', run: onOpen },
+    {
+      label: t(
+        album.track_count > MUSIC_QUEUE_LIMIT ? 'library.playFromStart' : 'albumMenu.playAll',
+      ),
+      icon: 'play',
+      run: onPlay,
+    },
+  ];
+  if (canManage) actions.push({ label: t('albumMenu.edit'), icon: 'edit', run: onEdit });
+  actions.push({
+    label: t('albumMenu.copyTitle'),
+    icon: 'draft',
+    run: async () => {
+      const copied = await copyTextToClipboard(album.title);
+      onNotice(t(copied ? 'common.copied' : 'common.copyFailed'));
+    },
+  });
   return (
-    <div
-      ref={menu}
-      className="playlist-context"
-      role="menu"
-      aria-label={t('albumMenu.ariaLabel', { title: album.title })}
-      style={{
-        position: 'fixed',
-        left: Math.max(10, left),
-        top: Math.max(10, top),
-        zIndex: 1000,
-      }}
-    >
-      <strong
-        title={album.title}
-        style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-      >
-        {album.title}
-      </strong>
-      <button
-        role="menuitem"
-        onClick={() => {
-          onOpen();
-          onClose();
-        }}
-      >
-        <Icon name="album" /> {t('albumMenu.open')}
-      </button>
-      <button
-        role="menuitem"
-        onClick={() => {
-          onPlay();
-          onClose();
-        }}
-      >
-        <Icon name="play" />{' '}
-        {t(album.track_count > MUSIC_QUEUE_LIMIT ? 'library.playFromStart' : 'albumMenu.playAll')}
-      </button>
-      {canManage && (
-        <button
-          role="menuitem"
-          onClick={() => {
-            onEdit();
-            onClose();
-          }}
-        >
-          <Icon name="edit" /> {t('albumMenu.edit')}
-        </button>
-      )}
-      <button
-        role="menuitem"
-        onClick={async () => {
-          const copied = await copyTextToClipboard(album.title);
-          onNotice(t(copied ? 'common.copied' : 'common.copyFailed'));
-          onClose();
-        }}
-      >
-        <Icon name="draft" /> {t('albumMenu.copyTitle')}
-      </button>
-    </div>
+    <CollectionMenu
+      label={t('albumMenu.ariaLabel', { title: album.title })}
+      title={album.title}
+      anchor={anchor}
+      actions={actions}
+      onClose={onClose}
+    />
   );
 }

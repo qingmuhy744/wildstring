@@ -1,6 +1,7 @@
+import { ControlRow } from './ui/controls';
 import { TranscriptionMode } from './transcription-mode';
 import type { ContentMode } from './podcast-transcription';
-import { Menu } from '@base-ui/react/menu';
+import { Menu, MenuSurface } from './ui/overlays';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
@@ -229,7 +230,12 @@ export function EpisodeBatchBar({
   }
   const confirmAction = typeof confirm === 'object' ? 'transcribe' : confirm;
   return (
-    <div className="episode-batch" role="group" aria-label={t('episodeBatch.actions')}>
+    <ControlRow
+      size="md"
+      className="episode-batch"
+      role="group"
+      aria-label={t('episodeBatch.actions')}
+    >
       {items ? (
         <>
           <label>
@@ -251,7 +257,7 @@ export function EpisodeBatchBar({
               ? t('episodeBatch.submitting')
               : t('episodeBatch.selected', { total: chosen.length })}
           </span>
-          <div className="episode-batch-actions">
+          <ControlRow className="episode-batch-actions">
             <button type="button" disabled={disabled} onClick={() => void run('queue')}>
               {labels.queue}
             </button>
@@ -282,27 +288,25 @@ export function EpisodeBatchBar({
                 <Icon name="more" />
               </Menu.Trigger>
               <Menu.Portal>
-                <Menu.Positioner className="menu-positioner" align="end" sideOffset={6}>
-                  <Menu.Popup className="row-action-menu" aria-label={t('episodeBatch.more')}>
-                    {actions
-                      .filter((action) => !blocked[action])
-                      .map((action) => (
-                        <Menu.Item
-                          key={action}
-                          nativeButton
-                          render={<button type="button" />}
-                          onClick={() =>
-                            action === 'release' ? setConfirm('release') : void run(action)
-                          }
-                        >
-                          {labels[action]}
-                        </Menu.Item>
-                      ))}
-                  </Menu.Popup>
-                </Menu.Positioner>
+                <MenuSurface sideOffset={6} aria-label={t('episodeBatch.more')}>
+                  {actions
+                    .filter((action) => !blocked[action])
+                    .map((action) => (
+                      <Menu.Item
+                        key={action}
+                        nativeButton
+                        render={<button type="button" />}
+                        onClick={() =>
+                          action === 'release' ? setConfirm('release') : void run(action)
+                        }
+                      >
+                        {labels[action]}
+                      </Menu.Item>
+                    ))}
+                </MenuSurface>
               </Menu.Portal>
             </Menu.Root>
-          </div>
+          </ControlRow>
         </>
       ) : error ? (
         <button
@@ -357,6 +361,6 @@ export function EpisodeBatchBar({
           )}
         </BatchConfirmation>
       )}
-    </div>
+    </ControlRow>
   );
 }

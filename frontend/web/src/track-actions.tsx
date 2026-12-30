@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { trackUnavailableReason, type Playlist, type Track } from './api';
 import { FavoriteButton, type Favorites } from './favorites';
 import type { Player } from './player';
 import { Icon } from './icons';
+import { ActionPopover, Button } from './ui';
 
 export interface TrackOperations {
   favorites: Favorites;
@@ -33,9 +34,10 @@ export function TrackBatchActions({
 }) {
   const { t } = useTranslation();
   const unavailable = !tracks.length || tracks.some(trackUnavailableReason);
+  const Action = hide ? 'button' : Button;
   return (
     <>
-      <button
+      <Action
         disabled={unavailable}
         onClick={() => {
           hide?.();
@@ -44,8 +46,8 @@ export function TrackBatchActions({
       >
         <Icon name="playlist" />
         <span>{t('trackActions.addToPlaylist')}</span>
-      </button>
-      <button
+      </Action>
+      <Action
         disabled={unavailable}
         onClick={() => {
           hide?.();
@@ -56,10 +58,11 @@ export function TrackBatchActions({
         <span>
           {t(hide && tracks.length === 1 ? 'trackActions.saveOffline' : 'library.downloadSelected')}
         </span>
-      </button>
+      </Action>
       {operations.onRemove && (
-        <button
+        <Action
           disabled={!tracks.length}
+          variant={hide ? undefined : 'danger'}
           className="danger-text"
           onClick={() => {
             hide?.();
@@ -68,31 +71,10 @@ export function TrackBatchActions({
         >
           <Icon name="remove" />
           <span>{t('trackActions.removeFromPlaylist')}</span>
-        </button>
+        </Action>
       )}
     </>
   );
-}
-
-function placeMenu(panel: HTMLElement, x: number, y: number) {
-  const { width, height } = panel.getBoundingClientRect();
-  panel.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, x))}px`;
-  panel.style.top = `${Math.max(12, Math.min(innerHeight - height - 12, y))}px`;
-}
-
-export function openTrackContextMenu(event: MouseEvent<HTMLElement>) {
-  if (
-    (event.target instanceof Element &&
-      event.target.closest('input,select,textarea,[contenteditable],.track-popover')) ||
-    window.getSelection()?.toString()
-  )
-    return;
-  const panel = event.currentTarget.querySelector<HTMLElement>('.track-popover');
-  if (!panel) return;
-  event.preventDefault();
-  event.currentTarget.querySelector<HTMLElement>('.track-more')?.focus({ preventScroll: true });
-  panel.showPopover();
-  placeMenu(panel, event.clientX, event.clientY);
 }
 
 export function TrackActions({
@@ -109,58 +91,25 @@ export function TrackActions({
   onNotice: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const id = useId(),
-    panel = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
   const multiple = selected && selected.length > 1;
   const title = multiple ? t('order.selected', { count: selected.length }) : track.title;
-  useLayoutEffect(() => {
-    const node = panel.current;
-    if (!open || !node) return;
-    // Both entry points set the anchor before lazy menu contents are measured.
-    placeMenu(node, parseFloat(node.style.left), parseFloat(node.style.top));
-    node.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
-    const close = (event: Event) => {
-      if (!panel.current?.contains(event.target as Node)) hide();
-    };
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
-    return () => {
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
-    };
-  }, [open]);
-  function hide() {
-    panel.current?.hidePopover();
-    trigger.current?.focus({ preventScroll: true });
-  }
   return (
-    <div className="track-actions">
+    <ControlRow size="sm" className="track-actions">
       <FavoriteButton track={track} favorites={operations.favorites} />
-      <button
-        ref={trigger}
-        className="icon-button track-more"
-        popoverTarget={id}
-        aria-label={t('trackActions.trackOperations', { title: track.title })}
-        data-help={t('trackActions.moreOperations')}
-        onClick={(event) => {
-          const box = event.currentTarget.getBoundingClientRect();
-          if (panel.current) placeMenu(panel.current, box.right - 240, box.bottom + 8);
-        }}
-      >
-        <Icon name="more" />
-      </button>
-      <div
-        id={id}
-        ref={panel}
-        popover="auto"
-        onBeforeToggle={(event) => setOpen(event.newState === 'open')}
+      <ActionPopover
+        label={t('trackActions.operationsFor', { title })}
         className="track-popover"
-        role="group"
-        aria-label={t('trackActions.operationsFor', { title })}
+        trigger={
+          <button
+            className="icon-button track-more"
+            aria-label={t('trackActions.trackOperations', { title: track.title })}
+            data-help={t('trackActions.moreOperations')}
+          >
+            <Icon name="more" />
+          </button>
+        }
       >
-        {open && (
+        {(hide) => (
           <>
             <p className="ellipsis">{title}</p>
             {!multiple && (
@@ -286,7 +235,7 @@ export function TrackActions({
             />
           </>
         )}
-      </div>
-    </div>
+      </ActionPopover>
+    </ControlRow>
   );
 }

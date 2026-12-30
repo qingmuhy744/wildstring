@@ -1,13 +1,13 @@
-import { toast } from 'sonner';
+import { ControlRow } from './ui/controls';
+import { toast } from './ui/feedback';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { useOverlayMotion } from './overlay-motion';
+import { useOverlayMotion, useSurfaceMotion } from './ui/motion';
 import { useLyricPreferences } from './lyric-preferences';
 import {
   memo,
   useCallback,
   useEffect,
   useEffectEvent,
-  useId,
   useRef,
   useState,
   type PointerEvent,
@@ -18,7 +18,7 @@ import type { CastController } from './cast';
 import { CastOutputControl } from './cast-output';
 import { Icon } from './icons';
 import { Cover, coverUrl, useArtworkBackdrop } from './cover';
-import { openModalDialog } from './modal-dialog';
+import { ActionPopover, ModalShell } from './ui/overlays';
 import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
 import { FavoriteButton, type Favorites } from './favorites';
 import {
@@ -58,6 +58,7 @@ export function NowPlaying({
 }) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
+  const surface = useSurfaceMotion();
   const dialog = useRef<HTMLElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const queueToggle = useRef<HTMLButtonElement>(null);
@@ -70,9 +71,6 @@ export function NowPlaying({
     blank: boolean;
   }>({ x: 0, y: 0, moved: false, held: false, pointer: -1, blank: false });
   const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const trackMenuId = useId();
-  const trackMenu = useRef<HTMLDivElement>(null);
-  const artworkDialog = useRef<HTMLDialogElement>(null);
   const [artwork, setArtwork] = useState(false);
   const cancelHold = () => {
     clearTimeout(holdTimer.current);
@@ -108,10 +106,6 @@ export function NowPlaying({
   const isPodcast = current?.id.startsWith('podcast_ep_') || false;
   const onReadingChapters = useCallback((show: boolean) => setPanel(show ? null : 'queue'), []);
   useEffect(() => () => clearTimeout(holdTimer.current), []);
-  useEffect(() => {
-    if (!artwork) return;
-    return openModalDialog(artworkDialog.current);
-  }, [artwork]);
   useEffect(() => {
     if (!active || !present) {
       setArtwork(false);
@@ -166,7 +160,7 @@ export function NowPlaying({
     if (!active) return;
     // A track change can disable the focused next/previous button or replace a lyric.
     if (
-      !artworkDialog.current?.open &&
+      !artwork &&
       (!dialog.current?.contains(document.activeElement) ||
         document.activeElement?.matches(':disabled'))
     ) {
@@ -282,24 +276,31 @@ export function NowPlaying({
           ) : (
             current && (
               <div className="fullscreen-track-menu">
-                <button
-                  className="icon-button"
-                  popoverTarget={trackMenuId}
-                  aria-label={t('trackActions.trackOperations', { title: current.title })}
+                <ActionPopover
+                  label={t('trackActions.operationsFor', { title: current.title })}
+                  className="track-popover"
+                  trigger={
+                    <button
+                      className="icon-button"
+                      aria-label={t('trackActions.trackOperations', { title: current.title })}
+                    >
+                      <Icon name="more" />
+                    </button>
+                  }
                 >
-                  <Icon name="more" />
-                </button>
-                <div id={trackMenuId} ref={trackMenu} popover="auto" className="track-popover">
-                  <button
-                    onClick={() => {
-                      trackMenu.current?.hidePopover();
-                      onTrackInfo(current);
-                    }}
-                  >
-                    <Icon name="info" />
-                    {t('trackInfo.title')}
-                  </button>
-                </div>
+                  {(hide) => (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hide();
+                        onTrackInfo(current);
+                      }}
+                    >
+                      <Icon name="info" />
+                      {t('trackInfo.title')}
+                    </button>
+                  )}
+                </ActionPopover>
               </div>
             )
           )}
@@ -423,18 +424,8 @@ export function NowPlaying({
                 className="fullscreen-queue-popover"
                 initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={
-                  reducedMotion
-                    ? { opacity: 0, transition: { duration: 0 } }
-                    : {
-                        opacity: 0,
-                        scale: 0.96,
-                        transition: { duration: 0.14, ease: [0.23, 1, 0.32, 1] },
-                      }
-                }
-                transition={
-                  reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.23, 1, 0.32, 1] }
-                }
+                exit={{ opacity: 0, scale: reducedMotion ? 1 : 0.96, transition: surface.exit }}
+                transition={surface.enter}
               >
                 <QueuePanel
                   player={player}
@@ -450,7 +441,7 @@ export function NowPlaying({
             </>
           )}
         </AnimatePresence>
-        <footer className="fullscreen-controls">
+        <ControlRow as="footer" size="lg" className="fullscreen-controls">
           <div className="fullscreen-quality">
             {current && <span className="format">{current.format.toUpperCase()}</span>}
             {active && <CastOutputControl cast={cast} fullscreen />}
@@ -515,11 +506,11 @@ export function NowPlaying({
             <VolumeControl player={player} cast={cast} />
           </div>
           <PlaybackError player={player} cast={cast} />
-        </footer>
+        </ControlRow>
       </motion.section>
       {artwork && current && (
-        <dialog
-          ref={artworkDialog}
+        <ModalShell
+          layout="custom"
           className="artwork-preview"
           aria-label={t('nowPlaying.artworkPreviewAria')}
           onPointerDown={() => {
@@ -531,13 +522,10 @@ export function NowPlaying({
               event.stopPropagation();
             }
           }}
-          onCancel={(event) => {
-            event.preventDefault();
-            setArtwork(false);
-          }}
           onClick={(event) => {
             if (event.target === event.currentTarget) setArtwork(false);
           }}
+          onClose={() => setArtwork(false)}
         >
           {artworkUrl &&
             (current.has_cover ||
@@ -560,7 +548,7 @@ export function NowPlaying({
             ×
           </button>
           <Cover trackId={current.id} title={current.title} size={768} source={current.cover_url} />
-        </dialog>
+        </ModalShell>
       )}
     </>
   );
@@ -937,7 +925,7 @@ function LyricsPanel({
             : t('nowPlaying.sourceEmbedded');
   return (
     <div className={`fullscreen-lyrics lyric-size-${lyricSize}`}>
-      <div className="lyrics-toolbar">
+      <ControlRow className="lyrics-toolbar">
         {lyrics?.source_url ? (
           <a className="lyrics-source" href={lyrics.source_url} target="_blank" rel="noreferrer">
             {source}
@@ -1011,7 +999,7 @@ function LyricsPanel({
             ↻
           </button>
         )}
-      </div>
+      </ControlRow>
       <div className="lyric-viewport">
         <div
           className="lyric-scroll"

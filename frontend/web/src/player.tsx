@@ -1,3 +1,5 @@
+import { ActionPopover } from './ui/overlays';
+import { ControlRow, Select } from './ui/controls';
 import { playbackSyncMode } from './sync-mode';
 import { AudioChapterDrawer } from './book-chapter-list';
 import { trackUnavailableReason } from './api';
@@ -2858,17 +2860,12 @@ function BookPlaybackRate({ session }: { session: BookAudioSession }) {
   if (session.cast.activeTargetId)
     return <CastFixedRate label={t('playerPage.playbackRateAria')} />;
   return (
-    <select
+    <Select
       aria-label={t('playerPage.playbackRateAria')}
-      value={session.rate}
-      onChange={(event) => session.setRate(Number(event.target.value))}
-    >
-      {BOOK_PLAYBACK_RATES.map((value) => (
-        <option key={value} value={value}>
-          {value}×
-        </option>
-      ))}
-    </select>
+      value={String(session.rate)}
+      onValueChange={(selectedValue) => session.setRate(Number(selectedValue))}
+      items={BOOK_PLAYBACK_RATES.map((value) => ({ value: String(value), label: `${value}×` }))}
+    />
   );
 }
 
@@ -2881,21 +2878,21 @@ function BookSleepTime({
 }) {
   const { t } = useTranslation();
   return (
-    <select
+    <Select
       aria-label={t('playerPage.sleepTimer')}
-      value={session.timer}
-      onChange={(event) => {
-        session.setTimer(Number(event.target.value));
+      value={String(session.timer)}
+      onValueChange={(selectedValue) => {
+        session.setTimer(Number(selectedValue));
         onChange?.();
       }}
-    >
-      <option value="0">{t('playerPage.sleepOff')}</option>
-      {[15, 30, 45, 60].map((minutes) => (
-        <option key={minutes} value={minutes}>
-          {t('bookshelf.minutes', { minutes })}
-        </option>
-      ))}
-    </select>
+      items={[
+        { value: '0', label: t('playerPage.sleepOff') },
+        ...[15, 30, 45, 60].map((minutes) => ({
+          value: String(minutes),
+          label: t('bookshelf.minutes', { minutes }),
+        })),
+      ]}
+    />
   );
 }
 
@@ -2912,7 +2909,6 @@ function BookSleepControl({ session }: { session: BookAudioSession }) {
         type="button"
         className={`icon-button sleep-trigger ${session.timer > 0 ? 'active' : ''}`}
         aria-label={t('playerPage.sleepTimerSettingsAria')}
-        title={label}
         data-help={label}
         popoverTarget={id}
         onClick={(event) => {
@@ -2940,7 +2936,7 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
   const { t } = useTranslation();
   const id = useId();
   return (
-    <div className="book-mobile-controls">
+    <ControlRow className="book-mobile-controls">
       <button
         type="button"
         className="icon-button"
@@ -2957,7 +2953,8 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
         className="book-mobile-controls-panel"
         onToggle={(event) => {
           const panel = event.currentTarget;
-          if (panel.matches(':popover-open')) panel.querySelector('select')?.focus();
+          if (panel.matches(':popover-open'))
+            panel.querySelector<HTMLElement>('[role="combobox"]')?.focus();
         }}
       >
         <label>
@@ -2979,7 +2976,7 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
           </label>
         )}
       </div>
-    </div>
+    </ControlRow>
   );
 }
 
@@ -3054,7 +3051,7 @@ function BookPlayerBarContent({
         <span className="format">{t('bookshelf.audiobook')}</span>
       </div>
       <div className="transport">
-        <div className="transport-buttons podcast-transport">
+        <ControlRow className="transport-buttons podcast-transport">
           <button
             type="button"
             className="icon-button podcast-skip podcast-skip-backward"
@@ -3116,7 +3113,7 @@ function BookPlayerBarContent({
           >
             <PodcastSkipGlyph seconds={30} direction="forward" />
           </button>
-        </div>
+        </ControlRow>
         <BookTimeline session={session} positionMs={positionMs} mini />
       </div>
       <div className="player-options">
@@ -3179,12 +3176,10 @@ export function PlayerArtists({
   onOpenArtist: (name: string, track: Track) => void;
 }) {
   const { t } = useTranslation();
-  const id = useId();
-  const panel = useRef<HTMLSpanElement>(null);
   const { artists } = track;
   const overflow = artists.length > 2;
   return (
-    <span className="player-artists">
+    <div className="player-artists">
       {!artists.length && artist(track)}
       {(overflow ? artists.slice(0, 1) : artists).map((name, index) => (
         <span key={index} className="player-artist">
@@ -3200,40 +3195,36 @@ export function PlayerArtists({
         </span>
       ))}
       {overflow && (
-        <>
-          <button
-            className="player-meta-link more-artists"
-            popoverTarget={id}
-            aria-label={t('nowPlaying.moreArtists', { total: artists.length - 1 })}
-            onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              if (!panel.current) return;
-              const above = box.top >= 100;
-              const available = above ? box.top : innerHeight - box.bottom;
-              panel.current.style.maxHeight = `min(45dvh, ${available - 18}px)`;
-              panel.current.style.left = `${Math.max(12, Math.min(innerWidth - 252, box.left))}px`;
-              panel.current.style.top = above ? 'auto' : `${box.bottom + 6}px`;
-              panel.current.style.bottom = above ? `${innerHeight - box.top + 6}px` : 'auto';
-            }}
-          >
-            +{artists.length - 1}
-          </button>
-          <span id={id} ref={panel} popover="auto" className="track-popover artist-popover">
-            {artists.slice(1).map((name, index) => (
+        <ActionPopover
+          className="track-popover artist-popover"
+          label={t('nowPlaying.moreArtists', { total: artists.length - 1 })}
+          align="start"
+          trigger={
+            <button
+              className="player-meta-link more-artists"
+              aria-label={t('nowPlaying.moreArtists', { total: artists.length - 1 })}
+            >
+              +{artists.length - 1}
+            </button>
+          }
+        >
+          {(hide) =>
+            artists.slice(1).map((name, index) => (
               <button
+                type="button"
                 key={index}
                 onClick={() => {
-                  panel.current?.hidePopover();
+                  hide();
                   onOpenArtist(name, track);
                 }}
               >
                 {name}
               </button>
-            ))}
-          </span>
-        </>
+            ))
+          }
+        </ActionPopover>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -3274,13 +3265,13 @@ export function PlayerBar({
   useEffect(() => {
     const element = bar.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver(([entry]) => {
       document.documentElement.style.setProperty(
         '--player-bar-height',
-        `${element.getBoundingClientRect().height}px`,
+        `${entry.borderBoxSize[0].blockSize}px`,
       );
     });
-    observer.observe(element);
+    observer.observe(element, { box: 'border-box' });
     return () => {
       observer.disconnect();
       document.documentElement.style.removeProperty('--player-bar-height');
@@ -3385,7 +3376,7 @@ export function PlayerBar({
             {current && <span className="format">{current.format.toUpperCase()}</span>}
           </div>
           <PlaybackControls player={player} cast={cast} />
-          <div className="player-options">
+          <ControlRow className="player-options" size="sm">
             <SleepControl player={player} />
             {current?.podcast_id && <PlaybackRateControl player={player} casting={casting} />}
             {!current?.podcast_id && <QualityControl player={player} />}
@@ -3398,14 +3389,12 @@ export function PlayerBar({
                 aria-expanded={lyricsOpen}
                 disabled={!current}
                 aria-label={t('playerPage.showLyrics')}
-                title={current ? undefined : t('playerPage.selectMedia')}
                 data-help={t(current ? 'playerPage.viewSyncedLyrics' : 'playerPage.selectMedia')}
               >
                 {t('playerPage.lyricsShort')}
               </button>
             )}
-            <div className="output-controls">
-              {' '}
+            <ControlRow size="sm" className="output-controls">
               <VolumeControl player={player} cast={cast} />
               <CastOutputControl cast={cast} />
               <button
@@ -3418,8 +3407,8 @@ export function PlayerBar({
               >
                 <Icon name="queue" /> <small>{queue.length}</small>
               </button>
-            </div>
-          </div>
+            </ControlRow>
+          </ControlRow>
           <PlaybackError player={player} cast={cast} />
         </>
       )}
@@ -3766,19 +3755,16 @@ export function QualityControl({ player }: { player: Player }) {
   return (
     <label className="quality-control">
       <span>{t('playerPage.quality')}</span>
-      <select
+      <Select
         aria-label={t('playerPage.qualityAria')}
         data-help={hints.playbackQuality}
         value={player.quality}
-        onChange={(event) => player.changeQuality(event.target.value)}
-      >
-        <option value="original">{t('playerPage.qualityOriginal')}</option>
-        {[128, 192, 256, 320].map((rate) => (
-          <option key={rate} value={rate}>
-            AAC {rate}k
-          </option>
-        ))}
-      </select>
+        onValueChange={(selectedValue) => player.changeQuality(selectedValue)}
+        items={[
+          { value: 'original', label: t('playerPage.qualityOriginal') },
+          ...[128, 192, 256, 320].map((rate) => ({ value: String(rate), label: `AAC ${rate}k` })),
+        ]}
+      />
       {isPassthrough && format && (
         <span
           className="quality-passthrough-hint"
@@ -3799,17 +3785,12 @@ export function PlaybackRateControl({ player, casting }: { player: Player; casti
       {casting ? (
         <CastFixedRate label={t('playerPage.playbackRateAria')} />
       ) : (
-        <select
+        <Select
           aria-label={t('playerPage.playbackRateAria')}
-          value={player.playbackRate}
-          onChange={(event) => player.setPlaybackRate(Number(event.target.value))}
-        >
-          {PLAYBACK_RATES.map((rate) => (
-            <option key={rate} value={rate}>
-              {rate}×
-            </option>
-          ))}
-        </select>
+          value={String(player.playbackRate)}
+          onValueChange={(selectedValue) => player.setPlaybackRate(Number(selectedValue))}
+          items={PLAYBACK_RATES.map((rate) => ({ value: String(rate), label: `${rate}×` }))}
+        />
       )}
     </label>
   );
@@ -3824,7 +3805,6 @@ export function SleepControl({ player }: { player: Player }) {
       <button
         className={`icon-button sleep-trigger ${player.sleep !== null ? 'active' : ''}`}
         aria-label={t('playerPage.sleepTimerSettingsAria')}
-        title={player.sleepLabel}
         data-help={player.sleepLabel}
         popoverTarget={id}
         onClick={(event) => {
@@ -3841,32 +3821,32 @@ export function SleepControl({ player }: { player: Player }) {
         <p>{player.sleepLabel}</p>
         <label>
           {t('playerPage.stopTime')}
-          <select
+          <Select
             aria-label={t('playerPage.sleepTimer')}
             value={player.sleep === 'track' ? 'track' : player.sleep === null ? '' : 'active'}
-            onChange={(event) => {
-              const value = event.target.value;
+            onValueChange={(selectedValue) => {
+              const value = selectedValue;
               player.setSleepTimer(
                 value === '' ? null : value === 'track' ? 'track' : Number(value),
               );
               panel.current?.hidePopover();
             }}
-          >
-            <option value="">{t('playerPage.sleepOff')}</option>
-            {typeof player.sleep === 'number' && (
-              <option value="active" disabled>
-                {t('playerPage.sleepTiming')}
-              </option>
-            )}
-            <option value="15">{t('playerPage.minutes15')}</option>
-            <option value="30">{t('playerPage.minutes30')}</option>
-            <option value="60">{t('playerPage.minutes60')}</option>
-            <option value="track">
-              {player.current?.podcast_id
-                ? t('playerPage.stopAfterPodcast')
-                : t('playerPage.stopAfterSong')}
-            </option>
-          </select>
+            items={[
+              { value: '', label: t('playerPage.sleepOff') },
+              ...(typeof player.sleep === 'number'
+                ? [{ value: 'active', label: t('playerPage.sleepTiming'), disabled: true }]
+                : []),
+              { value: '15', label: t('playerPage.minutes15') },
+              { value: '30', label: t('playerPage.minutes30') },
+              { value: '60', label: t('playerPage.minutes60') },
+              {
+                value: 'track',
+                label: player.current?.podcast_id
+                  ? t('playerPage.stopAfterPodcast')
+                  : t('playerPage.stopAfterSong'),
+              },
+            ]}
+          />
         </label>
       </div>
     </div>

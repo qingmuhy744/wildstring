@@ -1,11 +1,11 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
 import { BookNotes } from './assistant-book-notes';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api, ApiError } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import type {
   AssistantContext,
   ReaderAskResponse,
@@ -705,7 +705,7 @@ export function Assistant({
       {reader ? (
         <header className="reader-chat-head">
           <h2>{t('companion.askSelection')}</h2>
-          <div className="reader-chat-head-actions">
+          <ControlRow className="reader-chat-head-actions">
             {hasHistory && (
               <button
                 type="button"
@@ -753,13 +753,15 @@ export function Assistant({
             >
               <Icon name="close" />
             </button>
-          </div>
+          </ControlRow>
         </header>
       ) : (
         <h1 className="sr-only">{t('assistant.aria')}</h1>
       )}
       {(reader || sessions.unsupported) && feedback}
-      {!reader && sessions.unsupported && <div className="workspace-actions">{refresh}</div>}
+      {!reader && sessions.unsupported && (
+        <ControlRow className="workspace-actions">{refresh}</ControlRow>
+      )}
       {!sessions.unsupported && (
         <div
           className={`workspace-two-column ${reader ? '' : 'assistant-workspace'} ${showHistory && !reader ? '' : 'no-sessions'}`}
@@ -799,12 +801,12 @@ export function Assistant({
               )}
               {reader && (
                 <div className="reader-scope">
-                  <select
+                  <Select
                     aria-label={t('companion.range')}
                     value={readerMode}
                     disabled={busy || running}
-                    onChange={(event) => {
-                      const mode = event.target.value as ReaderMode;
+                    onValueChange={(selectedValue) => {
+                      const mode = selectedValue as ReaderMode;
                       if (mode === 'full' && !confirm(t('companion.fullWarning'))) return;
                       userCleared.current = true;
                       setReaderMode(mode);
@@ -814,13 +816,11 @@ export function Assistant({
                       setNotice('');
                       setError('');
                     }}
-                  >
-                    {(['safe', 'full'] as const).map((mode) => (
-                      <option key={mode} value={mode}>
-                        {t('companion.' + mode)}
-                      </option>
-                    ))}
-                  </select>
+                    items={(['safe', 'full'] as const).map((mode) => ({
+                      value: mode,
+                      label: t('companion.' + mode),
+                    }))}
+                  />
                   <span className="muted tnum">
                     {readerMode === 'full'
                       ? t('companion.spoilers')
@@ -845,11 +845,11 @@ export function Assistant({
                 <small className="muted reader-disclosure">{t('companion.modelDisclosure')}</small>
               )}
               {!reader && (
-                <div className="workspace-actions">
+                <ControlRow className="workspace-actions">
                   {!showHistory && newChat}
                   {conversation && sessionMenu(conversation)}
                   {refresh}
-                </div>
+                </ControlRow>
               )}
             </div>
             {!reader && feedback}
@@ -1086,7 +1086,7 @@ export function Assistant({
                     <blockquote>{quote.text}</blockquote>
                   </div>
                 )}
-                <div className="companion-actions">
+                <ControlRow className="companion-actions">
                   {(quote
                     ? [
                         ...(name ? ['who', 'events', 'relations'] : []),
@@ -1109,11 +1109,11 @@ export function Assistant({
                       {t('companion.' + key)}
                     </button>
                   ))}
-                </div>
+                </ControlRow>
               </div>
             )}
             {context && (
-              <div className="companion-actions">
+              <ControlRow className="companion-actions">
                 <button
                   className="companion-chip"
                   aria-label={t('companion.remove')}
@@ -1150,7 +1150,7 @@ export function Assistant({
                     {t('companion.' + prompts + i)}
                   </button>
                 ))}
-              </div>
+              </ControlRow>
             )}
             <form
               hidden={archivedReading}
@@ -1252,28 +1252,19 @@ function ConversationActionDialog({
   onSubmit: (title: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(action.session.title);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<React.ReactNode>('');
   const rename = action.kind === 'rename';
-  useEffect(() => openModalDialog(dialog.current), []);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="playlist-editor scroll-dialog"
       aria-label={rename ? t('assistant.dialogRename') : t('assistant.dialogDelete')}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+      title={rename ? t('assistant.dialogRename') : t('assistant.dialogDeleteQuestion')}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={rename ? t('assistant.dialogRename') : t('assistant.dialogDeleteQuestion')}
-        onClose={onClose}
-        disabled={busy}
-      />
-
       <form
         className="scroll-dialog-frame"
         onSubmit={(event) => {
@@ -1305,7 +1296,7 @@ function ConversationActionDialog({
           )}
           {error && <p role="alert">{error}</p>}
         </div>
-        <div className="workspace-actions scroll-dialog-footer">
+        <ControlRow className="workspace-actions scroll-dialog-footer">
           <button type="button" disabled={busy} onClick={onClose}>
             {t('assistant.cancel')}
           </button>
@@ -1319,8 +1310,8 @@ function ConversationActionDialog({
                 ? t('assistant.save')
                 : t('assistant.delete')}
           </button>
-        </div>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

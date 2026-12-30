@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { ControlRow } from './ui/controls';
+import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export type TranscriptPreview = {
   episode_ids: string[];
@@ -62,31 +62,22 @@ export function BatchConfirmation({
   onSubmit: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => openModalDialog(dialog.current, { restoreFocus: false }), []);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="modal-dialog scroll-dialog episode-confirm"
       aria-labelledby="episode-confirm-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!pending) onClose();
-      }}
+      title={title}
+      titleId="episode-confirm-title"
+      onClose={onClose}
+      closeDisabled={pending}
+      restoreFocus={false}
     >
-      <DialogTitleBar
-        title={title}
-        titleId="episode-confirm-title"
-        onClose={onClose}
-        disabled={pending}
-      />
-
       <div className="scroll-dialog-body">
         {children}
         {error && <p role="alert">{error}</p>}
       </div>
-      <footer className="scroll-dialog-footer">
+      <ControlRow as="footer" className="scroll-dialog-footer">
         <button type="button" onClick={onClose} disabled={pending}>
           {t(submit ? 'common.cancel' : 'common.close')}
         </button>
@@ -95,7 +86,7 @@ export function BatchConfirmation({
             {pending ? t('episodeBatch.submitting') : submit}
           </button>
         )}
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }

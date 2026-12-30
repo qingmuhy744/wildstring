@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -427,7 +428,7 @@ export function Notifications({
     >
       <header className="notification-popover-header">
         <h2>{t('notificationsPage.title')}</h2>
-        <div className="notification-popover-header-actions">
+        <ControlRow className="notification-popover-header-actions">
           <RefreshWorkspace busy={inbox.busy} onClick={() => void inbox.refresh(true)} />
           {onClose && (
             <button
@@ -439,7 +440,7 @@ export function Notifications({
               <Icon name="close" />
             </button>
           )}
-        </div>
+        </ControlRow>
       </header>
       <WorkspaceNotice
         error={actionError || inbox.error}
@@ -448,7 +449,7 @@ export function Notifications({
       />
       {!inbox.unsupported && (
         <>
-          <div className="notification-popover-toolbar">
+          <ControlRow className="notification-popover-toolbar">
             <div
               className="notification-popover-tabs"
               role="group"
@@ -485,7 +486,7 @@ export function Notifications({
             >
               {t('notificationsPage.markAllRead')}
             </button>
-          </div>
+          </ControlRow>
           <div className="notification-popover-body">
             {!entries.length && (
               <p className="workspace-empty" role="status">
@@ -551,7 +552,7 @@ export function Notifications({
                           </li>
                         ))}
                       </ul>
-                      <div className="workspace-actions notification-row-actions notification-group-actions">
+                      <ControlRow className="workspace-actions notification-row-actions notification-group-actions">
                         {entry.items.length > 3 && (
                           <button
                             aria-expanded={showAll}
@@ -583,7 +584,7 @@ export function Notifications({
                             {t('review.open', { n: entry.draftIds.length })}
                           </button>
                         )}
-                      </div>
+                      </ControlRow>
                       <small>
                         {localDate(first.created_at)} ·{' '}
                         {severity === 'error'
@@ -593,7 +594,7 @@ export function Notifications({
                             : t('notificationsPage.severityInfo')}
                       </small>
                       {severity === 'error' && <DiagnosticId id={entry.traceId} />}
-                      <div className="workspace-actions notification-row-actions">
+                      <ControlRow className="workspace-actions notification-row-actions">
                         {!confirming && (
                           <button
                             type="button"
@@ -616,7 +617,7 @@ export function Notifications({
                             {t('notificationsPage.markRead')}
                           </button>
                         )}
-                      </div>
+                      </ControlRow>
                       {confirming && (
                         <div className="notification-confirm">
                           <p>
@@ -624,7 +625,7 @@ export function Notifications({
                               count: entry.draftIds.length,
                             })}
                           </p>
-                          <div className="workspace-actions notification-row-actions">
+                          <ControlRow className="workspace-actions notification-row-actions">
                             <button
                               type="button"
                               className="danger"
@@ -642,7 +643,7 @@ export function Notifications({
                             >
                               {t('agentWorkbench.revertCancel')}
                             </button>
-                          </div>
+                          </ControlRow>
                         </div>
                       )}
                     </div>
@@ -691,7 +692,7 @@ export function Notifications({
                       Boolean(item.task_id) ||
                       canRevertOne ||
                       !item.read_at) && (
-                      <div className="workspace-actions notification-row-actions">
+                      <ControlRow className="workspace-actions notification-row-actions">
                         {(item.actions || []).map((action) => (
                           <button
                             type="button"
@@ -765,14 +766,14 @@ export function Notifications({
                             {t('notificationsPage.markRead')}
                           </button>
                         )}
-                      </div>
+                      </ControlRow>
                     )}
                     {confirmingOne && (
                       <div className="notification-confirm">
                         <p>
                           {item.summary} · {batchRevertMessage(item.draft_kind, t)}
                         </p>
-                        <div className="workspace-actions notification-row-actions">
+                        <ControlRow className="workspace-actions notification-row-actions">
                           <button
                             type="button"
                             className="danger"
@@ -790,7 +791,7 @@ export function Notifications({
                           >
                             {t('agentWorkbench.revertCancel')}
                           </button>
-                        </div>
+                        </ControlRow>
                       </div>
                     )}
                   </div>

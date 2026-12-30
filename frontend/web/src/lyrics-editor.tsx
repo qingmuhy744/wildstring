@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
 import { useSeekPreview } from './seek-preview';
@@ -447,7 +448,7 @@ export function LyricsEditor({
                       (selected >= lines.length ? t('lyricsEditor.allCompleted') : '♪')}
                   </p>
                 </div>
-                <div className="lyric-timing-actions">
+                <ControlRow className="lyric-timing-actions">
                   <button
                     className="primary"
                     disabled={
@@ -479,7 +480,7 @@ export function LyricsEditor({
                       total: lines.length,
                     })}
                   </span>
-                </div>
+                </ControlRow>
                 <ol className="lyric-timing-lines" aria-label={t('lyricsEditor.timingLinesAria')}>
                   {lines.map((line, index) => (
                     <li
@@ -711,7 +712,7 @@ export function LyricsEditor({
                       </pre>
                     </div>
                   )}
-                  <div className="edit-recovery-actions">
+                  <ControlRow size="lg" className="edit-recovery-actions">
                     <button
                       type="button"
                       disabled={formBusy}
@@ -741,7 +742,7 @@ export function LyricsEditor({
                         </button>
                       </>
                     )}
-                  </div>
+                  </ControlRow>
                 </>
               )}
             </RecoveryPanel>

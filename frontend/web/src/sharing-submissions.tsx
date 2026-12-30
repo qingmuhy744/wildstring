@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
@@ -51,18 +52,18 @@ export function SharingSubmissions({
           <h3>{t(review ? 'sharing.reviewQueue' : 'sharing.mine')}</h3>
           <div className="sharing-line">
             {queue.length > 0 && (
-              <select
+              <Select
                 aria-label={t('sharing.filter')}
                 value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              >
-                <option value="">{t('sharing.all')}</option>
-                {Array.from(new Set(queue.map((item) => item.status))).map((status) => (
-                  <option key={status} value={status}>
-                    {t('sharing.' + status)}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setFilter}
+                items={[
+                  { value: '', label: t('sharing.all') },
+                  ...Array.from(new Set(queue.map((item) => item.status))).map((status) => ({
+                    value: status,
+                    label: t('sharing.' + status),
+                  })),
+                ]}
+              />
             )}
             <button
               disabled={loading}

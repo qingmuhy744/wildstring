@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { hints, type HelpKey } from './help-content';
+import { TOOLTIP_DELAY } from './ui/overlays';
 import './desktop-help.css';
 
 const QUERY = '(min-width: 761px) and (hover: hover) and (pointer: fine)';
@@ -17,8 +18,10 @@ const Desktop = createContext(false);
 type Target = { source: HTMLElement; anchor: HTMLElement; owner: HTMLElement; text: string };
 
 function findHelp(target: EventTarget | null, fieldHelp = false): Target | null {
-  if (!(target instanceof Element)) return null;
-  const field = target.closest('input,select,textarea') as HTMLInputElement | null;
+  if (!(target instanceof Element) || target.closest('[data-base-ui-tooltip-trigger]')) return null;
+  const field = target.closest(
+    'input,select,textarea,[role="combobox"]',
+  ) as HTMLInputElement | null;
   const source =
     target.closest<HTMLElement>('[data-help]') ||
     (fieldHelp ? field?.labels?.[0]?.querySelector<HTMLElement>('[data-help]') : null);
@@ -32,7 +35,8 @@ function findHelp(target: EventTarget | null, fieldHelp = false): Target | null 
   const button = target.closest<HTMLElement>('button[aria-label],summary[aria-label]');
   // Give icon-only controls the same readable name they already expose to assistive technology.
   // The window close control already has a native tooltip. A popover would consume Esc.
-  if (button?.matches('.fullscreen-queue-scrim,.queue-dismiss-scrim,.dialog-close')) return null;
+  if (button?.matches('.fullscreen-queue-scrim,.queue-dismiss-scrim,.dialog-close,[title]'))
+    return null;
   if (button && !/[\p{L}]/u.test(button.textContent || '') && button.getAttribute('aria-label'))
     return {
       source: button,
@@ -113,7 +117,8 @@ function Bubble({
       id={id}
       role="tooltip"
       popover="manual"
-      className={`desktop-help-bubble${target.owner !== target.source ? ' field-help-bubble' : ''}`}
+      className="ws-tooltip ws-help"
+      data-field={target.owner !== target.source || undefined}
       style={{
         left: position?.left,
         top: position?.top,
@@ -172,12 +177,7 @@ export function DesktopHelpProvider({ children }: { children: ReactNode }) {
         }
         return;
       }
-      if (
-        active?.source
-          .closest('.player, .fullscreen-controls, [role="toolbar"]')
-          ?.contains(next.source) ||
-        delay === 0
-      ) {
+      if (active || delay === 0) {
         clearTimers();
         pending = null;
         active = next;
@@ -204,7 +204,7 @@ export function DesktopHelpProvider({ children }: { children: ReactNode }) {
       const next = findHelp(event.target);
       if (next) {
         focused = null;
-        show(next, next.owner === document.activeElement ? 0 : 400);
+        show(next, next.owner === document.activeElement ? 0 : TOOLTIP_DELAY);
       }
     }
     function out(event: PointerEvent) {
@@ -212,7 +212,7 @@ export function DesktopHelpProvider({ children }: { children: ReactNode }) {
       const next = findHelp(event.relatedTarget);
       if (next && (next.source === active?.source || next.source === pending?.source)) return;
       if (next) {
-        show(next, next.owner === document.activeElement ? 0 : 400);
+        show(next, next.owner === document.activeElement ? 0 : TOOLTIP_DELAY);
         return;
       }
       if (event.relatedTarget instanceof Node && bubble.current?.contains(event.relatedTarget))

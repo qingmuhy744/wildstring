@@ -1,3 +1,4 @@
+import { Switch, Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
@@ -44,31 +45,29 @@ export function LyricPreferenceControls() {
     <>
       <label className="theme-control">
         <span>{t('settings.lyricSize')}</span>
-        <select
+        <Select
           aria-label={t('settings.lyricSize')}
           value={value.size}
-          onChange={(event) => update({ size: event.target.value as LyricPreferences['size'] })}
-        >
-          {(['small', 'medium', 'large'] as const).map((size) => (
-            <option key={size} value={size}>
-              {t(`settings.${size}`)}
-            </option>
-          ))}
-        </select>
+          onValueChange={(selectedValue) =>
+            update({ size: selectedValue as LyricPreferences['size'] })
+          }
+          items={(['small', 'medium', 'large'] as const).map((size) => ({
+            value: size,
+            label: t(`settings.${size}`),
+          }))}
+        />
       </label>
       <label className="settings-check">
-        <input
-          type="checkbox"
+        <Switch
           checked={value.translation}
-          onChange={(event) => update({ translation: event.target.checked })}
+          onCheckedChange={(checked) => update({ translation: checked })}
         />
         {t('settings.translation')}
       </label>
       <label className="settings-check">
-        <input
-          type="checkbox"
+        <Switch
           checked={value.romanization}
-          onChange={(event) => update({ romanization: event.target.checked })}
+          onCheckedChange={(checked) => update({ romanization: checked })}
         />
         {t('settings.romanization')}
       </label>

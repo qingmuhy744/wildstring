@@ -1,5 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  inspectOptions,
+  chooseOption,
   openBookLibrary,
   test,
   login,
@@ -7,6 +9,7 @@ import {
   mockAssistantModel,
   readingModel,
   captureExperience,
+  waitForEntrance,
 } from './helpers';
 
 async function chat(page: Page, ids: string[]) {
@@ -170,6 +173,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
     const pin = chatSide.getByRole('button', { name: '固定到右侧' });
     const positions = () => Promise.all([toggle.boundingBox(), excerpt.boundingBox()]);
     await expect(excerpt).toBeVisible();
+    await waitForEntrance(page.locator('dialog.book-reader-layout'));
     const original = await positions();
     await excerpt.evaluate((node) => {
       const range = document.createRange();
@@ -241,7 +245,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
     await search.fill('原文');
     await dialog.getByLabel('潮声与归途').check();
     await search.fill('');
-    await dialog.getByRole('combobox').selectOption('1');
+    await chooseOption(dialog.getByRole('combobox'), '1');
     await expect(dialog.getByLabel('潮声与归途')).toHaveCount(0);
     await dialog.getByLabel('海风吹起船帆').check();
     await dialog.getByRole('button', { name: '只看已选' }).click();
@@ -395,7 +399,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
     });
     await reader.getByRole('button', { name: '问 AI', exact: true }).click();
     const mode = panel.getByRole('combobox', { name: '讨论范围' });
-    await expect(mode).toHaveValue('safe');
+    await expect(mode).toHaveAttribute('data-value', 'safe');
     await expect(panel).toContainText('截至第 2 章');
     await expect(panel.getByText('人物关系', { exact: true })).toBeVisible();
     const shot = async (name: string) => {
@@ -420,7 +424,9 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
       }
     };
     await shot('reader-guard');
-    await expect(mode.locator('option[value=source]')).toHaveCount(0);
+    await inspectOptions(mode, async (options) => {
+      await expect(options.and(page.locator('[data-value="source"]'))).toHaveCount(0);
+    });
     await panel.getByText('之前做过什么？', { exact: true }).click();
     await input(page).press('Control+Enter');
     const reply = panel.locator('.workspace-message.assistant');
@@ -444,15 +450,15 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
     await expect(reply.last()).toContainText('还没找到相符的原文');
     await input(page).fill('别丢我的草稿');
     page.once('dialog', (d) => d.dismiss());
-    await mode.selectOption('full');
-    await expect(mode).toHaveValue('safe');
+    await chooseOption(mode, 'full');
+    await expect(mode).toHaveAttribute('data-value', 'safe');
     page.once('dialog', (d) => d.accept());
-    await mode.selectOption('full');
-    await expect(mode).toHaveValue('full');
+    await chooseOption(mode, 'full');
+    await expect(mode).toHaveAttribute('data-value', 'full');
     await expect(reply).toHaveCount(0);
     await expect(input(page)).toHaveValue('别丢我的草稿');
     await input(page).fill('');
-    await mode.selectOption('safe');
+    await chooseOption(mode, 'safe');
     await page.route('**/api/v1/agent/conversations/*/messages', async (route) => {
       const { reader: scope } = route.request().postDataJSON();
       expect(scope.card).toBe(true);

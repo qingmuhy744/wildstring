@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
@@ -344,7 +345,7 @@ export function TrackSourceRebind({
           {['exact', 'equivalent'].includes(review.action) && (
             <p className="muted">{t('musicRebind.sharedFile')}</p>
           )}
-          <div className="rebind-actions">
+          <ControlRow className="rebind-actions">
             {job?.status === 'failed' ? (
               <button type="button" disabled={busy} onClick={() => void apply(false, true)}>
                 {t('libraryStorage.retryMigration')}
@@ -370,7 +371,7 @@ export function TrackSourceRebind({
                 )}
               </>
             )}
-          </div>
+          </ControlRow>
         </div>
       )}
     </section>

@@ -1,4 +1,5 @@
 import {
+  inspectOptions,
   openBookLibrary,
   audio,
   captureExperience,
@@ -79,9 +80,11 @@ test('全局搜索四类授权结果、回焦、空态与失败重试', async ({
     for (const label of ['歌曲', '艺人', '专辑', '歌单'])
       await expect(dialog.getByRole('columnheader', { name: label, exact: true })).toBeVisible();
     await expect(dialog.getByText('合成测试专辑', { exact: true })).toBeVisible();
-    const picker = dialog.locator('select').first();
-    await expect(picker.locator('option').filter({ hasText: list.name })).toHaveCount(1);
-    await expect(picker.locator('option').filter({ hasText: '我喜欢' })).toHaveCount(0);
+    const picker = dialog.getByRole('combobox', { name: /^将 .+ 加入歌单$/ }).first();
+    await inspectOptions(picker, async (options) => {
+      await expect(options.filter({ hasText: list.name })).toHaveCount(1);
+      await expect(options.filter({ hasText: '我喜欢' })).toHaveCount(0);
+    });
     await captureExperience(page, 'music-results');
     expect((await audio(page)).source).toBe(source);
     await input.press('ArrowUp');
@@ -163,7 +166,9 @@ test('浏览键、播放控制、下一首与快捷键帮助，输入和组合�
   await page.keyboard.press('?');
   await expect(page.getByTestId('continuous-list')).toBeFocused();
   await page.keyboard.press('Control+k');
-  const search = page.locator('.command-search input');
+  const search = page
+    .locator('.command-search')
+    .getByRole('combobox', { name: '搜索音乐', exact: true });
   await search.fill('晴天');
   await expect(page.locator('.command-result').first()).toBeVisible();
   await search.press('Shift+Enter');
@@ -270,7 +275,9 @@ test('长列表滚动位置、迟到的请求、失权与全屏打开专辑', as
   const y = await page.evaluate(() => scrollY);
   expect(y).toBeGreaterThan(0);
   await page.keyboard.press('Control+k');
-  const input = page.locator('.command-search input');
+  const input = page
+    .locator('.command-search')
+    .getByRole('combobox', { name: '搜索音乐', exact: true });
   let release!: () => void;
   const pending = new Promise<void>((resolve) => (release = resolve));
   await page.route(

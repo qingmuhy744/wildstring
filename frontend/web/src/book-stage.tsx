@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useModelConnections } from './model-connection';
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -10,7 +11,7 @@ import { api, time } from './api';
 import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
 import { AudioChapterList } from './book-chapter-list';
 import { matchingChapter, type EbookChapter } from './book-reader';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { visibleInterval } from './visible-interval';
 import type { ContentMode } from './podcast-transcription';
 import { TranscriptionMode } from './transcription-mode';
@@ -108,7 +109,7 @@ function FollowText({
   return (
     <>
       {(timed.length > 0 || children) && (
-        <div className="book-stage-actions">
+        <ControlRow size="sm" className="book-stage-actions">
           {children}
           {timed.length > 0 && (
             <button
@@ -120,7 +121,7 @@ function FollowText({
               {t(following ? 'podcastStage.follow' : 'podcastStage.return')}
             </button>
           )}
-        </div>
+        </ControlRow>
       )}
       <div
         className="book-follow-body"
@@ -334,7 +335,7 @@ const ChapterReading = memo(function ChapterReading({
   if (batch)
     return (
       <>
-        <div className="book-stage-actions">
+        <ControlRow size="sm" className="book-stage-actions">
           <TranscriptionMode value={chosenMode} change={setMode} disabled={busy} />
           <button
             type="button"
@@ -366,7 +367,7 @@ const ChapterReading = memo(function ChapterReading({
           >
             {t('bookStage.start', { total: selected.length })}
           </button>
-        </div>
+        </ControlRow>
         <label className="book-stage-actions">
           <input
             type="checkbox"
@@ -401,17 +402,12 @@ const ChapterReading = memo(function ChapterReading({
   const actions = original ? (
     <>
       {text && (
-        <select
+        <Select
           aria-label={t('bookStage.originalChapter')}
-          value={text.spine_index}
-          onChange={(e) => chooseSpine(Number(e.target.value))}
-        >
-          {spines.map((c) => (
-            <option key={c.spine_index} value={c.spine_index}>
-              {c.title}
-            </option>
-          ))}
-        </select>
+          value={String(text.spine_index)}
+          onValueChange={(selectedValue) => chooseSpine(Number(selectedValue))}
+          items={spines.map((c) => ({ value: String(c.spine_index), label: c.title }))}
+        />
       )}
       {refMatch?.range && refMatch.range[1] > refMatch.range[0] && (
         <span className="muted tnum">
@@ -509,7 +505,11 @@ const ChapterReading = memo(function ChapterReading({
         </FollowText>
       ) : (
         <>
-          {actions && <div className="book-stage-actions">{actions}</div>}
+          {actions && (
+            <ControlRow size="sm" className="book-stage-actions">
+              {actions}
+            </ControlRow>
+          )}
           {pending && job ? (
             <div role="status">
               {status === 'queued'
@@ -554,7 +554,6 @@ export default function BookStage({
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const { backdrop, paint } = useArtworkBackdrop(book.id);
   const [back, setBack] = useState<{ index: number; ms: number }>();
   const [tab, setTab] = useState<'chapters' | 'original' | 'transcript' | 'recap'>('chapters');
@@ -582,10 +581,14 @@ export default function BookStage({
       setCheck(t('bookStage.failed'));
     }
   }
-  useEffect(() => openModalDialog(dialog.current), []);
   const chapter = session.current;
   return createPortal(
-    <dialog className="book-stage" ref={dialog} aria-label={t('bookStage.open')} onCancel={close}>
+    <ModalShell
+      layout="custom"
+      className="book-stage"
+      aria-label={t('bookStage.open')}
+      onClose={close}
+    >
       {backdrop}
       <header>
         <button
@@ -653,7 +656,7 @@ export default function BookStage({
           </nav>
           {check && <span role="status">{check}</span>}
           {back && (
-            <div className="book-stage-actions">
+            <ControlRow size="sm" className="book-stage-actions">
               <button
                 type="button"
                 className="tnum"
@@ -667,7 +670,7 @@ export default function BookStage({
                   time: time(back.ms / 1000),
                 })}
               </button>
-            </div>
+            </ControlRow>
           )}
           {!chapter || !session.chapters ? (
             session.error ? (
@@ -720,7 +723,7 @@ export default function BookStage({
           )}
         </section>
       </div>
-    </dialog>,
+    </ModalShell>,
     document.body,
   );
 }

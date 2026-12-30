@@ -1,15 +1,5 @@
-import { expect, test, type Locator } from '@playwright/test';
-import { assertLayoutInvariants } from './helpers';
-
-async function settle(target: Locator) {
-  await expect(target).toBeVisible();
-  await target.evaluate(async (node) => {
-    // Floating positioning and CSS entry styles are published on adjacent frames.
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-    await Promise.allSettled(node.getAnimations().map((a) => a.finished));
-  });
-}
+import { expect, test } from '@playwright/test';
+import { assertLayoutInvariants, waitForEntrance } from './helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test('控件、键盘与临界位置的菜单 · ' + theme, async ({ page }, info) => {
@@ -29,7 +19,7 @@ for (const theme of ['light', 'dark'] as const) {
     const select = page.getByRole('combobox', { name: '音乐库 md' });
     await select.press('Enter');
     const list = page.getByRole('listbox');
-    await settle(list);
+    await waitForEntrance(list);
     await assertLayoutInvariants(page);
     await page.keyboard.press('End');
     await expect(page.getByRole('option', { name: '暂不可用' })).toBeDisabled();
@@ -41,13 +31,13 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(select).toBeFocused();
     const more = page.getByRole('button', { name: '更多操作' });
     await more.click();
-    await settle(page.getByRole('menu'));
+    await waitForEntrance(page.getByRole('menu'));
     await assertLayoutInvariants(page);
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
     await more.press('Enter');
     await page.getByRole('menuitem', { name: '编辑资料' }).click();
-    await settle(page.getByRole('dialog'));
+    await waitForEntrance(page.getByRole('dialog'));
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
     const right = page.getByRole('button', { name: /在此右击/ });
@@ -59,7 +49,7 @@ for (const theme of ['light', 'dark'] as const) {
       y = button!.y + button!.height - 5;
     await page.mouse.click(x, y, { button: 'right' });
     const menu = page.getByRole('menu');
-    await settle(menu);
+    await waitForEntrance(menu);
     const bounds = await menu.boundingBox();
     expect(Math.abs(bounds!.x + bounds!.width - x)).toBeLessThanOrEqual(12);
     expect(Math.abs(bounds!.y + bounds!.height - y)).toBeLessThanOrEqual(12);
@@ -82,12 +72,12 @@ test('内嵌选择器、子弹窗与关闭焦点', async ({ page }, info) => {
   const before = await anchor.boundingBox();
   await edit.click();
   const modal = page.getByRole('dialog', { name: '编辑资料' });
-  await settle(modal);
+  await waitForEntrance(modal);
   expect(await page.locator('header .ws-tabs').boundingBox()).toEqual(before);
   const y = await page.evaluate(() => scrollY);
   await expect(modal.getByRole('textbox')).toBeFocused();
   await modal.getByRole('combobox').click();
-  await settle(page.getByRole('listbox'));
+  await waitForEntrance(page.getByRole('listbox'));
   await assertLayoutInvariants(page);
   await page.getByRole('option', { name: '家庭音乐库' }).click();
   await expect(modal.getByRole('combobox')).toContainText('家庭音乐库');
@@ -95,7 +85,7 @@ test('内嵌选择器、子弹窗与关闭焦点', async ({ page }, info) => {
   await page.screenshot({ path: info.outputPath('modal.png') });
   await modal.getByRole('button', { name: '查看历史' }).click();
   const nested = page.getByRole('dialog', { name: '修改历史' });
-  await settle(nested);
+  await waitForEntrance(nested);
   const body = nested.locator('.ws-modal-body');
   await body.hover();
   await page.mouse.wheel(0, 720);

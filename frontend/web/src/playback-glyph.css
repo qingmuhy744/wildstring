@@ -2,18 +2,18 @@
   display: inline-grid;
   place-items: center;
   width: 24px;
-  height: 24px;
+  height: calc(var(--spacing) * 6);
   flex: none;
   vertical-align: middle;
 }
 .fullscreen-controls .playback-glyph {
   width: 25px;
-  height: 25px;
+  height: calc(var(--spacing) * 6.25);
 }
 /* The even-sized button needs an even-sized ring to avoid half-pixel raster offsets. */
 .fullscreen-controls .glyph-spinner {
   width: 24px;
-  height: 24px;
+  height: calc(var(--spacing) * 6);
 }
 .playback-glyph svg {
   grid-area: 1 / 1;
@@ -24,8 +24,8 @@
   opacity: 0;
   transform: scale(0.88);
   transition:
-    opacity 240ms cubic-bezier(0.4, 0, 0.2, 1),
-    transform 240ms cubic-bezier(0.4, 0, 0.2, 1);
+    opacity var(--dur-modal) var(--ease-out),
+    transform var(--dur-modal) var(--ease-out);
 }
 .playback-glyph[data-state='play'] .glyph-play,
 .playback-glyph[data-state='pause'] .glyph-pause,

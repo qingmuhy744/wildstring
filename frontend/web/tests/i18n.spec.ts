@@ -1,5 +1,12 @@
 import { expect, type Page } from '@playwright/test';
-import { captureExperience, readingModel, section, test } from './helpers';
+import {
+  inspectOptions,
+  chooseOption,
+  captureExperience,
+  readingModel,
+  section,
+  test,
+} from './helpers';
 
 test.use({ locale: 'en-US' });
 
@@ -18,8 +25,8 @@ async function signIn(page: Page) {
 }
 
 async function openAccount(page: Page, name: string) {
-  const mobile = page.locator('select.mobile-section');
-  if (await mobile.isVisible()) await mobile.selectOption('account');
+  const mobile = page.locator('.ws-select.mobile-section');
+  if (await mobile.isVisible()) await chooseOption(mobile, 'account');
   else await page.locator('.sidebar .account-entry').click();
   const dialog = page.getByRole('region', { name });
   await expect(dialog).toBeVisible();
@@ -34,14 +41,14 @@ test('interface language follows the browser, then the account setting', async (
   await signIn(page);
   try {
     let dialog = await openAccount(page, 'Personal settings');
-    const language = dialog.getByLabel('Interface language');
-    await expect(language).toHaveValue('auto');
+    const language = dialog.getByRole('combobox', { name: 'Interface language' });
+    await expect(language).toHaveAttribute('data-value', 'auto');
     if (shots) {
       await language.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${shots}/${info.project.name}-account-en.png` });
     }
 
-    await language.selectOption('zh');
+    await chooseOption(language, 'zh');
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
     dialog = page.getByRole('region', { name: '个人设置' });
     await expect(dialog.getByRole('region', { name: '外观与语言' })).toBeVisible();
@@ -51,7 +58,7 @@ test('interface language follows the browser, then the account setting', async (
       )
       .toBe('zh');
     if (shots) {
-      await dialog.getByLabel('界面语言').scrollIntoViewIfNeeded();
+      await dialog.getByRole('combobox', { name: '界面语言' }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${shots}/${info.project.name}-account-zh.png` });
     }
 
@@ -70,7 +77,7 @@ test('interface language follows the browser, then the account setting', async (
       await other.close();
     }
 
-    await dialog.getByLabel('界面语言').selectOption('auto');
+    await chooseOption(dialog.getByRole('combobox', { name: '界面语言' }), 'auto');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(
       page.getByRole('region', { name: 'Personal settings', exact: true }),
@@ -197,7 +204,12 @@ test('assistant chat uses English labels and the selected model', async ({ page 
     await composer.fill('calm music for tonight');
     await panel.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(panel.locator('.workspace-message.assistant')).toContainText('Synthetic response');
-    await expect(panel.locator('option[value=local]')).toHaveCount(0);
+    await inspectOptions(
+      panel.getByRole('combobox', { name: 'Assistant model' }),
+      async (options) => {
+        await expect(options.and(page.locator('[data-value="local"]'))).toHaveCount(0);
+      },
+    );
     if (shots) await page.screenshot({ path: `${shots}/${info.project.name}-assistant-en.png` });
   } finally {
     await remove();
@@ -254,7 +266,10 @@ test('assistant compact quota explains the remaining daily calls in English', as
   );
   await signIn(page);
   await page.locator('.sidebar').getByRole('button', { name: 'Assistant', exact: true }).click();
-  await page.locator('.assistant-page .model-connection-choice select').selectOption('quota-test');
+  await chooseOption(
+    page.locator('.assistant-page .model-connection-choice .ws-select'),
+    'quota-test',
+  );
   const quota = page.locator('.assistant-page .model-budget-chip');
   await expect(quota).toHaveText('174/200 left');
   await expect(quota).toHaveAttribute('aria-label', /174/);

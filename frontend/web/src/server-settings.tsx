@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -87,7 +88,7 @@ export function ServerSettings() {
         />
       </label>
       {record && (
-        <div className="workspace-actions">
+        <ControlRow className="workspace-actions">
           <small>
             {t('serverSettings.sourcePrefix', {
               source: t(sourceKeys[record.sources.name] || record.sources.name),
@@ -100,24 +101,26 @@ export function ServerSettings() {
           >
             {t('serverSettings.resetName')}
           </button>
-        </div>
+        </ControlRow>
       )}
       <label>
         {t('serverSettings.policyLabel')}
-        <select
+        <Select
+          aria-label={t('serverSettings.policyLabel')}
           value={policy}
           disabled={!record || busy}
-          onChange={(e) => {
-            setPolicy(e.target.value as ServerSettingsRecord['connection_policy']);
+          onValueChange={(selectedValue) => {
+            setPolicy(selectedValue as ServerSettingsRecord['connection_policy']);
             setPolicyEdited(true);
           }}
-        >
-          {record?.connection_policy === 'legacy' && (
-            <option value="legacy">{t('serverSettings.policyLegacy')}</option>
-          )}
-          <option value="mixed">{t('serverSettings.policyMixed')}</option>
-          <option value="https_only">{t('serverSettings.policyHttpsOnly')}</option>
-        </select>
+          items={[
+            ...(record?.connection_policy === 'legacy'
+              ? [{ value: 'legacy', label: t('serverSettings.policyLegacy') }]
+              : []),
+            { value: 'mixed', label: t('serverSettings.policyMixed') },
+            { value: 'https_only', label: t('serverSettings.policyHttpsOnly') },
+          ]}
+        />
       </label>
       <p className="muted">{t('serverSettings.policyDescription')}</p>
       {policy === 'https_only' && location.protocol === 'http:' && (
@@ -126,7 +129,7 @@ export function ServerSettings() {
         </p>
       )}
       {record && (
-        <div className="workspace-actions">
+        <ControlRow className="workspace-actions">
           <small>
             {t('serverSettings.sourcePrefix', {
               source: t(
@@ -141,7 +144,7 @@ export function ServerSettings() {
           >
             {t('serverSettings.resetPolicy')}
           </button>
-        </div>
+        </ControlRow>
       )}
       {error && (
         <p className="error" role="alert">

@@ -1,9 +1,9 @@
+import { ControlRow } from './ui/controls';
 import { PodcastCover } from './podcast-cover';
 import { PodcastTranscript, useEpisodeTranscript } from './podcast-transcript';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { Icon } from './icons';
 import { renderPodcastDescription, useEpisodeDescription } from './podcast-description';
 import type { EpisodeFavorites } from './podcast-favorites';
@@ -34,44 +34,26 @@ export function PodcastEpisodeDialog({
   favorites: EpisodeFavorites;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [transcript, setTranscript] = useState(initialTranscript);
   const { description, status } = useEpisodeDescription(
     transcript ? null : episode.id,
     episode.description_truncated ? undefined : (episode.description ?? ''),
   );
   const session = useEpisodeTranscript(transcript ? episode.id : null);
-  useEffect(() => openModalDialog(dialog.current), []);
   const extension = new URL(episode.audio_url, location.href).pathname.match(
     /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i,
   )?.[1];
   const isFavorited = favorites.isFavorite(episode);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="podcast-episode-dialog"
       aria-labelledby="podcast-episode-heading"
-      onCancel={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          if (
-            event.clientX < bounds.left ||
-            event.clientX > bounds.right ||
-            event.clientY < bounds.top ||
-            event.clientY > bounds.bottom
-          )
-            onClose();
-        }
-      }}
+      closedby="any"
+      title={t('podcastEpisodeDialog.title')}
+      closeLabel={t('podcastEpisodeDialog.closeDetails')}
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={t('podcastEpisodeDialog.title')}
-        closeLabel={t('podcastEpisodeDialog.closeDetails')}
-        onClose={onClose}
-      />
       <header className="episode-dialog-header">
         <div className="episode-dialog-identity">
           <div className="episode-dialog-cover" aria-hidden="true">
@@ -119,7 +101,7 @@ export function PodcastEpisodeDialog({
           )
         )}
       </section>
-      <footer className="episode-dialog-footer">
+      <ControlRow as="footer" className="episode-dialog-footer">
         <div className="episode-dialog-playback">
           <button type="button" className={transcript ? undefined : 'primary'} onClick={onPlay}>
             <Icon name="play" />
@@ -168,7 +150,7 @@ export function PodcastEpisodeDialog({
               : t('podcastEpisodeDialog.saveToServer')}
           </button>
         </div>
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }

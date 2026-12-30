@@ -27,9 +27,6 @@
   gap: 8px;
   min-width: 0;
 }
-.lyrics-alignment select {
-  max-width: 100%;
-}
 .lyrics-alignment input {
   width: 8em;
   font-variant-numeric: tabular-nums;
@@ -53,7 +50,7 @@
 .lyrics-alignment li > span,
 .lyrics-alignment details,
 .lyrics-alignment del {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .lyrics-alignment li strong {

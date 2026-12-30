@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  chooseOption,
   captureExperience,
   captureThemes,
   audio,
@@ -272,8 +273,8 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
   await expect(explanation).toBeVisible();
   await dialog.getByText('下载速度与重试', { exact: true }).click();
   await dialog.getByRole('checkbox', { name: /平缓下载/ }).check();
-  await dialog.getByLabel('失败后重试').selectOption('5');
-  await dialog.getByLabel('首次重试等待').selectOption('10');
+  await chooseOption(dialog.getByRole('combobox', { name: '失败后重试' }), '5');
+  await chooseOption(dialog.getByRole('combobox', { name: '首次重试等待' }), '10');
   const saved = page.waitForResponse(
     (response) =>
       response.url().endsWith('/radio-test/settings?library_id=family') &&
@@ -295,8 +296,14 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
   await expect(dialog.getByRole('radio')).toHaveCount(0);
   await dialog.getByText('下载速度与重试', { exact: true }).click();
   await expect(dialog.getByRole('checkbox', { name: /平缓下载/ })).toBeChecked();
-  await expect(dialog.getByLabel('失败后重试')).toHaveValue('5');
-  await expect(dialog.getByLabel('首次重试等待')).toHaveValue('10');
+  await expect(dialog.getByRole('combobox', { name: '失败后重试' })).toHaveAttribute(
+    'data-value',
+    '5',
+  );
+  await expect(dialog.getByRole('combobox', { name: '首次重试等待' })).toHaveAttribute(
+    'data-value',
+    '10',
+  );
   await dialog.getByRole('button', { name: '关闭下载与存储', exact: true }).click();
 });
 
@@ -460,7 +467,7 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
   await openEpisodePlayer(page);
   await expect(page.locator('.programme-track').first()).toContainText('第 5 集');
   await expect(page.locator('.programme-track').nth(1)).toContainText('第 3 集');
-  await page.getByLabel('播客续播顺序').selectOption('asc');
+  await chooseOption(page.getByRole('combobox', { name: '播客续播顺序' }), 'asc');
   await expect(page.locator('.programme-track')).toHaveCount(0);
   const savedOrder = page.waitForResponse(
     (response) =>
@@ -468,12 +475,15 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
       response.request().method() === 'PUT' &&
       (response.request().postData() || '').includes('"order":"off"'),
   );
-  await page.getByLabel('播客续播顺序').selectOption('off');
+  await chooseOption(page.getByRole('combobox', { name: '播客续播顺序' }), 'off');
   await expect(page.getByText('已关闭，播完即停')).toBeVisible();
   expect((await savedOrder).ok()).toBeTruthy();
   await page.reload();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await expect(page.getByLabel('播客续播顺序')).toHaveValue('off');
+  await expect(page.getByRole('combobox', { name: '播客续播顺序' })).toHaveAttribute(
+    'data-value',
+    'off',
+  );
   let releaseSave = () => {};
   const holdSave = new Promise<void>((resolve) => {
     releaseSave = resolve;
@@ -489,7 +499,7 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
       (response.request().postData() || '').includes('"order":"desc"'),
   );
   try {
-    await page.getByLabel('播客续播顺序').selectOption('desc');
+    await chooseOption(page.getByRole('combobox', { name: '播客续播顺序' }), 'desc');
     await expect(page.locator('.programme-track')).toHaveCount(3);
     await page.getByRole('button', { name: '收起全屏播放' }).click();
     await page.getByRole('button', { name: '下一集', exact: true }).click();
@@ -569,10 +579,13 @@ test('播客续播偏好保存失败可以重试，重试只提交偏好', async
     } else await route.continue();
   });
 
-  await page.getByLabel('播客续播顺序').selectOption('off');
+  await chooseOption(page.getByRole('combobox', { name: '播客续播顺序' }), 'off');
   const sync = page.getByRole('status').filter({ hasText: '暂时无法同步，本机播放不受影响' });
   await expect(sync).toBeVisible();
-  await expect(page.getByLabel('播客续播顺序')).toHaveValue('off');
+  await expect(page.getByRole('combobox', { name: '播客续播顺序' })).toHaveAttribute(
+    'data-value',
+    'off',
+  );
   await page.unroute(`**${preferencePath}`);
 
   const saved = page.waitForResponse(
@@ -788,8 +801,8 @@ test('昼夜主题、进度和音量、时间码跳转、断点进度与屏幕�
     .getByRole('slider', { name: '音量', exact: true });
   await volume.fill('0.35');
   await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.35);
-  const playbackRate = page.locator('select[aria-label="播放倍速"]:visible').last();
-  await playbackRate.selectOption('1.5');
+  const playbackRate = page.locator('.ws-select[aria-label="播放倍速"]:visible').last();
+  await chooseOption(playbackRate, '1.5');
   await expect.poll(async () => (await audio(page)).playbackRate).toBeCloseTo(1.5);
   await page.locator('.episode-notes-body .podcast-timecode').first().click();
   await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(5);
@@ -816,7 +829,7 @@ test('昼夜主题、进度和音量、时间码跳转、断点进度与屏幕�
     const cover = (await page.locator('.episode-artwork').boundingBox())!;
     expect(Math.abs(cover.width - cover.height)).toBeLessThan(1);
     const programme = page.getByRole('complementary', { name: '接下来播放', exact: true });
-    const order = programme.getByLabel('播客续播顺序');
+    const order = programme.getByRole('combobox', { name: '播客续播顺序' });
     await order.focus();
     const toolbar = (await programme.locator('.programme-heading').boundingBox())!;
     const select = (await order.boundingBox())!;
@@ -835,19 +848,19 @@ test('昼夜主题、进度和音量、时间码跳转、断点进度与屏幕�
 test('倍速即时生效、切集刷新保留，音乐正常速度且播客偏好不丢失', async ({ page }) => {
   await openEpisodePlayer(page);
   const fullscreen = page.getByRole('dialog', { name: '播客全屏播放', exact: true });
-  const speed = fullscreen.getByLabel('播放倍速', { exact: true });
+  const speed = fullscreen.getByRole('combobox', { name: '播放倍速', exact: true });
   for (const value of ['0.5', '0.75', '1', '1.25', '1.5', '1.75', '2']) {
-    await speed.selectOption(value);
+    await chooseOption(speed, value);
     await expect.poll(async () => (await audio(page)).playbackRate).toBe(Number(value));
   }
-  await speed.selectOption('1.5');
+  await chooseOption(speed, '1.5');
   await fullscreen.getByRole('button', { name: '下一集', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-5/stream');
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1.5);
   await fullscreen.getByRole('button', { name: '暂停', exact: true }).click();
   await page.reload();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await expect(speed).toHaveValue('1.5');
+  await expect(speed).toHaveAttribute('data-value', '1.5');
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1.5);
   expect((await audio(page)).paused).toBe(true);
   await page.getByRole('button', { name: '收起全屏播放' }).click();
@@ -969,7 +982,10 @@ test('账号级自动续播关闭且无单节目覆盖时生效，保存节目�
   });
   await page.reload();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
-  await expect(page.getByLabel('播客续播顺序')).toHaveValue('off');
+  await expect(page.getByRole('combobox', { name: '播客续播顺序' })).toHaveAttribute(
+    'data-value',
+    'off',
+  );
   await expect(page.getByText('已关闭，播完即停')).toBeVisible();
   await expect(page.locator('.programme-track')).toHaveCount(0);
 
@@ -979,7 +995,7 @@ test('账号级自动续播关闭且无单节目覆盖时生效，保存节目�
       response.url().includes('/podcasts/queue/preferences') &&
       response.request().method() === 'PUT',
   );
-  await page.getByLabel('播客续播顺序').selectOption('asc');
+  await chooseOption(page.getByRole('combobox', { name: '播客续播顺序' }), 'asc');
   const putResp = await putPromise;
   expect(putResp.ok()).toBeTruthy();
   const savedPrefs = await putResp.json();
@@ -1403,9 +1419,16 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
   await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
   const deliveryRegion = dialog.getByRole('region', { name: '新集自动加入待播' });
   await expect(deliveryRegion).toBeVisible();
-  await expect(deliveryRegion.getByLabel('午后广播测试新集自动待播')).toBeVisible();
-  await deliveryRegion.getByLabel('午后广播测试新集自动待播').selectOption('ignore');
-  await expect(deliveryRegion.getByLabel('午后广播测试新集自动待播')).toHaveValue('ignore');
+  await expect(
+    deliveryRegion.getByRole('combobox', { name: '午后广播测试新集自动待播' }),
+  ).toBeVisible();
+  await chooseOption(
+    deliveryRegion.getByRole('combobox', { name: '午后广播测试新集自动待播' }),
+    'ignore',
+  );
+  await expect(
+    deliveryRegion.getByRole('combobox', { name: '午后广播测试新集自动待播' }),
+  ).toHaveAttribute('data-value', 'ignore');
   await dialog.getByRole('tab', { name: /待播单集/ }).click();
   await dialog.screenshot({
     path: `../../artifacts/podcast-inbox-dialog-${info.project.name}.png`,
@@ -1454,16 +1477,16 @@ test('默认待播规则只影响以后新关注的节目，当前规则在重�
     });
     expect(setup.ok()).toBeTruthy();
     await open();
-    await expect(existing).toHaveValue('queue_next');
-    await account.selectOption('ignore');
-    await expect(account).toHaveValue('ignore');
-    await expect(existing).toHaveValue('queue_next');
+    await expect(existing).toHaveAttribute('data-value', 'queue_next');
+    await chooseOption(account, 'ignore');
+    await expect(account).toHaveAttribute('data-value', 'ignore');
+    await expect(existing).toHaveAttribute('data-value', 'queue_next');
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
     await open();
-    await expect(account).toHaveValue('ignore');
-    await expect(existing).toHaveValue('queue_next');
-    await account.selectOption('queue_last');
-    await expect(account).toHaveValue('queue_last');
+    await expect(account).toHaveAttribute('data-value', 'ignore');
+    await expect(existing).toHaveAttribute('data-value', 'queue_next');
+    await chooseOption(account, 'queue_last');
+    await expect(account).toHaveAttribute('data-value', 'queue_last');
     const saved = await (await page.request.get(endpoint)).json();
     expect(saved.shows['radio-test']).toMatchObject({
       action: 'queue_next',
@@ -1507,14 +1530,14 @@ test('待播仅把移动的单集转为手动，单节目分发保存失败恢�
 
   await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
   const account = dialog.getByRole('combobox', { name: '新关注节目默认' });
-  await account.selectOption('ignore');
+  await chooseOption(account, 'ignore');
   await expect(dialog.getByRole('alert')).toContainText('未能保存新关注节目的默认设置');
-  await expect(account).toHaveValue('queue_last');
+  await expect(account).toHaveAttribute('data-value', 'queue_last');
   const rule = dialog.getByRole('combobox', { name: '午后广播测试新集自动待播', exact: true });
-  await expect(rule).toHaveValue('queue_last');
-  await rule.selectOption('ignore');
+  await expect(rule).toHaveAttribute('data-value', 'queue_last');
+  await chooseOption(rule, 'ignore');
   await expect(dialog.getByRole('alert')).toContainText('暂时无法保存节目新集自动待播');
-  await expect(rule).toHaveValue('queue_last');
+  await expect(rule).toHaveAttribute('data-value', 'queue_last');
   await captureThemes(page, dialog, info, 'audit-inbox');
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
@@ -1764,8 +1787,8 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
   await rulesError.getByRole('button', { name: '重试', exact: true }).click();
   const deliveryRegion = dialog.getByRole('region', { name: '新集自动加入待播' });
   const showSelect = deliveryRegion.getByRole('combobox', { name: '午后广播测试新集自动待播' });
-  await expect(showSelect).toHaveValue('queue_last');
-  await showSelect.selectOption('ignore');
+  await expect(showSelect).toHaveAttribute('data-value', 'queue_last');
+  await chooseOption(showSelect, 'ignore');
   await expect
     .poll(() => savedPrefsBody?.shows?.['radio-test'])
     .toMatchObject({
@@ -1923,7 +1946,8 @@ test('规则批量加到最前保留列表顺序和失败项', async ({ page }, 
   await expect(dialog.getByRole('checkbox', { name: '选择 第二档' })).not.toBeChecked();
   await expect(all).toHaveJSProperty('indeterminate', true);
   await expect(dialog.getByRole('listitem').locator('strong')).toHaveText(['第一档', '第二档']);
-  await expect(dialog.getByRole('combobox', { name: '第二档新集自动待播' })).toHaveValue(
+  await expect(dialog.getByRole('combobox', { name: '第二档新集自动待播' })).toHaveAttribute(
+    'data-value',
     'queue_next',
   );
   await captureThemes(page, dialog, info, 'rules-partial');
@@ -1992,9 +2016,9 @@ test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当�
   const search = paper.getByRole('searchbox', { name: '搜索逐字稿' });
   await search.fill('第 14 句');
   const speaker = paper.getByRole('combobox', { name: '筛选说话人' });
-  await speaker.selectOption('S01');
+  await chooseOption(speaker, 'S01');
   await expect(paper.getByText(/没有匹配的发言/)).toBeVisible();
-  await speaker.selectOption('S02');
+  await chooseOption(speaker, 'S02');
   await expect(reader.locator('.transcript-lines li')).toHaveCount(1);
   await reader.getByText('第 14 句', { exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6.5, 1);

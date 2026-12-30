@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, eventId, time, type Track } from './api';
@@ -137,7 +138,7 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
             <span role="status">{t('companion.loading')}</span>
           ) : (
             <>
-              <div className="companion-actions">
+              <ControlRow className="companion-actions">
                 {!!available.length && (
                   <>
                     <button className="primary" onClick={() => actions.play(available)}>
@@ -159,7 +160,7 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
                 )}
                 {available.length < tracks.length && !error && retry}
                 {detail}
-              </div>
+              </ControlRow>
               {tracks.slice(0, expanded ? undefined : 5).map((track, i) => (
                 <div className="reply-track" key={i}>
                   <span>{i + 1}</span>
@@ -198,7 +199,7 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
         </>
       )}
       {(!tracks || error) && (
-        <div className="companion-actions">
+        <ControlRow className="companion-actions">
           {!tracks && detail}
           {error && (
             <>
@@ -206,7 +207,7 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
               {retry}
             </>
           )}
-        </div>
+        </ControlRow>
       )}
     </section>
   );

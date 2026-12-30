@@ -103,7 +103,10 @@ test('书架按范围显示提醒并直达书库待确认文件，整理可切�
   await evidence(page, info, 'books-banner');
   await page.getByRole('button', { name: '去处理' }).click();
   const box = page.getByRole('region', { name: '待确认文件', exact: true });
-  await expect(box.getByRole('combobox', { name: '书库' })).toHaveValue(localBook.id);
+  await expect(box.getByRole('combobox', { name: '书库' })).toHaveAttribute(
+    'data-value',
+    localBook.id,
+  );
   const item = box.getByText('有声书/需要确认的扫描说明.txt', { exact: true });
   await expect(item).toBeVisible();
   await item.click();
@@ -173,13 +176,13 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
   await page.getByRole('button', { name: '去处理' }).click();
   const box = page.getByRole('region', { name: '待确认文件', exact: true });
   const library = box.getByRole('combobox', { name: '书库', exact: true });
-  await expect(library).toHaveValue(localBook.id);
+  await expect(library).toHaveAttribute('data-value', localBook.id);
   await page
     .getByRole('navigation', { name: '整理', exact: true })
     .getByRole('button', { name: '待确认', exact: true })
     .click();
   await page.goBack();
-  await expect(library).toHaveValue(localBook.id);
+  await expect(library).toHaveAttribute('data-value', localBook.id);
 
   await page.evaluate(() => {
     const state = history.state;
@@ -187,7 +190,7 @@ test('返回待确认文件时恢复定向书库，并兼容旧历史记录', as
     history.replaceState(state, '');
   });
   await page.reload();
-  await expect(library).toHaveValue(otherBook.id);
+  await expect(library).toHaveAttribute('data-value', otherBook.id);
 });
 
 test('零音乐库的所有者可以去管理，推荐页不发出每日歌曲请求', async ({ page }, info) => {

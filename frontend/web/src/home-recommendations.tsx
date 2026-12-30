@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist, type Album, type Track } from './api';
@@ -259,7 +260,7 @@ export function HomeRecommendations({
                   : 'discover.home.empty',
             )}
           </p>
-          <div className="home-empty-actions">
+          <ControlRow className="home-empty-actions">
             {hidden && <button onClick={onDisplay}>{t('settings.display')}</button>}
             {owner && !hidden && (
               <button onClick={onOpenMusicLibraries}>{t('organizeIntake.manageMusic')}</button>
@@ -267,7 +268,7 @@ export function HomeRecommendations({
             {spaces.some((space) => space.kind === 'podcast' && space.displayed) && (
               <button onClick={onPodcasts}>{t('settings.openPodcasts')}</button>
             )}
-          </div>
+          </ControlRow>
         </div>
       )}
     </section>

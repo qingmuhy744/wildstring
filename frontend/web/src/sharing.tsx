@@ -1,17 +1,9 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { ControlRow } from './ui/controls';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
 import { api } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import './sharing.css';
 
 export const roles = ['viewer', 'contributor', 'editor', 'manager'] as const;
@@ -130,22 +122,21 @@ export function SharingDialog({
   busy?: boolean;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => openModalDialog(dialog.current), []);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="playlist-editor sharing-dialog scroll-dialog"
       aria-label={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+      title={title}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar title={title} onClose={onClose} disabled={busy} />
-
       <div className="scroll-dialog-body sharing-stack">{children}</div>
-      {footer && <footer className="scroll-dialog-footer sharing-line">{footer}</footer>}
-    </dialog>
+      {footer && (
+        <ControlRow as="footer" className="scroll-dialog-footer sharing-line">
+          {footer}
+        </ControlRow>
+      )}
+    </ModalShell>
   );
 }

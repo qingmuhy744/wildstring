@@ -1,3 +1,4 @@
+import { ControlRow, Button, Input } from './ui/controls';
 import { useCallback, useEffect, useState, useRef, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorFeedback } from './workspace-ui';
@@ -228,7 +229,7 @@ export function TranscriptionWorkerSettings() {
                     )}
                   </div>
                 )}
-                <div className="cast-node-actions">
+                <ControlRow size="sm" className="cast-node-actions">
                   {confirmRevokeId === worker.id ? (
                     <>
                       <button
@@ -256,7 +257,7 @@ export function TranscriptionWorkerSettings() {
                       {t('transcriptionWorkers.revoke')}
                     </button>
                   )}
-                </div>
+                </ControlRow>
               </div>
             </WorkerRow>
           ))}
@@ -264,12 +265,14 @@ export function TranscriptionWorkerSettings() {
       )}
       {!denied && (
         <>
-          <form
+          <ControlRow
+            as="form"
+            size="lg"
             className="cast-settings-form"
             aria-label={t('transcriptionWorkers.create')}
             onSubmit={handleCreate}
           >
-            <input
+            <Input
               type="text"
               value={name}
               required
@@ -279,13 +282,13 @@ export function TranscriptionWorkerSettings() {
               placeholder={t('transcriptionWorkers.namePlaceholder')}
               aria-label={t('transcriptionWorkers.nameLabel')}
             />
-            <button type="submit" className="primary" disabled={creating}>
+            <Button type="submit" variant="primary" className="primary" disabled={creating}>
               {creating ? t('transcriptionWorkers.creating') : t('transcriptionWorkers.create')}
-            </button>
+            </Button>
             {!loading && !error && !refreshError && !revealed && workers.length === 0 && (
               <p className="muted">{t('transcriptionWorkers.empty')}</p>
             )}
-          </form>
+          </ControlRow>
 
           {revealed && (
             <div className="cast-token-reveal" data-testid="transcription-token-reveal">
@@ -306,7 +309,7 @@ export function TranscriptionWorkerSettings() {
               </header>
               <code data-testid="transcription-created-token">{revealed.token}</code>
               <code data-testid="transcription-start-command">{startCommand}</code>
-              <div className="cast-token-actions">
+              <ControlRow className="cast-token-actions">
                 <button
                   type="button"
                   onClick={() => void copyValue(revealed.token, 'transcriptionWorkers.copiedToken')}
@@ -319,7 +322,7 @@ export function TranscriptionWorkerSettings() {
                 >
                   {t('transcriptionWorkers.copyCommand')}
                 </button>
-              </div>
+              </ControlRow>
               {copyStatus && <p className="about-status">{copyStatus}</p>}
             </div>
           )}

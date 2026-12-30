@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { login, manageTab, test } from './helpers';
+import { chooseOption, login, manageTab, test } from './helpers';
 
 const screenshotDir = process.env.WILDSTRING_SCREENSHOT_DIR || '';
 
@@ -265,7 +265,7 @@ test('批量元数据刷新与歌词批扫来源筛选提交与显隐契约', as
   });
 
   if (info.project.name === 'mobile') {
-    await page.getByLabel('浏览方式').selectOption('manage');
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   } else {
     await page.getByRole('button', { name: '管理中心', exact: true }).click();
   }

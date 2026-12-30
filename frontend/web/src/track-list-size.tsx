@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import {
   preferencesChanged,
   preferenceKey,
@@ -71,15 +72,16 @@ export function TrackListSizeControl() {
   return (
     <label className="theme-control track-list-size-control">
       <span>{t('trackListSize.label')}</span>
-      <select
+      <Select
         aria-label={t('trackListSize.label')}
         value={size}
-        onChange={(event) => choose(event.target.value)}
-      >
-        <option value="small">{t('trackListSize.small')}</option>
-        <option value="medium">{t('trackListSize.medium')}</option>
-        <option value="large">{t('trackListSize.large')}</option>
-      </select>
+        onValueChange={choose}
+        items={[
+          { value: 'small', label: t('trackListSize.small') },
+          { value: 'medium', label: t('trackListSize.medium') },
+          { value: 'large', label: t('trackListSize.large') },
+        ]}
+      />
     </label>
   );
 }

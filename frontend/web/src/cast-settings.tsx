@@ -1,3 +1,4 @@
+import { ControlRow, Button, Input } from './ui/controls';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -99,12 +100,14 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
     >
       <h2>{t('cast.settingsHeading')}</h2>
 
-      <form
+      <ControlRow
+        as="form"
+        size="lg"
         className="cast-settings-form"
         aria-label={t('cast.createNode')}
         onSubmit={handleCreate}
       >
-        <input
+        <Input
           type="text"
           value={name}
           required
@@ -114,13 +117,13 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
           placeholder={t('cast.nodeNamePlaceholder')}
           aria-label={t('cast.nodeNameLabel')}
         />
-        <button type="submit" className="primary" disabled={creating}>
+        <Button type="submit" variant="primary" className="primary" disabled={creating}>
           {creating ? t('cast.creatingNode') : t('cast.createNode')}
-        </button>
+        </Button>
         {!loading && !error && !revealed && displayedNodes.length === 0 && (
           <p className="muted">{t('cast.noNodes')}</p>
         )}
-      </form>
+      </ControlRow>
 
       {revealed && (
         <div className="cast-token-reveal" data-testid="cast-token-reveal">
@@ -139,7 +142,7 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
           </header>
           <code data-testid="cast-created-token">{revealed.token}</code>
           <code data-testid="cast-pair-command">{pairCommand}</code>
-          <div className="cast-token-actions">
+          <ControlRow className="cast-token-actions">
             <button
               type="button"
               onClick={() => void copyValue(revealed.token, 'cast.copiedToken')}
@@ -152,7 +155,7 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
             >
               {t('cast.copyPairCommand')}
             </button>
-          </div>
+          </ControlRow>
           {copyStatus && <p className="about-status">{copyStatus}</p>}
         </div>
       )}
@@ -192,7 +195,7 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
                   {node.protocols.length ? ` · ${node.protocols.join('/')}` : ''}
                 </span>
               </div>
-              <div className="cast-node-actions">
+              <ControlRow size="sm" className="cast-node-actions">
                 {confirmRevokeId === node.id ? (
                   <>
                     <button
@@ -220,7 +223,7 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
                     {t('cast.revokeNode')}
                   </button>
                 )}
-              </div>
+              </ControlRow>
             </div>
           ))}
         </div>

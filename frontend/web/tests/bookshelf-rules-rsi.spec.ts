@@ -1,4 +1,12 @@
-import { openBookLibrary, grantRole, login, manageTab, section, test } from './helpers';
+import {
+  chooseOption,
+  openBookLibrary,
+  grantRole,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type Page, type Locator } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -160,7 +168,7 @@ test('书库规则应用、过期恢复和 AI 草案审阅', async ({ page }) =>
       )
       .toBe('北岸来信');
     await rules.getByText('让 AI 提炼规则草案', { exact: true }).click();
-    await rules.getByRole('combobox').selectOption(connection);
+    await chooseOption(rules.getByRole('combobox'), connection);
     await rules.getByRole('button', { name: '生成规则草案' }).click();
     await expect(rules.getByRole('status')).toContainText('未发现新的规则变更');
     await rules.getByRole('textbox', { name: '整理说明（可选）' }).fill('根据系列分组核对清洗词。');
@@ -214,7 +222,7 @@ test('书库规则应用、过期恢复和 AI 草案审阅', async ({ page }) =>
     const derive = detail.getByRole('button', { name: '从本次整理提炼库规则' });
     await expect(derive).toBeEnabled();
     const choice = detail.getByRole('combobox');
-    if (await choice.isVisible()) await choice.selectOption(connection);
+    if (await choice.isVisible()) await chooseOption(choice, connection);
     await capture(page, detail, 'applied-batch');
     const generated = page.waitForResponse((r) => r.url().endsWith('/rule-draft'));
     await derive.click();
@@ -286,7 +294,7 @@ test('书库管理员编辑规则，编辑者无规则管理及草案审批权�
           await expect(rules.getByLabel('规范系列名')).toHaveValue('北岸来信');
           await section(member, '书架');
           await openBookLibrary(member, id);
-          await member.getByLabel('全部系列').selectOption('北岸来信');
+          await chooseOption(member.getByRole('combobox', { name: '全部系列' }), '北岸来信');
           await expect(member.locator('.bookshelf-grid')).toContainText('雾中的灯塔');
           await openRules(member, name);
           for (const group of ['系列别名', '清洗词']) {

@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  chooseOption,
   audio,
   captureThemes,
   login,
@@ -732,19 +733,19 @@ test('账号续听模式读取、失败不缓存及刷新', async ({ page }) => 
     )
     .toBe('ask');
   await personalSettings(page, 'downloads');
-  const select = page.getByLabel('播客单集接续');
-  await expect(select).toHaveValue('ask');
+  const select = page.getByRole('combobox', { name: '播客单集接续' });
+  await expect(select).toHaveAttribute('data-value', 'ask');
   await page.route('**/podcasts/resume-mode', (route) =>
     route.request().method() === 'PUT' ? route.fulfill({ status: 500 }) : route.continue(),
   );
-  await select.selectOption('restart');
+  await chooseOption(select, 'restart');
   await expect(page.getByRole('alert')).toContainText('保存失败');
-  await expect(select).toHaveValue('ask');
+  await expect(select).toHaveAttribute('data-value', 'ask');
   expect(
     await page.evaluate(() => localStorage.getItem('wildstring:podcast-resume-account:admin')),
   ).toBe('ask');
   await page.unroute('**/podcasts/resume-mode');
-  await select.selectOption('auto');
+  await chooseOption(select, 'auto');
   await expect
     .poll(async () => (await (await page.request.get(modePath)).json()).resume_mode)
     .toBe('auto');
@@ -753,18 +754,18 @@ test('账号续听模式读取、失败不缓存及刷新', async ({ page }) => 
     data: { resume_mode: 'ask' },
   });
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(select).toHaveValue('ask');
+  await expect(select).toHaveAttribute('data-value', 'ask');
   await section(page, '播客');
   await page.request.put(modePath, {
     headers: { 'X-Wildstring-Client': 'web' },
     data: { resume_mode: 'restart' },
   });
   await personalSettings(page, 'downloads');
-  await expect(select).toHaveValue('restart');
+  await expect(select).toHaveAttribute('data-value', 'restart');
   await page.route('**/podcasts/resume-mode', (route) => route.abort('internetdisconnected'));
   await page.reload();
   await personalSettings(page, 'downloads');
-  await expect(select).toHaveValue('restart');
+  await expect(select).toHaveAttribute('data-value', 'restart');
   await page.unroute('**/podcasts/resume-mode');
   await page.request.put(modePath, {
     headers: { 'X-Wildstring-Client': 'web' },
@@ -827,8 +828,8 @@ test('本机缓存不可写时账号模式仍保存到服务器并更新控件',
     data: { resume_mode: 'auto' },
   });
   await personalSettings(page, 'downloads');
-  const select = page.getByLabel('播客单集接续');
-  await expect(select).toHaveValue('auto');
+  const select = page.getByRole('combobox', { name: '播客单集接续' });
+  await expect(select).toHaveAttribute('data-value', 'auto');
   await page.evaluate(() => {
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -837,11 +838,11 @@ test('本机缓存不可写时账号模式仍保存到服务器并更新控件',
       return setItem.call(this, key, value);
     };
   });
-  await select.selectOption('ask');
+  await chooseOption(select, 'ask');
   await expect
     .poll(async () => (await (await page.request.get(modePath)).json()).resume_mode)
     .toBe('ask');
-  await expect(select).toHaveValue('ask');
+  await expect(select).toHaveAttribute('data-value', 'ask');
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.request.put(modePath, {
     headers: { 'X-Wildstring-Client': 'web' },
@@ -965,7 +966,7 @@ test('续听界面桌面与手机浅深主题视觉证据', async ({ page }, inf
         await expect(page.getByRole('menuitem', { name: '从头播放' })).toBeInViewport();
       }
       if (name.startsWith('settings'))
-        await page.getByLabel('播客单集接续').scrollIntoViewIfNeeded();
+        await page.getByRole('combobox', { name: '播客单集接续' }).scrollIntoViewIfNeeded();
       for (const theme of ['light', 'dark']) {
         await page.evaluate((value) => {
           localStorage.setItem('wildstring-theme', value);
@@ -1018,13 +1019,16 @@ test('续听界面桌面与手机浅深主题视觉证据', async ({ page }, inf
   await page.getByRole('button', { name: '用本机进度' }).click();
   await expect(page.getByRole('button', { name: '用本机进度' })).toHaveCount(0);
   await personalSettings(page, 'downloads');
-  await expect(page.getByLabel('播客单集接续')).toHaveValue('ask');
+  await expect(page.getByRole('combobox', { name: '播客单集接续' })).toHaveAttribute(
+    'data-value',
+    'ask',
+  );
   await expect(page.locator('[data-sonner-toast][data-front=true]')).toHaveCount(0);
   await shot('settings');
   await page.route('**/podcasts/resume-mode', (route) =>
     route.request().method() === 'PUT' ? route.fulfill({ status: 500 }) : route.continue(),
   );
-  await page.getByLabel('播客单集接续').selectOption('restart');
+  await chooseOption(page.getByRole('combobox', { name: '播客单集接续' }), 'restart');
   await expect(page.getByRole('alert')).toContainText('保存失败');
   await shot('settings-error');
   await page.unroute('**/podcasts/resume-mode');

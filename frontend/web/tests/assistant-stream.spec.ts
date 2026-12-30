@@ -1,4 +1,4 @@
-import { mockAssistantModel } from './helpers';
+import { chooseOption, mockAssistantModel } from './helpers';
 import { expect } from '@playwright/test';
 import type { AgentRun, AgentStep, Conversation } from '../src/agent-api';
 import { audio, captureThemes, login, section, test } from './helpers';
@@ -47,24 +47,24 @@ test('助手切换会话失败后刷新恢复对应连接，后续刷新保留�
   const panel = page.locator('.assistant-page');
   const choice = panel.getByRole('combobox', { name: '助手模型' });
   await panel.getByRole('button', { name: '会话 a', exact: true }).click();
-  await expect(choice).toHaveValue('a');
+  await expect(choice).toHaveAttribute('data-value', 'a');
   await panel.getByRole('button', { name: '会话 b', exact: true }).click();
   await expect(panel.getByRole('alert')).toBeVisible();
   await expect(choice).toBeDisabled();
-  await expect(choice).toHaveValue('a');
+  await expect(choice).toHaveAttribute('data-value', 'a');
   await captureThemes(page, panel, info, 'assistant-error');
   await panel.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(panel.getByText('回复 b')).toBeVisible();
-  await expect(choice).toHaveValue('b');
+  await expect(choice).toHaveAttribute('data-value', 'b');
   await expect(panel.getByRole('alert')).toHaveCount(0);
   await captureThemes(page, panel, info, 'assistant-recovered');
   await panel.getByRole('textbox', { name: '给助手的消息' }).fill('继续');
   await panel.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => sent).toBe('b');
-  await choice.selectOption('a');
+  await chooseOption(choice, 'a');
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(panel.getByText('联机后更新')).toBeVisible();
-  await expect(choice).toHaveValue('a');
+  await expect(choice).toHaveAttribute('data-value', 'a');
 });
 
 declare global {

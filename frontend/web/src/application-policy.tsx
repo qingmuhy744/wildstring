@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -64,15 +65,18 @@ export function ApplicationPolicySettings() {
         <>
           <label>
             <HelpLabel hint="application">{t('applicationPolicy.modeLabel')}</HelpLabel>
-            <select
+            <Select
               aria-label={t('applicationPolicy.modeLabel')}
               value={form.mode}
               disabled={busy}
-              onChange={(e) => setForm({ ...form, mode: e.target.value as Policy['mode'] })}
-            >
-              <option value="manual">{t('applicationPolicy.modeManual')}</option>
-              <option value="automatic">{t('applicationPolicy.modeAutomatic')}</option>
-            </select>
+              onValueChange={(selectedValue) =>
+                setForm({ ...form, mode: selectedValue as Policy['mode'] })
+              }
+              items={[
+                { value: 'manual', label: t('applicationPolicy.modeManual') },
+                { value: 'automatic', label: t('applicationPolicy.modeAutomatic') },
+              ]}
+            />
           </label>
           <p>
             {form.mode === 'manual'
@@ -100,7 +104,7 @@ export function ApplicationPolicySettings() {
             ))}
           </fieldset>
           <p className="muted">{t('applicationPolicy.safetyHint')}</p>
-          <div className="workspace-actions">
+          <ControlRow className="workspace-actions">
             <button
               className="primary"
               disabled={busy || (form.mode === 'automatic' && !form.kinds.length)}
@@ -111,7 +115,7 @@ export function ApplicationPolicySettings() {
             <button disabled={busy} onClick={() => void resource.reload()}>
               {t('applicationPolicy.reloadPolicy')}
             </button>
-          </div>
+          </ControlRow>
         </>
       ) : (
         <button disabled={resource.loading} onClick={() => void resource.reload()}>

@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import type { ContentMode } from './podcast-transcription';
 
@@ -12,19 +13,17 @@ export function TranscriptionMode({
 }) {
   const { t } = useTranslation();
   return (
-    <select
+    <Select
       className="transcription-mode"
       aria-label={t('podcastStage.modeLabel')}
       title={t('podcastStage.modeLabel')}
       disabled={disabled}
       value={value}
-      onChange={(e) => change(e.target.value as ContentMode)}
-    >
-      {(['podcast', 'audiobook', 'pingshu'] as const).map((key) => (
-        <option key={key} value={key}>
-          {t('podcastStage.' + key)}
-        </option>
-      ))}
-    </select>
+      onValueChange={(selectedValue) => change(selectedValue as ContentMode)}
+      items={(['podcast', 'audiobook', 'pingshu'] as const).map((key) => ({
+        value: key,
+        label: t('podcastStage.' + key),
+      }))}
+    />
   );
 }

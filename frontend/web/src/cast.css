@@ -33,7 +33,7 @@
 .cast-active-chip {
   display: inline-block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--accent-text);
   white-space: nowrap;
@@ -53,7 +53,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -63,8 +63,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .cast-output-popover {
     transition:
-      opacity 180ms var(--ease-out),
-      transform 180ms var(--ease-out);
+      opacity var(--dur-pop) var(--ease-out),
+      transform var(--dur-pop) var(--ease-out);
   }
   @starting-style {
     .cast-output-popover {
@@ -100,7 +100,7 @@
   display: inline-grid;
   place-items: center;
   width: 44px;
-  height: 44px;
+  height: var(--control-lg);
   min-width: 44px;
   padding: 0;
   border-radius: 50%;
@@ -110,7 +110,7 @@
 
 .cast-popover-close .ui-icon {
   width: 16px;
-  height: 16px;
+  height: var(--icon-size);
 }
 
 .cast-status-banner,
@@ -120,8 +120,8 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -132,14 +132,14 @@
 }
 
 .cast-error-banner {
-  background: var(--danger-container, #3f241e);
+  background: var(--danger-container, var(--danger-container));
   color: var(--danger);
   border: 1px solid var(--border);
 }
 
 [data-theme='light'] .cast-error-banner {
-  background: var(--danger-container, #f5d8ce);
-  color: var(--on-danger-container, #7a2815);
+  background: var(--danger-container, var(--danger-container));
+  color: var(--on-danger-container, var(--on-danger-container));
 }
 
 .cast-error-banner button,
@@ -151,7 +151,7 @@
 }
 
 .cast-section-kicker {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--faint);
@@ -181,7 +181,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   min-width: 0;
 }
 
@@ -193,7 +193,7 @@
 
 .cast-node-dot {
   width: 7px;
-  height: 7px;
+  height: calc(var(--spacing) * 1.75);
   border-radius: 50%;
   flex-shrink: 0;
   background: var(--faint);
@@ -210,8 +210,8 @@
   min-width: 44px;
   min-height: 28px;
   padding: 4px 10px;
-  font-size: 12px;
-  border-radius: 999px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-pill);
   color: var(--muted);
   flex-shrink: 0;
 }
@@ -219,11 +219,11 @@
 .cast-node-empty {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .cast-device-list {
@@ -240,12 +240,9 @@
   gap: 10px;
   text-align: left;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
 }
 
 .cast-output-option.selected {
@@ -261,7 +258,7 @@
 }
 
 .cast-output-option-main strong {
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -273,7 +270,7 @@
 }
 
 .cast-output-option-main small {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -282,7 +279,7 @@
 
 .cast-protocol-badge {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -305,13 +302,13 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .cast-volume-readout {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -323,8 +320,8 @@
 
 .cast-mute-button {
   padding: 5px 10px;
-  font-size: 12px;
-  border-radius: 999px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-pill);
   flex-shrink: 0;
 }
 
@@ -356,7 +353,7 @@
 }
 
 .cast-settings-form .primary {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 10px 18px;
   flex-shrink: 0;
 }
@@ -371,7 +368,7 @@
 .cast-token-reveal {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -389,11 +386,11 @@
 .cast-token-reveal code {
   display: block;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-input);
   border: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   overflow-x: auto;
   word-break: break-all;
 }
@@ -416,7 +413,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
 }
@@ -436,9 +433,9 @@
 }
 
 .cast-status-pill {
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--tag-bg);
   color: var(--muted);
 }
@@ -450,7 +447,7 @@
 .cast-node-details {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   word-break: break-word;
 }
@@ -470,7 +467,7 @@
 .cast-node-skeleton .cast-node-details,
 .cast-node-skeleton .cast-node-actions {
   background: var(--border);
-  border-radius: 6px;
+  border-radius: calc(var(--radius-sm) - 2px);
   height: 1lh;
 }
 
@@ -481,7 +478,7 @@
 
 .cast-node-skeleton .cast-node-actions {
   width: 4rem;
-  height: 2.5rem;
+  height: var(--control-md);
 }
 
 .cast-danger-button {
@@ -560,7 +557,7 @@
   gap: 5px;
   padding-inline: 6px;
   color: inherit;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .fullscreen-quality .cast-output-trigger span {
   overflow: hidden;
@@ -578,7 +575,7 @@
 }
 
 .worker-grants {
-  font-size: 14px;
+  font-size: var(--text-md);
   overflow-wrap: anywhere;
 }
 .worker-grants summary {

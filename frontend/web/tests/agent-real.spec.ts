@@ -1,4 +1,4 @@
-import { section, login } from './helpers';
+import { chooseOption, section, login } from './helpers';
 import { expect, test, type Page } from '@playwright/test';
 const headers = { 'X-Wildstring-Client': 'web' };
 
@@ -99,7 +99,7 @@ test('真实后端：纯规则巡检完成、任务回读和关闭的计划可�
   await expect(detail).toContainText('已检查 1 / 1 首', { timeout: 15000 });
   const total = (await (await page.request.get('/api/v1/tracks')).json()).total;
   expect(total).toBeGreaterThan(1);
-  await panel.getByRole('combobox', { name: '检查范围', exact: true }).selectOption('library');
+  await chooseOption(panel.getByRole('combobox', { name: '检查范围', exact: true }), 'library');
   await panel.getByRole('button', { name: '开始检查', exact: true }).click();
   await expect(detail).toContainText(`已检查 ${total} / ${total} 首`, { timeout: 15000 });
   await panel.getByRole('button', { name: '定时检查', exact: true }).click();

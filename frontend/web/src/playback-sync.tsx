@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import {
   episodeId,
   episodeResumeMode,
@@ -137,45 +138,47 @@ export function SyncModeControl({ userId }: { userId: string }) {
   }, [userId]);
   return (
     <>
-      <div className="sync-mode-controls">
+      <ControlRow className="sync-mode-controls">
         <label>
           <HelpLabel hint="handoff">{t('playbackSync.musicHandoff')}</HelpLabel>
-          <select
+          <Select
             aria-label={t('playbackSync.handoffModeAria')}
             value={mode}
-            onChange={(event) => {
-              const value = event.target.value as SyncMode;
+            onValueChange={(selectedValue) => {
+              const value = selectedValue as SyncMode;
               setMode(value);
               localStorage.setItem(modeKey(userId), value);
               window.dispatchEvent(new Event(optionsEvent));
             }}
-          >
-            <option value="off">{t('playbackSync.off')}</option>
-            <option value="ask">{t('playbackSync.ask')}</option>
-            <option value="auto">{t('playbackSync.auto')}</option>
-          </select>
+            items={[
+              { value: 'off', label: t('playbackSync.off') },
+              { value: 'ask', label: t('playbackSync.ask') },
+              { value: 'auto', label: t('playbackSync.auto') },
+            ]}
+          />
         </label>
         <label>
           {t('playbackSync.podcastResume')}
-          <select
+          <Select
             aria-label={t('playbackSync.podcastResumeAria')}
             value={podcastMode}
             disabled={podcastSaving}
-            onChange={(event) => {
-              const value = event.target.value as typeof podcastMode;
+            onValueChange={(selectedValue) => {
+              const value = selectedValue as typeof podcastMode;
               setPodcastSaving(true);
               setPodcastError(false);
               void saveEpisodeResumeMode(userId, value)
                 .catch(() => setPodcastError(true))
                 .finally(() => setPodcastSaving(false));
             }}
-          >
-            <option value="auto">{t('playbackSync.podcastAuto')}</option>
-            <option value="ask">{t('playbackSync.podcastAsk')}</option>
-            <option value="restart">{t('playbackSync.podcastRestart')}</option>
-          </select>
+            items={[
+              { value: 'auto', label: t('playbackSync.podcastAuto') },
+              { value: 'ask', label: t('playbackSync.podcastAsk') },
+              { value: 'restart', label: t('playbackSync.podcastRestart') },
+            ]}
+          />
         </label>
-      </div>
+      </ControlRow>
       {podcastError && <p role="alert">{t('playbackSync.podcastSaveFailed')}</p>}
       <p className="muted">{t('playbackSync.podcastNote')}</p>
     </>

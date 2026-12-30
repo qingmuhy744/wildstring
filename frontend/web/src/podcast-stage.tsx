@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import {
   NotesTimeline,
   PodcastTranscript,
@@ -72,21 +73,22 @@ function Upcoming({ player }: { player: Player }) {
           <div className="programme-settings">
             <label>
               <span className="sr-only">{t('podcastStage.playbackOrderAria')}</span>
-              <select
+              <Select
                 aria-label={t('podcastStage.playbackOrderAria')}
                 value={!auto ? 'off' : preference.order}
-                onChange={(event) =>
+                onValueChange={(selectedValue) =>
                   player.setPodcastPreference({
                     ...preference,
-                    order: event.target.value as PodcastOrder,
+                    order: selectedValue as PodcastOrder,
                   })
                 }
-              >
-                <option value="follow">{t('podcastStage.orderFollow')}</option>
-                <option value="asc">{t('podcastStage.orderAsc')}</option>
-                <option value="desc">{t('podcastStage.orderDesc')}</option>
-                <option value="off">{t('podcastStage.orderOff')}</option>
-              </select>
+                items={[
+                  { value: 'follow', label: t('podcastStage.orderFollow') },
+                  { value: 'asc', label: t('podcastStage.orderAsc') },
+                  { value: 'desc', label: t('podcastStage.orderDesc') },
+                  { value: 'off', label: t('podcastStage.orderOff') },
+                ]}
+              />
             </label>
             <label className="programme-unplayed">
               <input
@@ -115,14 +117,14 @@ function Upcoming({ player }: { player: Player }) {
       {player.podcastSync === 'conflict' && (
         <div className="programme-sync" role="status">
           <p>{t('podcastStage.queueConflictNotice')}</p>
-          <div className="programme-sync-actions">
+          <ControlRow className="programme-sync-actions">
             <button type="button" onClick={() => void player.useServerPodcastQueue()}>
               {t('podcastStage.useServerQueue')}
             </button>
             <button type="button" onClick={() => void player.overwritePodcastQueue()}>
               {t('podcastStage.overwriteWithLocalQueue')}
             </button>
-          </div>
+          </ControlRow>
         </div>
       )}
       <div className="programme-list">

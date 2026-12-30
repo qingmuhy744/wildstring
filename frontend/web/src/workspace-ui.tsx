@@ -1,3 +1,4 @@
+import { Button, ControlRow } from './ui/controls';
 import { copyTextToClipboard } from './clipboard';
 import { HelpText } from './desktop-help';
 import { useTranslation } from 'react-i18next';
@@ -134,7 +135,7 @@ export function WorkspaceHeader({
         <h1>{title}</h1>
         {description && <p className="muted">{description}</p>}
       </div>
-      <div className="workspace-actions">{children}</div>
+      <ControlRow className="workspace-actions">{children}</ControlRow>
     </header>
   );
 }
@@ -252,15 +253,17 @@ export function RefreshWorkspace({
   const { t } = useTranslation();
   const label = busy ? t('common.refreshing') : t('common.refresh');
   return (
-    <button
+    <Button
       className={compact ? 'workspace-refresh icon-button' : 'workspace-refresh'}
-      disabled={busy}
+      variant={compact ? 'ghost' : 'secondary'}
+      iconOnly={compact}
+      loading={busy}
       onClick={onClick}
-      aria-label={compact ? label : undefined}
+      aria-label={label}
     >
       <Icon name="refresh" />
-      {!compact && label}
-    </button>
+      {!compact && t('common.refresh')}
+    </Button>
   );
 }
 export const stateNames: Record<string, string> = {

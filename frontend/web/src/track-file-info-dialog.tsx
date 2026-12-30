@@ -1,9 +1,9 @@
+import { ControlRow } from './ui/controls';
 import { copyTextToClipboard } from './clipboard';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Track } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { TrackSourceRebind } from './music-rebind';
 
 interface TrackFileInfo {
@@ -51,7 +51,6 @@ export function TrackFileInfoDialog({
   onRebound?: () => void;
 }) {
   const { t } = useTranslation();
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const [info, setInfo] = useState<TrackFileInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -75,9 +74,7 @@ export function TrackFileInfoDialog({
   }
 
   useEffect(() => {
-    const closeDialog = openModalDialog(dialogRef.current);
     void load();
-    return closeDialog;
   }, [track.id]);
 
   async function copyText(text: string, key: string) {
@@ -123,23 +120,15 @@ export function TrackFileInfoDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
+    <ModalShell
+      layout="custom"
       className="track-file-info-dialog modal-dialog scroll-dialog"
       aria-labelledby="file-info-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
+      title={t('trackFileInfoDialog.title')}
+      titleId="file-info-title"
+      closeLabel={t('trackFileInfoDialog.close')}
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={t('trackFileInfoDialog.title')}
-        titleId="file-info-title"
-        closeLabel={t('trackFileInfoDialog.close')}
-        onClose={onClose}
-      />
-
       <div className="file-info-content scroll-dialog-body">
         <p className="file-info-track-name">
           {track.title} · {artist(track)}
@@ -322,11 +311,11 @@ export function TrackFileInfoDialog({
           </div>
         ) : null}
       </div>
-      <footer className="file-info-footer scroll-dialog-footer">
+      <ControlRow as="footer" className="file-info-footer scroll-dialog-footer">
         <button type="button" onClick={onClose}>
           {t('trackFileInfoDialog.close')}
         </button>
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }

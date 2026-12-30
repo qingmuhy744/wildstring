@@ -20,7 +20,7 @@
 .plugin-import {
   margin-top: 22px;
   padding: 20px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--workspace-selected);
 }
 .plugin-import-heading {
@@ -39,7 +39,7 @@
   align-items: center;
   min-height: 28px;
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .plugin-zip-upload {
   margin-top: 16px;
@@ -53,7 +53,7 @@
   align-items: center;
   gap: 16px;
   border: 1px dashed color-mix(in srgb, var(--workspace-text) 35%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 20px;
   background: var(--workspace-panel);
   min-width: 0;
@@ -74,7 +74,7 @@
 }
 .plugin-zip-icon .ui-icon {
   width: 26px;
-  height: 26px;
+  height: calc(var(--spacing) * 6.5);
 }
 .plugin-file-description {
   display: grid;
@@ -83,12 +83,12 @@
   flex: 1;
 }
 .plugin-file-description strong {
-  font-size: 14px;
+  font-size: var(--text-md);
   overflow-wrap: anywhere;
 }
 .plugin-file-description span,
 .plugin-upload-actions > span {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .plugin-file-controls,
@@ -116,7 +116,7 @@
   font-size: 15px;
 }
 .plugin-list-heading span {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .plugin-list {
@@ -125,7 +125,7 @@
 }
 .source-plugin-card {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--workspace-panel);
   padding: 22px;
   min-width: 0;
@@ -148,13 +148,13 @@
 }
 .source-plugins .plugin-version {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   margin: 6px 0 10px;
   font-variant-numeric: tabular-nums;
 }
 .source-plugin-header a,
 .plugin-license {
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .plugin-license {
   color: var(--muted);
@@ -163,8 +163,8 @@
   margin-left: 14px;
 }
 .plugin-state {
-  font-size: 12px;
-  border-radius: 20px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-lg);
   padding: 6px 10px;
   white-space: nowrap;
   background: var(--workspace-selected);
@@ -186,7 +186,7 @@
   padding-top: 10px;
 }
 .plugin-capabilities .check-label {
-  font-size: 13px;
+  font-size: var(--text-sm);
   align-items: center;
 }
 .plugin-capabilities input {
@@ -200,7 +200,7 @@
 .plugin-config-grid label {
   display: grid;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .plugin-config-grid input {
@@ -217,10 +217,10 @@
 }
 .source-plugins .plugin-feedback {
   padding: 12px 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--workspace-selected);
   line-height: 1.65;
-  font-size: 13px;
+  font-size: var(--text-sm);
   margin-top: 10px;
   overflow-wrap: anywhere;
 }
@@ -229,7 +229,7 @@
   background: color-mix(in srgb, var(--accent) 9%, var(--workspace-panel));
 }
 .source-plugins .plugin-unsaved {
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .plugin-maintenance {
   margin-top: 8px;
@@ -247,17 +247,17 @@
   display: none;
 }
 .plugin-maintenance summary strong {
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 550;
 }
 .plugin-maintenance summary span {
   flex: 1;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .plugin-maintenance summary .ui-icon {
   width: 16px;
-  height: 16px;
+  height: var(--icon-size);
 }
 .plugin-maintenance[open] summary .ui-icon {
   transform: rotate(90deg);
@@ -266,7 +266,7 @@
   padding-top: 20px;
 }
 .plugin-maintenance-content h5 {
-  font-size: 14px;
+  font-size: var(--text-md);
   margin-bottom: 6px;
 }
 .plugin-maintenance-actions {
@@ -283,15 +283,15 @@
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-decoration: none;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 10px 14px;
 }
 .plugin-export .ui-icon {
   width: 16px;
-  height: 16px;
+  height: var(--icon-size);
 }
 .plugin-uninstall {
   color: var(--danger);
@@ -302,19 +302,19 @@
   justify-items: start;
 }
 .plugin-maintenance-actions small {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .plugin-empty {
   padding: 24px 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.7;
   color: var(--muted);
 }
 .plugin-sr-only {
   position: absolute;
   width: 1px;
-  height: 1px;
+  height: var(--hairline);
   padding: 0;
   margin: -1px;
   overflow: hidden;
@@ -363,7 +363,7 @@
 .online-lyrics .query-progress {
   display: block;
   width: 100%;
-  height: 4px;
+  height: calc(var(--spacing) * 1);
   margin-block: 8px;
 }
 .lyric-source-selector {
@@ -378,7 +378,7 @@
 }
 .lyric-source-selector button {
   padding: 6px 12px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   min-height: 32px;
 }
 .lyric-source-selector button[aria-pressed='true'],
@@ -470,7 +470,7 @@
 }
 .lyric-candidate-badge {
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-sm) - 2px);
   font-size: 0.875rem;
 }
 .lyric-candidate-warning {
@@ -508,7 +508,7 @@
 }
 .audition-dot {
   width: 8px;
-  height: 8px;
+  height: calc(var(--spacing) * 2);
   border-radius: 50%;
   background: var(--muted);
 }
@@ -549,13 +549,13 @@
   max-height: min(32dvh, 280px);
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--workspace-bg);
   padding: 4px;
 }
 .candidate-lyric-row {
   border-inline-start: 3px solid transparent;
-  border-radius: 4px;
+  border-radius: calc(var(--radius-sm) - 4px);
 }
 .candidate-lyric-content,
 button.candidate-lyric-content {

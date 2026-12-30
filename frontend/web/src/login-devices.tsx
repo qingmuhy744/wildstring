@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
@@ -79,7 +80,7 @@ export function LoginDevices() {
 
   return (
     <section className="login-devices" aria-label={t('settings.loginDevices')}>
-      <div className="button-row">
+      <ControlRow className="button-row">
         <button onClick={() => void load()} disabled={loading || revoking}>
           <Icon name="refresh" />
           {loading ? t('common.refreshing') : t('common.refresh')}
@@ -89,7 +90,7 @@ export function LoginDevices() {
             {t('loginDevices.signOutOthers')}
           </button>
         )}
-      </div>
+      </ControlRow>
       {error && (
         <p role="alert" className="error">
           {error}

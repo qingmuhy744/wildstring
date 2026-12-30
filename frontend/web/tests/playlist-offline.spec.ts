@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { login, section, test } from './helpers';
+import { chooseOption, login, section, test } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 
 test('歌单右击和更多菜单可编辑删除，自动下载受网络设置控制并保留默认音质', async ({
@@ -41,7 +41,7 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     await view('offline', '离线音乐');
     await page.getByRole('button', { name: '下载设置' }).click();
     const panel = page.getByRole('region', { name: '下载设置', exact: true });
-    await panel.getByLabel('默认下载音质', { exact: true }).selectOption('192');
+    await chooseOption(panel.getByRole('combobox', { name: '默认下载音质', exact: true }), '192');
     await panel.getByRole('button', { name: '选择自动下载歌单', exact: true }).click();
     await panel.getByLabel('自动离线改名', { exact: true }).check();
     await expect(panel).toContainText('已选 1 个歌单');
@@ -138,7 +138,10 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     await page.reload();
     await view('offline', '离线音乐');
     await page.getByRole('button', { name: '下载设置' }).click();
-    await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('192');
+    await expect(page.getByRole('combobox', { name: '默认下载音质', exact: true })).toHaveAttribute(
+      'data-value',
+      '192',
+    );
     await view('playlists', '歌单');
     await page.getByRole('button', { name: '自动离线改名的歌单操作', exact: true }).click();
     menu = page.getByRole('menu', { name: '自动离线改名的歌单操作' });

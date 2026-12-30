@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { InitialMember } from './sharing-access';
 import type { Role } from './sharing';
 import { useVisiblePoll } from './visible-interval';
@@ -664,18 +665,20 @@ export function BookLibraryManager({
           {backend === 'local' && (
             <>
               <label htmlFor={`${id}-metadata-mode`}>{t('bookshelf.intake.metadataMode')}</label>
-              <select
+              <Select
+                aria-label={t('bookshelf.intake.metadataMode')}
                 id={`${id}-metadata-mode`}
                 className="book-intake-mode"
                 value={metadataMode}
-                onChange={(event) =>
-                  setMetadataMode(event.target.value as BookLibrary['external_metadata_mode'])
+                onValueChange={(selectedValue) =>
+                  setMetadataMode(selectedValue as BookLibrary['external_metadata_mode'])
                 }
                 disabled={formLocked}
-              >
-                <option value="sanitized">{t('bookshelf.intake.sanitized')}</option>
-                <option value="off">{t('bookshelf.intake.off')}</option>
-              </select>
+                items={[
+                  { value: 'sanitized', label: t('bookshelf.intake.sanitized') },
+                  { value: 'off', label: t('bookshelf.intake.off') },
+                ]}
+              />
               <label htmlFor={`${id}-ignore-rules`}>{t('bookshelf.intake.ignoreRules')}</label>
               <textarea
                 id={`${id}-ignore-rules`}
@@ -723,15 +726,19 @@ export function BookLibraryManager({
               {!editing && (
                 <>
                   <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
-                  <select
+                  <Select
+                    aria-label={t('bookshelf.storage')}
                     id={`${id}-mode`}
                     value={storageMode}
                     disabled={formLocked}
-                    onChange={(event) => setStorageMode(event.target.value as 'copy' | 'hardlink')}
-                  >
-                    <option value="copy">{t('bookshelf.copy')}</option>
-                    <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                  </select>
+                    onValueChange={(selectedValue) =>
+                      setStorageMode(selectedValue as 'copy' | 'hardlink')
+                    }
+                    items={[
+                      { value: 'copy', label: t('bookshelf.copy') },
+                      { value: 'hardlink', label: t('bookshelf.hardlink') },
+                    ]}
+                  />
                   {storageMode === 'hardlink' && (
                     <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
                   )}
@@ -800,7 +807,7 @@ export function BookLibraryManager({
                         server={server}
                       />
                     ))}
-                  <div className="edit-recovery-actions">
+                  <ControlRow size="lg" className="edit-recovery-actions">
                     <button
                       type="button"
                       className="primary"
@@ -818,12 +825,12 @@ export function BookLibraryManager({
                     >
                       {t('editRecovery.discardConfig')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </>
               )}
             </RecoveryPanel>
           )}
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             {!recovery && (
               <button type="submit" className="primary" disabled={formLocked}>
                 {editing ? t('bookshelf.saveLibrary') : t('bookshelf.create')}
@@ -836,7 +843,7 @@ export function BookLibraryManager({
             >
               {t('common.cancel')}
             </button>
-          </div>
+          </ControlRow>
         </form>
       )}
 
@@ -848,7 +855,7 @@ export function BookLibraryManager({
           <h3 className="library-detail-title" tabIndex={-1} ref={viewTitle}>
             {selected.name}
           </h3>
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             {canScan(selected) && (
               <button
                 type="button"
@@ -877,7 +884,7 @@ export function BookLibraryManager({
                 {t('libraryLifecycle.edit')}
               </button>
             )}
-          </div>
+          </ControlRow>
           {(busy || activeJob || scanJob?.status === 'running') && (
             <p role="status" className="muted">
               {t('bookshelf.waitForLibraryTask')}
@@ -1012,7 +1019,7 @@ export function BookLibraryManager({
                     )}
                   </p>
                 )}
-                <div className="music-library-actions">
+                <ControlRow className="music-library-actions">
                   <button
                     type="button"
                     disabled={
@@ -1022,7 +1029,7 @@ export function BookLibraryManager({
                   >
                     {t('bookshelf.repair')}
                   </button>
-                </div>
+                </ControlRow>
                 <BookIntakeQueue
                   key={selected.id}
                   libraryId={selected.id}
@@ -1063,18 +1070,20 @@ export function BookLibraryManager({
                       }}
                     >
                       <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
-                      <select
+                      <Select
+                        aria-label={t('bookshelf.targetStorage')}
                         id={`${id}-migrate-mode`}
                         className="book-migration-mode"
                         value={migrateMode}
                         disabled={busy || !!activeJob}
-                        onChange={(event) =>
-                          setMigrateMode(event.target.value as 'copy' | 'hardlink')
+                        onValueChange={(selectedValue) =>
+                          setMigrateMode(selectedValue as 'copy' | 'hardlink')
                         }
-                      >
-                        <option value="copy">{t('bookshelf.copy')}</option>
-                        <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                      </select>
+                        items={[
+                          { value: 'copy', label: t('bookshelf.copy') },
+                          { value: 'hardlink', label: t('bookshelf.hardlink') },
+                        ]}
+                      />
                       {migrateMode === 'hardlink' && migrationChanged && (
                         <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
                       )}

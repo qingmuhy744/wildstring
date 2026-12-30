@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { ControlRow, Select } from './ui/controls';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AssistantContext } from './agent-api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { useWorkspaceResource } from './workspace-ui';
 
 type Annotation = {
@@ -68,12 +68,10 @@ function NotePicker({
   onClose,
 }: Selection & { items: Annotation[]; onClose: () => void }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
   const [chapter, setChapter] = useState('');
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [draft, setDraft] = useState(() => new Set(selected?.map((note) => note.id)));
-  useEffect(() => openModalDialog(dialog.current), []);
 
   const chapters = [...new Set(items.map((item) => item.spine_index))].sort((a, b) => a - b);
   const title = (index: number) =>
@@ -90,14 +88,14 @@ function NotePicker({
             item.selected_text.toLowerCase().includes(search)),
       );
   return (
-    <dialog
+    <ModalShell
+      layout="custom"
       className="playlist-editor scroll-dialog book-note-picker"
       data-many={items.length > 4}
-      ref={dialog}
       aria-label={t('companion.choose')}
-      onCancel={onClose}
+      title={t('companion.choose')}
+      onClose={onClose}
     >
-      <DialogTitleBar title={t('companion.choose')} onClose={onClose} />
       <div className="scroll-dialog-header">
         <div className="book-note-filters">
           <input
@@ -110,19 +108,16 @@ function NotePicker({
             onChange={(event) => setQuery(event.target.value)}
           />
           {chapters.length > 1 && (
-            <select
+            <Select
               aria-label={t('companion.chapterFilter')}
               value={selectedOnly ? '' : chapter}
               disabled={selectedOnly}
-              onChange={(event) => setChapter(event.target.value)}
-            >
-              <option value="">{t('companion.allChapters')}</option>
-              {chapters.map((index) => (
-                <option key={index} value={index}>
-                  {title(index)}
-                </option>
-              ))}
-            </select>
+              onValueChange={setChapter}
+              items={[
+                { value: '', label: t('companion.allChapters') },
+                ...chapters.map((index) => ({ value: String(index), label: title(index) })),
+              ]}
+            />
           )}
           <button
             type="button"
@@ -162,7 +157,7 @@ function NotePicker({
           </label>
         ))}
       </div>
-      <footer className="scroll-dialog-footer">
+      <ControlRow as="footer" className="scroll-dialog-footer">
         <span role="status">{t('companion.notes', { n: chosen.length })}</span>
         <button
           type="button"
@@ -187,7 +182,7 @@ function NotePicker({
         >
           {t('companion.done')}
         </button>
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }

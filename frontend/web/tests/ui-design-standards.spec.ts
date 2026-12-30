@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
+  chooseOption,
   captureExperience,
   assertLayoutInvariants,
   expectContrast,
@@ -173,7 +174,7 @@ test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推�
   }
   await inspect(
     '.library-toolbar .toolbar-actions',
-    ':scope > button:not(.icon-button),.catalog-sort-control :is(select,button)',
+    ':scope > button:not(.icon-button),.catalog-sort-control button',
   );
   await section(page, '播客');
   await inspect('.podcasts-header .podcasts-actions', '.podcasts-action-btn');
@@ -193,8 +194,8 @@ test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推�
   release();
   await expect(page.locator('.book-upload-target')).toBeVisible();
   expect(await search.boundingBox()).toEqual(before);
-  await inspect('.bookshelf-heading-actions', 'button,select');
-  await inspect('.bookshelf-filter-bar', 'button,select,input[type="search"]');
+  await inspect('.bookshelf-heading-actions', 'button');
+  await inspect('.bookshelf-filter-bar', 'button,input[type="search"]');
   await section(page, '整理');
   await inspect('.organize-toolbar', ':scope > button');
   await personalSettings(page, 'playback');
@@ -208,7 +209,7 @@ test('窄窗口切换音乐与播客时通知位置稳定，搜索框不越界',
   await expect(bell).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('search')).toBeInViewport({ ratio: 1 });
   const anchor = await bell.boundingBox();
-  await page.locator('select.mobile-section').selectOption('podcasts');
+  await chooseOption(page.locator('.ws-select.mobile-section'), 'podcasts');
   await expect(page.locator('.podcasts-page')).toBeVisible();
   expect(await bell.boundingBox()).toEqual(anchor);
 });
@@ -233,8 +234,20 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectBottomPlayButton(page, isMobile);
-    await expect(player).toHaveCSS('background-color', await tokenColor(player, '--surface'));
-    await expect(player).toHaveCSS('border-top-color', await tokenColor(player, '--border'));
+    const surface = await player.evaluate((bar) => {
+      const style = getComputedStyle(bar, '::before');
+      return {
+        color: style.backgroundColor,
+        border: style.borderTopColor,
+        filter: style.backdropFilter,
+        inset: [style.left, style.right, style.bottom].map(parseFloat),
+      };
+    });
+    expect(surface.color).toBe(await tokenColor(player, '--glass'));
+    expect(surface.border).toBe(await tokenColor(player, '--border'));
+    expect(surface.filter).toContain('blur(');
+    expect(new Set(surface.inset).size).toBe(1);
+    if (!isMobile) expect(surface.inset[0]).toBeGreaterThan(0);
     expect(await player.evaluate((bar) => bar.getBoundingClientRect().right)).toBe(
       await page.evaluate(() => document.documentElement.clientWidth),
     );
@@ -250,7 +263,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     await expectReadableText(player.getByRole('button', { name: '播放队列' }).locator('small'), 11);
     await expectContrast(title);
     await expectContrast(track.locator('time'));
-    if (isMobile) await expect(selectedView).toHaveValue('tracks');
+    if (isMobile) await expect(selectedView).toHaveAttribute('data-value', 'tracks');
     else await expect(selectedView).toHaveAttribute('aria-current', 'page');
     await selectedView.hover();
     await expectContrast(selectedView);

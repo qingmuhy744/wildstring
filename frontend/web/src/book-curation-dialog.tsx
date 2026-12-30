@@ -1,9 +1,9 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentConnection, AgentDraft, BookCurationRun } from './agent-api';
 import { api, ApiError, eventId } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { BookCurationDraftPreview } from './book-curation-draft';
 import { connectionLabel, useModelConnections } from './model-connection';
 import { notifyInboxChanged } from './notifications';
@@ -61,7 +61,6 @@ function BookCurationDialog({
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const request = useRef<AbortController | null>(null);
   const key = useRef(eventId());
@@ -73,13 +72,7 @@ function BookCurationDialog({
   const [denied, setDenied] = useState(false);
   const draft = run?.draft;
 
-  useEffect(() => {
-    const closeDialog = openModalDialog(dialog.current, { restoreFocus: false });
-    return () => {
-      request.current?.abort();
-      closeDialog();
-    };
-  }, []);
+  useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (draft) previewHeading.current?.focus();
   }, [draft?.id]);
@@ -160,23 +153,17 @@ function BookCurationDialog({
 
   const saving = busy === 'accept' || busy === 'reject';
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="book-chapter-dialog book-curation-dialog"
       aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!saving) onClose();
-      }}
+      title={t('bookCuration.open')}
+      titleId={titleId}
+      titleRef={previewHeading}
+      onClose={onClose}
+      closeDisabled={saving}
+      restoreFocus={false}
     >
-      <DialogTitleBar
-        title={t('bookCuration.open')}
-        titleId={titleId}
-        titleRef={previewHeading}
-        onClose={onClose}
-        disabled={saving}
-      />
-
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -190,17 +177,16 @@ function BookCurationDialog({
             <>
               <label>
                 {t('modelConnection.defaultLabel')}
-                <select
+                <Select
+                  aria-label={t('modelConnection.defaultLabel')}
                   value={connection}
                   disabled={Boolean(busy)}
-                  onChange={(event) => setConnection(event.target.value)}
-                >
-                  {connections.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {connectionLabel(item)}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={setConnection}
+                  items={connections.map((item) => ({
+                    value: item.id,
+                    label: connectionLabel(item),
+                  }))}
+                />
               </label>
               <label>
                 {t('bookCuration.instructions')}
@@ -236,7 +222,7 @@ function BookCurationDialog({
             </div>
           )}
         </div>
-        <footer className="book-curation-actions">
+        <ControlRow as="footer" className="book-curation-actions">
           {draft ? (
             <>
               <button
@@ -267,8 +253,8 @@ function BookCurationDialog({
               {t('bookCuration.generate')}
             </button>
           )}
-        </footer>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

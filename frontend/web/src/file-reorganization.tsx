@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
@@ -140,7 +141,7 @@ export function FileReorganization({
           {denied ? t('reorganize.denied') : error.message}
         </p>
       )}
-      <div className="folder-metadata-actions">
+      <ControlRow className="folder-metadata-actions">
         {error && !denied ? (
           <button onClick={() => setRetry((value) => value + 1)}>{t('reorganize.retry')}</button>
         ) : (
@@ -154,7 +155,7 @@ export function FileReorganization({
             </button>
           )
         )}
-      </div>
+      </ControlRow>
     </section>
   );
 }
