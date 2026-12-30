@@ -44,6 +44,16 @@ test('桌面应用清单和本机图标完整，缓存仅包含页面资源', as
           const image = new Image();
           image.src = url;
           await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 64;
+          const ctx = canvas.getContext('2d')!;
+          ctx.drawImage(image, 0, 0, 64, 64);
+          const pixel = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data;
+          const start = pixel(0, 0),
+            end = pixel(63, 63),
+            sun = pixel(32, 24);
+          if (start[3] !== 255 || end[3] !== 255 || start[1] <= end[1] || sun[1] <= start[1])
+            throw new Error('Missing full-bleed gradient or horizon on ' + url);
           return image.naturalWidth + 'x' + image.naturalHeight;
         }),
       ),

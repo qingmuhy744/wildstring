@@ -15,26 +15,60 @@ try {
   const page = await browser.newPage();
   const pngs = await page.evaluate(
     async ({ source, sizes, appIcons }) => {
-      const image = new Image();
-      image.src = `data:image/svg+xml,${encodeURIComponent(source)}`;
-      await image.decode();
-      return [...sizes, ...appIcons.map(([, size]) => size)].map((size, index) => {
+      // Rasterize the same vector for every platform. Only the launcher supplies
+      // its own mask, so full-bleed exports remove the browser corner radius.
+      const render = async (size, name) => {
+        const svg = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+        svg.setAttribute('width', size);
+        svg.setAttribute('height', size);
+        if (name) svg.querySelector('rect').removeAttribute('rx');
+        const maskable = name === 'icon-maskable.png';
+        if (maskable) {
+          svg
+            .querySelector('#horizon')
+            .setAttribute('transform', 'translate(32 32) scale(.86) translate(-32 -32)');
+        }
+        const image = new Image();
+        image.src = `data:image/svg+xml,${encodeURIComponent(svg.outerHTML)}`;
+        await image.decode();
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = size;
         const context = canvas.getContext('2d');
-        if (index >= sizes.length) {
-          context.fillStyle = '#181614';
-          context.fillRect(0, 0, size, size);
-          const inset = appIcons[index - sizes.length][0] === 'icon-maskable.png' ? size / 10 : 0;
-          context.drawImage(image, inset, inset, size - 2 * inset, size - 2 * inset);
-          return canvas.toDataURL('image/png').split(',')[1];
-        }
-        context.drawImage(image, 0, 0, size, size);
+        context.drawImage(image, 0, 0);
         const pixels = context.getImageData(0, 0, size, size).data;
-        if (pixels[3] !== 0 || !pixels.some((value, index) => index % 4 === 3 && value > 0))
+        if (name && pixels.some((value, i) => i % 4 === 3 && value !== 255))
+          throw new Error(`Expected opaque edges on ${name}`);
+        if (
+          !name &&
+          ([0, size - 1, size * (size - 1), size * size - 1].some((i) => pixels[4 * i + 3] !== 0) ||
+            pixels[4 * ((size / 2) * size + size / 2) + 3] !== 255)
+        )
           throw new Error(`Icon alpha check failed at ${size}px`);
+        if (maskable) {
+          // Compare with a rendering of the background alone. No foreground
+          // pixel may fall outside the central circle of radius 40%.
+          svg.querySelector('#horizon').remove();
+          image.src = `data:image/svg+xml,${encodeURIComponent(svg.outerHTML)}`;
+          await image.decode();
+          context.drawImage(image, 0, 0);
+          const background = context.getImageData(0, 0, size, size).data;
+          let changed = 0;
+          for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i + 1] === background[i + 1]) continue;
+            const x = ((i / 4) % size) + 0.5 - size / 2;
+            const y = Math.floor(i / 4 / size) + 0.5 - size / 2;
+            if (Math.hypot(x, y) > size * 0.4) throw new Error('Maskable icon exceeds safe zone');
+            changed++;
+          }
+          if (!changed) throw new Error('Missing foreground');
+          context.putImageData(new ImageData(pixels, size, size), 0, 0);
+        }
         return canvas.toDataURL('image/png').split(',')[1];
-      });
+      };
+      return Promise.all([
+        ...sizes.map((size) => render(size)),
+        ...appIcons.map(([name, size]) => render(size, name)),
+      ]);
     },
     { source, sizes, appIcons },
   );

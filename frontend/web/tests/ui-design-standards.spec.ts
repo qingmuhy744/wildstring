@@ -19,6 +19,10 @@ test('登录卡片直接进入表单并保留品牌区', async ({ page }) => {
   await expect(page.getByLabel('账号', { exact: true })).toBeFocused();
   await expect(page.getByLabel('密码', { exact: true })).toBeVisible();
   await expect(page.locator('.login-topbar .brand')).toBeVisible();
+  const mark = page.locator('.login-topbar .brand img');
+  await mark.evaluate(async (el: HTMLImageElement) => el.decode());
+  const rect = await mark.boundingBox();
+  expect(rect?.width).toBe(rect?.height);
   await captureExperience(page, 'login', [1360, 900, 390]);
 });
 
