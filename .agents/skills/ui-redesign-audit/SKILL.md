@@ -1,26 +1,32 @@
 ---
 name: ui-redesign-audit
-description: "Audits existing WildString screens and components (Web, Android) for generic AI design patterns, visual misalignment, noisy helper copy and missing boundary states, then applies targeted fixes. Numeric values live in DESIGN.md; workflow and acceptance live in AGENTS.md."
+description: "Audit WildString Web and Android screens for layout shifts, redundant copy, inaccessible controls, inconsistent states and motion. Use the code-backed design system and the project’s risk-based checks."
 ---
 
-# UI Redesign & De-noising Audit (WildString)
+# WildString UI review
 
-In-place audit for existing screens in `frontend/web`, `frontend/android`. All colors, type scale, radii, sizes and breakpoints come from `DESIGN.md` (do not copy them here); acceptance level and commands come from `AGENTS.md` §3.
+Read the [design guide](../../../DESIGN.md), the applicable [topic](../../../DESIGN.md#专题索引) and the [acceptance levels](../../../AGENTS.md#3-验收分级). Resolve visual values through the [implementation index](../../../DESIGN.md#设计值从哪里读).
 
-## Workflow: Scan → Diagnose → Fix → Verify
+## Choose the scope
 
-1. **Scan** — Read the target view and `DESIGN.md`; identify the styling system (Web CSS tokens, Compose).
-2. **Diagnose** — Run the checklist below.
-3. **Fix** — Minimal, targeted changes in place; never rewrite working business logic.
-4. **Verify** — Pick the level from `AGENTS.md` §3, render and review screenshots, walk the key paths, run the listed checks.
+1. Reproduce the issue with synthetic data. Identify the user action, the object that should keep its place, and the state that may change. Find shared callers and old assertions with `git grep`.
+2. For a redesigned flow, competing options or a cross-platform layout change, use a standalone HTML comparison with sample content. Align on the interaction before changing the application. Reuse an approved design when available.
+3. Fix the shared cause at the narrowest useful boundary. Preserve permissions, playback state, drafts and return positions.
 
-## Checklist
+## Review
 
-1. **De-noising** — Remove slogans, vague subheaders, helper paragraphs and repeated counts or badges. If a screen needs explanation to be understood, fix the layout. Never remove Loading, Empty, Error or insufficient-permission states; each needs calm copy stating what failed and what to do next.
-2. **Alignment** — Baseline-align side-by-side items; optically center play triangles and icons beside text; action groups wrap as whole controls at narrow desktop widths (and 390px on native phones or fallback Web flows); destructive actions stay in `⋯` menus, never next to primary playback buttons.
-3. **Radius & surface** — Follow `DESIGN.md` radii and `inner = outer − gap`; use spacing, hairlines and surface tone instead of heavy shadows; no single-sided card borders (except the playing-row accent indicator).
-4. **Typography** — Tabular numerals for every time, index, counter and audio spec (`tabular-nums`, `tnum`); the three font roles from `DESIGN.md`; no weight 900 or italics; `text-wrap: balance` on headings, `pretty` on body copy.
-5. **Color & state** — Palette tokens only; no pure black or cold blue/purple gradients. Emphasis belongs to what is playing or in progress; completed podcast episodes are muted with a checkmark and `已听完`, no progress bar.
-6. **Motion & AX** — On Web animate only `transform` and `opacity`; honor `prefers-reduced-motion`; verify Hover, Active, Focus, Loading, Empty and Error states; keep semantic structure (`nav`, `main`, `section`) and a single source of truth for state so agents and Playwright/MCP stay reliable; accessibility floor per `DESIGN.md` §5.2.
-7. **Interaction craft** — Apply the easing decision tree in `DESIGN.md` §5.5. Check interruptible gestures, exit timing, press feedback, overlay origin and restrained frequent actions. Sample continuity, settling and reduced motion. Verify the fixed catalog slot and Cover-only background lifecycle.
-8. **React updates** — Profile playback ticks and lyric changes against §5.5. Only progress subscribers and changed highlight rows should render.
+- **Components.** Use [Web primitives](../../../frontend/web/src/ui/) for controls, rows, tabs, menus, dialogs, drawers, feedback and empty states. Use the [Android design system](../../../frontend/android/app/src/main/java/com/wildstring/app/ui/designsystem/), themed Material controls and Navigation 3.
+- **Hierarchy.** Keep the primary action clear. Remove duplicate titles, badges and instructions. Separate destructive actions from playback. Use tabular figures and stable cover placeholders.
+- **Alignment.** Check control centers, baselines, wrapping, nested shapes, pointer targets, scrolling and the last item above the player. Try long names, missing data, large type and narrow windows.
+- **Accessibility.** Verify names, selected and busy states, contrast, keyboard traversal and focus restoration. Follow the [accessibility floor](../../../DESIGN.md#无障碍底线) and distinguish [loading, empty, error and permission states](../../../DESIGN.md#边界状态).
+- **Motion.** Verify menu origins, interruption, background anchors, final frames and reduced motion using [motion checks](../../../docs/design/motion.md). Check that playback ticks update only visible subscribers.
+
+## Verify
+
+Choose the highest applicable level from [AGENTS.md](../../../AGENTS.md#3-验收分级). Run checks relevant to each platform.
+
+- **L1** — Run `make check-fast`, `make test-affected-desktop` and `make test-ui` or `make android-screenshots`. No routine manual screenshot pass is required.
+- **L2** — Add `make audit-ui` with geometry assertions and Android Roborazzi comparisons where applicable. Review one or two key changed views or flagged differences. Exercise the affected actions and return path.
+- **L3** — Include full CI, container delta checks and representative device tests. Keep the scheduled and release device gates separate from ordinary PR builds.
+
+Report measured failures, fixes, tests and gaps. Investigate a mismatch before recording a new reference. Preserve the original assertion when a run fails for environmental reasons.
