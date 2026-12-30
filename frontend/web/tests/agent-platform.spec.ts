@@ -134,7 +134,10 @@ test('历史逐条改名和删除，失败保留对话，删除其他历史不�
   await expect(deleteDialog).not.toBeVisible();
   await expect(panel.getByRole('button', { name: '夜晚的摇滚歌单', exact: true })).toHaveCount(0);
   await expect(panel).toContainText('保留内容 b');
-  await panel.getByRole('button', { name: '删除对话', exact: true }).click();
+  await panel.getByRole('button', { name: '收起最近对话' }).click();
+  await panel.getByRole('button', { name: '当前对话的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click();
+  await expect(deleteDialog).toContainText('另一段对话');
   await deleteDialog.getByRole('button', { name: '删除', exact: true }).click();
   await expect(panel).not.toContainText('保留内容 b');
   await expect(panel.getByRole('heading', { name: '最近对话' })).toHaveCount(0);
@@ -1834,6 +1837,7 @@ for (const { width, height } of [
       `assistant-${width}-empty`,
       { viewport: true },
     );
+    if (width === 390) await panel.getByRole('button', { name: '展开最近对话' }).click();
     await panel.getByRole('button', { name: title, exact: true }).click();
     const select = panel.getByRole('combobox', { name: '助手模型' });
     await expect(select).toHaveValue('quota-fixture');
@@ -1841,7 +1845,15 @@ for (const { width, height } of [
     const quota = panel.locator('.model-budget-chip');
     await expect(quota).toHaveText('今日余 174/200');
     await expect(quota).toHaveAttribute('title', /00:00 UTC/);
-    if (width === 390) expect((await select.boundingBox())!.width).toBeGreaterThanOrEqual(100);
+    // At the narrowest two-column width the quota used to obscure the model.
+    if (width === 1024) await page.setViewportSize({ width: 801, height });
+    const modelBox = (await select.boundingBox())!;
+    const quotaBox = (await quota.boundingBox())!;
+    expect(modelBox.width).toBeGreaterThanOrEqual(100);
+    expect(
+      quotaBox.x >= modelBox.x + modelBox.width || quotaBox.y >= modelBox.y + modelBox.height,
+    ).toBe(true);
+    if (width === 1024) await page.setViewportSize({ width, height });
     if (width === 1360) {
       const messages = panel.locator('.assistant-messages');
       for (const expanded of [true, false]) {
@@ -1875,8 +1887,11 @@ for (const { width, height } of [
     await expect(replies.nth(0).getByRole('button', { name: '重试', exact: true })).toBeVisible();
     await expect(replies.nth(1).getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
     await expect(panel.getByText('已完成', { exact: true })).toHaveCount(0);
-    const remove = panel.getByRole('button', { name: '删除对话' });
-    expect(await remove.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe('nowrap');
+    const more = panel.getByRole('button', { name: '当前对话的更多操作' });
+    await expect(more).toBeVisible();
+    await expect(panel.getByRole('button', { name: '刷新', exact: true })).toBeVisible();
+    if (width === 390)
+      await expect(panel.getByRole('button', { name: '展开最近对话' })).toBeVisible();
     await checkViewport();
     console.log(
       `Assistant ${width}×${height} reading height: ${await panel.locator('.assistant-messages').evaluate((node) => node.clientHeight)}`,

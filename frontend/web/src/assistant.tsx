@@ -34,7 +34,6 @@ import {
   RefreshWorkspace,
   StateBadge,
   type useWorkspaceResource,
-  WorkspaceHeader,
   WorkspaceNotice,
 } from './workspace-ui';
 
@@ -90,7 +89,9 @@ export function Assistant({
   const connections = useModelConnections();
   const [selected, setSelected] = useState<string | null>(null),
     [conversation, setConversation] = useState<Conversation | null>(null),
-    [historyOpen, setHistoryOpen] = useState(!reader),
+    [historyOpen, setHistoryOpen] = useState(
+      () => !reader && !matchMedia('(max-width: 640px)').matches,
+    ),
     [ephemeral, setEphemeral] = useState(false),
     [ephemeralMessages, setEphemeralMessages] = useState<ConversationMessage[]>([]),
     [content, setContent] = useState(''),
@@ -614,6 +615,23 @@ export function Assistant({
 
   const hasHistory = !!sessions.value?.items.length;
   const showHistory = hasHistory && historyOpen;
+  const refresh = (
+    <RefreshWorkspace
+      compact
+      busy={sessions.loading || busy}
+      onClick={() => {
+        void sessions.reload();
+        loadConversation();
+      }}
+    />
+  );
+  const feedback = (
+    <WorkspaceNotice
+      error={error || readError || sessions.error || connections.error}
+      notice={running ? '' : notice}
+      unavailable={sessions.unsupported}
+    />
+  );
   const newChat = (
     <button
       type="button"
@@ -633,28 +651,36 @@ export function Assistant({
       {t('assistant.newChat')}
     </button>
   );
+  function sessionMenu(session: Conversation, row?: React.ReactNode) {
+    return (
+      <RowMenu
+        className={row ? 'workspace-session-entry' : ''}
+        key={session.id}
+        label={row ? session.title : t('assistant.currentChat')}
+        disabled={busy}
+        actions={[
+          {
+            label: t('assistant.rename'),
+            icon: 'edit',
+            run: () => setHistoryAction({ kind: 'rename', session }),
+          },
+          {
+            label: t('assistant.delete'),
+            icon: 'remove',
+            danger: true,
+            run: () => setHistoryAction({ kind: 'delete', session }),
+          },
+        ]}
+      >
+        {row}
+      </RowMenu>
+    );
+  }
   const sessionList = (
     <div className="workspace-session-list">
-      {sessions.value?.items.map((session) => (
-        <RowMenu
-          className="workspace-session-entry"
-          key={session.id}
-          label={session.title}
-          disabled={busy}
-          actions={[
-            {
-              label: t('assistant.rename'),
-              icon: 'edit',
-              run: () => setHistoryAction({ kind: 'rename', session }),
-            },
-            {
-              label: t('assistant.delete'),
-              icon: 'remove',
-              danger: true,
-              run: () => setHistoryAction({ kind: 'delete', session }),
-            },
-          ]}
-        >
+      {sessions.value?.items.map((session) =>
+        sessionMenu(
+          session,
           <button
             className="workspace-session"
             aria-pressed={!ephemeral && selected === session.id}
@@ -665,13 +691,13 @@ export function Assistant({
               setContext(undefined);
               if (selected !== session.id) setConnection(session.connection_id || '');
               setSelected(session.id);
-              if (reader) setHistoryOpen(false);
+              if (reader || matchMedia('(max-width: 640px)').matches) setHistoryOpen(false);
             }}
           >
             {session.title}
-          </button>
-        </RowMenu>
-      ))}
+          </button>,
+        ),
+      )}
     </div>
   );
   return (
@@ -730,22 +756,10 @@ export function Assistant({
           </div>
         </header>
       ) : (
-        <WorkspaceHeader title={t('assistant.aria')}>
-          {!showHistory && newChat}
-          <RefreshWorkspace
-            busy={sessions.loading || busy}
-            onClick={() => {
-              void sessions.reload();
-              loadConversation();
-            }}
-          />
-        </WorkspaceHeader>
+        <h1 className="sr-only">{t('assistant.aria')}</h1>
       )}
-      <WorkspaceNotice
-        error={error || readError || (reader && sessions.error) || connections.error}
-        notice={running ? '' : notice}
-        unavailable={sessions.unsupported}
-      />
+      {(reader || sessions.unsupported) && feedback}
+      {!reader && sessions.unsupported && <div className="workspace-actions">{refresh}</div>}
       {!sessions.unsupported && (
         <div
           className={`workspace-two-column ${reader ? '' : 'assistant-workspace'} ${showHistory && !reader ? '' : 'no-sessions'}`}
@@ -781,7 +795,6 @@ export function Assistant({
                   onClick={() => setHistoryOpen(!historyOpen)}
                 >
                   <Icon name="history" />
-                  {!showHistory && t('assistant.recent')}
                 </button>
               )}
               {reader && (
@@ -831,17 +844,15 @@ export function Assistant({
               {reader && (
                 <small className="muted reader-disclosure">{t('companion.modelDisclosure')}</small>
               )}
-              {!reader && conversation && (
-                <button
-                  disabled={busy}
-                  className="text-button assistant-delete"
-                  onClick={() => setHistoryAction({ kind: 'delete', session: conversation })}
-                >
-                  {t('assistant.deleteConversation')}
-                </button>
+              {!reader && (
+                <div className="workspace-actions">
+                  {!showHistory && newChat}
+                  {conversation && sessionMenu(conversation)}
+                  {refresh}
+                </div>
               )}
             </div>
-            {!reader && <WorkspaceNotice error={sessions.error} />}
+            {!reader && feedback}
             <div
               className="assistant-messages"
               ref={messages}
@@ -917,8 +928,10 @@ export function Assistant({
                 return (
                   <article className={`workspace-message ${message.role}`} key={message.id}>
                     <small>
-                      {message.role === 'user' ? t('assistant.you') : t('assistant.brand')} ·{' '}
-                      {localDate(message.created_at)}
+                      {message.role === 'user'
+                        ? t('assistant.you')
+                        : t(reader ? 'assistant.brand' : 'views.assistant')}{' '}
+                      · {localDate(message.created_at)}
                     </small>
                     {message.partial && (
                       <small className="assistant-generating">{t('assistant.generating')}</small>

@@ -178,6 +178,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
     [390, 844],
   ];
   async function capture(state: string) {
+    const originalSize = page.viewportSize()!;
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       if (width === 390) await page.getByRole('button', { name: '收起最近对话' }).click();
@@ -190,6 +191,8 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
       );
       if (width === 390) await page.getByRole('button', { name: '展开最近对话' }).click();
     }
+    // Reopening at phone width would start with the history panel collapsed.
+    await page.setViewportSize(originalSize);
   }
 
   await capture('running');
