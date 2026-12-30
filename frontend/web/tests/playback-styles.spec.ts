@@ -1,6 +1,52 @@
 import { expect, test } from '@playwright/test';
 import { audio, captureThemes, login } from './helpers';
 
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`全屏进退每帧保持不透明，收起后回到原按钮（${reducedMotion}）`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await login(page);
+    await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+    const entry = page.getByRole('button', { name: '全屏播放', exact: true });
+    await entry.focus();
+    const frames = await entry.evaluate(async (button: HTMLButtonElement) => {
+      const samples = [];
+      button.click();
+      let stable = 0;
+      while (true) {
+        const time = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+        const panel = document.querySelector<HTMLElement>('.fullscreen-player');
+        if (!panel) break;
+        const { top, left, width } = panel.getBoundingClientRect();
+        const { backgroundColor, opacity } = getComputedStyle(panel);
+        samples.push({
+          time,
+          top,
+          exiting: panel.inert,
+          opaque: opacity === '1' && backgroundColor.startsWith('rgb('),
+          covers: left === 0 && width === innerWidth && panel.offsetHeight === innerHeight,
+        });
+        if (top === 0 && ++stable === 3)
+          panel.querySelector<HTMLButtonElement>('.collapse-player')!.click();
+      }
+      return samples;
+    });
+    expect(frames.filter((f) => !f.opaque || !f.covers)).toEqual([]);
+    const entering = frames.filter((f) => !f.exiting).map((f) => f.top);
+    const exiting = frames.filter((f) => f.exiting).map((f) => f.top);
+    expect(entering.slice(-3)).toEqual([0, 0, 0]);
+    if (reducedMotion === 'reduce') {
+      expect(entering.every((top) => top === 0)).toBe(true);
+      expect(exiting).toEqual([]);
+    } else {
+      expect(entering[0]).toBeGreaterThan(0);
+      expect(entering).toEqual([...entering].sort((a, b) => b - a));
+      expect(exiting.at(-1)).toBeGreaterThan(0);
+      expect(exiting).toEqual([...exiting].sort((a, b) => a - b));
+    }
+    await expect(entry).toBeFocused();
+  });
+}
+
 test('静态封面与歌词共用音频，主题和布局切换保留播放进度', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   let streams = 0;

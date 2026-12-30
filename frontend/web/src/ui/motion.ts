@@ -11,7 +11,9 @@ export function useSurfaceMotion() {
     if (reduced) return { enter: instant, exit: instant, drawer: instant };
     const theme = getComputedStyle(document.documentElement);
     function transition(name: string, curve = 'out', factor = 1): Transition {
-      const duration = parseFloat(theme.getPropertyValue('--dur-' + name)) / 1000;
+      // CSS minification can rewrite 280ms as .28s. Motion takes seconds.
+      const value = theme.getPropertyValue('--dur-' + name).trim();
+      const duration = parseFloat(value) / (value.endsWith('ms') ? 1000 : 1);
       const curveValues = theme
         .getPropertyValue('--ease-' + curve)
         .match(/[\d.]+/g)!
@@ -26,15 +28,15 @@ export function useSurfaceMotion() {
   }, [reduced]);
 }
 
-export function useOverlayMotion(offset: { y: number } | { x: '100%' }): MotionProps {
+export function useOverlayMotion(offset: { y: number | '100%' } | { x: '100%' }): MotionProps {
   const reduced = useReducedMotion();
   const { enter, exit, drawer } = useSurfaceMotion();
-  const horizontal = 'x' in offset;
-  const hidden = horizontal ? offset : { ...offset, opacity: 0 };
+  const slide = 'x' in offset || offset.y === '100%';
+  const hidden = slide ? offset : { ...offset, opacity: 0 };
   return {
     initial: reduced ? false : hidden,
-    animate: horizontal ? { x: 0 } : { y: 0, opacity: 1 },
-    exit: { ...hidden, transition: horizontal ? drawer : exit },
-    transition: horizontal ? drawer : enter,
+    animate: 'x' in offset ? { x: 0 } : { y: 0, opacity: 1 },
+    exit: { ...hidden, transition: slide ? drawer : exit },
+    transition: slide ? drawer : enter,
   };
 }

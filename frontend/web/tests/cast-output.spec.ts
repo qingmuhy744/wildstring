@@ -6885,6 +6885,7 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
     .locator('.fullscreen-controls')
     .getByRole('slider', { name: '播放进度', exact: true });
   await expect(tuner).toBeDisabled();
+  await expect(tuner).toBeInViewport({ ratio: 1 });
   await tuner.press('ArrowRight');
   const seekHint = page.getByText('当前设备不支持跳转。');
   await expect(seekHint).toBeVisible();

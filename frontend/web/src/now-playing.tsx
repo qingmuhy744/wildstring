@@ -88,7 +88,7 @@ export function NowPlaying({
     matchMedia('(orientation: landscape) and (max-height: 540px)').matches ? null : 'lyrics',
   );
   const present = useIsPresent();
-  const overlay = useOverlayMotion({ y: 24 });
+  const overlay = useOverlayMotion({ y: '100%' });
   // Music queue is a floating popover over the stage (like Apple Music); podcasts keep the docked list.
   const [queueOpen, setQueueOpen] = useState(false);
   const queueOpenRef = useRef(false);
