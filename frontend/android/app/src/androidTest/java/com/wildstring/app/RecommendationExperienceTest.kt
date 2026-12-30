@@ -723,7 +723,7 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("podcast-explore-12345").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-explore-follow").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("podcast-explore-follow").performClick()
-                compose.waitUntil(10_000) { vm.navigation.radio.selectedId == "explore-show" }
+                compose.waitUntil(10_000) { vm.navigation.podcastPage.selectedId == "explore-show" }
                 compose.onNodeWithTag("podcast-explore").assertDoesNotExist()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("podcast-episode-explore-episode").fetchSemanticsNodes().isNotEmpty() }
                 val additions = fixture.requests.filter { it.first.startsWith("POST /api/v1/podcasts?") }
@@ -735,7 +735,7 @@ class RecommendationExperienceTest {
                 assertEquals("12345", added.text("itunes_id"))
                 assertNull(vm.state.value.current)
                 compose.onNodeWithTag("nav-podcast").performClick()
-                compose.waitUntil(10_000) { vm.navigation.radio.selectedId == null }
+                compose.waitUntil(10_000) { vm.navigation.podcastPage.selectedId == null }
                 compose.onNodeWithTag("podcast-list").assertIsDisplayed()
                 compose.onNodeWithTag("podcast-episode-explore-episode").assertDoesNotExist()
             } finally { cleanup(vm) }
@@ -756,7 +756,7 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { !compose.onNodeWithTag("podcast-explore").isDisplayed() }
                 assertEquals(1, fixture.requests.count { it.first == "POST /api/v1/podcasts?library_id=family" })
                 assertFalse(fixture.podcastAdded)
-                assertNull(vm.navigation.radio.selectedId)
+                assertNull(vm.navigation.podcastPage.selectedId)
             } finally { cleanup(vm) }
         }
     }
@@ -821,10 +821,10 @@ class RecommendationExperienceTest {
             val vm = connect(fixture)
             val refresh = CountDownLatch(1)
             try {
-                val radio = compose.onNodeWithTag("nav-podcast")
+                val podcastPage = compose.onNodeWithTag("nav-podcast")
                 val button = compose.onNodeWithTag("podcast-open-explore")
                 val add = uiString(R.string.pod_scr_explore_and_add)
-                radio.performClick()
+                podcastPage.performClick()
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText("探索测试节目").fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithContentDescription(add).fetchSemanticsNodes().isNotEmpty()
@@ -835,7 +835,7 @@ class RecommendationExperienceTest {
 
                 fixture.catalogGate = refresh
                 fixture.canAddPodcasts = false
-                radio.performClick()
+                podcastPage.performClick()
                 button.assertContentDescriptionEquals(add)
                 assertEquals(bounds, button.getBoundsInRoot())
                 capture("podcast-return-pending.png")
@@ -969,7 +969,7 @@ class RecommendationExperienceTest {
             fixture.summaryStatus = 503
             val vm = connect(fixture)
             try {
-                compose.onNodeWithTag("nav-mine").performClick()
+                compose.onNodeWithTag("nav-profile").performClick()
                 val entry = hasText(uiString(R.string.listening_statistics), substring = false) and hasClickAction()
                 compose.waitUntil(10_000) { compose.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(entry).performClick()

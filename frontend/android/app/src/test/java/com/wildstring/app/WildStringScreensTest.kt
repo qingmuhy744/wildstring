@@ -14,6 +14,7 @@ import com.wildstring.app.ui.QueueRow
 import com.wildstring.app.ui.WildStringApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
+import org.junit.rules.ErrorCollector
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +32,7 @@ import org.robolectric.util.ReflectionHelpers
 )
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WildStringScreensTest {
+    @get:Rule val differences = ErrorCollector()
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test @Config(qualifiers = "zh-rCN-w432dp-h768dp-port-400dpi")
@@ -75,7 +77,10 @@ class WildStringScreensTest {
                 // Material navigation icons animate their tint across selection and theme changes.
                 compose.mainClock.advanceTimeBy(512L)
                 compose.waitForIdle()
-                compose.onRoot().captureRoboImage("src/test/snapshots/$device-$theme-$screen.png")
+                // Report all changed screens in one run, even when the shared palette changes.
+                differences.checkSucceeds {
+                    compose.onRoot().captureRoboImage("src/test/snapshots/$device-$theme-$screen.png")
+                }
             }
         }
 
@@ -83,9 +88,20 @@ class WildStringScreensTest {
         capture("home", hasTestTag("home-daily-${library.tracks.first().id}"))
         open("nav-library")
         capture("music", hasTestTag("alphabet-rail"))
+        open("catalog-playlists")
+        capture("playlists", hasText(library.playlists.first().name))
+        compose.onNodeWithTag("catalog-item-0").assertTextContains(library.playlists.first().name)
         open("nav-books")
         val card = "book-card-${library.books.first().id}"
         capture("bookshelf", hasTestTag(card))
+        if (device == "phone") open("books-open-search")
+        compose.onNodeWithTag("books-search").performTextReplacement(library.books.first().title)
+        // Finish editing before capture so the blinking caret is outside the comparison.
+        compose.onNodeWithTag("books-search").performImeAction()
+        compose.waitUntil(15_000) { !compose.onNodeWithTag("book-card-book-1").isDisplayed() }
+        capture("bookshelf-sparse", hasTestTag(card))
+        if (device == "phone") open("books-close-search") else compose.onNodeWithTag("books-search").performTextClearance()
+        compose.waitUntil(15_000) { compose.onNodeWithTag("book-card-book-1").isDisplayed() }
         open(card)
         // The directory and its reading history load independently.
         capture("book-detail", hasText(AppLanguage.string(R.string.chapter_unread)))
@@ -96,8 +112,10 @@ class WildStringScreensTest {
         val show = "podcast-show-${library.shows.first().id}"
         if (device == "pad") open(show)
         capture("podcast", hasTestTag(if (device == "pad") "podcast-episode-${library.episodes.first().id}" else show))
-        open("nav-mine")
-        capture("mine", hasText(library.playlists.first().name))
+        open("nav-profile")
+        capture("profile", hasText(AppLanguage.string(R.string.statistics_hours_minutes, 2, 32)))
+        compose.onNodeWithText(AppLanguage.string(R.string.login_devices)).assertDoesNotExist()
+        compose.onNodeWithTag("catalog-item-0").assertDoesNotExist()
         open("mini-player-open")
         capture("player", hasTestTag("artwork-atmosphere"))
     }

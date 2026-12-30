@@ -31,7 +31,7 @@ import com.wildstring.app.data.BrowseGroup
 import com.wildstring.app.ui.ALPHABET_RAIL_IDLE_DELAY_MS
 import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
-import com.wildstring.app.ui.PadShelfSearch
+import com.wildstring.app.ui.ShelfSearchField
 import com.wildstring.app.ui.committedQuery
 import com.wildstring.app.ui.ListFeedback
 import com.wildstring.app.ui.LocalTactileFeedback
@@ -61,22 +61,22 @@ class CatalogInputGestureTest {
         fun bounds() = destinations.map { compose.onNodeWithTag("nav-$it").fetchSemanticsNode().boundsInRoot }
         val initial = bounds()
         assertTrue(initial.all { kotlin.math.abs((it.width - initial.first().width)) <= 1f })
-        val labels = listOf(R.string.nav_discover, R.string.nav_music, R.string.nav_radio, R.string.nav_books)
+        val labels = listOf(R.string.nav_home, R.string.nav_music, R.string.nav_podcast, R.string.nav_books)
         destinations.zip(labels).forEach { (id, label) ->
             compose.onNodeWithTag("nav-$id").assertContentDescriptionEquals(uiString(label))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
                 .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
-        val radio = compose.onNodeWithTag("nav-podcast")
-        val idle = radio.captureToImage().asAndroidBitmap()
-        radio.performTouchInput { down(center) }
+        val podcast = compose.onNodeWithTag("nav-podcast")
+        val idle = podcast.captureToImage().asAndroidBitmap()
+        podcast.performTouchInput { down(center) }
         compose.mainClock.advanceTimeBy(120)
-        val pressed = radio.captureToImage().asAndroidBitmap()
-        radio.performTouchInput { cancel() }
+        val pressed = podcast.captureToImage().asAndroidBitmap()
+        podcast.performTouchInput { cancel() }
         assertTrue("Pressing a tab must not flash a background", idle.sameAs(pressed))
 
-        radio.performTouchInput { longClick() }
-        compose.onNodeWithText(uiString(R.string.nav_radio)).assertIsDisplayed()
+        podcast.performTouchInput { longClick() }
+        compose.onNodeWithText(uiString(R.string.nav_podcast)).assertIsDisplayed()
         compose.onNodeWithTag("nav-search").assertIsSelected()
         assertEquals(initial, bounds())
 
@@ -133,7 +133,7 @@ class CatalogInputGestureTest {
             val field = rememberTextFieldState()
             val query = field.committedQuery()
             LaunchedEffect(query) { queries += query }
-            PadShelfSearch(field, notes = true, onUpload = null, uploadEnabled = false, find = remember { mutableStateOf(false) })
+            ShelfSearchField(field, notes = true, find = remember { mutableStateOf(false) })
         } }
         val search = compose.onNodeWithTag("books-search")
         search.performClick()

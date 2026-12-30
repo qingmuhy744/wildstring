@@ -42,7 +42,7 @@ class SharingWorkflowTest {
     private val noteScopes = LinkedBlockingQueue<String>()
     private val searches = LinkedBlockingQueue<String>()
     private val removals = LinkedBlockingQueue<String>()
-    private val favorites = """{"id":"favorites-alice","name":"♥ 我喜欢","kind":"favorites","version":1,"track_count":0}"""
+    private val favorites = """{"id":"favorites-alice","name":"我喜欢","kind":"favorites","version":1,"track_count":0}"""
     private fun playlist() = """{"id":"road","name":"在路上","kind":"manual","version":${if ("road" in removals) 2 else 1},"track_count":0}"""
     private val book = """{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction",
         "has_ebook":true,"role":"contributor","tags":["旅行"]}"""
@@ -196,7 +196,7 @@ class SharingWorkflowTest {
     }
 
     private fun openShelfAction(tag: String) {
-        if (compose.onNodeWithTag("books-more").isDisplayed()) await("books-more").performClick()
+        if (tag == "open-notifications" && compose.onNodeWithTag("books-more").isDisplayed()) await("books-more").performClick()
         await(tag).performClick()
     }
 
@@ -408,9 +408,9 @@ class SharingWorkflowTest {
         selectLibrary(captureMenu = true)
         capture("shelf-filtered")
         if (phone) {
-            openShelfAction("nav-mine")
+            openShelfAction("nav-profile")
             await("personal-shortcuts")
-            compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+            compose.onNodeWithTag("nav-profile").assertDoesNotExist()
             capture("shelf-personal")
             androidx.test.espresso.Espresso.pressBack()
             await("book-card-river")
@@ -465,7 +465,8 @@ class SharingWorkflowTest {
     }
 
     @Test fun replacingMissingTrackRequiresAnExplicitChoiceAndConfirmation() = connected {
-        openShelfAction("nav-mine")
+        await("nav-library").performClick()
+        await("catalog-playlists").performClick()
         await("missing-tracks").performClick()
         await("missing-lost")
         capture("missing-track")
@@ -488,7 +489,8 @@ class SharingWorkflowTest {
     }
 
     @Test fun removingMissingTracksRespectsTheOpenPlaylistAndRefreshesItsVersion() = connected { vm ->
-        openShelfAction("nav-mine")
+        await("nav-library").performClick()
+        await("catalog-playlists").performClick()
         fun remove(scope: String, prompt: String) {
             compose.waitUntil(10_000) { !vm.state.value.loading && (vm.state.value.activePlaylist?.id ?: "all") == scope }
             await("missing-tracks").performSemanticsAction(SemanticsActions.OnClick) { it() }
@@ -519,7 +521,8 @@ class SharingWorkflowTest {
     }
 
     @Test fun removingAlreadyRestoredEntryRefreshesTheStaleList() = connected {
-        openShelfAction("nav-mine")
+        await("nav-library").performClick()
+        await("catalog-playlists").performClick()
         await("missing-tracks").performClick()
         await("remove-missing-lost").performClick()
         missing = false

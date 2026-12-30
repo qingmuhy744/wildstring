@@ -124,8 +124,8 @@ class BookshelfRealBackendTest {
             val navOrder = listOf("nav-search", "nav-library", "nav-podcast", "nav-books")
                 .map { compose.onNode(hasTestTag(it) and hasAnyAncestor(hasTestTag("bottom-navigation"))).fetchSemanticsNode().boundsInRoot.left }
             assertTrue("Content destinations must retain their order: $navOrder", navOrder.zipWithNext().all { (a, b) -> a < b })
-            compose.onNode(hasTestTag("nav-mine") and hasAnyAncestor(hasTestTag("bottom-navigation"))).assertDoesNotExist()
-            compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+            compose.onNode(hasTestTag("nav-profile") and hasAnyAncestor(hasTestTag("bottom-navigation"))).assertDoesNotExist()
+            compose.onNodeWithTag("nav-profile").assertIsDisplayed()
         }
         val book = hasText("Portable Pages", substring = true) and hasClickAction()
         compose.waitUntil(20_000) { compose.onAllNodes(book).fetchSemanticsNodes().isNotEmpty() }
@@ -134,11 +134,7 @@ class BookshelfRealBackendTest {
         val upload = compose.onNodeWithTag("books-upload-button")
         if (phone) {
             search.assertDoesNotExist()
-            upload.assertDoesNotExist()
-            compose.onNodeWithTag("books-more").performClick()
-            upload.assertIsDisplayed().assertIsEnabled().assertTextEquals(uiString(R.string.books_upload))
-            compose.onNodeWithTag("nav-mine").assertIsDisplayed()
-            androidx.test.espresso.Espresso.pressBack()
+            upload.assertIsDisplayed().assertIsEnabled().assertContentDescriptionEquals(uiString(R.string.books_upload))
             compose.onNodeWithTag("books-open-search").assertIsDisplayed()
         } else {
             val searchBounds = search.getBoundsInRoot()

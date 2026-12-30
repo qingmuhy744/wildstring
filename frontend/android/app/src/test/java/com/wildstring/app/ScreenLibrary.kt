@@ -43,8 +43,9 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
             Track("track-$index", title, album.artists, album.title, 236_000L + index * 7_000L,
                 hasCover = true, loved = index == 0, format = "flac", albumId = album.id, libraryId = "music")
         }
-    val playlists = listOf("周末骑行", "夜间阅读", "在海边散步", "山间信号", "窗边听雨", "远行前的清晨")
-        .mapIndexed { i, name -> Playlist("list-$i", name, "manual", 1, 10 + i, tracks[i].id) }
+    val playlists = listOf(Playlist("favorites-listener", "我喜欢", "favorites", 1, 1, null)) +
+        listOf("周末骑行", "夜间阅读", "在海边散步", "山间信号", "窗边听雨", "远行前的清晨")
+            .mapIndexed { i, name -> Playlist("list-$i", name, "manual", 1, 10 + i, if (i == 0) null else tracks[i].id) }
     private val chapters = listOf("渡口的石阶", "潮汐的刻度", "灯塔以北", "漂来的种子", "远处的群岛", "松林与海")
         .mapIndexed { i, name -> BookChapter(i, name) }
     @Volatile var bookLibrary = BookLibrary("book", "藏书", role = LibraryRole.Contributor, displayed = true)
@@ -56,7 +57,7 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
         val author = listOf("陆屿", "江南星", "沈林", "苏晴")[i % 4]
         BookSummary(
             "book-$i", title, null, listOf(author), bookLibrary.id, hasEbook = true, hasAudiobook = i % 3 == 1,
-            hasCover = i != titles.lastIndex, role = bookLibrary.role,
+            hasCover = i != 1 && i != titles.lastIndex, role = bookLibrary.role,
             progressStatus = when (i) { 0 -> "in_progress"; 2 -> "finished"; else -> "unread" },
             resumeKind = if (i == 0) "reading" else null,
             readingProgress = if (i == 0) BookCarrierProgress(chapters[1].title, .28, spineIndex = 1) else null,
@@ -97,7 +98,7 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
                 SharingSpace("music", "music", "唱片", LibraryRole.Viewer, displayed = true, requireConfirmation = false),
                 SharingSpace("book", bookLibrary.id, bookLibrary.name, LibraryRole.Contributor,
                     displayed = bookLibrary.displayed, requireConfirmation = false, storageMode = bookLibrary.storageMode),
-                SharingSpace("podcast", "podcast", "电台", LibraryRole.Viewer, displayed = true, requireConfirmation = false),
+                SharingSpace("podcast", "podcast", "播客", LibraryRole.Viewer, displayed = true, requireConfirmation = false),
             ))
             "tracks" -> Page(tracks, tracks.size, 6, 0)
             "tracks/track-0/lyrics" -> Lyrics("synced", listOf(
@@ -111,6 +112,7 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
                 BrowseGroup(it, offset, if (offset == null) 0 else 1)
             })
             "playlists" -> Page(playlists, playlists.size, CATALOG_PAGE_SIZE, 0)
+            "listening/summary" -> ListeningSummary(30, 9_120_000, tracks.size, 1)
             "missing-tracks" -> Page<MissingTrack>(emptyList(), 0, 50, 0)
             "book-libraries" -> BookItems(listOf(bookLibrary))
             "books" -> BookItems(if (bookLibrary.displayed) books else emptyList())

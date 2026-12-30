@@ -393,8 +393,10 @@ class BookReaderSelectionTest {
                 listen.assertContentDescriptionEquals(uiString(R.string.books_continue_listening, pairedTitle))
                 val title = compose.onNodeWithText(pairedTitle, useUnmergedTree = true)
                     .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                assertTrue("Title $title, read $left, listen $right", title.right <= left.left && left.right <= right.left)
-                assertTrue(title.top < left.bottom && title.bottom > left.top)
+                val artwork = compose.onNodeWithTag("book-card-paired-cover", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                assertEquals("Portrait cover ratio", artwork.width * 1.5f, artwork.height, 1f)
+                assertTrue("Cover $artwork, title $title, read $left, listen $right",
+                    artwork.bottom <= title.top && left.top >= artwork.top && left.right <= right.left && right.right <= artwork.right)
                 assertEquals(left.center.y, right.center.y, 1f)
                 val first = paired.fetchSemanticsNode()
                 val pairedHeight = first.size.height
@@ -410,13 +412,13 @@ class BookReaderSelectionTest {
                 compose.onNodeWithTag("books-grid").performScrollToNode(hasTestTag("series-card-resume-河畔故事"))
                 val upload = compose.onNodeWithTag("books-upload-button")
                 if (phone) {
-                    upload.assertDoesNotExist()
+                    upload.assertIsDisplayed().assertIsEnabled().assertContentDescriptionEquals(uiString(R.string.books_upload))
+                    compose.onNodeWithTag("nav-profile").assertIsDisplayed()
                     val more = compose.onNodeWithTag("books-more")
                     compose.waitUntil(5_000) { vm.agent.inbox.value.unread == 3 }
                     more.assert(hasStateDescription(uiString(R.string.settings_unread, 3))).performClick()
-                    upload.assertIsDisplayed().assertIsEnabled().assertTextEquals(uiString(R.string.books_upload))
                     compose.onNodeWithTag("open-notifications").assertTextContains("3")
-                    for (tag in listOf("nav-assistant", "nav-mine", "books-settings")) {
+                    for (tag in listOf("nav-assistant", "books-settings")) {
                         compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction()
                     }
                     compose.waitForIdle()
@@ -436,7 +438,7 @@ class BookReaderSelectionTest {
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
                 val controls = if (phone) {
-                    listOf("books-search-mode-books", "books-search-mode-notes", "books-open-search", "books-open-filters", "books-more")
+                    listOf("books-search-mode-books", "books-search-mode-notes", "books-open-filters")
                 } else {
                     listOf("books-status-filter", "books-series-filter", "books-group-series-toggle")
                 }

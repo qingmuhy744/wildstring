@@ -74,8 +74,8 @@ class SettingsExperienceTest {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         runBlocking { vm.connect(fixture.server.url("/").toString(), "settings-test", "public-test-password", true).join() }
         compose.waitUntil(15_000) { vm.state.value.connected && !vm.state.value.loading && !vm.state.value.home?.albums.isNullOrEmpty() }
-        val discover = if (fixture.language == "zh") "推荐" else "For you"
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(discover).fetchSemanticsNodes().isNotEmpty() }
+        val home = if (fixture.language == "zh") "主页" else "Home"
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(home).fetchSemanticsNodes().isNotEmpty() }
         return vm
     }
 
@@ -477,7 +477,7 @@ class SettingsExperienceTest {
                 compose.onNodeWithText("最近加入的专辑").assertIsDisplayed()
                 compose.onNodeWithText("每日音乐").assertIsDisplayed()
                 compose.onNodeWithText("中文专辑名").assertIsDisplayed()
-                compose.onNodeWithText("For you").assertDoesNotExist()
+                compose.onNodeWithText("Home").assertDoesNotExist()
                 capture("discovery-localized-zh.png")
                 compose.runOnIdle { vm.settings.appearance("dark") }
                 compose.onNodeWithTag("appearance-dark").assertExists()

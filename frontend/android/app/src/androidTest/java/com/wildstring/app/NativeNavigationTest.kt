@@ -269,7 +269,7 @@ class NativeNavigationTest {
                 compose.onNodeWithTag("nav-library").performClick()
                 compose.waitUntil(15_000) { vm.state.value.kind == "albums" && !vm.state.value.loading }
                 compose.onNodeWithTag("nav-library").assertIsSelected()
-                val tabBounds = listOf("albums", "tracks", "artists").map { compose.onNodeWithTag("catalog-$it").fetchSemanticsNode().boundsInRoot }
+                val tabBounds = listOf("albums", "artists", "tracks", "playlists").map { compose.onNodeWithTag("catalog-$it").fetchSemanticsNode().boundsInRoot }
                 assertTrue("Native tabs must not overlap", tabBounds.zipWithNext().all { (a, b) -> a.right <= b.left + 1f })
                 capture("native-phone-library.png")
                 compose.onNodeWithTag("album-grid").performScrollToIndex(16)
@@ -341,8 +341,8 @@ class NativeNavigationTest {
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("album-grid").performScrollToIndex(16)
                 val previous = vm.state.value.contentKey
-                compose.onNodeWithTag("nav-mine").performClick()
-                compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+                compose.onNodeWithTag("nav-profile").performClick()
+                compose.onNodeWithTag("nav-profile").assertDoesNotExist()
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
                 compose.waitUntil(15_000) { vm.state.value.contentKey == previous && !vm.state.value.loading }
                 compose.onNodeWithText("布局测试专辑 17").assertIsDisplayed()
@@ -357,14 +357,15 @@ class NativeNavigationTest {
                     ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
                 } }
                 InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 5_000)
-                compose.onNodeWithTag("nav-mine").performClick()
-                compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+                compose.onNodeWithTag("nav-profile").performClick()
+                compose.onNodeWithTag("nav-profile").assertDoesNotExist()
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).assertIsDisplayed()
                 compose.onNodeWithTag("open-notifications").assertIsDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
-                compose.waitUntil(15_000) { vm.state.value.playlists.isNotEmpty() }
-                compose.onNodeWithText("布局测试歌单").assertIsDisplayed()
-                capture("native-phone-mine.png")
+                compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
+                compose.onNodeWithText("布局测试歌单").assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.login_devices)).assertDoesNotExist()
+                capture("native-phone-profile.png")
                 compose.onNodeWithTag("nav-assistant").performClick()
                 compose.onNodeWithTag("assistant-back").performClick()
                 compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
@@ -378,7 +379,7 @@ class NativeNavigationTest {
                 compose.onNodeWithText(uiString(R.string.recently_played)).performClick()
                 compose.waitUntil(15_000) { vm.state.value.kind == "recent" && !vm.state.value.loading }
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
-                compose.waitUntil(15_000) { vm.state.value.kind == "playlists" }
+                compose.waitUntil(15_000) { vm.state.value.kind == "profile" }
                 compose.onNodeWithTag("nav-library").performClick()
                 compose.waitUntil(15_000) { vm.state.value.collection == "albums" && !vm.state.value.loading }
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
@@ -393,6 +394,9 @@ class NativeNavigationTest {
                 compose.onNodeWithTag("catalog-artists").performClick()
                 compose.waitUntil(15_000) { vm.state.value.artists.isNotEmpty() }
                 compose.onNodeWithText("测试艺人").assertIsDisplayed()
+                compose.onNodeWithTag("catalog-playlists").performClick()
+                compose.waitUntil(15_000) { vm.state.value.playlists.isNotEmpty() }
+                compose.onNodeWithText("布局测试歌单").assertIsDisplayed()
                 // System back from a secondary root returns to the start destination.
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 // The floating capsule works in the catalog and settings without resetting audio.

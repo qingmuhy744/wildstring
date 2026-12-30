@@ -196,12 +196,13 @@ class LoginDevicesTest {
 
     @Test fun scanRequiresExplicitConsentAndRevocationKeepsThisDevice() = fixture { vm, url ->
         compose.runOnIdle { vm.connect(url, "Mia", "fixture", true) }
-        compose.waitUntil(15000) { vm.state.value.connected && compose.onAllNodesWithTag("nav-mine").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15000) { vm.state.value.connected && compose.onAllNodesWithTag("nav-profile").fetchSemanticsNodes().isNotEmpty() }
         // The signed-in account has its own appearance preference.
         applyAuditTheme(vm)
-        compose.onNodeWithTag("nav-mine").performClick()
-        waitText(uiString(R.string.login_devices))
-        capture("login-mine")
+        compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
+        compose.onNodeWithTag("setting-category-account").performClick()
+        compose.onNodeWithText(uiString(R.string.login_devices)).performScrollTo().assertIsDisplayed()
+        capture("login-account-security")
         click(R.string.login_devices)
         waitText(uiString(R.string.login_current))
         capture("login-devices")
@@ -219,7 +220,7 @@ class LoginDevicesTest {
         for (approve in listOf(false, true)) {
             scan(payload)
             waitText(uiString(R.string.qr_code, "012345"))
-            compose.onNodeWithText(url).assertExists()
+            compose.onNode(hasText(url) and hasAnyAncestor(isDialog())).assertExists()
             compose.onNodeWithText(uiString(R.string.qr_account, "Mia")).assertExists()
             compose.onNodeWithText("Chrome · macOS · HTTP").assertExists()
             assertEquals(if (approve) 1 else 0, requests.count { it.path?.endsWith("/qr/confirm") == true })
@@ -237,7 +238,7 @@ class LoginDevicesTest {
         compose.onNode(logout and hasAnyAncestor(isDialog()) and !hasAnyAncestor(hasTestTag("feature-login-devices"))).performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithTag("login-device-old").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText(uiString(R.string.login_revoke_others)).performScrollTo().performClick()
-        compose.onNode(logout and !hasAnyAncestor(hasTestTag("feature-login-devices"))).performClick()
+        compose.onNode(logout and hasAnyAncestor(isDialog()) and !hasAnyAncestor(hasTestTag("feature-login-devices"))).performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithTag("login-device-legacy").fetchSemanticsNodes().isEmpty() }
         assertEquals(listOf("/api/v1/auth/devices/old", "/api/v1/auth/devices"), requests.filter { it.method == "DELETE" }.map { it.path })
         compose.onNodeWithText(uiString(R.string.login_current)).assertExists()

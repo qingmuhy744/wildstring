@@ -49,7 +49,7 @@ class ShelfLoadingTest {
             state.librariesSupported && !state.loading && state.sharing.data != null
         }
         compose.setContent {
-            if (visible.value) BookshelfScreen({}, { _, _ -> }, foreground = true, vm = vm)
+            if (visible.value) BookshelfScreen({}, foreground = true, vm = vm)
         }
     }
 

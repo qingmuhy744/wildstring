@@ -322,7 +322,7 @@ class PadLayoutTest {
             val rail = compose.onNodeWithTag("navigation-rail").assertIsDisplayed().getBoundsInRoot()
             val destinations = listOf(
                 "nav-search", "nav-library", "nav-podcast", "nav-books",
-                "nav-mine", "nav-assistant", "open-notifications", "rail-settings",
+                "nav-assistant", "open-notifications", "nav-profile", "rail-settings",
             ).map { tag ->
                 compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag("navigation-rail")))
                     .assertIsDisplayed().getBoundsInRoot()
@@ -350,23 +350,22 @@ class PadLayoutTest {
             appearance(vm, "dark")
             capture("pad-portrait-artists-dark")
             appearance(vm, "light")
-            compose.onNodeWithTag("nav-mine").performClick()
-            compose.waitUntil(15_000) { vm.state.value.playlists.size == 8 }
-            window(1200, 800)
-            val shortcutsBounds = compose.onNodeWithTag("personal-shortcuts").getUnclippedBoundsInRoot()
-            val playlistsHeading = compose.onNodeWithText(uiString(R.string.my_playlists)).getUnclippedBoundsInRoot()
-            val firstPlaylist = compose.onNodeWithTag("catalog-item-0").getUnclippedBoundsInRoot()
-            assertTrue("My playlists heading ($playlistsHeading) must sit below shortcuts ($shortcutsBounds)", playlistsHeading.top >= shortcutsBounds.bottom)
-            assertTrue("My playlists heading ($playlistsHeading) must sit directly above first playlist ($firstPlaylist)", firstPlaylist.top >= playlistsHeading.bottom)
-            assertTrue("My playlists heading left ($playlistsHeading) must align above first playlist ($firstPlaylist), not shifted to right column", playlistsHeading.left <= firstPlaylist.left + 16.dp)
-            val addPlaylistBounds = compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).getUnclippedBoundsInRoot()
-            assertTrue("Personal shortcuts ($shortcutsBounds) must right-align near add-playlist action ($addPlaylistBounds)", kotlin.math.abs(shortcutsBounds.right.value - addPlaylistBounds.right.value) <= 16f)
+            compose.onNodeWithTag("nav-profile").performClick()
             compose.onNode(hasText(uiString(R.string.recently_played)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).assertIsDisplayed()
-            compose.onNode(hasText(uiString(R.string.settings_title)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).assertDoesNotExist()
-            capture("pad-landscape-mine-light")
+            compose.onNodeWithText(uiString(R.string.login_devices)).assertDoesNotExist()
+            compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).assertDoesNotExist()
+            window(1200, 800)
+            capture("pad-landscape-profile-light")
             appearance(vm, "dark")
-            capture("pad-landscape-mine-dark")
+            capture("pad-landscape-profile-dark")
             appearance(vm, "light")
+            compose.onNodeWithTag("nav-library").performClick()
+            compose.onNodeWithTag("catalog-playlists").performClick()
+            compose.waitUntil(15_000) { vm.state.value.playlists.size == 8 }
+            compose.onNodeWithTag("personal-shortcuts").assertDoesNotExist()
+            val addPlaylist = compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).getUnclippedBoundsInRoot()
+            val firstPlaylist = compose.onNodeWithTag("catalog-item-0").getUnclippedBoundsInRoot()
+            assertTrue("The new playlist action must stay above the grid", firstPlaylist.top >= addPlaylist.bottom)
             window(800, 1200)
             compose.onNodeWithTag("catalog-list").performScrollToIndex(1)
             capture("pad-portrait-playlists-light")
@@ -423,7 +422,7 @@ class PadLayoutTest {
             window(700, 1000)
             compose.onNodeWithTag("navigation-rail").assertIsDisplayed()
             compose.onNodeWithTag("podcast-single-pane").assertIsDisplayed()
-            assertEquals("show-0", vm.navigation.radio.selectedId)
+            assertEquals("show-0", vm.navigation.podcastPage.selectedId)
             compose.onNodeWithText(episode, substring = true).assertIsDisplayed()
             capture("pad-narrow-podcast-dark")
             window(390, 844)
@@ -786,7 +785,7 @@ class PadLayoutTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("discovery-skeleton-album-0").fetchSemanticsNodes().isNotEmpty() }
             capture("skeleton-phone-discovery-light")
 
-            // Unblock discovery, then inspect Pad tracks, artists, and playlists ("mine") skeletons individually.
+            // Unblock discovery, then inspect Pad tracks, artists, and playlists skeletons individually.
             fixture.catalogGate.countDown()
             compose.waitUntil(15_000) { !vm.state.value.loading }
 
@@ -818,12 +817,12 @@ class PadLayoutTest {
             compose.waitUntil(15_000) { !vm.state.value.loading }
 
             fixture.catalogGate = CountDownLatch(1)
-            compose.onNodeWithTag("nav-mine").performClick()
+            compose.onNodeWithTag("catalog-playlists").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("catalog-skeleton-card-1").fetchSemanticsNodes().isNotEmpty() }
-            val mineCard0 = compose.onNodeWithTag("catalog-skeleton-card-0").getBoundsInRoot()
-            val mineCard1 = compose.onNodeWithTag("catalog-skeleton-card-1").getBoundsInRoot()
-            assertEquals("Pad playlists skeleton cards must form a multi-column grid", mineCard0.top.value, mineCard1.top.value, 1f)
-            capture("skeleton-pad-mine-light")
+            val playlistCard0 = compose.onNodeWithTag("catalog-skeleton-card-0").getBoundsInRoot()
+            val playlistCard1 = compose.onNodeWithTag("catalog-skeleton-card-1").getBoundsInRoot()
+            assertEquals("Pad playlists skeleton cards must form a multi-column grid", playlistCard0.top.value, playlistCard1.top.value, 1f)
+            capture("skeleton-pad-playlists-light")
             fixture.catalogGate.countDown()
             compose.waitUntil(15_000) { !vm.state.value.loading }
         } finally {
