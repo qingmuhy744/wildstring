@@ -13,7 +13,7 @@ import type {
   SeriesValues,
 } from './agent-api';
 import { BookCurationConnectionField } from './book-curation-batch';
-import { useModelConnections } from './model-connection';
+import { activeModelChoice, useModelConnections } from './model-connection';
 import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
 import './book-curation.css';
@@ -120,7 +120,7 @@ export function GenerateRule({
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState(''),
     [error, setError] = useState('');
-  const connectionId = enabled.find((c) => c.id === choice)?.id ?? enabled[0]?.id ?? '';
+  const connectionId = activeModelChoice(enabled, choice);
   async function generate() {
     setBusy(true);
     setError('');
@@ -132,7 +132,7 @@ export function GenerateRule({
           method: 'POST',
           timeoutMs: 160000,
           body: JSON.stringify({
-            connection_id: connectionId,
+            connection_id: connectionId === 'auto' ? undefined : connectionId,
             instructions: instructions.trim() || null,
             apply_to_existing: apply,
             source_draft_id: sourceId,

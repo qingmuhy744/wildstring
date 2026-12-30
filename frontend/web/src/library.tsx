@@ -81,6 +81,7 @@ import { hasDriveCallback } from './remote-storage';
 import { useModelConnections } from './model-connection';
 import { PersonalFootprint } from './personal-footprint';
 import { lastPersonalSection, PersonalSettings, type PersonalSection } from './personal-settings';
+import type { DraftActions } from './assistant-playlist';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { MetadataEditor } from './metadata-editor';
 import { MetadataRefreshDialog, type RefreshTarget } from './metadata-refresh';
@@ -133,6 +134,9 @@ const PodcastsPage = lazy(() =>
 );
 const Management = lazy(() =>
   import('./management').then((module) => ({ default: module.Management })),
+);
+const QuickAssistant = lazy(() =>
+  import('./assistant-quick').then((module) => ({ default: module.QuickAssistant })),
 );
 const Assistant = lazy(() =>
   import('./assistant').then((module) => ({ default: module.Assistant })),
@@ -1233,6 +1237,7 @@ export function Library({
     setTrackFilters({});
   }
   const [context, setContext] = useState<AssistantContext>();
+  const [assistantId, setAssistantId] = useState<string>();
   function ask(context: AssistantContext) {
     switchView('assistant');
     setContext(context);
@@ -1267,6 +1272,7 @@ export function Library({
     if (resetHistory) setNavigation([]);
     window.scrollTo(0, 0);
     setContext(undefined);
+    setAssistantId(undefined);
     setReviewScope(undefined);
     setView(target);
     setAlbumLoading(false);
@@ -1792,24 +1798,42 @@ export function Library({
     setFocusPodcastId(id);
     switchView('podcasts');
   }
+  const draftActions: DraftActions = {
+    play: (tracks) => player.start(tracks, 0),
+    append: (tracks) =>
+      setNotice(player.addToQueue(tracks) ? t('companion.queued') : t('trackActions.queueFull')),
+    next: playNext,
+    onApplied: () => {
+      refreshLibrary();
+      setCollectionRevision((v) => v + 1);
+      void inbox.refresh();
+    },
+    onDraft: (id) => openAgentItem('drafts', id),
+  };
   const renderAssistant = (reader?: ReaderChat) => (
     <AssistantEntry
+      {...draftActions}
       onOpenDrafts={openDrafts}
       initialContext={reader ? undefined : context}
+      initialConversationId={reader ? undefined : assistantId}
       reader={reader}
-      play={(tracks) => player.start(tracks, 0)}
-      append={(tracks) =>
-        setNotice(player.addToQueue(tracks) ? t('companion.queued') : t('trackActions.queueFull'))
-      }
-      next={playNext}
-      onApplied={() => {
-        refreshLibrary();
-        setCollectionRevision((v) => v + 1);
-        void inbox.refresh();
-      }}
-      onDraft={(id) => openAgentItem('drafts', id)}
     />
   );
+  function quickAssistant(target: ComponentProps<typeof QuickAssistant>['target']) {
+    return (
+      <Suspense fallback={null}>
+        <QuickAssistant
+          key={target.id}
+          target={target}
+          actions={draftActions}
+          onContinue={(id) => {
+            switchView('assistant');
+            setAssistantId(id);
+          }}
+        />
+      </Suspense>
+    );
+  }
   const activeEntry = music ? 'music' : footprint ? 'profile' : organizing ? 'organize' : view;
   const organizerTitle = canOrganize
     ? t('nav.organize')
@@ -2367,6 +2391,17 @@ export function Library({
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
                 onAsk={hasAI ? ask : undefined}
+                renderQuick={
+                  hasAI
+                    ? (book) =>
+                        quickAssistant({
+                          kind: 'book',
+                          id: book.id,
+                          title: book.title,
+                          by: book.authors?.join(' / ') || '',
+                        })
+                    : undefined
+                }
                 renderAssistant={renderAssistant}
                 onOpenDrafts={openDrafts}
                 key={`${currentUser.id}:${temporary?.id ?? ''}`}
@@ -2734,6 +2769,16 @@ export function Library({
                   <Icon name="refresh" />
                 </button>
               </ControlRow>
+              {hasAI &&
+                album &&
+                quickAssistant({
+                  kind: 'album',
+                  id: album.id,
+                  title: album.title,
+                  by: album.artists.join(' / '),
+                  library: album.library_id || '',
+                  canEdit: hasRole(musicRole(album), 'editor'),
+                })}
               {!specialView &&
                 (activePlaylist?.kind === 'manual' || activePlaylist?.kind === 'favorites') && (
                   <MissingTracks

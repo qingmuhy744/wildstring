@@ -49,3 +49,15 @@ test('reject credential-bearing addresses, invalid identifiers and implicit HTTP
     ),
   );
 });
+
+test('media helper uses references, verifies scopes and keeps a deployment prefix', () => {
+  const setup = mcpSetup('codex', 'local-list', 'https://music.example.test/prefix/mcp', false);
+  assert.match(setup.cli, /WILDSTRING_URL='https:\/\/music.example.test\/prefix'/);
+  assert.match(setup.cli, /WILDSTRING_TOKEN="\$LOCAL_LIST_MCP_TOKEN"/);
+  assert.ok(!setup.cli.includes('ALLOW_HTTP'));
+  assert.match(setup.skill, /media:upload/);
+  assert.match(setup.skill, /upload_asset_id/);
+  assert.match(setup.skill, /drafts:write/);
+  assert.ok(!setup.skill.includes('ws_'));
+  assert.match(mcpSetup('generic', 'test', 'http://lan/mcp', true).cli, /ALLOW_HTTP=true/);
+});

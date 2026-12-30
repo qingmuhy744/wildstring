@@ -127,6 +127,29 @@ export function McpOnboarding() {
               />
             </label>
           </details>
+          <details>
+            <summary>{t('mcpOnboarding.mediaSetup')}</summary>
+            <p className="muted">{t('mcpOnboarding.mediaNote', { variable: setup.variable })}</p>
+            <label>
+              {t('mcpOnboarding.cli')}
+              <textarea rows={5} readOnly value={setup.cli} />
+            </label>
+            <label>
+              {t('mcpOnboarding.skill')}
+              <textarea rows={6} readOnly value={setup.skill} />
+            </label>
+            <ControlRow className="workspace-actions">
+              <button type="button" onClick={() => void copy(setup!.cli, t('mcpOnboarding.cli'))}>
+                {t('mcpOnboarding.copyCli')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void copy(setup!.skill, t('mcpOnboarding.skill'))}
+              >
+                {t('mcpOnboarding.copySkill')}
+              </button>
+            </ControlRow>
+          </details>
         </>
       )}
       {notice && <p role="status">{notice}</p>}

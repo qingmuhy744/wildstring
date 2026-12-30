@@ -48,7 +48,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
     response_type: 'code',
     code_challenge: challenge,
     code_challenge_method: 'S256',
-    scope: 'library:read personal:read lyrics:review books:review books:text',
+    scope: 'library:read personal:read lyrics:review books:review books:text media:upload',
     state,
     resource: `${origin}/mcp`,
   });
@@ -68,6 +68,11 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   await expect(page.getByLabel('读取共享曲库')).toBeChecked();
   await expect(page.getByLabel('读取我的歌单与历史')).toBeChecked();
 
+  const uploads = page.getByLabel('上传媒体与查看封面缩略图');
+  await expect(uploads).not.toBeChecked();
+  await uploads.check();
+  await expect(page.getByText(/仅限可编辑的库/)).toBeVisible();
+  await uploads.uncheck();
   const lyrics = page.getByLabel('审阅歌词正文');
   await expect(lyrics).not.toBeChecked();
   const books = page.getByLabel('审阅有声书逐字稿');

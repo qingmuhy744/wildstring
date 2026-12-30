@@ -278,11 +278,15 @@ export interface AgentRun {
   trace_id?: string;
 }
 export interface ReaderAskResponse {
+  connection_id: string;
   content: string;
   passages?: ReaderPosition[];
   card?: ConversationMessage['card'];
 }
+export type ModelRole = 'chat' | 'deep' | 'vision';
+export type ModelRoles = Record<ModelRole, string | null> & { version: number };
 export interface Conversation {
+  model_role?: ModelRole | 'auto' | null;
   scope?: 'assistant' | 'book';
   book_id?: string | null;
   context_summary?: { summary: string; updated_at: string } | null;

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { OpenDrafts, AgentConnection, BookCurationJob } from './agent-api';
 import { api, errorCodeMessage } from './api';
 import { ModalShell } from './ui/overlays';
-import { connectionLabel } from './model-connection';
+import { activeModelChoice, connectionLabel } from './model-connection';
 import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
 import './book-curation.css';
@@ -42,7 +42,7 @@ export function useBookCurationBatch() {
         method: 'POST',
         body: JSON.stringify({
           ...request,
-          connection_id: connectionId,
+          connection_id: connectionId === 'auto' ? undefined : connectionId,
           max_calls: maxCalls,
           locale: i18n.language.startsWith('zh') ? 'zh-CN' : 'en',
         }),
@@ -105,7 +105,10 @@ export function BookCurationConnectionField({
           value={connectionId}
           disabled={disabled}
           onValueChange={onConnection}
-          items={connections.map((item) => ({ value: item.id, label: connectionLabel(item) }))}
+          items={[
+            { value: 'auto', label: t('modelRoles.auto') },
+            ...connections.map((item) => ({ value: item.id, label: connectionLabel(item) })),
+          ]}
         />
       </label>
     </div>
@@ -216,8 +219,7 @@ export function BookCurationBatchDialog({
   const [chosenId, setChosenId] = useState('');
   const [maxCalls, setMaxCalls] = useState(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
   const [instructions, setInstructions] = useState('');
-  const connectionId =
-    connections.find((item) => item.id === chosenId)?.id ?? connections[0]?.id ?? '';
+  const connectionId = activeModelChoice(connections, chosenId);
   const libraryId = books[0]?.library_id;
   const mixed = books.some((book) => book.library_id !== libraryId);
   const parsedMaxCalls = parseBookCurationMaxCalls(maxCalls);

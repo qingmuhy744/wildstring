@@ -7,9 +7,11 @@ import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
-import { useModelConnections } from './model-connection';
+import { connectionLabel, useModelConnections } from './model-connection';
 import type {
   ManagedConnection,
+  ModelRole,
+  ModelRoles,
   AgentPage,
   OAuthClient,
   OAuthGrant,
@@ -44,6 +46,79 @@ const empty = {
   direct_connection: false,
 };
 const isOwner = (user: User) => user.profile === 'owner';
+function ModelRoleSettings() {
+  const { t } = useTranslation();
+  const { items, loading } = useModelConnections();
+  const roles = useWorkspaceResource<ModelRoles>('/agent/model-roles');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<React.ReactNode>();
+  const [saved, setSaved] = useState(false);
+  const options = [
+    { value: 'auto', label: t('modelRoles.auto') },
+    ...items
+      .filter((item) => item.enabled)
+      .map((item) => ({ value: item.id, label: connectionLabel(item) })),
+  ];
+  const defaults = { ...roles.value };
+  const keys = ['chat', 'deep', 'vision'] as const;
+  for (const key of keys) {
+    if (!options.some((item) => item.value === defaults[key])) defaults[key] = null;
+  }
+  async function assign(key: ModelRole, value: string) {
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      roles.setValue(
+        await api<ModelRoles>('/agent/model-roles', {
+          method: 'PUT',
+          body: JSON.stringify({ ...defaults, [key]: value === 'auto' ? null : value }),
+        }),
+      );
+      setSaved(true);
+    } catch (reason) {
+      setError(errorFeedback(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <section className="model-roles" aria-label={t('modelRoles.title')}>
+      <h3>{t('modelRoles.title')}</h3>
+      <div className="workspace-form">
+        {keys.map((key) => (
+          <label key={key}>
+            {t('modelRoles.' + key)}
+            <Select
+              aria-label={t('modelRoles.' + key)}
+              value={defaults[key] || 'auto'}
+              items={options}
+              disabled={
+                loading || !roles.value || roles.loading || saving || !!error || !!roles.error
+              }
+              onValueChange={(value) => void assign(key, value)}
+            />
+          </label>
+        ))}
+      </div>
+      <p role="status" className="muted">
+        {saved ? t('modelRoles.saved') : t('modelRoles.fallback')}
+      </p>
+      <WorkspaceNotice error={roles.error || error} />
+      {(error || roles.error) && (
+        <button
+          onClick={() => {
+            setError(null);
+            void roles.reload();
+          }}
+        >
+          {t('common.refresh')}
+        </button>
+      )}
+    </section>
+  );
+}
+
 export function AgentConnections() {
   const { t } = useTranslation();
   const list = useModelConnections();
@@ -185,6 +260,7 @@ export function AgentConnections() {
                 </article>
               ))}
           </div>
+          <ModelRoleSettings />
           <form onSubmit={(e) => void save(e)}>
             <h3>{editing ? t('agentSettings.editTitle') : t('agentSettings.addTitle')}</h3>
             <div className="workspace-form">
@@ -477,6 +553,7 @@ export const scopeKeys: Record<string, string> = {
   'lyrics:review': 'lyricsRevision.scope',
   'books:review': 'bookStage.scope',
   'books:text': 'bookStage.textScope',
+  'media:upload': 'agentSettings.scopeMediaUpload',
   'library:manage': 'agentSettings.scopeLibraryManage',
   'personal:write': 'agentSettings.scopePersonalWrite',
   'web:search': 'agentSettings.scopeWebSearch',
@@ -745,6 +822,8 @@ export function ToolCredentials({ user }: { user: User }) {
   function permitted(scope: string) {
     if (scope === 'web:search') return access?.enabled && access.search_available;
     if (scope === 'diagnostics:read') return isOwner(user);
+    if (scope === 'media:upload')
+      return isOwner(user) || spaces.some((space) => hasRole(space.role, 'editor'));
     if (scope === 'library:manage') return spaces.some((space) => hasRole(space.role, 'editor'));
     if (scope === 'lyrics:review' || scope === 'tasks:write')
       return spaces.some((space) => space.kind === 'music' && hasRole(space.role, 'editor'));
@@ -876,6 +955,9 @@ export function ToolCredentials({ user }: { user: User }) {
                 )}
                 {selected.includes('lyrics:review') && (
                   <p className="muted">{t('lyricsRevision.disclosure')}</p>
+                )}
+                {selected.includes('media:upload') && (
+                  <p className="muted">{t('agentSettings.mediaDisclosure')}</p>
                 )}
                 {selected.includes('library:manage') && (
                   <p className="muted">{t('transcriptReview.disclosure')}</p>

@@ -7,6 +7,7 @@ type RunEvents = {
   'run.started': EventData & {
     message_id: string;
     conversation_id: string;
+    connection_id?: string | null;
     trace_id?: string;
     max_calls: number;
     started_at: string;
