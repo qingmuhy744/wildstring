@@ -127,7 +127,7 @@ Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标
 
 `POST /api/v1/books` 以 multipart 提交 `file`，必须明确指定 `library_id`。缺少目标返回 422 `library_selection_required`，没有合适的库时不会自动建库或选择其他人的库。`POST /api/v1/books/{id}/ebook` 向现有书目附加电子书，由书目决定目标库，额外指定的库必须一致。成功直传返回 201 `{id}`。开启上传确认后，库管理员仍直接入库，其他有权上传者收到 202 `{status:"pending",submission_id}`。管理员可预览原件，按投稿版本确认或说明退回原因，确认时再次核对提交者权限和文件摘要。详情和决定使用 `/api/v1/sharing/submissions/{id}` 及其子路径。
 
-电子书上传只收 EPUB、TXT 和 PDF，书籍封面单独上传。硬链接库不接受直传，返回 409 `book_upload_library_required`。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
+上传电子书和封面、下载有界缩略图也支持[独立媒体授权](agent-platform.md#媒体数据通道)。电子书上传只收 EPUB、TXT 和 PDF，书籍封面单独上传。硬链接库不接受直传，返回 409 `book_upload_library_required`。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 仅所有者可用的 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 

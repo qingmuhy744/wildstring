@@ -2,15 +2,15 @@
 
 助手沿用[内容库权限和显示范围](multiple-libraries.md)。工具授权限定可调用的能力，执行时仍检查实际对象。库管理、当前内容编辑及后台任务不能越过成员授权。歌单草案和撤销保留本人失效条目的相对顺序，可播放列表和 MCP 只返回可访问的实际曲目 ID。
 
-基础路径 `/api/v1/agent`（同时提供 stdio `wildstring-go mcp-stdio` 与 Streamable HTTP `/mcp` 端点）；设计原则与工具准入见 [MCP 设计规范](../docs/architecture/mcp-design.md)。普通客户端使用现有 Cookie 和 `X-Wildstring-Client`；外部工具可使用独立 `Authorization: Bearer ws_…`。除 `/tools/*`、`/capabilities` 外的修改均需站内 Cookie 会话；工具凭据不能直接修改自动整理策略或读取/更改连接密钥。REST 错误沿用 `{"detail":"stable_error_code"}`，MCP 工具调用在 `422` `agent_invalid_input` 时同时返回结构化 `issues` 校验明细，trace 由公共 middleware 提供。通用分页列表 `{items,total,limit,offset}` 默认 50、上限 100（个别接口如 `get_book_detail` 章节或 `list_metadata_values` 按各自工具声明的上限执行）。时间 UTC ISO，版本是整数。
+基础路径 `/api/v1/agent`（同时提供 stdio `wildstring-go mcp-stdio` 与 Streamable HTTP `/mcp` 端点）；设计原则与工具准入见 [MCP 设计规范](../docs/architecture/mcp-design.md)。普通客户端使用现有 Cookie 和 `X-Wildstring-Client`；外部工具可使用独立 `Authorization: Bearer ws_…`。工具、能力查询和[媒体数据通道](#媒体数据通道)以外的接口仍要求站内 Cookie 会话；工具凭据不能直接修改自动整理策略或读取/更改连接密钥。REST 错误沿用 `{"detail":"stable_error_code"}`，MCP 工具调用在 `422` `agent_invalid_input` 时同时返回结构化 `issues` 校验明细，trace 由公共 middleware 提供。通用分页列表 `{items,total,limit,offset}` 默认 50、上限 100（个别接口如 `get_book_detail` 章节或 `list_metadata_values` 按各自工具声明的上限执行）。时间 UTC ISO，版本是整数。
 
 ## 权限及工具
 
-`GET /capabilities` 返回 `{version:1,scopes:[…],tools:[{name,description,scope,input_schema,read_only}]}`（MCP `tools/list` 同时返回按具体工具副作用准确标注的 `annotations: {readOnlyHint, destructiveHint, idempotentHint, openWorldHint}`）。在两条 MCP 传输通道（stdio `wildstring-go mcp-stdio` 与 Streamable HTTP `/mcp`）的协议边界上，当工具 `inputSchema` 声明顶层参数为 `object` 或 `array`（且不含 `string`）而调用方传入 `str` 时，服务端会按单层 JSON 编码字符串（≤ 128 KiB）解码后继续执行原有 `strict=True` 校验；不改写公开 `inputSchema`，也不解码声明为 `string` 的参数。
+`GET /capabilities` 返回 `{version:1,user:{id,username},profile,scopes:[…],tools:[{name,description,scope,input_schema,read_only}]}`（MCP `tools/list` 同时返回按具体工具副作用准确标注的 `annotations: {readOnlyHint, destructiveHint, idempotentHint, openWorldHint}`）。在两条 MCP 传输通道（stdio `wildstring-go mcp-stdio` 与 Streamable HTTP `/mcp`）的协议边界上，当工具 `inputSchema` 声明顶层参数为 `object` 或 `array`（且不含 `string`）而调用方传入 `str` 时，服务端会按单层 JSON 编码字符串（≤ 128 KiB）解码后继续执行原有 `strict=True` 校验；不改写公开 `inputSchema`，也不解码声明为 `string` 的参数。
 
 `create_draft` 可能按当前整理策略自动应用，因此标记 `destructiveHint=true`。草案应用、拒绝、撤销、配置写入、导入项状态更新和直接控制既有任务也采用此标记。
 
-全量 scope：`library:read, lyrics:review, books:review, books:text, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
+全量 scope：`library:read, lyrics:review, books:review, books:text, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search, media:upload`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
 
 `GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。原生 `/mcp` 收到请求时认证凭据，在执行写入、联网或可能产生其他副作用的工具前，再核对数据库中的凭据有效期、撤销状态、账号状态和当前可用 scope。
 
@@ -39,6 +39,20 @@
 
 待确认和已批准草案的 MCP 摘要在已知时返回顶层 `track_count`（批量元数据、批量歌词、批量封面和歌单替换）或 `book_count`（批量书目），此时 `result` 可为 `null`。站内单书与批量 AI 整理工具同样遵循 `create_draft` 的 `summary` 参数，默认返回摘要，`summary=false` 返回完整草案。
 
+## 媒体数据通道
+
+`media:upload` 可由所有者或至少一个内容库的编辑、库管理员显式授予。旧令牌不自动扩权，OAuth 确认页默认不勾选。换票、刷新和实际请求按当前账号和成员关系检查。凭据无效或已撤销返回 401，缺范围或对可见目标只有较低角色返回 403，无权得知的实体、错误库内的对象或不属于本人的暂存引用返回 404。上传使用 multipart 字段 `file`。令牌仅增加以下入口，浏览器会话沿用原有投稿和审核规则。
+
+| 路由 | 令牌行为 |
+| --- | --- |
+| `POST /api/v1/agent/uploads/cover` | 仅暂存本人的封面，返回 201 和 `{asset_id,sha256,mime_type,width,height,size_bytes,expires_at}`。不接收外链。 |
+| `POST /api/v1/manage/library/upload?library_id=…` | 在目标音乐库有编辑权限。音频可同批带同名 `lyrics` 侧车。单独更新歌词、覆盖艺人或专辑沿用库管理员限制，编辑按只添加和入库确认规则执行。 |
+| `POST /api/v1/books`、`POST /api/v1/books/{id}/ebook` | 在目标书库有编辑权限。新建时传表单 `library_id`，挂接时必须与原书同库。 |
+| `POST /api/v1/books/{id}/cover`、`POST /api/v1/podcasts/{id}/cover` | 可交原图或 JSON `{upload_asset_id,library_id?}`。令牌还须 `drafts:write`，经封面草案和本人整理策略处理。播客只改变所选库的挂载封面，存在多个可编辑挂载时指定库。 |
+| `GET /api/v1/tracks/{id}/cover`、`GET /api/v1/books/{id}/cover` | 目标库编辑或管理员可取最长边 320 像素的 JPEG 缩略图。 |
+
+服务端检查图像签名、文件大小（8 MiB）和像素总量（2400 万），按方向重编码为最长边不超过 1600 像素的 JPEG，移除原始元数据。摘要指向规范化结果。暂存引用有效 24 小时，按小时回收。草案保存独立快照，暂存到期不破坏已创建草案的预览与撤销。令牌不授予服务器文件系统、连接、策略或凭据管理权。
+
 ## 草案
 
 `GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[],idempotency_key?}`；`GET /drafts/{id}`。`idempotency_key` 为可选创建幂等键（8–128 安全字符）。同一账号使用相同键重试时，服务端比较初次提交的 `kind`、实际作用音乐库、`title` 和 `payload`。书库、书目及播客单集目标由 `payload` 确定。JSON 对象键顺序、`evidence` 和 MCP 的 `summary` 不参与比对。匹配则返回原草案的当前状态，包括后来编辑的内容。比对失败返回 `409 draft_idempotency_conflict`。旧版草案缺少原始请求指纹时，仅当草案版本为 1 且请求与当前存储值一致才允许重试。支持以下草案类型（`kind`）：
@@ -50,7 +64,9 @@
   - `get_metadata_suggestions` 返回候选 `id` 与 `candidate_digest`。采用候选时，把两者分别填入对应条目的 `source_suggestion_id` 和 `source_digest`。候选须属于该曲目、仍待处理、版本和摘要匹配，且支持该条目的全部拟写值。候选变化返回 409 `metadata_candidate_changed`，请重新读取并比较。
   - 单曲和批量资料草案在预览和应用时均检查发行锁。锁定字段必须通过带来源的批量条目提交，单曲也可使用一项的批量草案。缺少来源返回 409 `album_release_lock_requires_source`，发行版不一致返回 409 `album_release_lock_conflict`。标题等非发行字段不受影响。
   - 批量资料的 `preview_digest` 绑定预览和展开后的具体修改。批准、接受及 MCP `apply_draft` 需要回传当前版本及摘要。错误或缺失的摘要返回 409 `draft_preview_required`。资料应用、撤销和直接采用候选均写入单曲编辑历史。
-- `cover`：固定封面候选快照草案（`{suggestion_id,metadata_version,targets?}`），或同专辑已有封面曲目复用草案（`{source_track_id,source_metadata_version,targets}`）
+- `cover`：固定封面候选快照草案（`{suggestion_id,metadata_version,targets?}`），或同专辑已有封面曲目复用草案（`{source_track_id,source_metadata_version,targets}`），或上传引用。三类来源互斥。
+  - 上传引用使用 `create_draft` 的 `{kind:"cover",title,payload:{upload_asset_id,track_id,library_id?}}`，同时需要 `media:upload`、`drafts:write`。目标在 `track_id`、`album_id`、`book_id`、`podcast_id` 或明确版本的 `targets` 中选一。同库最多 500 首。服务端固定目标版本、成员集合、`image_sha256` 和 `preview_digest`，不接受模型传入文件路径、Base64 或外部图片 URL。
+  - 手动模式在整理台核对后接受。自动模式还需授权封面类型和 `drafts:apply`，以返回的 `status` 为准。应用和撤销均重验目标与当前授权，快照不符返回 409。通过 `revert_draft` 撤销时传草案 ID 和当前版本，按 `mcp_revertible` 判断。
 - `intake`：待整理导入项修复草案（`{item_id,version,overrides}`）
 - `lyrics`：单曲歌词候选选用草案（`{candidate_id,...}`）
 - `lyrics_revision` 用于[歌词文字修订](#歌词文字修订)，须在站内审核、应用和撤销。
@@ -108,9 +124,11 @@ Android 横屏平板从右上角弹出通知，其他布局保留独立页面。
 
 `GET /connections` 对所有者返回全部管理配置（包括未启用连接、`has_api_key`、版本和创建时间），以及每条连接的全服当日统计 `daily_calls_used`、`daily_calls_remaining` 及其 `timezone`。`shared=false` 的连接只允许所有者使用。普通成员须已获授权，且只收到已启用和共享的 `{id,name,model,enabled,read_only:true,background_allowed}`。其中后台标志取账号与连接许可的交集，不包含端点、密钥状态、供应商配置或全服预算。无权使用 AI 的普通成员收到空列表。
 
-Web 和 Android 在账号获准且至少有一个启用的模型连接时显示助手及「问 AI」。未配置时保留本地搜索、推荐和整理。发送与重试使用当前显示的模型。停用或删除最后一条连接后关闭助手，不删除历史。普通站内助手核对有声书时，服务端为已授权的 `get_book_detail` 结果补充 `transcript_coverage`，包含可见章节数、音频签名相符的已完成章节数以及 `text_included=false`。无权据此读取正文。外部工具的输入、输出和授权均未修改。
+`GET /model-roles` 和 `PUT /model-roles` 仅对所有者的站内会话开放。读取和整组写入均使用 `{chat,deep,vision,version}`。三个值为启用的连接 ID 或 null，初始版本 1。版本冲突返回 409，选择无效或停用连接返回 422。日常问答和找歌使用 chat，复杂问题与整理使用 deep，带 PDF 图片的提问使用 vision。手选连接优先。未配置或当前账号不可用的角色，仅从本人的已授权启用连接选取默认项，后台任务还需双重后台授权。调用发生错误或达到配额时不再转移到其他连接。
 
-`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（允许先创建空会话）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 时沿用会话连接。普通会话未绑定模型或显式传 null 时可走本地检索。阅读提问缺少连接时返回 422 `ai_connection_required`。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
+Web 和 Android 在账号获准且至少有一个启用的模型连接时显示助手及「问 AI」。未配置时保留本地搜索、推荐和整理。发送与重试支持自动路由和手动指定。停用或删除最后一条连接后关闭助手，不删除历史。普通站内助手核对有声书时，服务端为已授权的 `get_book_detail` 结果补充 `transcript_coverage`，包含可见章节数、音频签名相符的已完成章节数以及 `text_included=false`。无权据此读取正文。外部工具的输入、输出和授权均未修改。
+
+`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?,model_role?}`（允许先创建空会话）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?,model_role?,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；新会话省略连接时按 `model_role`（auto、chat、deep、vision）路由，默认 auto。后续省略选择时沿用会话的手选连接或重新解析角色。显式 `local` 或仅传空连接表示本地检索。会话与运行返回实际 `connection_id`，会话另存 `model_role`。`run.started`、阅读提问、听书回顾同时返回实际连接 ID。单书和书库规则整理省略连接时使用 deep，批量任务仅在获准后台调用的连接内选择。阅读提问缺少连接时返回 422 `ai_connection_required`。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
 
 `PATCH /conversations/{id} {title}` 修改本人对话名称，首尾空白会去除，长度 1–200；消息、所选连接和草案不变。对话列表提供改名和逐条删除，删除前需用户确认。删除正在生成回复的对话返回 `409 conversation_busy`；删除会清理该对话消息和运行记录，已有草案和业务对象独立保留。
 
@@ -133,6 +151,8 @@ Web 和 Android 在账号获准且至少有一个启用的模型连接时显示�
 各运行返回 `created_at`、`updated_at` 和 `steps`（历史记录默认 `[]`）。步骤包含 `id, kind, status, started_at`，可附带 `round, max_rounds, tool_name, summary, count, draft_id, error_code, elapsed_ms`。`kind` 为 `model | tool | retry | draft | thought`，`status` 为 `running | done | error`。最多保留 48 步、16 KiB JSON，过量时优先保留首末、错误和草案节点；运行中的会话查询使用内存快照。步骤工具数据只采用脱敏计数和草案引用。支持的模型思考摘要经过密钥检查、尾部扣留及敏感文本过滤，并单独保存在步骤中。
 
 普通聊天使用最近 19 条历史消息及本次提问，系统指令独立保留；单轮工具结果只参与该轮模型循环。保留天数控制数据库清理，不代表全部历史都会送给模型。在 `max_calls` 内预留最后一次调用直接生成回答（`tool_choice=none`），不追加付费调用；提供方在收尾轮附带工具调用时，忽略这些调用并保留有效正文（非空且最多 16,000 字符）；没有有效正文则以 429 `ai_run_budget_exhausted` 结束。对话上下文摘要、本人显式长期记忆及受控联网检索配置见下方 `0.5.0 助手扩展`。
+
+专辑和书籍详情的 AI 快捷动作复用会话和消息接口。相似歌单可先试听，保存用站内 `accept`，撤销用返回的新版本。专辑简介等共享变更在整理台核对。全书导览和阅读计划可沿同一会话继续追问，书籍访问和引用范围不随入口改变。
 
 ### 阅读范围与引用
 
@@ -196,7 +216,7 @@ MCP 仍需 `web:search`。只读的 `get_search_settings` 仅返回本人 `{avai
 ## Web MCP 接入引导（2026-11-05）
 
 个人设置的 MCP 与外部工具沿用现有按账号、scope、期限签发和撤销凭据接口。
-新增 Codex、Cursor、Antigravity、OpenCode 和通用提示词的本地模板生成。
+支持 Codex、Cursor、Antigravity、OpenCode 和通用提示词的本地模板。另可复制使用环境变量的 [ws 命令和 Agent Skill](../docs/architecture/agent-platform.md#用-ws-传输本地文件)。
 用户填写连接名称和外部客户端能访问的单个 `/mcp` 完整地址；支持部署子路径，
 拒绝 URL 用户信息、query、fragment，HTTP 必须明确允许。
 复制提示词和配置不含本次生成的令牌；令牌仍只在签发时显示一次、单独复制。

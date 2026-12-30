@@ -56,3 +56,12 @@
 
 - **短例 A — 选封面（控制面与数据面分离）**：模型先调用 `get_cover_candidates` 读取含来源证据的候选 ID 列表，按需调用 `get_cover_preview` 经服务端代理抓取并重编码为有界 JPEG 缩略图，最后仅以 `suggestion_id`（或同专辑 `source_track_id`）和 `metadata_version` 提交 `cover` 草案。服务端在提交/应用事务内固定图片内容快照并写库，模型全程不接触原始图片二进制或本地文件路径。
 - **短例 B — 批量打标（声明式批处理与默认摘要）**：模型先调用 `list_metadata_values` 对齐现有 `genres` / `tags` 词表与频次，再以 `get_album_tracks` 核对目标曲目及各自 `metadata_version`；提交 `create_draft(kind="metadata_batch")` 时把全批共用的标签/年份放入 `shared_overrides`，仅在个别曲目写覆盖字段；服务端校验期立即展开并规整为逐曲变更后落盘，并以默认 `summary=true` 仅返回草案状态、计数与 `preview_digest`，需要差异核对时再用 `get_draft` 或 `summary=false` 下钻。
+
+
+## 本地封面准入记录
+
+已有的候选与同专辑曲目复用都要求服务端先有图片，无法引用用户手中的新封面。按准则①至⑥，原件经单独授权的 HTTP 写入，沿用 `create_draft` 的 `cover` 类型，以 `upload_asset_id` 和一个目标替代文件。一次上传加一次提案，专辑在服务端展开，最多读取 501 行以拒绝超过 500 首的目标，默认回复仅含摘要。可选缩略预览不返回原件。准入边界见[媒体数据通道](../../contracts/agent-platform.md#媒体数据通道)。
+
+以同一组合成授权对比 `772d5f6a` 和扩展后的 Streamable HTTP `tools/list`。工具均为 70 个，JSON-RPC 请求 ID 为 1 时响应由 66,182 增至 67,208 字节。`create_draft.inputSchema` 紧凑编码由 15,671 增至 16,697 字节，差额 1,026 字节。仅扩展封面来源分支，不新增工具、Prompt 或 Resource。保留 `readOnlyHint=false`、`destructiveHint=true`、`idempotentHint=false`、`openWorldHint=true`，因为创建可能触发自动写入，未指定创建键时不保证重试幂等，来源候选可能需要联网。
+
+[双传输回归](../../backend-go/ws_test.go)用同一隔离实例提交冲突来源，核对 422 对应的 `issues` 后移除冲突字段并重试。单曲手动提案在两条通道均返回 `pending`，无文件路径和内部撤销值。另验只读、跨库、失权、过期、版本冲突和摘要变化，应用与撤销遵守[草案契约](../../contracts/agent-platform.md#草案)。
