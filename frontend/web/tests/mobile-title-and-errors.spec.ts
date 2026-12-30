@@ -240,6 +240,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           await expect(heading1).toHaveText('搜索结果');
           expect((await bell.boundingBox())?.y).toBe(20);
           expect((await header.boundingBox())?.height).toBe(44);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
           await search.fill('');
           await search.press('Enter');
           await expect(heading1).toHaveText('歌曲');

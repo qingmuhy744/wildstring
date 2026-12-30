@@ -879,6 +879,11 @@ dialog > .dialog-title-bar > h2 {
   .topbar-music-overview {
     margin-bottom: 12px;
   }
+  /* Truncate the search summary before the search box and notification button wrap. */
+  .topbar-music-overview .topbar-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
   .topbar-music-overview .search {
     width: clamp(200px, 24vw, 320px);
   }
