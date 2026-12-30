@@ -227,7 +227,10 @@ internal fun BookshelfScreen(
     }
     var chooseUpload by rememberSaveable(owner) { mutableStateOf(false) }
     // Returning to the shelf restores the displayed libraries, keeping independent filters.
-    var filters by rememberSaveable(owner, stateSaver = Saver<ShelfFilters, ShelfFilters>(save = { it.withLibrary(null) }, restore = { it })) {
+    var filters by rememberSaveable(owner, stateSaver = Saver<ShelfFilters, ShelfFilters>(
+        save = { if (vm.state.value.tab == "mine") it else it.withLibrary(null) },
+        restore = { it },
+    )) {
         mutableStateOf(ShelfFilters())
     }
     val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }

@@ -407,6 +407,15 @@ class SharingWorkflowTest {
         }
         selectLibrary(captureMenu = true)
         capture("shelf-filtered")
+        if (phone) {
+            openShelfAction("nav-mine")
+            await("personal-shortcuts")
+            compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+            capture("shelf-personal")
+            androidx.test.espresso.Espresso.pressBack()
+            await("book-card-river")
+            compose.onNodeWithTag("book-card-island").assertDoesNotExist()
+        }
         androidx.test.espresso.Espresso.pressBack()
         assertEquals("books", vm.state.value.kind)
         await("book-card-island")

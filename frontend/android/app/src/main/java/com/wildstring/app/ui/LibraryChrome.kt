@@ -19,8 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -61,10 +59,8 @@ import androidx.compose.ui.unit.dp
             BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) { Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications)) }
         } }
         personal?.let { open ->
-            val active = state.tab == "mine"
-            IconButton(open, Modifier.testTag("nav-mine").semantics { selected = active }) {
-                Icon(Icons.Default.Person, stringResource(R.string.nav_mine),
-                    tint = if (active) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+            IconButton(open, Modifier.testTag("nav-mine")) {
+                Icon(Icons.Default.Person, stringResource(R.string.nav_mine))
             }
         }
         if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
