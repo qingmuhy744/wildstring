@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { AccountSettings, LanguageControl } from './accounts';
 import { DesktopInstall } from './desktop-install';
-import { SidebarPreferences } from './sidebar-preferences';
 import { ThemeControl } from './theme';
 import { TrackListSizeControl } from './track-list-size';
 import { LyricPreferenceControls } from './lyric-preferences';
@@ -207,7 +206,6 @@ export function PersonalSettings({
               <LanguageControl user={user} onUserChange={onUserChange} />
               <TrackListSizeControl />
             </section>
-            <SidebarPreferences />
           </>
         )}
         {section === 'playback' && (

@@ -375,7 +375,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   });
 
   await login(page);
-  await section(page, '待确认');
+  await section(page, '待审 AI 草案');
   await page.getByRole('button', { name: '处理记录', exact: true }).click();
   await page.getByRole('button', { name: '已应用', exact: true }).click();
 
@@ -501,7 +501,7 @@ test('自动整理模式下进入整理页默认展示处理记录并提示剩�
   });
 
   await login(page);
-  await section(page, '整理');
+  await section(page, '待审 AI 草案');
 
   await expect(page.getByRole('button', { name: '全部', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -609,7 +609,7 @@ test('歌单增量 patch 草案仅加载变更曲目并支持应用与一键撤�
   });
 
   await login(page);
-  await section(page, '整理');
+  await section(page, '待审 AI 草案');
 
   await page.getByRole('button', { name: '查看草案 微调《深夜电台》歌单', exact: true }).click();
   const detail = page.getByRole('article', { name: '草案详情' });
@@ -734,7 +734,7 @@ test('lyrics_batch 草案展示逐曲对比、校验 preview_digest 且支持二
   });
 
   await login(page);
-  await section(page, '整理');
+  await section(page, '待审 AI 草案');
 
   await page
     .getByRole('button', { name: '查看草案 批量补全《夜航》专辑歌词', exact: true })
@@ -833,7 +833,7 @@ test('同专辑封面复用 cover 草案展示来源曲目与目标列表并要�
   });
 
   await login(page);
-  await section(page, '整理');
+  await section(page, '待审 AI 草案');
 
   await page
     .getByRole('button', { name: '查看草案 复用同专辑封面至缺失曲目', exact: true })

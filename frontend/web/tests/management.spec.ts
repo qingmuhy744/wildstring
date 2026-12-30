@@ -450,11 +450,16 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   await expect(status).toHaveText('已完成');
   const done = { ...reads };
   await page.clock.fastForward(13000);
-  await manageTab(page, '节目管理');
+  await expect(status).toHaveText('已完成');
   expect(reads).toEqual(done);
+  // 任务记录返回媒体库时先进入音乐概览，切到播客前只读取一次。
+  await manageTab(page, '概览');
+  await expect(scan).toBeEnabled();
+  await manageTab(page, '节目管理');
+  expect(reads).toEqual({ ...done, overview: done.overview + 1 });
   downloads = 1;
   await page.clock.fastForward(13000);
-  await expect(page.getByRole('button', { name: '下载管理 (1)' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '下载管理 (1)' })).toBeVisible();
   await captureExperience(page, 'poll-podcasts');
   await manageTab(page, '概览');
   await expect(scan).toBeEnabled();
@@ -463,7 +468,7 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   await expect.poll(() => reads.downloads).toBe(done.downloads + 2);
   await page.clock.fastForward(13000);
   await manageTab(page, '节目管理');
-  await expect(page.getByRole('button', { name: '下载管理', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '下载管理', exact: true })).toBeVisible();
   expect(reads.downloads).toBe(done.downloads + 2);
 
   active = true;

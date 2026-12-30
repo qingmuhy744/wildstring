@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Locator } from '@playwright/test';
-import { chooseOption, captureExperience, login, manageTab, test } from './helpers';
+import { chooseOption, captureExperience, login, manageTab, section, test } from './helpers';
 
 test('混合目录保护、恢复核对和只移动预览范围内的托管歌曲', async ({ page }, info) => {
   await login(page);
@@ -130,6 +130,11 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
     await preview.getByRole('checkbox').uncheck();
     await expect(preview.getByRole('button', { name: '确认移动 14 首' })).toBeEnabled();
     await preview.getByRole('button', { name: '取消' }).click();
+    // 清除管理范围，确保整理台跳回任务时按本次选库定位。
+    const music = page.getByRole('combobox', { name: '选择音乐库', exact: true });
+    await chooseOption(music, '');
+    await section(page, '目录整理与补全');
+    await chooseOption(music, library.id);
     await mixed.getByRole('button').click();
     await expect(panel.getByRole('button', { name: '前往专辑页' })).toBeVisible();
     await panel.getByRole('button', { name: '重排此目录文件' }).click();
@@ -142,7 +147,12 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
     await confirm.click();
     const result = page.getByRole('region', { name: '文件重排进度' });
     await expect(result).toContainText('已移动 11', { timeout: 15000 });
+    await expect(page.getByRole('tab', { name: '任务记录', selected: true })).toBeVisible();
+    await expect(music).toHaveAttribute('data-value', library.id);
     await capture(result, 'folder-result');
+    await chooseOption(music, '');
+    await expect(page.getByRole('heading', { name: '任务记录', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: /^(文件重排进度|导入进度)$/ })).toHaveCount(0);
     const retained = await page.request.get('/api/v1/manage/metadata/folders?folder=待核对', {
       headers: scoped,
     });

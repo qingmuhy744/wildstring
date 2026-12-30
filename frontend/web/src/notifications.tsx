@@ -1,4 +1,4 @@
-import { ControlRow } from './ui/controls';
+import { Button, ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -352,6 +352,7 @@ function groupNotificationEntries(items: AgentNotification[]): NotificationEntry
 
 export function Notifications({
   onOpenDrafts,
+  showPersonalDrafts,
   inbox,
   onOpen,
   onClose,
@@ -359,6 +360,7 @@ export function Notifications({
 }: {
   inbox: NotificationInbox;
   onOpenDrafts?: OpenDrafts;
+  showPersonalDrafts: boolean;
   onOpen: (action: NotificationAction) => void;
   onClose?: () => void;
   onChanged?: () => void;
@@ -429,7 +431,16 @@ export function Notifications({
       <header className="notification-popover-header">
         <h2>{t('notificationsPage.title')}</h2>
         <ControlRow className="notification-popover-header-actions">
-          <RefreshWorkspace busy={inbox.busy} onClick={() => void inbox.refresh(true)} />
+          {showPersonalDrafts && onOpenDrafts && (
+            <Button variant="ghost" onClick={() => onOpenDrafts()}>
+              {t('nav.personalDrafts')}
+            </Button>
+          )}
+          <RefreshWorkspace
+            compact={showPersonalDrafts}
+            busy={inbox.busy}
+            onClick={() => void inbox.refresh(true)}
+          />
           {onClose && (
             <button
               type="button"

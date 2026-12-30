@@ -4,61 +4,48 @@
   width: 100%;
   min-width: 0;
 }
-.settings-page-header {
-  margin-bottom: 32px;
-}
-.settings-back {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  margin: 0 0 24px;
-  padding-left: 0;
-}
 .settings-page-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-}
-.settings-page-heading h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-2xl);
-  letter-spacing: -0.025em;
-  line-height: 1.25;
+  justify-content: flex-start;
 }
 .settings-page-heading h1:focus {
   outline: none;
 }
 .settings-category-picker {
   display: none;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.settings-category-picker .ws-select {
+  width: min(100%, 12rem);
 }
 .settings-columns {
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: 32px;
-  align-items: start;
+  --pane-width: 190px;
+  border-radius: var(--radius-lg);
+  overflow: clip;
 }
 .settings-category-nav {
   position: sticky;
-  top: 24px;
+  top: 12px;
   display: grid;
-  gap: 5px;
-  padding-right: 14px;
-  border-right: 1px solid var(--border);
+  gap: 4px;
+  max-height: calc(100svh - var(--player-bar-height, var(--player-min-height)) - 24px);
+  overflow: auto;
+  padding: 12px;
 }
 .settings-category-nav button {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: var(--control-lg);
   border: 0;
-  padding: 12px 10px;
-  text-align: left;
+  padding: 10px;
+  text-align: start;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .settings-category-nav button[aria-current='page'] {
-  background: rgb(var(--accent-rgb) / 0.1);
-  color: var(--accent-text);
+  background: var(--accent-container);
+  color: var(--on-accent-container);
   font-weight: 600;
 }
 .settings-category-nav svg {
@@ -68,6 +55,13 @@
 }
 .settings-content {
   min-width: 0;
+  padding: clamp(16px, 2vw, 24px);
+}
+.management-sections {
+  justify-content: flex-start;
+}
+.management-sections .ws-tabs {
+  flex-wrap: wrap;
 }
 .management .settings-content {
   container: management / inline-size;
@@ -117,10 +111,6 @@
   background: transparent;
   border: 0;
   border-radius: 0;
-}
-.personal-settings .settings-content > .management-card {
-  background: var(--surface);
-  border-radius: var(--radius-lg);
 }
 .personal-settings .settings-content > .workspace-page {
   margin-top: 0;
@@ -383,8 +373,7 @@
 }
 @media (max-width: 1100px) {
   .settings-columns {
-    grid-template-columns: 155px minmax(0, 1fr);
-    gap: 22px;
+    --pane-width: 156px;
   }
   .personal-settings .workspace-page .settings-tabs {
     display: grid;
@@ -400,41 +389,15 @@
   }
 }
 @media (max-width: 760px) {
-  .settings-page-heading h1 {
-    font-size: var(--text-xl);
-    margin: 0;
-  }
-  .settings-page-header {
-    margin-bottom: 24px;
-  }
-  .settings-page-heading {
-    align-items: center;
-    gap: 16px;
-  }
-  .settings-columns {
-    display: block;
-  }
-  .settings-category-nav {
+  .settings-columns > .ws-split-side {
     display: none;
-  }
-  .settings-page-heading:has(.settings-category-picker) {
-    flex-wrap: wrap;
   }
   .settings-category-picker {
     display: block;
     width: min(100%, 12rem);
-    min-width: 0;
-    min-height: 40px;
-    padding: 8px 32px 8px 12px;
-    color: var(--text);
-    background-color: var(--surface-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    font: inherit;
   }
-  .settings-back {
-    min-height: 40px;
-    margin-bottom: 18px;
+  .settings-content {
+    padding: 12px;
   }
   .settings-tabs {
     gap: 4px;
@@ -799,33 +762,5 @@
   .theme-previews label > span:last-child {
     gap: 3px;
     font-size: var(--text-sm);
-  }
-}
-
-@media (min-width: 761px) {
-  .settings-category-nav {
-    background: color-mix(in srgb, var(--surface-subtle) 55%, var(--surface));
-    padding: 10px;
-    border: 0;
-    border-radius: var(--radius-lg);
-  }
-  .settings-category-nav button {
-    background: transparent;
-    border-radius: var(--radius-md);
-    min-height: 44px;
-  }
-  .settings-category-nav button[aria-current='page'] {
-    color: var(--on-accent-container);
-    background: var(--accent-container);
-  }
-  .settings-category-nav button:not([aria-current]):hover {
-    background: var(--bg-hover);
-  }
-  .settings-category-nav button span {
-    overflow-wrap: anywhere;
-  }
-  .personal-settings .settings-category-nav {
-    padding: 6px;
-    background: var(--surface);
   }
 }

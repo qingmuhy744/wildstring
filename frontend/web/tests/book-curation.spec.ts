@@ -241,7 +241,7 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
       },
     });
     expect(manual.ok()).toBeTruthy();
-    await section(page, '待确认');
+    await section(page, '待审 AI 草案');
     await page.getByRole('button', { name: `查看草案 ${manualTitle}`, exact: true }).click();
     const detail = page
       .locator('.workspace-card')
@@ -378,7 +378,7 @@ test('待确认草案支持顶部队列切换、接受后自动进下一条、�
     const olderA = await createBookDraft(bookA.id, '同书旧草案甲', '书目甲旧建议');
     await createBookDraft(bookA.id, '同书新草案甲', '书目甲新版');
 
-    await section(page, '待确认');
+    await section(page, '待审 AI 草案');
     await page.getByRole('button', { name: '查看草案 同书新草案甲', exact: true }).click();
     const detail = page.getByRole('article', { name: '草案详情' });
     await expect(detail).toContainText('同书新草案甲');

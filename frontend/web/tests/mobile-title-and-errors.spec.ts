@@ -128,19 +128,21 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
     let bellOrigin: { x: number; y: number } | undefined;
     let titleOrigin: { x: number; y: number } | undefined;
     for (const [view, heading, key] of [
-      ['助手', '.assistant-workspace .workspace-card-head', 'assistant'],
-      ['整理', '.organize-heading', 'organize'],
+      ['AI 助手', '.assistant-workspace .workspace-card-head', 'assistant'],
+      ['整理台', '.organize-heading', 'organize'],
       ['书架', '.bookshelf-heading', 'books'],
       ['书架', '.book-detail-topbar', 'book-detail'],
       ['播客', '.podcasts-header', 'podcasts'],
-      ['推荐', '.discovery-hero', 'discover'],
-      ['离线音乐', '.offline-heading', 'offline'],
-      ['全部歌曲', '.topbar-music-overview', 'tracks'],
+      ['主页', '.discovery-hero', 'discover'],
+      ['个人足迹', '.footprint-page .ws-page-header', 'profile'],
+      ['收听统计', '.footprint-page .ws-page-header', 'stats'],
+      ['离线保存', '.offline-heading', 'offline'],
+      ['歌曲', '.topbar-music-overview', 'tracks'],
       ['专辑', '.topbar-music-overview', 'albums'],
       ['艺人', '.topbar-music-overview', 'artists'],
       ['歌单', '.topbar-music-overview', 'playlists'],
       ['我喜欢', '.topbar-music-overview', 'favorites'],
-      ['收听记录', '.topbar-music-overview', 'listening'],
+      ['最近收听', '.topbar-music-overview', 'listening'],
     ]) {
       if (!capture && size.width < 1360 && key !== 'tracks' && key !== 'podcasts') continue;
       await test.step(`${key} at ${size.width}`, async () => {
@@ -171,7 +173,15 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
         expect(bellBox.y).toBe(20);
         expect(bellBox.height).toBe(44);
         expect(headerBox.y).toBe(20);
-        const titleBox = hasTitle ? (await heading1.boundingBox())! : null;
+        if (key === 'favorites') {
+          const detail = main.locator('.ws-detail-hero');
+          await expect(detail.getByRole('heading', { name: '我喜欢', level: 1 })).toBeVisible();
+          await expect(detail.locator('.ws-art-favorite svg')).toBeVisible();
+          expect((await detail.boundingBox())!.y).toBeGreaterThanOrEqual(
+            headerBox.y + headerBox.height,
+          );
+        }
+        const titleBox = hasTitle && key !== 'favorites' ? (await heading1.boundingBox())! : null;
         if (titleBox) {
           const titleRight = titleBox.x + titleBox.width;
           expect(titleRight).toBeLessThan(bellBox.x);
@@ -181,20 +191,19 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           expect(Math.abs(titleBox.y - titleOrigin.y)).toBeLessThanOrEqual(2);
           expect(Math.abs(titleBox.y + titleBox.height / 2 - center)).toBeLessThanOrEqual(2);
         }
-        const actions = music ? header.locator('form.search') : header.locator('button:visible');
-        if (music) await expect(actions).toHaveCount(1);
+        const actions = music
+          ? header.locator('form.search, .ws-page-tools > button:visible')
+          : header.locator('button:visible');
+        if (music) await expect(actions).toHaveCount(key === 'playlists' ? 2 : 1);
         const actionBoxes = await actions.evaluateAll((elements) =>
           elements.map((element) => element.getBoundingClientRect().toJSON()),
         );
+        let previousRight = titleBox ? titleBox.x + titleBox.width : headerBox.x - 1;
         for (const box of actionBoxes) {
-          if (music && size.width < 1060) {
-            expect(box.y).toBeGreaterThanOrEqual(bellBox.y + bellBox.height);
-            expect(box.right).toBeLessThanOrEqual(bellBox.x + bellBox.width);
-          } else {
-            expect(Math.abs(box.y + box.height / 2 - center)).toBeLessThanOrEqual(2);
-            expect(box.right).toBeLessThanOrEqual(bellBox.x - 10);
-            if (titleBox) expect(box.left).toBeGreaterThan(titleBox.x + titleBox.width);
-          }
+          expect(Math.abs(box.y + box.height / 2 - center)).toBeLessThanOrEqual(2);
+          expect(box.right).toBeLessThanOrEqual(bellBox.x - 10);
+          expect(box.left).toBeGreaterThan(previousRight);
+          previousRight = box.right;
         }
         if (key === 'assistant' && size.width === 1360) {
           const messages = page.locator('.assistant-messages');
@@ -237,13 +246,18 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           const search = header.getByRole('searchbox');
           await search.fill('每个关键词都不应该挤占页头操作空间'.repeat(12));
           await search.press('Enter');
-          await expect(heading1).toHaveText('搜索结果');
+          await expect(heading1).toHaveText('音乐');
+          await expect(main.locator('.music-search-term')).toHaveText(
+            '“' + '每个关键词都不应该挤占页头操作空间'.repeat(12) + '”',
+          );
           expect((await bell.boundingBox())?.y).toBe(20);
           expect((await header.boundingBox())?.height).toBe(44);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
           await search.fill('');
           await search.press('Enter');
-          await expect(heading1).toHaveText('歌曲');
+          await expect(main.locator('.music-search-term')).toHaveCount(0);
+          await expect(heading1).toHaveText('音乐');
+          await expect(main.getByRole('tab', { name: '歌曲', selected: true })).toBeVisible();
         }
         if (key === 'book-detail') {
           await header.getByRole('button', { name: '返回书架' }).click();

@@ -24,11 +24,8 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     if (request.method() === 'GET' && request.url().includes('/stream?'))
       requests.push(request.url());
   });
-  async function view(value: string, name: string) {
-    await section(page, name);
-  }
   try {
-    await view('playlists', '歌单');
+    await section(page, '歌单');
     await page
       .getByRole('button', { name: '打开歌单 自动离线测试', exact: true })
       .click({ button: 'right' });
@@ -38,7 +35,7 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     await editor.getByLabel('歌单名称').fill('自动离线改名');
     await editor.getByRole('button', { name: '保存歌单', exact: true }).click();
     await expect(editor).toHaveCount(0);
-    await view('offline', '离线音乐');
+    await section(page, '离线保存');
     await page.getByRole('button', { name: '下载设置' }).click();
     const panel = page.getByRole('region', { name: '下载设置', exact: true });
     await chooseOption(panel.getByRole('combobox', { name: '默认下载音质', exact: true }), '192');
@@ -81,7 +78,7 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
       },
       { track, error: 'Waiting for an allowed download network.' },
     );
-    await view('offline', '离线音乐');
+    await section(page, '离线保存');
     const networkMessage = page.getByText('等待允许的下载网络。', { exact: true });
     await expect(networkMessage).toBeVisible();
     await page.getByRole('button', { name: '下载设置' }).click();
@@ -106,7 +103,7 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     } finally {
       releaseResponse();
     }
-    await view('offline', '离线音乐');
+    await section(page, '离线保存');
     await expect(networkMessage).toBeVisible();
     const storedError = await page.evaluate(async (id) => {
       return await new Promise<string>((resolve, reject) => {
@@ -131,18 +128,18 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
       window.dispatchEvent(new Event('online'));
     });
-    await expect(page.getByRole('region', { name: '离线音乐', exact: true })).toContainText(
+    await expect(page.getByRole('region', { name: '离线保存', exact: true })).toContainText(
       '已离线保存',
     );
     expect(new URL(requests[0]).searchParams.get('bitrate_kbps')).toBe('192');
     await page.reload();
-    await view('offline', '离线音乐');
+    await section(page, '离线保存');
     await page.getByRole('button', { name: '下载设置' }).click();
     await expect(page.getByRole('combobox', { name: '默认下载音质', exact: true })).toHaveAttribute(
       'data-value',
       '192',
     );
-    await view('playlists', '歌单');
+    await section(page, '歌单');
     await page.getByRole('button', { name: '自动离线改名的歌单操作', exact: true }).click();
     menu = page.getByRole('menu', { name: '自动离线改名的歌单操作' });
     await expect(menu.getByRole('menuitem', { name: '关闭自动下载', exact: true })).toBeVisible();
@@ -151,8 +148,8 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     await expect(
       page.getByRole('button', { name: '打开歌单 自动离线改名', exact: true }),
     ).toHaveCount(0);
-    await view('offline', '离线音乐');
-    await expect(page.getByRole('region', { name: '离线音乐', exact: true })).toContainText(
+    await section(page, '离线保存');
+    await expect(page.getByRole('region', { name: '离线保存', exact: true })).toContainText(
       '已离线保存',
     );
   } finally {

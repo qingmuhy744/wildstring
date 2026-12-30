@@ -33,7 +33,7 @@ test.skip(
 test('所有者可调整播客搜索区域与成人内容过滤', async ({ page }) => {
   await login(page);
   await section(page, '管理');
-  await manageTab(page, '目录搜索');
+  await manageTab(page, '播客目录搜索');
   const card = page.getByRole('region', { name: '播客目录搜索', exact: true });
   const regions = card.getByRole('list', { name: '搜索区域' });
   await expect(regions.getByRole('listitem')).toHaveText([/美国/, /台湾/, /中国大陆/]);
@@ -75,13 +75,17 @@ for (const role of ['manager', 'editor'] as const)
     if (role === 'manager') {
       await manageTab(page, '歌曲信息');
       await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
-      await expect(
-        page.getByRole('main').getByRole('button', { name: '播客', exact: true }),
-      ).toHaveCount(0);
+      await expect(page.getByRole('combobox', { name: '管理内容' })).toHaveCount(0);
+      await expect(page.getByRole('tablist', { name: '管理分类' }).getByRole('tab')).toHaveText([
+        '概览',
+        '歌曲信息',
+        '导入与整理',
+      ]);
+      await expect(page.getByRole('button', { name: 'AI 与数据源' })).toHaveCount(0);
     } else {
       await expect(page.getByRole('button', { name: '管理中心', exact: true })).toHaveCount(0);
     }
-    await expect(page.getByRole('button', { name: '共享音频管理', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '共享音频管理', exact: true })).toHaveCount(0);
     const current = await (await page.request.get('/api/v1/podcasts/search-settings')).json();
     expect(current.can_manage).toBe(false);
     const denied = await page.request.put('/api/v1/podcasts/search-settings', {

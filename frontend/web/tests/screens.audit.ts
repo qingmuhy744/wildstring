@@ -65,7 +65,7 @@ test('合成库逐页检查可见工具栏与页面边界', async ({ page }, inf
       ).toHaveCount(0);
       if (name === '书架')
         await expect(page.getByText('海边来信', { exact: true }).first()).toBeVisible();
-      if (name === '助手') await expect(page.locator('.assistant-composer')).toBeVisible();
+      if (name === 'AI 助手') await expect(page.locator('.assistant-composer')).toBeVisible();
       for (const width of [1440, 930]) {
         await page.setViewportSize({ width, height: 850 });
         for (const theme of ['light', 'dark'] as const) {
@@ -79,7 +79,7 @@ test('合成库逐页检查可见工具栏与页面边界', async ({ page }, inf
             animations: 'disabled',
           });
         }
-        if (name === '全部歌曲') {
+        if (name === '歌曲') {
           const row = page.getByRole('table', { name: '歌曲列表' }).getByRole('row').nth(1);
           const more = row.locator('.track-more');
           const before = await row.boundingBox();
@@ -102,16 +102,20 @@ test('合成库逐页检查可见工具栏与页面边界', async ({ page }, inf
     for (const name of [
       '书架',
       '播客',
-      '推荐',
-      '全部歌曲',
+      '主页',
+      '歌曲',
       '专辑',
       '艺人',
       '歌单',
       '我喜欢',
-      '收听记录',
-      '离线音乐',
-      '助手',
-      '整理',
+      '个人足迹',
+      '最近收听',
+      '收听统计',
+      '离线保存',
+      'AI 助手',
+      '待核对资料',
+      '待审 AI 草案',
+      '目录整理与补全',
       '个人设置',
     ]) {
       await section(page, name);
@@ -129,10 +133,10 @@ test('合成库逐页检查可见工具栏与页面边界', async ({ page }, inf
       '存储与曲库',
       '当前音乐库设置',
       '节目管理',
-      '目录搜索',
+      '播客目录搜索',
       '下载管理',
       '书目',
-      '元数据来源',
+      '书目来源',
       'AI 服务',
       '用户',
       '存储与成员',

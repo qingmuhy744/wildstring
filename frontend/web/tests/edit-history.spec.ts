@@ -99,7 +99,7 @@ test('歌曲历史按开窗版本恢复，冲突时重新核对，保留播放�
     await expect(dialog).toBeHidden();
     expect((await read()).overrides.label).toBe('并发修改的厂牌');
     await section(page, '专辑');
-    await section(page, '全部歌曲');
+    await section(page, '歌曲');
     expect((await audio(page)).source).toBe(source);
   } finally {
     await save(before.overrides);
@@ -298,6 +298,6 @@ test('音乐库管理者不能访问服务器状态和全服历史清理', async
   });
   await page.goto('/?manage=1');
   await manageTab(page, '任务记录');
-  await expect(page.getByRole('button', { name: '服务状态', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: '服务状态', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: '历史记录与空间清理' })).toHaveCount(0);
 });

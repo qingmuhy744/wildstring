@@ -196,6 +196,11 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
     if (!localStorage.getItem('wildstring:preferences-legacy-owner')) {
       localStorage.setItem('wildstring-theme', 'dark');
       localStorage.setItem('wildstring:track-list-size', 'large');
+      localStorage.setItem('wildstring:sidebar', '-podcasts,albums,tracks');
+      localStorage.setItem(
+        'wildstring:user-preferences:admin:wildstring:sidebar',
+        '-books,albums,tracks',
+      );
       localStorage.setItem('wildstring:download-bitrate', '192');
     }
   });
@@ -211,15 +216,14 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   let settings = await personalSettings(page, 'appearance');
   await expect(settings.getByRole('radio', { name: '深色' })).toBeChecked();
   const sidebar = page.locator('.sidebar-navigation').filter({ visible: true });
-  await settings.getByRole('checkbox', { name: '播客', exact: true }).uncheck();
-  await settings.getByRole('button', { name: '上移专辑', exact: true }).click();
-  await expect(sidebar.getByRole('button', { name: '播客', exact: true })).toHaveCount(0);
-  await expect(
-    sidebar
-      .locator('button')
-      .filter({ hasText: /^(全部歌曲|专辑)$/ })
-      .first(),
-  ).toContainText('专辑');
+  const content = sidebar.getByRole('group', { name: '内容' }).getByRole('button');
+  await expect(content).toHaveText(['主页', '音乐', '播客', '书架']);
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.endsWith('wildstring:sidebar')),
+    ),
+  ).toEqual([]);
+  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toHaveCount(0);
   await expect(settings.getByRole('combobox', { name: '歌曲列表大小' })).toHaveAttribute(
     'data-value',
     'large',
@@ -231,18 +235,20 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   );
   await leaveSettings(page);
   await section(page, '管理中心');
-  await expect(sidebar.getByRole('button', { name: '播客', exact: true })).toHaveCount(0);
+  await expect(content).toHaveText(['主页', '音乐', '播客', '书架']);
   await manageTab(page, '节目管理');
-  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('播客');
+  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('媒体库');
+  await expect(page.getByRole('tab', { name: '节目管理', selected: true })).toBeVisible();
   await leaveSettings(page);
   await signOut(page);
   await signIn(page, name, 'personal-test-password');
   await section(page, '管理中心');
-  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('音乐库与导入');
+  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('媒体库');
+  await expect(page.getByRole('tab', { name: '概览', selected: true })).toBeVisible();
   await manageTab(page, '任务记录');
   await leaveSettings(page);
   settings = await personalSettings(page, 'appearance');
-  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
+  await expect(content).toHaveText(['主页', '音乐', '播客', '书架']);
   await expect(settings.getByRole('radio', { name: '跟随系统' })).toBeChecked();
   await expect(settings.getByRole('combobox', { name: '歌曲列表大小' })).toHaveAttribute(
     'data-value',
@@ -259,12 +265,11 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await signOut(page);
   await signIn(page, 'admin', 'disposable-browser-test-password');
   await section(page, '管理中心');
-  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('播客');
+  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('媒体库');
+  await expect(page.getByRole('tab', { name: '节目管理', selected: true })).toBeVisible();
   await leaveSettings(page);
   settings = await personalSettings(page, 'appearance');
-  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).not.toBeChecked();
-  await settings.getByRole('button', { name: '恢复默认', exact: true }).click();
-  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
+  await expect(content).toHaveText(['主页', '音乐', '播客', '书架']);
   await expect(settings.getByRole('radio', { name: '深色' })).toBeChecked();
   await expect(settings.getByRole('combobox', { name: '歌曲列表大小' })).toHaveAttribute(
     'data-value',

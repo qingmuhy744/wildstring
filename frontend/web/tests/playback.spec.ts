@@ -275,7 +275,7 @@ test('歌曲与专辑切换、真实封面和专辑曲号顺序', async ({ page 
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
   await expect(page.getByRole('region', { name: '音乐播放器' })).toContainText('晴天测试曲');
   await page.getByRole('button', { name: '返回专辑', exact: false }).click();
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('晴天测试曲');
   expect((await audio(page)).paused).toBe(false);
 });

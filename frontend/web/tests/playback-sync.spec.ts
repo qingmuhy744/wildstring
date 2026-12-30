@@ -419,7 +419,7 @@ test('听书自动接续保留章节、位置和倍速，保持暂停且不回�
     expect((await row.boundingBox())!.width).toBeGreaterThan(
       (await drawer.boundingBox())!.width * 0.8,
     );
-    await page.locator('.sidebar').getByRole('button', { name: '全部歌曲', exact: true }).click();
+    await section(page, '歌曲');
     await expect(drawer).toBeHidden();
     await bar.locator('.play-button').click();
     await expect(audio).toHaveJSProperty('paused', false);

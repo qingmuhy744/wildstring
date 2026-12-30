@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
-import { hasRole, useSpaces } from './sharing';
+import { useSpaces } from './sharing';
 import { Icon } from './icons';
 import { LyricsAlignment } from './lyrics-alignment';
 import {
@@ -1018,7 +1018,6 @@ function TaskDrafts({
 
 function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
   const { t } = useTranslation();
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [filter, setFilter] = useState<string>(initialFilter || 'pending'),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<AgentDraft | null>(null),
@@ -1073,16 +1072,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
     api<AgentPage<AgentDraft>>(
       `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
     );
-  const canReview = useSpaces().some(
-    (space) => space.kind === 'music' && hasRole(space.role, 'editor'),
-  );
-  const metadata = useWorkspaceResource<{ total: number }>(
-    canReview && filter === 'pending' ? '/agent/metadata-review/albums?limit=1' : null,
-  );
-  const hasMetadata =
-    filter === 'pending' && canReview && !metadata.error && Boolean(metadata.value?.total);
-  const loading = list.loading || (filter === 'pending' && canReview && metadata.loading);
-  const listError = list.error || (filter === 'pending' ? metadata.error : '');
+  const { loading, error: listError } = list;
   const items = list.value?.items ?? [];
   const total = list.value?.total ?? 0;
   const selectedIndex = selected ? items.findIndex((item) => item.id === selected.id) : -1;
@@ -1271,7 +1261,6 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
           busy={loading || queueBusy}
           onClick={() => {
             void list.reload();
-            void metadata.reload();
             if (filter !== 'pending') void pendingSummary.reload();
           }}
         />
@@ -1321,22 +1310,8 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
           />
         </>
       )}
-      {!selected && !list.unsupported && (!listError || hasMetadata || list.value?.items.length) ? (
+      {!selected && !list.unsupported && (!listError || list.value?.items.length) ? (
         <div className="workspace-card">
-          {hasMetadata && (
-            <div className="workspace-row">
-              <div className="workspace-row-main">
-                <strong>{t('agentWorkbench.songMetadata')}</strong>
-                <small>
-                  {metadata.error ||
-                    t('agentWorkbench.albumsWithSuggestions', { count: metadata.value?.total })}
-                </small>
-              </div>
-              <button onClick={() => setReviewOpen(true)}>
-                {t('agentWorkbench.reviewSongMetadata')}
-              </button>
-            </div>
-          )}
           {list.value?.items.map((draft) => (
             <div className="workspace-row" key={draft.id}>
               <div className="workspace-row-main">
@@ -1378,8 +1353,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
               </button>
             </div>
           ))}
-          {!hasMetadata &&
-            !list.value?.items.length &&
+          {!list.value?.items.length &&
             (loading ? (
               <LoadingPlaceholder as="p" className="workspace-empty" role="status">
                 {t('agentWorkbench.loadingDrafts')}
@@ -1400,21 +1374,47 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
           />
         </div>
       ) : null}
+    </section>
+  );
+}
+
+export function MetadataQueue({ onChanged }: { onChanged: () => void }) {
+  const { t } = useTranslation();
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const metadata = useWorkspaceResource<{ total: number }>('/agent/metadata-review/albums?limit=1');
+  return (
+    <section className="workspace-card" aria-label={t('agentWorkbench.songMetadata')}>
+      <div className="workspace-row">
+        <div className="workspace-row-main">
+          <strong>{t('agentWorkbench.songMetadata')}</strong>
+          {metadata.value && (
+            <small>
+              {t('agentWorkbench.albumsWithSuggestions', { count: metadata.value.total })}
+            </small>
+          )}
+        </div>
+        <button
+          onClick={() => setReviewOpen(true)}
+          disabled={!metadata.value?.total || !!metadata.error}
+        >
+          {t('agentWorkbench.reviewSongMetadata')}
+        </button>
+        <RefreshWorkspace busy={metadata.loading} onClick={metadata.reload} />
+      </div>
+      <WorkspaceNotice error={metadata.error} unavailable={metadata.unsupported} />
       {reviewOpen && (
         <MetadataReviewDialog
           onClose={() => {
             setReviewOpen(false);
             void metadata.reload();
           }}
-          onApplied={() => {
-            onChanged();
-            void list.reload();
-          }}
+          onApplied={onChanged}
         />
       )}
     </section>
   );
 }
+
 export function WorkspacePagination({
   offset,
   total,

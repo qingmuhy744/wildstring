@@ -1,4 +1,5 @@
 import {
+  tokenColor,
   inspectOptions,
   expectSelectArrow,
   chooseOption,
@@ -214,27 +215,21 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     await expect(table(page)).not.toContainText(other);
     if (!mobile) {
       const sidebar = page.locator('.sidebar-navigation');
-      const allSongs = sidebar.getByRole('button', { name: '全部歌曲', exact: true });
-      const artists = sidebar.getByRole('button', { name: '艺人', exact: true });
+      const home = sidebar.getByRole('button', { name: '主页', exact: true });
+      const music = sidebar.getByRole('button', { name: '音乐', exact: true });
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme });
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        await expect(artists).toHaveAttribute('aria-current', 'page');
-        await expect(allSongs).not.toHaveAttribute('aria-current', 'page');
-        await expect(allSongs).toHaveCSS('transition-duration', '0s');
-        await expect(allSongs).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        await expect(allSongs).toHaveCSS(
-          'color',
-          theme === 'light' ? 'rgb(101, 101, 101)' : 'rgb(182, 182, 182)',
-        );
-        await expect(artists).toHaveCSS(
+        await expect(music).toHaveAttribute('aria-current', 'page');
+        await expect(home).not.toHaveAttribute('aria-current', 'page');
+        await expect(home).toHaveCSS('transition-duration', '0s');
+        await expect(home).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(home).toHaveCSS('color', await tokenColor(home, '--muted'));
+        await expect(music).toHaveCSS(
           'background-color',
-          theme === 'light' ? 'rgb(251, 232, 222)' : 'rgb(68, 45, 36)',
+          await tokenColor(music, '--accent-container'),
         );
-        await expect(artists).toHaveCSS(
-          'color',
-          theme === 'light' ? 'rgb(141, 53, 26)' : 'rgb(255, 200, 174)',
-        );
+        await expect(music).toHaveCSS('color', await tokenColor(music, '--on-accent-container'));
         await screenshot(page, `lyricist-works-desktop-${theme}`);
       }
     }
@@ -370,7 +365,7 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
   await clickContributor(short);
   await expect(page.getByRole('heading', { name: 'Béla strasse', exact: true })).toBeVisible();
   expect(lookups.slice(-2).map((lookup) => lookup.name)).toEqual([short, short]);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   richSupported = true;
   returnMatch = false;
   await page.reload();

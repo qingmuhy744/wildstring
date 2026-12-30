@@ -163,7 +163,7 @@ test('零音乐库冷启动、管理页无阻塞切换、首库自选硬链建�
     await manageTab(page, '书库与存储');
     await expect(page.getByRole('region', { name: '书库与存储配置', exact: true })).toBeVisible();
 
-    await manageTab(page, '数据源');
+    await manageTab(page, '音乐数据源');
     await expect(page.getByRole('heading', { name: '联网资料', exact: true })).toBeVisible();
 
     await manageTab(page, '服务状态');

@@ -419,7 +419,7 @@ test('侧栏与关于页打开键盘快捷键，中文问号与输入态保护�
   await page.setViewportSize(defaultViewport);
 
   await leaveSettings(page);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   await captureThemes(page, page.locator('.sidebar'), info, 'sidebar-shortcuts');
   await page.setViewportSize({ width: 900, height: 800 });
   await captureThemes(page, page.locator('.sidebar'), info, 'sidebar-shortcuts-900');

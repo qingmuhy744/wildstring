@@ -165,7 +165,9 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     await expect(
       page.getByRole('status').filter({ hasText: '成功 3 本 · 跳过 0 本 · 失败 0 本' }),
     ).toBeVisible();
-    await expect(grid.getByText('吴编辑 · 周作者')).toHaveCount(3);
+    await expect(
+      grid.locator('.bookshelf-card-authors').filter({ hasText: '吴编辑 · 周作者' }),
+    ).toHaveCount(3);
 
     await page.getByRole('button', { name: '全选当前' }).click();
     await page.getByRole('button', { name: '清空选择' }).click();

@@ -651,18 +651,6 @@ dialog > .dialog-title-bar > h2 {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nav-button small {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: var(--text-micro);
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-  min-width: 16px;
-  text-align: right;
-}
-.nav-current small {
-  color: inherit;
-}
 .sidebar-bottom {
   padding: 8px 0 0;
   display: flex;
@@ -738,6 +726,8 @@ dialog > .dialog-title-bar > h2 {
   }
 }
 .library {
+  position: relative;
+  isolation: isolate;
   --library-gutter: 44px;
   min-width: 0;
   flex: 1;
@@ -781,11 +771,8 @@ dialog > .dialog-title-bar > h2 {
 .search input:focus-visible {
   outline: none;
 }
-.search > span {
-  font-size: var(--text-xl);
-  color: var(--muted);
-}
 .search input {
+  min-width: 0;
   border: 0;
   padding: 11px 0;
   font-size: var(--text-xs);
@@ -796,7 +783,10 @@ dialog > .dialog-title-bar > h2 {
   -webkit-appearance: none;
 }
 .search button {
+  display: grid;
+  place-items: center;
   border: 0;
+  background: transparent;
   padding: 8px 12px;
   color: var(--muted);
 }
@@ -813,26 +803,47 @@ dialog > .dialog-title-bar > h2 {
   gap: 22px;
   min-width: 0;
 }
-:is(.collection-heading, .topbar-heading) h1 {
+.collection-heading h1 {
   font-size: var(--text-2xl);
   font-weight: 600;
   letter-spacing: -0.8px;
   line-height: 1.2;
   margin: 0;
 }
-.topbar-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px 16px;
-  min-width: 0;
+.topbar-music-overview .search {
+  width: clamp(200px, 25vw, 340px);
+  max-width: 100%;
+  min-height: var(--control-md);
 }
-.topbar-heading .muted {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.topbar-music-overview .search input {
+  padding-block: 0;
   font-size: var(--text-sm);
+}
+.music-search-term {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 20ch;
+}
+.library-toolbar:has(.music-modes) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.library-toolbar .music-modes {
+  margin: 0;
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
+.library-toolbar .music-modes .collection-stat {
+  padding: 0;
+}
+.library-toolbar .music-modes ~ .toolbar-actions {
+  margin-inline-start: auto;
+}
+.library-toolbar .music-modes ~ .toolbar-actions:empty {
+  display: none;
 }
 @media (min-width: 761px) {
   /* Let classic scrollbars consume trailing padding without shifting the catalog. */
@@ -848,7 +859,6 @@ dialog > .dialog-title-bar > h2 {
     );
     --shell-header-height: 44px;
     container-type: inline-size;
-    position: relative;
     padding-top: var(--shell-top-pad);
   }
   .library > .topbar {
@@ -860,9 +870,7 @@ dialog > .dialog-title-bar > h2 {
   .library > .topbar .notification-entry {
     height: var(--shell-header-height);
   }
-  .library
-    :is(.topbar-heading, .workspace-heading, .podcasts-header-title, .discovery-hero, .offline-page)
-    h1 {
+  .library :is(.workspace-heading, .podcasts-header-title, .discovery-hero, .offline-page) h1 {
     font-family: var(--font-display);
     font-size: var(--text-2xl);
     font-weight: 600;
@@ -871,46 +879,20 @@ dialog > .dialog-title-bar > h2 {
     margin: 0;
     text-wrap: balance;
   }
-  .topbar-heading {
-    order: -1;
-    min-height: var(--shell-header-height);
-  }
-  .library .topbar-heading h1 {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-wrap: nowrap;
-  }
-  .topbar-heading .muted {
-    flex: 1 1 0;
-  }
-  .topbar-music-overview {
-    margin-bottom: 12px;
-  }
-  /* Truncate the search summary before the search box and notification button wrap. */
-  .topbar-music-overview .topbar-actions {
-    flex: none;
-    flex-wrap: nowrap;
-  }
-  .topbar-music-overview .search {
-    width: clamp(200px, 24vw, 320px);
+  .topbar-music-overview,
+  .footprint-page > .ws-page-header {
+    padding-inline-end: 56px;
   }
 }
-@media (761px <= width < 1060px) {
-  .topbar-music-overview {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
+@media (max-width: 760px) {
+  .library > .topbar.topbar-context {
+    margin-bottom: 16px;
   }
-  .topbar-music-overview .topbar-heading {
-    padding-right: 56px;
+  .topbar-music-overview .ws-page-tools {
+    flex: 1 1 280px;
   }
-  .topbar-music-overview .topbar-actions {
-    margin-left: 0;
-  }
-  .topbar-music-overview .notification-popover-wrap {
-    position: absolute;
-    top: var(--shell-top-pad);
-    right: var(--shell-action-inset);
+  .topbar-music-overview .search {
+    flex: 1 1 170px;
   }
 }
 .collection-heading .muted {
@@ -1730,13 +1712,6 @@ button:enabled:active {
     align-items: center;
     justify-content: space-between;
   }
-  .topbar-heading {
-    flex-wrap: wrap;
-    padding: 12px 0 20px;
-  }
-  .topbar-heading .muted {
-    flex-basis: 100%;
-  }
   .mobile-logout {
     display: block;
   }
@@ -1815,10 +1790,6 @@ button:enabled:active {
   overflow: hidden;
   background: var(--surface-subtle);
   color: var(--muted);
-}
-:root[data-theme='dark'] :is(.cover, .book-stage-art, .bookshelf-card-cover, .book-detail-cover) {
-  outline: 1px solid rgb(255 255 255 / 14%);
-  outline-offset: -1px;
 }
 .cover img {
   position: absolute;
@@ -2070,7 +2041,7 @@ button:enabled:active {
   line-height: 1.35;
   word-break: break-word;
 }
-.album-heading > div:first-child {
+.album-heading > .collection-heading-main {
   min-width: 0;
   flex: 1;
 }
@@ -2778,7 +2749,15 @@ textarea {
   scrollbar-width: thin;
 }
 .sidebar .brand {
-  margin-bottom: 34px;
+  margin-bottom: 22px;
+}
+@media (max-height: 740px) {
+  .sidebar .brand {
+    margin-bottom: 10px;
+  }
+  .app-shell .sidebar .nav-button {
+    padding-block: 6px;
+  }
 }
 .mobile-section {
   display: none;
@@ -2852,13 +2831,25 @@ textarea {
   font-size: 60px;
   margin-bottom: 7px;
 }
-.playlist-art {
-  background: var(--surface-subtle);
-  color: var(--muted);
+.artist-card,
+.playlist-card,
+.album-card-main {
+  width: 100%;
 }
-.favorites-art {
-  background: var(--accent-container);
-  color: var(--on-accent-container);
+.collection-heading .album-heading-cover {
+  flex: none;
+  order: -1;
+}
+.collection-heading-main > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.footprint-page .ws-footprint-items button {
+  overflow-wrap: anywhere;
+}
+.footprint-page .listening-summary strong {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .listening-summary {
   display: grid;
@@ -4942,8 +4933,9 @@ dialog.account-dialog {
   flex: none;
   min-width: 0;
 }
-.sidebar-navigation .sidebar-group:last-child:not(:first-child) {
-  margin-top: auto;
+.sidebar-navigation .sidebar-group + .sidebar-group {
+  border-top: var(--hairline) solid var(--border);
+  padding-top: 12px;
 }
 .sidebar-group-label {
   margin: 0 10px 4px;
@@ -4998,7 +4990,7 @@ dialog.account-dialog {
   background: var(--workspace-selected);
   color: var(--workspace-text);
 }
-.account-entry .user-avatar {
+.profile-entry .user-avatar {
   width: 20px;
   height: calc(var(--spacing) * 5);
 }
@@ -5040,6 +5032,15 @@ dialog.account-dialog {
   overflow: hidden;
   padding: 18px 12px 14px;
 }
+@media (max-height: 505px) {
+  .app-shell > .sidebar {
+    overflow-y: auto;
+  }
+  .sidebar > .sidebar-navigation {
+    flex: none;
+    overflow-y: visible;
+  }
+}
 .sidebar-navigation {
   flex: 1;
   min-height: 0;
@@ -5062,7 +5063,7 @@ dialog.account-dialog {
 .sidebar-bottom {
   flex-shrink: 0;
 }
-.sidebar-bottom .manage-entry + .sidebar-account {
+.sidebar-bottom .profile-entry + .sidebar-account {
   margin-top: var(--nav-row-gap);
 }
 .sidebar-bottom {
@@ -5878,23 +5879,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--on-accent);
 }
 
-.default-artwork-jacket {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: inherit;
-  color: var(--muted);
-  background: var(--surface-subtle);
-  user-select: none;
-}
-.default-artwork-svg {
-  width: 100%;
-  height: 100%;
-}
 .default-artwork-hint {
   position: absolute;
   bottom: 12px;
@@ -5905,10 +5889,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--text);
   font-size: var(--text-xs);
 }
-.album-cover-dropzone .default-artwork-jacket {
-  border-radius: var(--radius-md);
-}
-
 /* Online Metadata Matcher for Track Editor */
 .online-metadata-matcher {
   margin: 10px 0 16px;

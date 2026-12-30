@@ -18,7 +18,7 @@ test('主题表单可读，默认连接参数与折叠导航一致', async ({ pa
     const sidebar = page.locator('.sidebar');
     await expect(sidebar.getByRole('button', { name: '通知中心', exact: true })).toHaveCount(0);
     await expect(sidebar.getByRole('button', { name: '助手设置', exact: true })).toBeHidden();
-    await expect(sidebar.getByRole('button', { name: '助手', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'AI 助手', exact: true })).toBeVisible();
   }
   await expect(page.getByRole('button', { name: '通知中心', exact: true })).toBeVisible();
   await manageTab(page, 'AI 服务');
@@ -69,8 +69,8 @@ test('推荐用临时歌单展示，更多菜单支持右键与偏好反馈', as
     dismissed = route.request().postDataJSON().action === 'dismiss_track';
     return route.fulfill({ status: 204 });
   });
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   const row = panel.locator('.daily-track').first();
   await expect(row).toBeVisible();
   await expect(page.getByRole('menuitem')).toHaveCount(0);
@@ -141,32 +141,33 @@ test('用户可以在账号设置中修改个人资料（登录 ID、昵称和�
   await expect(dialog).toBeHidden();
 });
 
-test('点击侧边栏撒野品牌进入发现页且不触发整页刷新', async ({ page }, info) => {
+test('点击侧边栏撒野品牌进入主页且不触发整页刷新', async ({ page }, info) => {
   await login(page);
   if (info.project.name === 'desktop') {
-    await section(page, '专辑');
+    await section(page, '音乐');
+    const modes = page.getByRole('tablist', { name: '音乐视图' });
+    await expect(modes.getByRole('tab')).toHaveText(['专辑', '艺人', '歌曲', '歌单']);
+    await expect(modes.getByRole('tab', { selected: true })).toHaveText('专辑');
     const mainNav = page.getByRole('navigation', { name: '主导航' });
-    const albumsButton = mainNav.getByRole('button', { name: /^专辑(?: |$)/ });
-    await expect(albumsButton).toHaveAttribute('aria-current', 'page');
-    const songs = mainNav.getByRole('button', { name: '全部歌曲', exact: true });
+    const music = mainNav.getByRole('button', { name: '音乐', exact: true });
+    await expect(music).toHaveAttribute('aria-current', 'page');
+    const home = mainNav.getByRole('button', { name: '主页', exact: true });
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
-      await songs.hover();
-      const row = await songs.boundingBox();
-      expect((await albumsButton.boundingBox())!.y).toBeGreaterThan(row!.y + row!.height);
-      const selected = await albumsButton.evaluate(
-        (node) => getComputedStyle(node).backgroundColor,
-      );
-      await expect(songs).not.toHaveCSS('background-color', selected);
+      await home.hover();
+      const row = await home.boundingBox();
+      expect((await music.boundingBox())!.y).toBeGreaterThan(row!.y + row!.height);
+      const selected = await music.evaluate((node) => getComputedStyle(node).backgroundColor);
+      await expect(home).not.toHaveCSS('background-color', selected);
       await expect(mainNav.locator('[aria-current="page"]')).toHaveCount(1);
       await page.screenshot({ path: info.outputPath('sidebar-hover-' + colorScheme + '.png') });
     }
-    await albumsButton.focus();
+    await music.focus();
     await page.keyboard.press('Shift+Tab');
-    await expect(songs).toBeFocused();
-    await expect(songs).toHaveCSS('outline-style', 'solid');
-    await expect(albumsButton).toHaveAttribute('aria-current', 'page');
+    await expect(home).toBeFocused();
+    await expect(home).toHaveCSS('outline-style', 'solid');
+    await expect(music).toHaveAttribute('aria-current', 'page');
 
     await page.evaluate(() => {
       (window as unknown as { __spa_retained: boolean }).__spa_retained = true;
@@ -176,8 +177,7 @@ test('点击侧边栏撒野品牌进入发现页且不触发整页刷新', async
     await expect(brand).toBeVisible();
     await brand.click();
 
-    const discoverButton = mainNav.getByRole('button', { name: /^推荐(?: |$)/ });
-    await expect(discoverButton).toHaveClass(/nav-current/);
+    await expect(home).toHaveClass(/nav-current/);
 
     const isRetained = await page.evaluate(
       () => (window as unknown as { __spa_retained: boolean }).__spa_retained === true,

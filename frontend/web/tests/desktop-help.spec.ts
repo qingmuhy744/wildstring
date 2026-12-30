@@ -13,7 +13,7 @@ async function gain(page: Page) {
 async function settings(page: Page) {
   await login(page);
   await section(page, '管理');
-  await manageTab(page, '数据源');
+  await manageTab(page, '音乐数据源');
 }
 
 test('图标提示延迟出现，可悬停阅读和 Esc 关闭，原操作保持可用', async ({ page }, info) => {

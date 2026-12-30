@@ -159,7 +159,7 @@ test('管理员网页可保存代理模式，认证地址不回显', async ({ pa
     if (info.project.name === 'mobile')
       await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
     else await page.getByRole('button', { name: '管理中心', exact: true }).click();
-    await manageTab(page, '数据源');
+    await manageTab(page, '音乐数据源');
     await chooseOption(page.getByRole('combobox', { name: '联网代理', exact: true }), 'custom');
     await page
       .getByLabel('HTTP 代理地址', { exact: true })

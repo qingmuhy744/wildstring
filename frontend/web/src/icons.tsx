@@ -1,6 +1,13 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  home: <path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" />,
+  search: (
+    <>
+      <circle cx="10" cy="10" r="7" />
+      <path d="m15 15 6 6" />
+    </>
+  ),
   compact: <path d="M4 6h16M4 12h16M4 18h10" />,
   compare: <path d="M3 5h18v14H3zM12 5v14" />,
   undo: <path d="M9 5 3 11l6 6M4 11h10a6 6 0 0 1 6 6v2" />,
@@ -86,12 +93,6 @@ const paths = {
   assistant: (
     <>
       <path d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6Z" />
-    </>
-  ),
-  compass: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="m15.5 8.5-2 5-5 2 2-5Z" />
     </>
   ),
   select: (

@@ -11,9 +11,6 @@ async function login(page: Page) {
   await page.getByRole('button', { name: '进入曲库' }).click();
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(51);
 }
-async function tab(page: Page, name: string) {
-  await section(page, name === '歌曲' ? '全部歌曲' : name);
-}
 
 test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及从所点位置建立队列', async ({ page }) => {
   await login(page);
@@ -116,7 +113,7 @@ test('字母拖动只预览，松手定位；增量失败保留列表并支持�
 
 test('从长列表进入管理中心后一次返回原位置和入口焦点', async ({ page }) => {
   await login(page);
-  await tab(page, '专辑');
+  await section(page, '专辑');
   await expect(page.locator('.album-card').first()).toBeVisible();
   const previous = await page.evaluate(() => {
     window.scrollTo(0, 680);
@@ -134,7 +131,7 @@ test('从长列表进入管理中心后一次返回原位置和入口焦点', as
 
 test('专辑紧凑曲目、管理收进菜单，返回列表保留位置', async ({ page }, info) => {
   await login(page);
-  await tab(page, '专辑');
+  await section(page, '专辑');
   await page
     .getByRole('navigation', { name: '首字母定位' })
     .getByRole('button', { name: '定位到 J', exact: true })
@@ -161,11 +158,11 @@ test('专辑紧凑曲目、管理收进菜单，返回列表保留位置', async
 
 test('专辑与艺人远跳、角色及搜索切换重建字母分组', async ({ page }) => {
   await login(page);
-  await tab(page, '专辑');
+  await section(page, '专辑');
   const rail = page.getByRole('navigation', { name: '首字母定位' });
   await rail.getByRole('button', { name: '定位到 Z', exact: true }).click();
   await expect(page.locator('.album-card').first()).toContainText('最后专辑');
-  await tab(page, '艺人');
+  await section(page, '艺人');
   await chooseOption(page.getByRole('combobox', { name: '艺人参与角色' }), 'artist');
   await rail.getByRole('button', { name: '定位到 Z', exact: true }).click();
   await expect(page.locator('.artist-card').first()).toContainText('最后艺人');

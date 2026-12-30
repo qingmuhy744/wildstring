@@ -126,7 +126,7 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
       },
     });
   });
-  await section(page, '推荐');
+  await section(page, '主页');
   return {
     tracks,
     calls,
@@ -140,13 +140,13 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
 
 test('从管理中心返回推荐时，等待每日歌曲加载后恢复滚动位置', async ({ page }) => {
   const { daily } = await fixture(page);
-  await section(page, '全部歌曲');
+  await section(page, '歌曲');
   const first = daily.items[0];
   daily.items = Array.from({ length: 20 }, (_, index) => ({
     ...first,
     track: { ...first.track, id: 'daily-' + index },
   }));
-  await section(page, '推荐');
+  await section(page, '主页');
   const rows = page.locator('.daily-track');
   await expect(rows).toHaveCount(3);
   await page.getByRole('button', { name: '查看全部 20 首' }).click();
@@ -171,7 +171,7 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
       finishAI = resolve;
     });
   const { calls, getPreferences } = await fixture(page, holdAI);
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await expect(panel.getByRole('button', { name: '播放推荐', exact: true })).toBeEnabled();
   await page.screenshot({
     path: `../../artifacts/recommendations-daily-${info.project.name}-light.png`,
@@ -304,7 +304,7 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
       },
     }),
   );
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await panel.locator('.ai-discover > summary').click();
   const prompt = panel.getByLabel('找歌或生成歌单', { exact: true });
   await prompt.fill('选一些适合周末出行的歌，优先选我曲库里的。');
@@ -358,8 +358,8 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
   await name.fill('');
   await expect(save).toBeDisabled();
   await name.fill('周末路上听');
-  await section(page, '全部歌曲');
-  await section(page, '推荐');
+  await section(page, '歌曲');
+  await section(page, '主页');
   await expect(name).toHaveValue('周末路上听');
   await expect(rows).toHaveCount(29);
   await expect(rows.first().locator('strong')).toHaveText(tracks[1].title);
@@ -395,8 +395,8 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
   });
   await save.click();
   await expect(preview.getByRole('alert')).toContainText('歌单已建立');
-  await section(page, '全部歌曲');
-  await section(page, '推荐');
+  await section(page, '歌曲');
+  await section(page, '主页');
   await preview.getByRole('button', { name: '重试保存' }).click();
   await expect(preview).toHaveCount(0);
   expect(creates).toBe(1);
@@ -405,7 +405,7 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
 
 test('找歌无匹配、连接权限不足和移除末曲都能继续修改原需求', async ({ page }, info) => {
   const { daily } = await fixture(page);
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await panel.locator('.ai-discover > summary').click();
   const prompt = panel.getByLabel('找歌或生成歌单', { exact: true });
   const submit = panel.getByRole('button', { name: '生成候选' });
@@ -527,8 +527,8 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   const { tracks, getPreferences, setPreferences } = await fixture(page);
   setPreferences({ ...getPreferences(), external_enabled: true, external_refresh_days: 0 });
-  await section(page, '全部歌曲');
-  await section(page, '推荐');
+  await section(page, '歌曲');
+  await section(page, '主页');
   const outside = {
     external_id: 'lastfm:outside',
     name: '晚风里的新线索',
@@ -715,7 +715,7 @@ test('推荐偏好的连接管理入口打开管理中心 AI 服务', async ({ p
   await fixture(page);
   await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await page
-    .getByRole('region', { name: '推荐' })
+    .getByRole('region', { name: '主页' })
     .getByRole('button', { name: '管理模型连接 ↗', exact: true })
     .first()
     .click();
@@ -741,8 +741,8 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
     },
   });
   expect(saved.ok()).toBe(true);
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await panel.locator('.ai-discover > summary').click();
   await expect(
     panel.getByRole('combobox', { name: '这次找歌使用的连接', exact: true }),
@@ -808,8 +808,8 @@ test('失去来源权限保留原偏好，仍可取消最后一项且不能重�
     external_call_limit: 3,
     source_capabilities: { sources: localSources, external_sources: [] },
   });
-  await section(page, '全部歌曲');
-  await section(page, '推荐');
+  await section(page, '歌曲');
+  await section(page, '主页');
   await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   const form = page.getByRole('form', { name: '推荐偏好' });
   const similar = form.getByRole('checkbox', { name: /ListenBrainz.*不可用/ });
@@ -847,9 +847,9 @@ test('偏好读取失败时只用本地检索，不会默用付费模型', async
     if (request.method() === 'POST' && /\/ai\/discover|\/daily\/refresh/.test(request.url()))
       modelCalls++;
   });
-  await section(page, '全部歌曲');
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '歌曲');
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await expect(panel.getByRole('alert')).toBeVisible();
   await expect(panel.getByRole('button', { name: '推荐偏好', exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: '换一批', exact: true }).click();
@@ -899,8 +899,8 @@ test('真实后端：切换账号后推荐偏好与所有者连接隔离', async
       })
     ).ok(),
   ).toBe(true);
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('11');
   await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveValue(
@@ -920,7 +920,7 @@ test('真实后端：切换账号后推荐偏好与所有者连接隔离', async
   await page.getByLabel('账号', { exact: true }).fill(username);
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '进入曲库' }).click();
-  await section(page, '推荐');
+  await section(page, '主页');
   await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await expect(panel.getByLabel('每日首数', { exact: true })).toHaveValue('20');
   expect(
@@ -930,13 +930,13 @@ test('真实后端：切换账号后推荐偏好与所有者连接隔离', async
   await expect(panel).not.toContainText(modelName);
   await expect(panel.getByRole('combobox', { name: '找歌与推荐模型连接' })).toHaveCount(0);
   await expect(
-    page.locator('.sidebar').getByRole('button', { name: '助手', exact: true }),
+    page.locator('.sidebar').getByRole('button', { name: 'AI 助手', exact: true }),
   ).toHaveCount(0);
 });
 
 test('每日推荐点播后台记录接受反馈，成功不留回执，失败仍提示', async ({ page }, info) => {
   const { tracks } = await fixture(page);
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   let count = 0;
   await page.route('**/api/v1/recommendations/feedback', (route) =>
     route.fulfill(++count === 1 ? { status: 204 } : { status: 503, json: {} }),
@@ -957,7 +957,7 @@ test('每日推荐点播后台记录接受反馈，成功不留回执，失败�
 
 test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并保存自选歌单', async ({ page }, info) => {
   const { tracks } = await fixture(page);
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   const savedQueue = () =>
     page.evaluate(() => {
       const key = Object.keys(localStorage).find((key) => key.startsWith('wildstring:playback:'));
@@ -1044,7 +1044,7 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
 
 test('每日推荐加入已有歌单失败保留所选，可重试且不重复创建歌单', async ({ page }) => {
   const { tracks } = await fixture(page);
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   let creates = 0,
     writes = 0;
   const list = {
@@ -1127,8 +1127,8 @@ test('找歌首次拼音选词不重写面板，支持续输、插入、清空�
   await expect(input).toBeFocused();
   await expect(panel.getByRole('button', { name: '生成候选' })).toBeDisabled();
   await compose('xusong', '许嵩');
-  await section(page, '全部歌曲');
-  await section(page, '推荐');
+  await section(page, '歌曲');
+  await section(page, '主页');
   await expect(input).toHaveValue('许嵩');
   expect(calls.discover).toHaveLength(0);
 });

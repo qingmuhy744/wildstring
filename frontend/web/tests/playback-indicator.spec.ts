@@ -81,7 +81,7 @@ test('播放标识在歌单和我喜欢中随真实播放、暂停、切歌变�
     await expect(current).toHaveAttribute('data-browse-id', second.id);
     await paused(page);
     await playlists(page);
-    await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+    await page.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();
     await table.getByRole('button', { name: `播放 ${first.title}`, exact: true }).click();
     await expect(current).toHaveAttribute('data-browse-id', first.id);
     await expect(current.getByRole('img', { name: '正在播放', exact: true })).toBeVisible();
@@ -134,8 +134,8 @@ test('播放标识在歌单和我喜欢中随真实播放、暂停、切歌变�
 test('播放标识在每日推荐中跟随切歌并在缓冲、后台和暂停时停止动画', async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await login(page);
-  await section(page, '推荐');
-  const panel = page.getByRole('region', { name: '推荐', exact: true });
+  await section(page, '主页');
+  const panel = page.getByRole('region', { name: '主页', exact: true });
   const rows = panel.locator('.daily-track');
   await expect(rows).toHaveCount(2);
   const second = await rows.nth(1).locator('.track-title strong').innerText();
