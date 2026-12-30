@@ -3,6 +3,17 @@
 @source './gallery.tsx';
 
 @theme static {
+  --font-serif: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, serif;
+  --art-paper: #fff6e9;
+  --art-ink: #181513;
+  --art-clay: #c85b39;
+  --art-garnet: #7d2d22;
+  --art-slate: #365354;
+  --art-forest: #273e33;
+  --art-walnut: #543d36;
+  --art-olive: #534d3b;
+  --art-indigo: #38405b;
+  --art-oak: #985f38;
   --font-display: var(--font-sans);
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', Inter,
@@ -77,6 +88,8 @@
 
 @theme inline {
   --color-bg: var(--bg);
+  --color-surface-low: var(--surface-low);
+  --color-surface-high: var(--surface-high);
   --color-surface: var(--surface);
   --color-surface-subtle: var(--surface-subtle);
   --color-text: var(--text);
@@ -96,28 +109,31 @@
   .book-reader.book-reader-dark {
     color: var(--text);
     background: var(--bg);
-    --bg: #121212;
+    --bg: #141311;
     color-scheme: dark;
     --accent: #f39270;
     --accent-text: var(--accent);
     --accent-container: #442d24;
     --on-accent-container: #ffc8ae;
-    --muted: #b6b6b6;
+    --muted: #b0a99f;
     --faint: var(--muted);
-    --border: #373737;
-    --text: #f3f3f3;
-    --surface: #1d1d1d;
-    --surface-subtle: #292929;
-    --surface-code: #191919;
+    --border: #2b2824;
+    --text: #f4f1ec;
+    --surface: #1e1c19;
+    --surface-low: #191714;
+    --surface-high: #272420;
+    --book-shadow: 0 10px 22px rgb(0 0 0 / 22%);
+    --surface-subtle: var(--surface-high);
+    --surface-code: var(--surface-low);
     --surface-input: var(--surface);
-    --bg-hover: #313131;
+    --bg-hover: #302c27;
     --tag-bg: var(--surface-subtle);
     --nav-active: var(--surface-subtle);
     --row-active: var(--surface-subtle);
     --accent-rgb: 243 146 112;
     --accent-tint: rgb(var(--accent-rgb) / 14%);
     --olive: var(--muted);
-    --border-strong: #555;
+    --border-strong: #575048;
     --accent-hover: #ffa287;
     --on-accent: #271a14;
     --success: #b2c69a;
@@ -132,28 +148,31 @@
   .book-reader:not(.book-reader-dark) {
     color-scheme: light;
     color: var(--text);
-    --bg: #fafafa;
+    --bg: #f8f6f2;
     background: var(--bg);
-    --muted: #656565;
+    --muted: #655f57;
     --faint: var(--muted);
-    --border: #e5e5e4;
+    --border: #e4dfd7;
     --accent: #af4525;
     --accent-text: var(--accent);
     --accent-container: #fbe8de;
     --on-accent-container: #8d351a;
-    --text: #202020;
-    --surface: #fff;
-    --surface-subtle: #f2f2f1;
+    --text: #22201d;
+    --surface: #ffffff;
+    --surface-low: #f1eee8;
+    --surface-high: #ebe6de;
+    --book-shadow: 0 8px 18px rgb(45 28 16 / 11%);
+    --surface-subtle: var(--surface-low);
     --surface-code: var(--surface-subtle);
     --surface-input: var(--surface);
-    --bg-hover: #ededeb;
+    --bg-hover: var(--surface-high);
     --tag-bg: var(--surface-subtle);
-    --nav-active: #ebebea;
+    --nav-active: var(--surface-high);
     --row-active: var(--surface-subtle);
     --accent-rgb: 175 69 37;
     --accent-tint: rgb(var(--accent-rgb) / 14%);
     --olive: var(--muted);
-    --border-strong: #ccc;
+    --border-strong: #c9c1b7;
     --accent-hover: #94391e;
     --on-accent: #fff9f5;
     --success: #496332;

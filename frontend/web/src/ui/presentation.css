@@ -1,0 +1,354 @@
+@layer ws.layout {
+  .ws-browse,
+  .ws-detail-hero {
+    isolation: isolate;
+    position: relative;
+    min-inline-size: 0;
+  }
+  .ws-glow {
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 auto;
+    block-size: min(26rem, 48vh);
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 64% 88% at 12% 0, rgb(var(--accent-rgb) / 8%), transparent 78%),
+      radial-gradient(
+        ellipse 55% 72% at 96% 0,
+        color-mix(in srgb, var(--dawn-horizon) 6%, transparent),
+        transparent 80%
+      );
+    mask-image: linear-gradient(to right, transparent, black 9%, black 92%, transparent);
+  }
+  .library > .ws-browse > .ws-glow {
+    inset-block-start: calc(0px - var(--shell-top-pad, 0px));
+  }
+  .ws-detail-hero > .ws-glow {
+    max-block-size: 100%;
+  }
+  .ws-page-header,
+  .ws-section-heading,
+  .ws-page-tools,
+  .ws-control-strip,
+  .ws-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-inline-size: 0;
+    gap: 12px;
+  }
+  .ws-page-header {
+    justify-content: space-between;
+    min-block-size: var(--control-lg);
+    margin-block-end: 20px;
+  }
+  .ws-page-header h1,
+  .ws-hero-copy h1 {
+    margin: 0;
+    font: 700 var(--text-2xl)/1.22 var(--font-display);
+    letter-spacing: -0.025em;
+    overflow-wrap: anywhere;
+  }
+  .ws-page-tools,
+  .ws-filters {
+    margin-inline-start: auto;
+    gap: 8px;
+    max-inline-size: 100%;
+  }
+  .ws-page-tools input[type='search'] {
+    background: var(--surface);
+    border: var(--hairline) solid var(--border);
+  }
+  .ws-section-heading {
+    gap: 8px;
+    margin-block-end: 14px;
+  }
+  .ws-section-heading h2 {
+    margin: 0;
+    font: 650 var(--text-lg)/1.4 var(--font-display);
+  }
+  .ws-section-heading > :last-child:not(h2, .ws-count) {
+    margin-inline-start: auto;
+  }
+  .ws-count {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .ws-control-strip {
+    margin-block-end: 24px;
+    justify-content: space-between;
+  }
+  .ws-split {
+    display: grid;
+    grid-template-columns: var(--pane-width, 232px) minmax(0, 1fr);
+    align-items: stretch;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+  .ws-split-side,
+  .ws-split-body {
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+  .ws-split-side {
+    background: var(--surface-low);
+  }
+  .ws-split-body {
+    background: var(--surface);
+  }
+  .ws-split[data-compact] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-detail-hero {
+    display: flex;
+    align-items: center;
+    gap: clamp(16px, 3vw, 36px);
+    padding-block: 16px 24px;
+  }
+  .ws-hero-copy {
+    min-inline-size: 0;
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+  }
+  .ws-media-card {
+    min-inline-size: 0;
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: 10px;
+  }
+  .ws-media-art {
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: var(--surface-low);
+  }
+  .ws-media-art > * {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+  }
+  .ws-footprint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    background: var(--surface);
+    padding: clamp(14px, 2.4vw, 30px);
+    border-radius: var(--radius-lg);
+  }
+  .ws-footprint > div:first-child {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    overflow-wrap: anywhere;
+    min-inline-size: 0;
+    font-size: var(--text-lg);
+  }
+  .ws-footprint-items {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 1 1 320px;
+    max-inline-size: 580px;
+  }
+  .ws-footprint-items button {
+    display: grid;
+    gap: 4px;
+    text-align: center;
+    justify-items: center;
+    background: transparent;
+    min-width: 0;
+    padding: 10px 4px;
+    border-radius: var(--radius-md);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    border: none;
+  }
+  .ws-footprint-items button:hover {
+    background: var(--surface-low);
+  }
+  .ws-footprint-items strong {
+    font-size: var(--text-lg);
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 760px) {
+    .ws-split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ws-page-tools,
+    .ws-filters {
+      margin-inline-start: 0;
+    }
+    .ws-page-header h1,
+    .ws-hero-copy h1 {
+      font-size: var(--text-xl);
+    }
+    .ws-detail-hero {
+      flex-wrap: wrap;
+    }
+  }
+}
+@layer ws.ui {
+  .ws-segmented {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .ws-segmented .ws-tabs {
+    background: var(--surface-high);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 6%);
+  }
+  .ws-segmented .ws-tab {
+    padding-inline: clamp(10px, 1.4vw, 20px);
+  }
+  .ws-segmented .ws-indicator {
+    background: var(--surface);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+  }
+  .ws-control.ws-select.ws-filter-pill {
+    background: var(--surface);
+    border-radius: var(--radius-pill);
+    max-inline-size: 100%;
+  }
+  .ws-art {
+    --pigment: var(--art-slate);
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    inline-size: 100%;
+    block-size: 100%;
+    aspect-ratio: 1;
+    border-radius: inherit;
+    color: var(--art-paper);
+    background: linear-gradient(
+      150deg,
+      color-mix(in srgb, var(--pigment) 84%, var(--art-paper)),
+      var(--pigment) 45%,
+      var(--art-ink)
+    );
+    user-select: none;
+  }
+  .ws-art[data-ink='forest'] {
+    --pigment: var(--art-forest);
+  }
+  .ws-art[data-ink='walnut'] {
+    --pigment: var(--art-walnut);
+  }
+  .ws-art[data-ink='indigo'] {
+    --pigment: var(--art-indigo);
+  }
+  .ws-art[data-ink='olive'] {
+    --pigment: var(--art-olive);
+  }
+  .ws-art[data-ink='oak'] {
+    --pigment: var(--art-oak);
+  }
+  .ws-art.ws-art-favorite {
+    background:
+      radial-gradient(ellipse at 18% 0%, var(--sunset-hill), transparent 62%),
+      linear-gradient(140deg, var(--art-clay), var(--art-garnet));
+  }
+  .ws-art > svg {
+    inline-size: 100%;
+    block-size: 100%;
+  }
+  .ws-book-cover {
+    display: block;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    inline-size: var(--book-width-in-frame, 100%);
+    aspect-ratio: 2/3;
+    border-radius: var(--radius-sm) var(--radius-md) var(--radius-md) var(--radius-sm);
+    background: var(--surface-low);
+    box-shadow: var(--book-shadow);
+  }
+  .ws-book-cover::after {
+    position: absolute;
+    content: '';
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      rgb(255 255 255 / 22%),
+      rgb(0 0 0 / 16%) 2%,
+      transparent 5%,
+      rgb(0 0 0 / 14%) 6%,
+      rgb(255 255 255 / 17%) 6.6%,
+      transparent 8%
+    );
+    pointer-events: none;
+  }
+  .ws-book-cover > img {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+  .ws-art-book {
+    container-type: inline-size;
+    aspect-ratio: 2/3;
+    align-items: start;
+    justify-items: start;
+    grid-template-rows: 1fr auto auto;
+    padding: 14% 10% 11% 15%;
+    text-align: start;
+    background: linear-gradient(
+      155deg,
+      var(--pigment),
+      color-mix(in srgb, var(--pigment) 30%, var(--art-ink))
+    );
+  }
+  .ws-art .ws-book-etch {
+    opacity: 0.58;
+    block-size: auto;
+    margin-block-end: 12%;
+  }
+  .ws-book-title,
+  .ws-book-author {
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    font-family: var(--font-serif);
+  }
+  .ws-book-title {
+    font-size: clamp(var(--text-xs), 16cqi, var(--text-2xl));
+    font-weight: 600;
+    letter-spacing: 0.055em;
+    line-height: 1.4;
+    -webkit-line-clamp: 3;
+  }
+  .ws-book-author {
+    font-size: clamp(var(--text-xs), 9cqi, var(--text-md));
+    letter-spacing: 0.07em;
+    -webkit-line-clamp: 1;
+  }
+  .ws-book-progress {
+    position: absolute;
+    inset: auto 0 0;
+    block-size: var(--spacing);
+    background: rgb(0 0 0 / 32%);
+  }
+  .ws-book-progress > span {
+    display: block;
+    block-size: 100%;
+    background: var(--accent);
+  }
+  .ws-book-badge {
+    position: absolute;
+    inset: auto 10px 12px auto;
+    inline-size: var(--control-sm);
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    background: rgb(20 19 17 / 78%);
+    color: var(--art-paper);
+    border-radius: 50%;
+  }
+}

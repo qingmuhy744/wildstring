@@ -27,14 +27,15 @@ for (const theme of ['light', 'dark'] as const) {
             height,
             fontSize,
             borderRadius,
+            pill: el.classList.contains('ws-filter-pill'),
             square: !el.hasAttribute('data-icon-only') || width === height,
           };
         }),
       );
       const sizes = { sm: [32, '12px'], md: [38, '13px'], lg: [44, '14px'] };
-      for (const { size, height, fontSize, borderRadius, square } of controls) {
+      for (const { size, height, fontSize, borderRadius, square, pill } of controls) {
         expect([height, fontSize]).toEqual(sizes[size as keyof typeof sizes]);
-        expect(borderRadius).toBe(controls[0].borderRadius);
+        expect(borderRadius).toBe(pill ? '999px' : controls[0].borderRadius);
         expect(square).toBeTruthy();
       }
       await page.screenshot({ path: info.outputPath('kit-' + width + '-' + theme + '.png') });
@@ -204,3 +205,63 @@ for (const reduced of [false, true]) {
     await assertLayoutInvariants(page);
   });
 }
+
+test('暖色页面的文字、元数据与纸封在合成表面保持可读', async ({ page }, info) => {
+  await page.goto('/__ui-kit/');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.getByRole('tab', { name: theme === 'light' ? '浅色' : '深色' }).click();
+    await expectRenderedTheme(page, theme);
+    const media = page.locator('.ws-kit-media');
+    await expect(media.locator('.ws-book-cover')).toHaveCount(2);
+    const failures = await media.evaluate((root) => {
+      const style = getComputedStyle(root);
+      const pixel = document.createElement('canvas').getContext('2d')!;
+      const rgb = (name: string) => {
+        const color = style.getPropertyValue('--' + name).trim();
+        if (!CSS.supports('color', color)) throw new Error(name);
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        return Array.from(pixel.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      };
+      const lum = (channels: number[]) =>
+        channels.reduce((total, c, i) => {
+          const s = c / 255;
+          return (
+            total +
+            [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)
+          );
+        }, 0) + 0.05;
+      const errors: string[] = [];
+      function compare(ink: string, surface: string, back = rgb(surface)) {
+        const r = lum(rgb(ink)) / lum(back);
+        if (Math.max(r, 1 / r) < 4.5) errors.push(ink + ' / ' + surface);
+      }
+      for (const surface of ['bg', 'surface', 'surface-high', 'surface-low']) {
+        for (const ink of ['text', 'muted', 'accent-text']) {
+          compare(ink, surface);
+          if (surface === 'bg' || surface === 'surface')
+            compare(
+              ink,
+              surface + ' + glow',
+              rgb(surface).map((v, i) => v * 0.92 + rgb('accent')[i] * 0.08),
+            );
+        }
+      }
+      for (const pigment of ['forest', 'slate', 'indigo', 'olive', 'walnut', 'oak'])
+        compare('art-paper', 'art-' + pigment);
+      compare('on-accent', 'accent');
+      compare('on-accent-container', 'accent-container');
+      for (const cover of root.querySelectorAll('.ws-book-cover, .ws-media-art')) {
+        const { width, height } = cover.getBoundingClientRect();
+        if (
+          width <= 0 ||
+          Math.abs(height - width * (cover.matches('.ws-book-cover') ? 1.5 : 1)) > 1
+        )
+          errors.push(cover.className);
+      }
+      return errors;
+    });
+    expect(failures).toEqual([]);
+    await media.screenshot({ path: info.outputPath('media-' + theme + '.png') });
+  }
+});
