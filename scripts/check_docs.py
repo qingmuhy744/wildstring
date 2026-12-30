@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -131,7 +132,7 @@ def check_links(files: list[Path]) -> tuple[list[str], int, int]:
     return problems, total_links, anchor_links
 
 
-def check_states(files: list[Path]) -> list[str]:
+def check_states(files: list[Path], *, landing: bool = False) -> list[str]:
     problems = []
     for path in files:
         relative = path.relative_to(ROOT)
@@ -139,6 +140,10 @@ def check_states(files: list[Path]) -> list[str]:
         if relative.parent == Path("docs/plans") and path.name != "README.md":
             if not lines or not PLAN_STATUS.fullmatch(lines[0]):
                 problems.append(f"{relative}:1: expected a valid plan state on the first line")
+            elif lines[0].startswith("状态：已交付于") or (landing and lines[0] == "状态：已实施"):
+                problems.append(
+                    f"{relative}:1: remove completed plan in its delivery PR; keep history in Git"
+                )
         for index, line in enumerate(lines):
             if line == "状态：归档，不代表现行实现。":
                 problems.append(f"{relative}:{index + 1}: use the complete archived-guide header")
@@ -163,7 +168,11 @@ def check_states(files: list[Path]) -> list[str]:
 def main() -> int:
     files = markdown_files()
     link_problems, total_links, anchor_links = check_links(files)
-    problems = link_problems + check_states(files)
+    landing = (
+        os.environ.get("GITHUB_BASE_REF") == "main"
+        or os.environ.get("GITHUB_REF") == "refs/heads/main"
+    )
+    problems = link_problems + check_states(files, landing=landing)
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
