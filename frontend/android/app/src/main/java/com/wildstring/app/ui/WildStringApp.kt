@@ -867,7 +867,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val contentScreen: @Composable (Boolean) -> Unit = { assistant ->
             val readingBook = !assistant && state.tab == "books" && state.readingBook
             Box(
-                Modifier.fillMaxSize().background(Background).then(
+                Modifier.fillMaxSize().then(
                     if (readingBook) Modifier
                     else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                 ),
@@ -974,7 +974,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     }
                                 }
                                 LibraryNavDisplay(navigation, motionAllowed, vm::back, radio = {
-                                    Column(Modifier.fillMaxSize().background(Background)) {
+                                    Column(Modifier.fillMaxSize()) {
                                         catalogHeader(state)
                                         PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize(),
                                             foreground = it == page && destination == LibraryLayer.Browser)
@@ -1014,7 +1014,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         state.tab == "library" && state.collection == null
                                     val pullRefresh = rememberPullToRefreshState()
                                     val viewports = rememberSaveableStateHolder()
-                                    Column(Modifier.fillMaxSize().background(Background)) {
+                                    Column(Modifier.fillMaxSize()) {
                                         if (selection != null) {
                                             val count = selection.count(state.total)
                                             fun useTracks(accept: suspend (List<Track>) -> Unit) {
@@ -1304,6 +1304,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         settings = settingsScreen,
                         assistant = { contentScreen(true) },
                         browser = { contentScreen(false) },
+                        assistantOnRail = rail,
                     )
                 }
                 BackHandler(enabled = destination == LibraryLayer.Browser && selectedTracks != null, onBack = ::exitTrackSelection)

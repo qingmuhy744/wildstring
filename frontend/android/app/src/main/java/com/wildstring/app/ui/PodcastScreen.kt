@@ -152,7 +152,7 @@ fun PodcastChannelPage(
     LaunchedEffect(owner, selectedId, selectedId in browser.loadedDetails) { selectedId?.let(vm.podcastBrowser::ensureDetail) }
     val pageNotice by vm.podcastProgress.pageNotice.collectAsStateWithLifecycle()
 
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
             Row(Modifier.fillMaxSize().testTag(if (split) "podcast-two-pane" else "podcast-single-pane")) {
@@ -206,7 +206,7 @@ fun PodcastChannelPage(
                             }
                         }
                         entry<RadioPane.Publisher>(clazzContentKey = { it.contentKey }) { entry ->
-                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                                 PodcastPublisherPage(vm, entry.publisher, onBack = vm::back, onSelect = { vm.openPodcast(it.id) })
                             }
                         }
@@ -216,7 +216,7 @@ fun PodcastChannelPage(
                                 ?: PodcastSummary(id, state.current?.takeIf { it.podcast?.podcastId == id }?.album
                                     ?: stringResource(R.string.pod_scr_episodes_fallback), feedUrl = "")
                             val detailLoading = browser.owner != owner || id !in browser.loadedDetails || id in browser.loadingDetails
-                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                                 pageStates.SaveableStateProvider("detail:${selectedPodcast.id}") {
                                     PodcastDetailView(
                                         vm = vm,

@@ -1,18 +1,17 @@
 package com.wildstring.app.ui
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
@@ -25,6 +24,21 @@ import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.compose.NavigationBackHandler
 import com.wildstring.app.ui.designsystem.WildStringMotion
+import com.wildstring.app.ui.designsystem.WildStringMotion.pushPage
+
+/** Paint before the destination applies its own width limit, insets or loading state. */
+@Composable
+internal fun PageCanvas(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.background,
+    content: @Composable () -> Unit,
+) {
+    // Preserve the destination constraints supplied by NavDisplay, including split panes.
+    Box(modifier.fillMaxSize().background(containerColor), propagateMinConstraints = true) { content() }
+}
+
+@Composable
+internal fun pageDirection() = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
 
 /** Give each tab its own saveable entry decorator. Removing a tab from the visible path
  * must not pop its details or discard its list positions. */
@@ -54,7 +68,11 @@ internal fun LibraryNavDisplay(
     }
     val start = entries.getValue("search")
     val path = if (navigation.selected == "search") start else start + entries.getValue(navigation.selected)
-    PageDisplay(path, motion, navigation.layers.last() == LibraryLayer.Browser, onBack)
+    // Change the display identity, not the decorated entries. Selecting a peer
+    // must never turn the start tab's back path into a push/pop animation.
+    key(navigation.selected) {
+        PageDisplay(path, motion, navigation.layers.last() == LibraryLayer.Browser, onBack)
+    }
 }
 
 /** The rail and bottom bar stay outside the catalog transition. The assistant and settings
@@ -67,6 +85,7 @@ internal fun LibraryScreenDisplay(
     settings: @Composable (LibraryLayer.Settings) -> Unit,
     assistant: @Composable () -> Unit,
     browser: @Composable () -> Unit,
+    assistantOnRail: Boolean = false,
 ) {
     val showSettings by rememberUpdatedState(settings)
     val showAssistant by rememberUpdatedState(assistant)
@@ -89,7 +108,9 @@ internal fun LibraryScreenDisplay(
             if (path.last().contentKey == "settings") SettingsScene(path, navigation) else null
         }
     }
-    PageDisplay(entries, motion, navigation.layers.last() is LibraryLayer.Screen, onBack, listOf(settingsStrategy))
+    key(assistantOnRail && LibraryLayer.Assistant in navigation.layers) {
+        PageDisplay(entries, motion, navigation.layers.last() is LibraryLayer.Screen, onBack, listOf(settingsStrategy))
+    }
 }
 
 /** NavDisplay starts its outgoing animation one frame after the pop. Include the source
@@ -104,18 +125,15 @@ private data class SettingsScene(
     override val previousEntries = path.dropLast(1)
     override val content: @Composable () -> Unit = {
         val scope = LocalNavAnimatedContentScope.current
-        val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
-        val distance = with(LocalDensity.current) { 20.dp.roundToPx() } * direction
-        val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
-        val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-        Box(Modifier.fillMaxSize()) {
+        val direction = pageDirection()
+        PageCanvas(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             if (navigation.screen !is LibraryLayer.Settings || scope.transition.currentState != EnterExitState.Visible) {
                 CompositionLocalProvider(LocalPlayerTransition provides null) { previousEntries.last().Content() }
             }
             val foreground = with(scope) {
                 Modifier.fillMaxSize().animateEnterExit(
-                    enter = slideInHorizontally(spatial) { distance } + fadeIn(effects),
-                    exit = slideOutHorizontally(spatial) { distance } + fadeOut(effects),
+                    enter = WildStringMotion.pageIn(direction),
+                    exit = WildStringMotion.pageOut(direction),
                 )
             }
             Box(foreground) { path.last().Content() }
@@ -131,22 +149,24 @@ internal fun <T : Any> PageDisplay(
     onBack: () -> Unit,
     strategies: List<SceneStrategy<T>> = emptyList(),
 ) {
-    val scene = rememberSceneState(entries, sceneStrategies = strategies, onBack = onBack)
+    val pages = entries.map { entry ->
+        NavEntry(navEntry = entry) {
+            val colors = MaterialTheme.colorScheme
+            val color = if (entry.contentKey == "settings") colors.surfaceContainerLow else colors.background
+            PageCanvas(containerColor = color) { entry.Content() }
+        }
+    }
+    val scene = rememberSceneState(pages, sceneStrategies = strategies, onBack = onBack)
     val events = rememberNavigationEventState(scene)
     NavigationBackHandler(
         state = events,
         isBackEnabled = foreground && scene.previousScenes.isNotEmpty(),
         onBackCompleted = onBack,
     )
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
-    val distance = with(LocalDensity.current) { 20.dp.roundToPx() } * direction
-    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    fun pop(key: Any) = EnterTransition.None togetherWith when {
-        !motion || key == "settings" -> ExitTransition.None
-        key == "assistant" -> slideOutHorizontally(WildStringMotion.pageExit) { direction * it }
-        else -> slideOutHorizontally(spatial) { distance } + fadeOut(effects)
-    }
+    val direction = pageDirection()
+    // SettingsScene draws its own moving child to keep its return destination stationary.
+    fun pop(key: Any) = if (!motion || key == "settings") WildStringMotion.instantPage()
+        else WildStringMotion.popPage(direction)
     // With motion disabled mount the new scene immediately, including its semantics.
     key(if (motion) null else scene.currentScene.key) {
         NavDisplay(
@@ -154,12 +174,8 @@ internal fun <T : Any> PageDisplay(
             navigationEventState = events,
             modifier = Modifier.fillMaxSize().clipToBounds(),
             transitionSpec = {
-                val enter = when {
-                    !motion || targetState.key == "settings" -> EnterTransition.None
-                    targetState.key == "assistant" -> slideInHorizontally(WildStringMotion.pageEnter) { direction * it }
-                    else -> slideInHorizontally(spatial) { distance } + fadeIn(effects)
-                }
-                enter togetherWith ExitTransition.KeepUntilTransitionsFinished
+                if (!motion || targetState.key == "settings") WildStringMotion.instantPage()
+                else pushPage(direction)
             },
             popTransitionSpec = { pop(initialState.key) },
             predictivePopTransitionSpec = { pop(initialState.key) },

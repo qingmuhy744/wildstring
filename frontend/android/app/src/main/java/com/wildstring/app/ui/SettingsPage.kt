@@ -3,8 +3,9 @@ package com.wildstring.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import com.wildstring.app.ui.designsystem.WildStringMotion
+import com.wildstring.app.ui.designsystem.WildStringMotion.pushPage
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,9 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,30 +30,21 @@ internal fun <T> SettingsTransition(
     motion: Boolean,
     isDetail: (T) -> Boolean,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable (T) -> Unit,
 ) {
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
-    val distance = with(LocalDensity.current) { 20.dp.roundToPx() } * direction
-    val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val direction = pageDirection()
     AnimatedContent(target, modifier = modifier, transitionSpec = {
         val opening = isDetail(targetState)
         val transform = when {
-            !motion -> EnterTransition.None togetherWith ExitTransition.None
-            opening -> {
-                val slide = if (isDetail(initialState)) EnterTransition.None
-                    else slideInHorizontally(slideSpec) { distance }
-                (fadeIn(fadeSpec) + slide) togetherWith
-                    ExitTransition.KeepUntilTransitionsFinished
-            }
-            else -> EnterTransition.None togetherWith
-                (fadeOut(fadeSpec) +
-                    slideOutHorizontally(slideSpec) { distance })
+            !motion || opening == isDetail(initialState) -> WildStringMotion.instantPage()
+            opening -> pushPage(direction)
+            else -> WildStringMotion.popPage(direction)
         }
         transform.targetContentZIndex = if (opening) 1f else -1f
         transform.using(null)
     }, label = "settings-navigation") { page ->
-        if (motion || page == target) content(page)
+        if (motion || page == target) PageCanvas(containerColor = containerColor) { content(page) }
     }
 }
 
@@ -85,10 +74,7 @@ internal fun <T> SettingsTransition(
         },
         topBar = {
             TopAppBar(title = {
-                if (sidebar != null) Text(title)
-                else SettingsTransition(section, motion, isDetail = { it != null }) { page ->
-                    Text(page?.let { stringResource(it.title) } ?: title, Modifier.fillMaxWidth().background(surface))
-                }
+                Text(if (sidebar == null && section != null) stringResource(section.title) else title)
             }, navigationIcon = {
                 IconButton({ if (backEnabled) back() }, Modifier.testTag("settings-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             }, windowInsets = WindowInsets(0, 0, 0, 0),
@@ -106,7 +92,7 @@ internal fun <T> SettingsTransition(
                 modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds()) { displayed ->
                 pages.SaveableStateProvider(displayed?.name ?: "home") {
                     Box(
-                        Modifier.fillMaxSize().background(surface).verticalScroll(rememberScrollState(), overscrollEffect = null),
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null),
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Column(

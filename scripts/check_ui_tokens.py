@@ -16,10 +16,11 @@ ANDROID = Path("frontend/android/app/src/main")
 
 # Each definition site owns exactly one token family.
 DESIGN = "java/com/wildstring/app/ui/designsystem"
+MOTION = f"{DESIGN}/WildStringMotion.kt"
 DEFINITIONS = {
     f"{DESIGN}/WildStringColors.kt": {"Color"},
     f"{DESIGN}/WildStringShapes.kt": {"RoundedCornerShape"},
-    f"{DESIGN}/WildStringMotion.kt": {"tween", "spring"},
+    MOTION: {"tween", "spring"},
 }
 
 # Mask Kotlin strings, character literals and comments, preserving diagnostic line numbers.
@@ -29,6 +30,10 @@ CALLS = "RoundedCornerShape|Color|tween|spring|height|requiredHeight"
 
 def kotlin_findings(file: str, text: str):
     text = NON_CODE.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
+    # This is a property, not a call. Match imports too, including aliases.
+    if file != MOTION:
+        for match in re.finditer(r"\bKeepUntilTransitionsFinished\b", text):
+            yield file, text.count("\n", 0, match.start()) + 1, match[0]
     aliases = {
         alias: name
         for name, alias in re.findall(rf"\bimport\s+[\w.]+\.({CALLS})\s+as\s+(\w+)", text)

@@ -31,6 +31,15 @@ internal object WildStringMotion {
     val artworkFadeMillis: Int
         @Composable get() = if (MaterialTheme.motionScheme === reduced) 0 else 180
 
+    // Only a solid foreground may keep its source behind it. Pop reveals a
+    // stationary parent, and peer destinations replace each other immediately.
+    fun instantPage() = EnterTransition.None togetherWith ExitTransition.None
+    fun pageIn(direction: Int) = slideInHorizontally(pageEnter) { direction * it }
+    fun pageOut(direction: Int) = slideOutHorizontally(pageExit) { direction * it }
+    fun AnimatedContentTransitionScope<*>.pushPage(direction: Int) =
+        pageIn(direction) togetherWith ExitTransition.KeepUntilTransitionsFinished
+    fun popPage(direction: Int) = EnterTransition.None togetherWith pageOut(direction)
+
     val pageEnter = tween<IntOffset>(StageMs, easing = FastOutSlowInEasing)
     val pageExit = tween<IntOffset>(200, easing = FastOutSlowInEasing)
     val stage = tween<Float>(StageMs, easing = FastOutSlowInEasing)
