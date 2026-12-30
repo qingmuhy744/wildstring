@@ -1906,6 +1906,7 @@ export function Bookshelf({
               <>
                 <select
                   className="book-upload-target"
+                  title={uploadTarget?.name}
                   aria-label={t('sharing.destination')}
                   value={uploadTarget?.id ?? ''}
                   disabled={pending}
