@@ -1,10 +1,10 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
 import { EditHistory } from './edit-history';
 import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { splitMultiValue } from './metadata-parser';
 import { useTranslation } from 'react-i18next';
 import {
@@ -68,7 +68,6 @@ export function AlbumEditor({
   onClose: () => void;
   onSaved: (savedAlbumId?: string) => Promise<void> | void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [record, setRecord] = useState<AlbumMetadataRecord | null>(null);
@@ -109,8 +108,6 @@ export function AlbumEditor({
     coverScope?.kind === 'recheck' ||
     (coverScope?.kind === 'confirm' && !coverScope.changed);
   const [existingFailed, setExistingFailed] = useState(false);
-
-  useEffect(() => openModalDialog(dialog.current), []);
 
   useEffect(() => {
     let active = true;
@@ -486,21 +483,15 @@ export function AlbumEditor({
   }
 
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="playlist-editor album-editor-dialog scroll-dialog"
       aria-label={t('albumEditor.title')}
-      onCancel={(e) => {
-        e.preventDefault();
-        closeEditor();
-      }}
+      title={t('albumEditor.title')}
+      closeLabel={t('albumEditor.closeAria')}
+      onClose={closeEditor}
+      closeDisabled={saving}
     >
-      <DialogTitleBar
-        title={t('albumEditor.title')}
-        closeLabel={t('albumEditor.closeAria')}
-        onClose={closeEditor}
-        disabled={saving}
-      />
       <div className="scroll-dialog-header">
         <p className="ellipsis" title={initialTitle || record?.primary_title}>
           {initialTitle || record?.primary_title || albumId}
@@ -599,7 +590,7 @@ export function AlbumEditor({
                     }}
                   />
 
-                  <div className="album-cover-actions">
+                  <ControlRow size="lg" className="album-cover-actions">
                     <button
                       type="button"
                       className="text-button"
@@ -633,7 +624,7 @@ export function AlbumEditor({
                         <Icon name="remove" /> {t('albumEditor.removeCover')}
                       </button>
                     )}
-                  </div>
+                  </ControlRow>
 
                   <label className="sidecar-checkbox-label">
                     <input
@@ -868,7 +859,7 @@ export function AlbumEditor({
                     })}
                   />
                 ))}
-                <div className="edit-recovery-actions">
+                <ControlRow size="lg" className="edit-recovery-actions">
                   {latest && (
                     <>
                       {tracksChangedInDraft && (
@@ -909,7 +900,7 @@ export function AlbumEditor({
                   >
                     {t('editRecovery.discard')}
                   </button>
-                </div>
+                </ControlRow>
               </>
             )}
           </RecoveryPanel>
@@ -960,6 +951,6 @@ export function AlbumEditor({
           )}
         </div>
       )}
-    </dialog>
+    </ModalShell>
   );
 }

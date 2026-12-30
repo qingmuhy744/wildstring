@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef } from 'react';
+import { ControlRow } from './ui/controls';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Track } from './api';
 import { Cover } from './cover';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export type TrackFilter = 'tag' | 'genre' | 'label';
 
@@ -32,9 +32,7 @@ export function TrackInfoDialog({
   onEdit?: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  useEffect(() => openModalDialog(dialog.current), []);
   const dates = [
     ['metadataEditor.fieldReleaseDate', track.release_date],
     ['metadataEditor.fieldOriginalDate', track.original_date],
@@ -53,23 +51,15 @@ export function TrackInfoDialog({
     track.description;
   const hasCredits = creditRoles.some(([, field]) => track[field]?.length);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="modal-dialog scroll-dialog track-info-dialog"
       aria-labelledby={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
+      title={t('trackInfo.title')}
+      titleId={title}
+      closeLabel={t('trackInfo.close')}
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={t('trackInfo.title')}
-        titleId={title}
-        closeLabel={t('trackInfo.close')}
-        onClose={onClose}
-      />
-
       <div className="scroll-dialog-body track-info-content">
         <div className="track-info-heading">
           <Cover trackId={track.id} title={track.title} source={track.cover_url} />
@@ -157,12 +147,12 @@ export function TrackInfoDialog({
         )}
       </div>
       {onEdit && (
-        <footer className="scroll-dialog-footer track-info-footer">
+        <ControlRow as="footer" className="scroll-dialog-footer track-info-footer">
           <button type="button" onClick={onEdit}>
             {t('trackActions.editTrack')}
           </button>
-        </footer>
+        </ControlRow>
       )}
-    </dialog>
+    </ModalShell>
   );
 }

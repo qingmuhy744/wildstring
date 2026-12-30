@@ -1,7 +1,8 @@
+import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Menu } from '@base-ui/react/menu';
+import { Menu, MenuSurface, ModalShell } from './ui/overlays';
 import { Cover } from './cover';
 import { Icon } from './icons';
 import { api, artist, NetworkError, type Track } from './api';
@@ -11,9 +12,7 @@ import { EditHistory } from './edit-history';
 import { LyricsEditor } from './lyrics-editor';
 import { splitMultiValue } from './metadata-parser';
 import type { Player } from './player';
-import { DialogTitleBar } from './dialog-title-bar';
 import './metadata-editor.css';
-import { openModalDialog } from './modal-dialog';
 import {
   changedFields,
   conflictGroups,
@@ -170,7 +169,6 @@ export function MetadataEditor({
   const editing = tab === 'metadata' && panel === 'edit';
   const [compare, setCompare] = useState(false);
   const [confirmation, setConfirmation] = useState<'exit' | 'reset'>();
-  const confirmDialog = useRef<HTMLDialogElement>(null);
   const confirmTitle = useId();
   const fieldPrefix = useId();
   const lastField = useRef<HTMLElement | null>(null);
@@ -184,9 +182,6 @@ export function MetadataEditor({
   const [choices, setChoices] = useState<Choices>({});
   const [checkAgain, setCheckAgain] = useState<() => void>();
   const [lyricsState, setLyricsState] = useState({ dirty: false, busy: false });
-  useLayoutEffect(() => {
-    if (confirmation) return openModalDialog(confirmDialog.current);
-  }, [confirmation]);
   useLayoutEffect(() => {
     scrollBody.current!.scrollTop = editing ? editScroll.current : 0;
   }, [tab, panel]);
@@ -271,11 +266,9 @@ export function MetadataEditor({
       });
   }
   useEffect(() => {
-    const closeDialog = openModalDialog(dialog.current);
     load();
     return () => {
       request.current?.abort();
-      closeDialog();
     };
   }, [track.id]);
   const overrides: Record<string, unknown> = Object.fromEntries(
@@ -590,23 +583,18 @@ export function MetadataEditor({
   }
 
   return (
-    <dialog
+    <ModalShell
+      layout="custom"
       className="metadata-editor playlist-editor scroll-dialog"
       data-editing={editing && (!!record || !error)}
       data-compare={compare}
       ref={dialog}
       aria-label={t('metadataEditor.dialogAria')}
-      onCancel={(event) => {
-        event.preventDefault();
-        closeEditor();
-      }}
+      title={t('metadataEditor.heading')}
+      closeLabel={t('metadataEditor.closeAria')}
+      closeDisabled={busy || lyricsState.busy}
+      onClose={closeEditor}
     >
-      <DialogTitleBar
-        title={t('metadataEditor.heading')}
-        closeLabel={t('metadataEditor.closeAria')}
-        disabled={busy || lyricsState.busy}
-        onClose={closeEditor}
-      />
       <div className="scroll-dialog-header song-header">
         <div className="song-identity">
           <Cover trackId={track.id} title={track.title} source={track.cover_url} />
@@ -642,7 +630,7 @@ export function MetadataEditor({
             </div>
           )}
         </div>
-        <div className="song-toolbar">
+        <ControlRow className="song-toolbar">
           <nav aria-label={t('metadataEditor.tabsAria')}>
             <button
               disabled={formBusy || lyricsState.busy}
@@ -667,7 +655,7 @@ export function MetadataEditor({
             </button>
           </nav>
           {editing && record && (
-            <div className="song-tools">
+            <ControlRow size="md" className="song-tools">
               <button
                 type="button"
                 disabled={locked}
@@ -682,57 +670,55 @@ export function MetadataEditor({
                   <Icon name="more" />
                 </Menu.Trigger>
                 <Menu.Portal container={dialog}>
-                  <Menu.Positioner className="menu-positioner" align="end" sideOffset={4}>
-                    <Menu.Popup className="row-action-menu song-menu">
-                      {record.source_stem && record.source_stem !== values.title && (
-                        <Menu.Item
-                          nativeButton
-                          render={<button type="button" />}
-                          title={record.source_stem}
-                          onClick={() => {
-                            setField('title', record.source_stem!);
-                            document.getElementById(fieldPrefix + 'title')?.focus();
-                          }}
-                        >
-                          {t('metadataEditor.fillFromFilename')}
-                        </Menu.Item>
-                      )}
-                      {originalCode && (
-                        <Menu.Item
-                          nativeButton
-                          render={<button type="button" />}
-                          onClick={() => {
-                            setField('track_number', String(Number(originalCode[1])));
-                            document.getElementById(fieldPrefix + 'track_number')?.focus();
-                          }}
-                        >
-                          {t('metadataEditor.fillFromOriginalCode', {
-                            number: Number(originalCode[1]),
-                          })}
-                        </Menu.Item>
-                      )}
+                  <MenuSurface className="song-menu">
+                    {record.source_stem && record.source_stem !== values.title && (
                       <Menu.Item
                         nativeButton
                         render={<button type="button" />}
-                        onClick={() => setShowFileInfo(true)}
+                        title={record.source_stem}
+                        onClick={() => {
+                          setField('title', record.source_stem!);
+                          document.getElementById(fieldPrefix + 'title')?.focus();
+                        }}
                       >
-                        {t('metadataEditor.viewFileAttributes')}
+                        {t('metadataEditor.fillFromFilename')}
                       </Menu.Item>
+                    )}
+                    {originalCode && (
                       <Menu.Item
                         nativeButton
                         render={<button type="button" />}
-                        disabled={!overridden.length}
-                        onClick={() => setConfirmation('reset')}
+                        onClick={() => {
+                          setField('track_number', String(Number(originalCode[1])));
+                          document.getElementById(fieldPrefix + 'track_number')?.focus();
+                        }}
                       >
-                        {t('metadataEditor.useAllFileValues')}
+                        {t('metadataEditor.fillFromOriginalCode', {
+                          number: Number(originalCode[1]),
+                        })}
                       </Menu.Item>
-                    </Menu.Popup>
-                  </Menu.Positioner>
+                    )}
+                    <Menu.Item
+                      nativeButton
+                      render={<button type="button" />}
+                      onClick={() => setShowFileInfo(true)}
+                    >
+                      {t('metadataEditor.viewFileAttributes')}
+                    </Menu.Item>
+                    <Menu.Item
+                      nativeButton
+                      render={<button type="button" />}
+                      disabled={!overridden.length}
+                      onClick={() => setConfirmation('reset')}
+                    >
+                      {t('metadataEditor.useAllFileValues')}
+                    </Menu.Item>
+                  </MenuSurface>
                 </Menu.Portal>
               </Menu.Root>
-            </div>
+            </ControlRow>
           )}
-        </div>
+        </ControlRow>
       </div>
       <div className="scroll-dialog-body" ref={scrollBody}>
         {tab === 'history' && record && (
@@ -882,7 +868,7 @@ export function MetadataEditor({
                     choices={choices}
                     onChoice={(key, choice) => setChoices({ ...choices, [key]: choice })}
                   />
-                  <div className="edit-recovery-actions">
+                  <ControlRow size="lg" className="edit-recovery-actions">
                     <button
                       type="button"
                       className="primary"
@@ -894,7 +880,7 @@ export function MetadataEditor({
                     <button type="button" disabled={formBusy} onClick={discardDraft}>
                       {t('editRecovery.discard')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </>
               )}
             </RecoveryPanel>
@@ -909,7 +895,7 @@ export function MetadataEditor({
         />
       </div>
       {tab === 'metadata' && record && (
-        <div className="editor-footer scroll-dialog-footer">
+        <ControlRow size="lg" className="editor-footer scroll-dialog-footer">
           {error && (
             <p className="error" role="alert">
               {error}{' '}
@@ -948,33 +934,26 @@ export function MetadataEditor({
                   : t('metadataEditor.previewChanges')}
             </button>
           )}
-        </div>
+        </ControlRow>
       )}
       {confirmation && (
-        <dialog
+        <ModalShell
+          layout="custom"
           className="playlist-editor scroll-dialog song-confirm"
-          ref={confirmDialog}
           aria-labelledby={confirmTitle}
-          onCancel={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            setConfirmation(undefined);
-          }}
+          titleId={confirmTitle}
+          title={t(
+            confirmation === 'exit'
+              ? 'common.discardUnsavedChanges'
+              : 'metadataEditor.useAllFileValues',
+          )}
+          closeLabel={t('common.close')}
+          onClose={() => setConfirmation(undefined)}
         >
-          <DialogTitleBar
-            titleId={confirmTitle}
-            title={t(
-              confirmation === 'exit'
-                ? 'common.discardUnsavedChanges'
-                : 'metadataEditor.useAllFileValues',
-            )}
-            closeLabel={t('common.close')}
-            onClose={() => setConfirmation(undefined)}
-          />
           <div className="scroll-dialog-body">
             {t(confirmation === 'exit' ? 'metadataEditor.discardHint' : 'metadataEditor.resetHint')}
           </div>
-          <div className="editor-footer scroll-dialog-footer">
+          <ControlRow size="lg" className="editor-footer scroll-dialog-footer">
             <button data-initial-focus onClick={() => setConfirmation(undefined)}>
               {t('metadataEditor.keepEditing')}
             </button>
@@ -992,8 +971,8 @@ export function MetadataEditor({
             >
               {t(confirmation === 'exit' ? 'metadataEditor.discard' : 'metadataEditor.resetAll')}
             </button>
-          </div>
-        </dialog>
+          </ControlRow>
+        </ModalShell>
       )}
       {showFileInfo && (
         <TrackFileInfoDialog
@@ -1004,6 +983,6 @@ export function MetadataEditor({
           onRebound={discardDraft}
         />
       )}
-    </dialog>
+    </ModalShell>
   );
 }

@@ -1,10 +1,10 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { libraryQuery } from './podcast-libraries';
 import type { Space } from './sharing';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import './podcast-search.css';
 
 export interface OpmlFeed {
@@ -60,14 +60,11 @@ export function PodcastOpmlImportDialog({
   const [done, setDone] = useState(0);
   const [results, setResults] = useState<OpmlImportResult[] | null>(null);
   const cancelled = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     cancelled.current = false;
-    const close = openModalDialog(dialog.current);
     return () => {
       cancelled.current = true;
-      close();
     };
   }, []);
 
@@ -152,25 +149,17 @@ export function PodcastOpmlImportDialog({
   const failed = results?.filter((item) => item.status === 'failed').length ?? 0;
 
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="podcasts-modal podcast-opml-modal scroll-dialog"
       aria-labelledby="podcast-opml-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!importing) onClose();
-      }}
-      onClick={(event) => {
-        if (!importing && event.target === event.currentTarget) onClose();
-      }}
+      closedby="any"
+      title={t('podcastOpml.dialogTitle')}
+      titleId="podcast-opml-title"
+      closeLabel={t('podcastOpml.closeDialog')}
+      onClose={onClose}
+      closeDisabled={importing}
     >
-      <DialogTitleBar
-        title={t('podcastOpml.dialogTitle')}
-        titleId="podcast-opml-title"
-        closeLabel={t('podcastOpml.closeDialog')}
-        onClose={onClose}
-        disabled={importing}
-      />
       <div className="scroll-dialog-body">
         <p className="podcast-search-hint">
           {t(
@@ -293,7 +282,7 @@ export function PodcastOpmlImportDialog({
           </section>
         )}
       </div>
-      <footer className="modal-actions scroll-dialog-footer">
+      <ControlRow as="footer" className="modal-actions scroll-dialog-footer">
         {results && !importing ? (
           <button type="button" className="modal-submit-btn primary" onClick={onClose}>
             {t('podcastOpml.done')}
@@ -310,7 +299,7 @@ export function PodcastOpmlImportDialog({
               : t('podcastOpml.importSelected', { count: chosen.length })}
           </button>
         )}
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }

@@ -24,7 +24,7 @@
 .sidebar-settings input[type='checkbox'] {
   margin: 0;
   width: 1rem;
-  height: 1rem;
+  height: var(--icon-size);
   accent-color: var(--accent);
 }
 .sidebar-groups {
@@ -50,7 +50,7 @@
 .sidebar-groups .icon-button {
   flex: none;
   width: 36px;
-  height: 36px;
+  height: var(--control-md);
 }
 @container (min-width:35rem) {
   .sidebar-groups {

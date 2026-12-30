@@ -1,9 +1,9 @@
+import { ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import { Icon } from './icons';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export type FolderPickerPurpose = 'music_source' | 'music_managed' | 'book_source' | 'book_managed';
 
@@ -45,7 +45,6 @@ export function FolderPicker({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const pathRevision = useRef(0);
   const [listing, setListing] = useState<FolderListing | null>(null);
@@ -109,7 +108,6 @@ export function FolderPicker({
     },
     [purpose, t],
   );
-  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     void load(initialPath || undefined, true);
     return () => {
@@ -146,27 +144,19 @@ export function FolderPicker({
   }
   const parts = listing?.path?.split('/').filter(Boolean) || [];
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="server-folder-picker"
       aria-label={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (creating) return;
-        if (showCreate) setShowCreate(false);
-        else onClose();
-      }}
       onClick={(event) => {
         if (!creating && event.target === event.currentTarget) onClose();
       }}
+      title={title}
+      closeLabel={t('folderPicker.closeAria')}
+      onClose={onClose}
+      closeDisabled={creating}
+      onEscape={showCreate ? () => setShowCreate(false) : onClose}
     >
-      <DialogTitleBar
-        title={title}
-        closeLabel={t('folderPicker.closeAria')}
-        onClose={onClose}
-        disabled={creating}
-      />
-
       <div className="folder-picker-body">
         <p className="muted">{t('folderPicker.description')}</p>
         <div className="folder-path-entry">
@@ -250,14 +240,14 @@ export function FolderPicker({
                 disabled={creating}
               />
             </label>
-            <div className="folder-create-actions">
+            <ControlRow className="folder-create-actions">
               <button type="button" disabled={creating} onClick={() => setShowCreate(false)}>
                 {t('folderPicker.cancelCreate')}
               </button>
               <button className="primary" disabled={creating || !folderName.trim()}>
                 {creating ? t('folderPicker.creating') : t('folderPicker.createFolderBtn')}
               </button>
-            </div>
+            </ControlRow>
             {createError && (
               <p className="error" role="alert">
                 {createError}
@@ -315,7 +305,7 @@ export function FolderPicker({
           <span>{t('folderPicker.currentDirLabel')}</span>
           <span className="storage-path">{listing?.path || t('folderPicker.pleaseSelectDir')}</span>
         </div>
-        <div className="folder-picker-actions">
+        <ControlRow className="folder-picker-actions">
           <button type="button" disabled={creating} onClick={onClose}>
             {t('folderPicker.cancel')}
           </button>
@@ -329,8 +319,8 @@ export function FolderPicker({
           >
             {t('folderPicker.selectThisFolder')}
           </button>
-        </div>
+        </ControlRow>
       </footer>
-    </dialog>
+    </ModalShell>
   );
 }

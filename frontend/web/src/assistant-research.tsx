@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -103,17 +104,18 @@ export function SearchService() {
           <div className="workspace-form">
             <label>
               <HelpLabel hint="searchService">{t('assistantResearch.searchService')}</HelpLabel>
-              <select
+              <Select
                 aria-label={t('assistantResearch.searchServiceAriaLabel')}
                 value={provider}
-                onChange={(e) => {
-                  setProvider(e.target.value);
+                onValueChange={(selectedValue) => {
+                  setProvider(selectedValue);
                   setKey('');
                 }}
-              >
-                <option value="deepseek">{t('assistantResearch.serviceDeepseek')}</option>
-                <option value="tavily">{t('assistantResearch.serviceTavily')}</option>
-              </select>
+                items={[
+                  { value: 'deepseek', label: t('assistantResearch.serviceDeepseek') },
+                  { value: 'tavily', label: t('assistantResearch.serviceTavily') },
+                ]}
+              />
             </label>
             <label>
               <HelpLabel hint="savedSecret">{t('assistantResearch.searchApiKey')}</HelpLabel>
@@ -167,7 +169,7 @@ export function SearchService() {
           <p className="muted tnum">
             {t('assistantResearch.requestsTodayInfo', { count: search.value?.requests_today ?? 0 })}
           </p>
-          <div className="workspace-actions">
+          <ControlRow className="workspace-actions">
             <button className="primary" disabled={busy || !search.value}>
               {t('assistantResearch.saveSearchSettings')}
             </button>
@@ -187,7 +189,7 @@ export function SearchService() {
             >
               {t('assistantResearch.testSearchButton')}
             </button>
-          </div>
+          </ControlRow>
         </form>
       )}
     </section>
@@ -231,7 +233,7 @@ export function ResearchSettings() {
       <WorkspaceNotice error={error || memories.error || prefs.error} notice={notice} />
       <h2>{t('assistantResearch.memoryTitle')}</h2>
       <p className="muted">{t('assistantResearch.memoryDescription')}</p>
-      <div className="workspace-actions">
+      <ControlRow className="workspace-actions">
         <label>
           <input
             type="checkbox"
@@ -260,7 +262,7 @@ export function ResearchSettings() {
           />
           <HelpLabel hint="memory">{t('assistantResearch.useSavedMemories')}</HelpLabel>
         </label>
-      </div>
+      </ControlRow>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -278,7 +280,7 @@ export function ResearchSettings() {
             placeholder={t('assistantResearch.memoryPlaceholder')}
           />
         </label>
-        <div className="workspace-actions">
+        <ControlRow className="workspace-actions">
           <button className="primary" disabled={busy || !content.trim()}>
             {editing ? t('assistantResearch.updateMemory') : t('assistantResearch.saveMemory')}
           </button>
@@ -293,12 +295,12 @@ export function ResearchSettings() {
               {t('assistantResearch.cancelEdit')}
             </button>
           )}
-        </div>
+        </ControlRow>
       </form>
       {memories.value?.items.map((memory) => (
         <article className="workspace-row" key={memory.id}>
           <p>{memory.content}</p>
-          <div className="workspace-actions">
+          <ControlRow className="workspace-actions">
             <button
               disabled={busy}
               onClick={() => {
@@ -324,7 +326,7 @@ export function ResearchSettings() {
             >
               {t('assistantResearch.deleteMemory')}
             </button>
-          </div>
+          </ControlRow>
         </article>
       ))}
     </section>

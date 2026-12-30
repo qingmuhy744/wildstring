@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { ReviewTrack } from '../src/metadata-review';
-import { captureExperience, login, section, test } from './helpers';
+import { waitForEntrance, chooseOption, captureExperience, login, section, test } from './helpers';
 
 const image = readFileSync('../../tests/fixtures/audio/cover.png');
 const hash = 'c'.repeat(64);
@@ -187,7 +187,7 @@ test('逐首融合只默认补缺，异源同值合并，失败重试复用凭�
   await expect(genre.getByRole('combobox')).toHaveCount(0);
   const row = dialog.getByRole('row').filter({ hasText: '人工作者' });
   await expect(row.getByRole('checkbox')).not.toBeChecked();
-  await row.getByRole('combobox').selectOption('second-0');
+  await chooseOption(row.getByRole('combobox'), 'second-0');
   await expect(row.getByRole('link')).toHaveText('网易云音乐');
   await row.getByRole('checkbox').check();
   await expect(button('应用更改')).toBeEnabled();
@@ -386,6 +386,7 @@ test('长资料与专辑独立滚动，背景、标题、底栏不动，关闭�
   const aside = dialog.locator('.review-layout aside ul');
   const title = dialog.locator('.dialog-title-bar');
   const footer = dialog.locator('.review-actions');
+  await waitForEntrance(dialog);
   const headerBefore = await title.boundingBox();
   const footerBefore = await footer.boundingBox();
   const background = await page.evaluate(() => scrollY);

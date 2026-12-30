@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -199,11 +200,11 @@ export function GenerateRule({
           {error}
         </p>
       )}
-      <div className="workspace-actions">
+      <ControlRow className="workspace-actions">
         <button disabled={busy || !connectionId} onClick={() => void generate()}>
           {t(sourceId ? 'bookRules.fromDraft' : 'bookRules.generate')}
         </button>
-      </div>
+      </ControlRow>
       {status && (
         <p role="status" className="rule-inline-status">
           <span>{t(status === 'pending' ? 'bookRules.pending' : 'bookRules.clean')}</span>
@@ -466,7 +467,7 @@ export function BookLibraryRules({
               {error}
             </p>
           )}
-          <div className="workspace-actions">
+          <ControlRow className="workspace-actions">
             <button disabled={busy || !valid} onClick={() => void submit(false)}>
               {t(stale ? 'bookRules.repreview' : 'bookRules.preview')}
             </button>
@@ -477,7 +478,7 @@ export function BookLibraryRules({
             >
               {t('bookRules.save')}
             </button>
-          </div>
+          </ControlRow>
           {apply && !preview && !stale && !occupied && (
             <p className="muted">{t('bookRules.previewFirst')}</p>
           )}

@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -175,7 +176,7 @@ export function LibrarySources({
           </p>
         )}
         <p className="muted">{t('librarySources.readOnlyNotice')}</p>
-        <div className="source-actions">
+        <ControlRow className="source-actions">
           <button
             type="button"
             className="primary"
@@ -188,14 +189,14 @@ export function LibrarySources({
           <small className="muted">
             {selection ? displayPath(selection.path) : t('librarySources.pleaseSelectFolder')}
           </small>
-        </div>
+        </ControlRow>
         {importFeedback &&
           ('error' in importFeedback ? (
             <p className="error" role="alert">
               {importFeedback.error}
             </p>
           ) : (
-            <div className="source-actions source-job-feedback">
+            <ControlRow className="source-actions source-job-feedback">
               <span role="status">{t('librarySources.importTaskSubmitted')}</span>
               <button
                 type="button"
@@ -204,7 +205,7 @@ export function LibrarySources({
               >
                 {t('librarySources.viewImportProgress')}
               </button>
-            </div>
+            </ControlRow>
           ))}
         {pickerOpen && selection && (
           <ImportFolderDialog
@@ -256,7 +257,7 @@ export function LibrarySources({
                       {new Date(item.created_at).toLocaleString()} · {item.created_by}
                     </small>
                   </div>
-                  <div className="source-actions">
+                  <ControlRow className="source-actions">
                     <button
                       type="button"
                       disabled={busy || !canDelete}
@@ -269,7 +270,7 @@ export function LibrarySources({
                         {t('librarySources.purgeBtn')}
                       </button>
                     )}
-                  </div>
+                  </ControlRow>
                 </div>
               ))}
           </div>

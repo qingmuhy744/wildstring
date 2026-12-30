@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
@@ -149,7 +150,7 @@ export function AvatarEditor({
           <AccountAvatar user={user} />
         )}
       </div>
-      <div className="avatar-controls">
+      <ControlRow className="avatar-controls">
         <label>
           {t('avatar.choose')}
           <input
@@ -169,7 +170,7 @@ export function AvatarEditor({
           />
         </label>
         <small className="muted">{t('avatar.hint')}</small>
-        <div className="avatar-actions">
+        <ControlRow className="avatar-actions">
           <button
             type="button"
             disabled={busy || disabled || !file || !previewReady}
@@ -180,9 +181,9 @@ export function AvatarEditor({
           <button type="button" disabled={busy || disabled} onClick={() => void save(true)}>
             {t('avatar.reset')}
           </button>
-        </div>
+        </ControlRow>
         {message && <p role="status">{message}</p>}
-      </div>
+      </ControlRow>
     </section>
   );
 }

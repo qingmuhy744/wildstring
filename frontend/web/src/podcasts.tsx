@@ -1,3 +1,5 @@
+import { indicatorSpring } from './ui/motion';
+import { ControlRow, Select } from './ui/controls';
 import { hasRole, useSpaces } from './sharing';
 import { PodcastInfoEditor } from './podcast-info-editor';
 import {
@@ -12,7 +14,7 @@ import { PodcastCover } from './podcast-cover';
 import { visibleInterval } from './visible-interval';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
 import type { Player } from './player';
-import { Menu } from '@base-ui/react/menu';
+import { Menu, MenuSurface, ModalShell } from './ui/overlays';
 import { motion } from 'motion/react';
 import {
   pushWorkspaceDetail,
@@ -34,8 +36,6 @@ import {
 import { BatchMonitor } from './podcast-batches';
 import { EpisodeBatchBar, type EpisodeSelection } from './podcast-episode-batch';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
 import React, {
   useCallback,
   useEffect,
@@ -293,22 +293,6 @@ function ShowDescription({ text }: { text: string }) {
   );
 }
 
-// Read the actual player inset only when a card menu opens inside its portal.
-function CardMenuPositioner({ children }: React.PropsWithChildren) {
-  const playerHeight =
-    parseFloat(document.documentElement.style.getPropertyValue('--player-bar-height')) || 0;
-  return (
-    <Menu.Positioner
-      className="menu-positioner"
-      align="end"
-      sideOffset={4}
-      collisionPadding={{ top: 8, left: 8, right: 8, bottom: playerHeight + 8 }}
-    >
-      {children}
-    </Menu.Positioner>
-  );
-}
-
 const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
   sharingFeedback,
@@ -437,8 +421,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [episodeScope, setEpisodeScope] = useState<EpisodeScope>(() => readEpisodeScope(userId));
   const [searchQuery, setSearchQuery] = useState('');
 
-  const playbackDialog = useRef<HTMLDialogElement>(null);
-  const settingsDialog = useRef<HTMLDialogElement | null>(null);
   const previousCompleted = useRef<string | null>(null);
   const completedRevision =
     queueInfo?.recent_completed
@@ -447,9 +429,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   useEffect(() => setEpisodeScope(readEpisodeScope(userId)), [userId]);
   useEffect(() => {
-    const dialog = settingsDialog.current;
-    if (!settingsPodcast || !dialog) return;
-    const closeDialog = openModalDialog(dialog);
+    if (!settingsPodcast) return;
     let active = true;
     void api<PodcastStorageInfo>(`/podcasts/${encodeURIComponent(settingsPodcast.id)}/storage`)
       .then((info) => {
@@ -460,7 +440,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       });
     return () => {
       active = false;
-      closeDialog();
     };
   }, [settingsPodcast?.id]);
 
@@ -1100,10 +1079,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  useEffect(() => {
-    if (showPlaybackSettings) return openModalDialog(playbackDialog.current);
-  }, [showPlaybackSettings]);
-
   const closeSubscribe = () => {
     setExploring(false);
     setShowSearch(false);
@@ -1213,7 +1188,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           )}
         </div>
 
-        <div className="podcasts-actions">
+        <ControlRow size="lg" className="podcasts-actions">
           {!showingDetail &&
             !publisherView &&
             !showSearch &&
@@ -1333,49 +1308,42 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               <Icon name="more" />
             </Menu.Trigger>
             <Menu.Portal>
-              <Menu.Positioner
-                align="end"
-                sideOffset={6}
-                className="menu-positioner"
-                collisionPadding={8}
-              >
-                <Menu.Popup className="row-action-menu" aria-label={t('podcasts.moreActions')}>
+              <MenuSurface sideOffset={6} aria-label={t('podcasts.moreActions')}>
+                <Menu.Item
+                  nativeButton
+                  render={<button type="button" />}
+                  title={t('podcasts.autoCacheTitle')}
+                  onClick={() => {
+                    setPlaybackSettingsError(null);
+                    setShowPlaybackSettings(true);
+                  }}
+                >
+                  {t('podcasts.playbackCache')}
+                </Menu.Item>
+                {selectedPodcast && canEditShow && (
                   <Menu.Item
                     nativeButton
                     render={<button type="button" />}
-                    title={t('podcasts.autoCacheTitle')}
                     onClick={() => {
-                      setPlaybackSettingsError(null);
-                      setShowPlaybackSettings(true);
+                      moreActions.current?.focus({ preventScroll: true });
+                      setEditingPublisher(selectedPodcast.id);
                     }}
                   >
-                    {t('podcasts.playbackCache')}
+                    {t('podcastPublishers.setPublisher')}
                   </Menu.Item>
-                  {selectedPodcast && canEditShow && (
-                    <Menu.Item
-                      nativeButton
-                      render={<button type="button" />}
-                      onClick={() => {
-                        moreActions.current?.focus({ preventScroll: true });
-                        setEditingPublisher(selectedPodcast.id);
-                      }}
-                    >
-                      {t('podcastPublishers.setPublisher')}
-                    </Menu.Item>
-                  )}
-                  {!showingDetail && (
-                    <Menu.Item
-                      render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
-                      title={t('podcasts.opmlExportTitle')}
-                    >
-                      {t('podcasts.exportOpml')}
-                    </Menu.Item>
-                  )}
-                </Menu.Popup>
-              </Menu.Positioner>
+                )}
+                {!showingDetail && (
+                  <Menu.Item
+                    render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
+                    title={t('podcasts.opmlExportTitle')}
+                  >
+                    {t('podcasts.exportOpml')}
+                  </Menu.Item>
+                )}
+              </MenuSurface>
             </Menu.Portal>
           </Menu.Root>
-        </div>
+        </ControlRow>
       </div>
 
       {!showingDetail && !publisherView && sharingFeedback}
@@ -1415,7 +1383,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           ? undefined
                           : 'podcast-catalog-tab'
                       }
-                      transition={{ duration: 0.2, ease: 'easeInOut' }}
+                      transition={indicatorSpring}
                     />
                   )}
                   {t('podcasts.' + tab)}
@@ -1616,7 +1584,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   <span
                     style={{
                       fontSize: '0.85rem',
-                      color: 'var(--muted, #9ca3af)',
+                      color: 'var(--muted)',
                       fontWeight: 'normal',
                     }}
                   >
@@ -1628,7 +1596,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 )}
               </h4>
 
-              <div className="podcast-toolbar">
+              <ControlRow className="podcast-toolbar">
                 <input
                   type="text"
                   className="podcast-search-input"
@@ -1641,23 +1609,26 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   }}
                 />
 
-                <div
+                <ControlRow
                   className="podcast-sort-control"
                   role="group"
                   aria-label={t('podcasts.sortGroupLabel')}
                 >
-                  <select
+                  <Select
                     className="podcast-select"
                     value={sortField}
-                    onChange={(e) => setSortField(e.target.value as typeof sortField)}
+                    onValueChange={(selectedValue) =>
+                      setSortField(selectedValue as typeof sortField)
+                    }
                     aria-label={t('podcasts.sortBy')}
                     title={t('podcasts.sortByTitle')}
-                  >
-                    <option value="pub_date">{t('podcasts.sortPubDate')}</option>
-                    <option value="episode_number">{t('podcasts.sortEpisodeNumber')}</option>
-                    <option value="duration">{t('podcasts.sortDuration')}</option>
-                    <option value="title">{t('podcasts.sortTitle')}</option>
-                  </select>
+                    items={[
+                      { value: 'pub_date', label: t('podcasts.sortPubDate') },
+                      { value: 'episode_number', label: t('podcasts.sortEpisodeNumber') },
+                      { value: 'duration', label: t('podcasts.sortDuration') },
+                      { value: 'title', label: t('podcasts.sortTitle') },
+                    ]}
+                  />
                   <button
                     type="button"
                     className="podcast-sort-direction"
@@ -1673,7 +1644,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   >
                     <span aria-hidden="true">{sortOrder === 'desc' ? '↓' : '↑'}</span>
                   </button>
-                </div>
+                </ControlRow>
 
                 <div
                   className="episode-filters"
@@ -1708,7 +1679,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     <Icon name="heart" /> {t('podcasts.filterFavorited')}
                   </button>
                 </div>
-              </div>
+              </ControlRow>
             </div>
 
             <div className="episode-scope-row">
@@ -1742,7 +1713,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </div>
 
               {!selection && (
-                <div className="episode-scope-actions">
+                <ControlRow className="episode-scope-actions">
                   {canManageShow && (
                     <button
                       type="button"
@@ -1770,7 +1741,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     <Icon name="select" />
                     {t('episodeBatch.select')}
                   </button>
-                </div>
+                </ControlRow>
               )}
             </div>
             {canManageShow && !selection && monitor === selectedPodcast.id && (
@@ -2050,7 +2021,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                             </div>
                           )}
                         </div>
-                        <div className="episode-row-actions">
+                        <ControlRow className="episode-row-actions">
                           <button
                             type="button"
                             className="episode-transcript-btn"
@@ -2112,7 +2083,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           >
                             <Icon name={episodePlaying ? 'play' : queued ? 'queued' : 'queue'} />
                           </button>
-                        </div>
+                        </ControlRow>
                       </RowMenu>
                     );
                   }}
@@ -2174,11 +2145,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 )}
               </h3>
               {displayed.length > 0 && !browse && (
-                <div className="podcasts-empty-actions">
+                <ControlRow className="podcasts-empty-actions">
                   <button type="button" onClick={() => setBrowse(true)}>
                     {t('podcasts.browseLibrary')}
                   </button>
-                </div>
+                </ControlRow>
               )}
             </div>
           ) : loading && visiblePodcasts.length === 0 ? (
@@ -2251,71 +2222,70 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                             <Icon name="more" />
                           </Menu.Trigger>
                           <Menu.Portal>
-                            <CardMenuPositioner>
-                              <Menu.Popup
-                                className="row-action-menu podcast-context-menu"
-                                onClick={(e) => e.stopPropagation()}
-                                aria-label={t('podcasts.cardMenuAria', { title: p.title })}
-                              >
-                                {coverStatus[p.cover_url] === 'failed' && (
+                            <MenuSurface
+                              avoidPlayer
+                              className="podcast-context-menu"
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={t('podcasts.cardMenuAria', { title: p.title })}
+                            >
+                              {coverStatus[p.cover_url] === 'failed' && (
+                                <Menu.Item
+                                  className="podcast-context-item"
+                                  onClick={(event) => {
+                                    // The retry item disappears immediately. Keep focus in
+                                    // the popup until it returns to the trigger without scrolling.
+                                    event.currentTarget
+                                      .closest<HTMLElement>('[role="menu"]')
+                                      ?.focus({ preventScroll: true });
+                                    setCoverStatus((old) => ({
+                                      ...old,
+                                      [p.cover_url]: 'retrying',
+                                    }));
+                                  }}
+                                >
+                                  {t('podcasts.retryCover')}
+                                </Menu.Item>
+                              )}
+                              {p.followed && (
+                                <Menu.Item
+                                  className="podcast-context-item"
+                                  onClick={() => setPersonalDownload(p)}
+                                >
+                                  {t('podcasts.autoDownload')}
+                                </Menu.Item>
+                              )}
+                              {p.can_manage && (
+                                <>
                                   <Menu.Item
                                     className="podcast-context-item"
-                                    onClick={(event) => {
-                                      // The retry item disappears immediately. Keep focus in
-                                      // the popup until it returns to the trigger without scrolling.
-                                      event.currentTarget
-                                        .closest<HTMLElement>('[role="menu"]')
-                                        ?.focus({ preventScroll: true });
-                                      setCoverStatus((old) => ({
-                                        ...old,
-                                        [p.cover_url]: 'retrying',
-                                      }));
-                                    }}
+                                    onClick={() => handleOpenSettings(p)}
                                   >
-                                    {t('podcasts.retryCover')}
+                                    {t('podcasts.contextServerSettings')}
                                   </Menu.Item>
-                                )}
-                                {p.followed && (
                                   <Menu.Item
                                     className="podcast-context-item"
-                                    onClick={() => setPersonalDownload(p)}
+                                    onClick={() => handleDownloadAll(p)}
                                   >
-                                    {t('podcasts.autoDownload')}
+                                    {t('podcasts.contextDownloadAll')}
                                   </Menu.Item>
-                                )}
-                                {p.can_manage && (
-                                  <>
-                                    <Menu.Item
-                                      className="podcast-context-item"
-                                      onClick={() => handleOpenSettings(p)}
-                                    >
-                                      {t('podcasts.contextServerSettings')}
-                                    </Menu.Item>
-                                    <Menu.Item
-                                      className="podcast-context-item"
-                                      onClick={() => handleDownloadAll(p)}
-                                    >
-                                      {t('podcasts.contextDownloadAll')}
-                                    </Menu.Item>
-                                    <Menu.Item
-                                      className="podcast-context-item"
-                                      onClick={() => void handleRefreshPodcast(p)}
-                                    >
-                                      {t('podcasts.contextRefresh')}
-                                    </Menu.Item>
-                                  </>
-                                )}
-                                {p.followed && (
                                   <Menu.Item
-                                    className="podcast-context-item danger"
-                                    disabled={followBusy === p.id}
-                                    onClick={() => void toggleFollow(p)}
+                                    className="podcast-context-item"
+                                    onClick={() => void handleRefreshPodcast(p)}
                                   >
-                                    {t('podcasts.unfollow')}
+                                    {t('podcasts.contextRefresh')}
                                   </Menu.Item>
-                                )}
-                              </Menu.Popup>
-                            </CardMenuPositioner>
+                                </>
+                              )}
+                              {p.followed && (
+                                <Menu.Item
+                                  className="podcast-context-item danger"
+                                  disabled={followBusy === p.id}
+                                  onClick={() => void toggleFollow(p)}
+                                >
+                                  {t('podcasts.unfollow')}
+                                </Menu.Item>
+                              )}
+                            </MenuSurface>
                           </Menu.Portal>
                         </Menu.Root>
                       )}
@@ -2369,26 +2339,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       )}
 
       {showPlaybackSettings && playbackSettings && (
-        <dialog
+        <ModalShell
+          layout="custom"
           className="podcasts-modal scroll-dialog"
-          ref={playbackDialog}
           aria-labelledby="podcast-playback-title"
-          onCancel={(event) => {
-            event.preventDefault();
-            if (!savingPlaybackSettings) setShowPlaybackSettings(false);
-          }}
-          onClick={(event) => {
-            if (!savingPlaybackSettings && event.target === event.currentTarget)
-              setShowPlaybackSettings(false);
-          }}
+          closedby="any"
+          title={t('podcasts.playbackSettingsTitle')}
+          titleId="podcast-playback-title"
+          closeLabel={t('podcasts.closePlaybackSettings')}
+          onClose={() => setShowPlaybackSettings(false)}
+          closeDisabled={savingPlaybackSettings}
         >
-          <DialogTitleBar
-            title={t('podcasts.playbackSettingsTitle')}
-            titleId="podcast-playback-title"
-            closeLabel={t('podcasts.closePlaybackSettings')}
-            onClose={() => setShowPlaybackSettings(false)}
-            disabled={savingPlaybackSettings}
-          />
           <div className="scroll-dialog-body">
             {' '}
             <div className="podcast-settings-section">
@@ -2460,7 +2421,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </p>
             )}
           </div>
-          <footer className="modal-actions scroll-dialog-footer">
+          <ControlRow as="footer" className="modal-actions scroll-dialog-footer">
             <button
               type="button"
               className="modal-cancel-btn"
@@ -2477,8 +2438,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             >
               {savingPlaybackSettings ? t('podcasts.saving') : t('podcasts.saveSettings')}
             </button>
-          </footer>
-        </dialog>
+          </ControlRow>
+        </ModalShell>
       )}
 
       {personalDownload && (
@@ -2504,21 +2465,16 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       )}
 
       {settingsPodcast && (
-        <dialog
-          ref={settingsDialog}
+        <ModalShell
+          layout="custom"
           className="podcasts-modal podcast-storage-modal"
           aria-labelledby="podcast-storage-title"
-          onCancel={() => setSettingsPodcast(null)}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setSettingsPodcast(null);
-          }}
+          closedby="any"
+          title={t('podcasts.storageDialogTitle')}
+          titleId="podcast-storage-title"
+          closeLabel={t('podcasts.closeStorageDialog')}
+          onClose={() => setSettingsPodcast(null)}
         >
-          <DialogTitleBar
-            title={t('podcasts.storageDialogTitle')}
-            titleId="podcast-storage-title"
-            closeLabel={t('podcasts.closeStorageDialog')}
-            onClose={() => setSettingsPodcast(null)}
-          />
           <form
             className="podcast-storage-form"
             onSubmit={(event) => {
@@ -2592,33 +2548,34 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   <div className="storage-retry-options">
                     <label>
                       {t('podcasts.retryAfterFail')}
-                      <select
-                        value={maxRetries}
-                        onChange={(event) => setMaxRetries(Number(event.target.value))}
-                      >
-                        {Array.from({ length: 11 }, (_, value) => (
-                          <option key={value} value={value}>
-                            {value === 0
+                      <Select
+                        aria-label={t('podcasts.retryAfterFail')}
+                        value={String(maxRetries)}
+                        onValueChange={(selectedValue) => setMaxRetries(Number(selectedValue))}
+                        items={Array.from({ length: 11 }, (_, value) => ({
+                          value: String(value),
+                          label:
+                            value === 0
                               ? t('podcasts.noRetry')
-                              : t('podcasts.retryCount', { count: value })}
-                          </option>
-                        ))}
-                      </select>
+                              : t('podcasts.retryCount', { count: value }),
+                        }))}
+                      />
                     </label>
                     <label>
                       {t('podcasts.firstRetryWait')}
-                      <select
-                        value={retryBackoffBase}
-                        onChange={(event) => setRetryBackoffBase(Number(event.target.value))}
-                      >
-                        {[...new Set([3, 5, 10, 15, retryBackoffBase])]
+                      <Select
+                        aria-label={t('podcasts.firstRetryWait')}
+                        value={String(retryBackoffBase)}
+                        onValueChange={(selectedValue) =>
+                          setRetryBackoffBase(Number(selectedValue))
+                        }
+                        items={[...new Set([3, 5, 10, 15, retryBackoffBase])]
                           .sort((a, b) => a - b)
-                          .map((value) => (
-                            <option key={value} value={value}>
-                              {t('podcasts.seconds', { count: value })}
-                            </option>
-                          ))}
-                      </select>
+                          .map((value) => ({
+                            value: String(value),
+                            label: t('podcasts.seconds', { count: value }),
+                          }))}
+                      />
                     </label>
                     <p className="podcast-settings-desc">{t('podcasts.backoffNote')}</p>
                   </div>
@@ -2667,7 +2624,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </button>
             </footer>
           </form>
-        </dialog>
+        </ModalShell>
       )}
       {selectedEpisode && selectedPodcast && (
         <PodcastEpisodeDialog

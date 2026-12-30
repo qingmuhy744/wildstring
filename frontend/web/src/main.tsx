@@ -75,20 +75,20 @@ function Login({
           <svg viewBox="0 0 480 540" preserveAspectRatio="xMidYMid slice" fill="none">
             <defs>
               <linearGradient id="sun" x2="0" y2="1">
-                <stop stopColor="#feaa73" />
-                <stop offset="1" stopColor="#e85733" />
+                <stop stopColor="var(--sunset-high)" />
+                <stop offset="1" stopColor="var(--sunset-low)" />
               </linearGradient>
               <linearGradient id="dusk" x2="0.3" y2="1">
-                <stop stopColor="#e47752" />
-                <stop offset="1" stopColor="#883733" />
+                <stop stopColor="var(--sunset-hill)" />
+                <stop offset="1" stopColor="var(--sunset-valley)" />
               </linearGradient>
             </defs>
             <circle cx="312" cy="228" r="78" fill="url(#sun)" />
             <path fill="var(--horizon)" d="M0 243C145 164 249 361 480 190V540H0Z" />
-            <path fill="#e67d5c" d="M0 292C162 356 284 156 480 277V540H0Z" />
+            <path fill="var(--sunset-slope)" d="M0 292C162 356 284 156 480 277V540H0Z" />
             <path fill="url(#dusk)" d="M0 310C218 115 270 472 480 282V540H0Z" />
             <path fill="var(--ridge)" d="M0 404C208 493 300 245 480 367V540H0Z" />
-            <g stroke="#ffe3bd" strokeWidth="1.1" opacity=".66">
+            <g stroke="var(--sunset-line)" strokeWidth="1.1" opacity=".66">
               {Array.from({ length: 40 }, (_, i) => (
                 <path
                   key={i}

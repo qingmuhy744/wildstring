@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -199,7 +200,7 @@ export function CommandSearch({
                   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
                   e.preventDefault();
                   const actions = Array.from(
-                    e.currentTarget.querySelectorAll<HTMLElement>('button, select:enabled'),
+                    e.currentTarget.querySelectorAll<HTMLElement>('button:enabled'),
                   );
                   const start = actions.findIndex((action) => action === e.target);
                   actions[start + (e.key === 'ArrowRight' ? 1 : -1)]?.focus();
@@ -212,38 +213,36 @@ export function CommandSearch({
                   </button>
                 </div>
                 {track && (
-                  <div role="gridcell" className="command-actions">
+                  <ControlRow size="sm" role="gridcell" className="command-actions">
                     <span>{time(track.duration_ms / 1000)}</span>
                     <button tabIndex={-1} onClick={() => choose(row, true)}>
                       {t('trackActions.playNext')}
                     </button>
-                    <select
+                    <Select
                       tabIndex={-1}
                       aria-label={t('trackActions.addToPlaylistAria', { title })}
                       value=""
                       disabled={!operations.playlists.length}
-                      onChange={(e) => {
-                        const list = operations.playlists.find((p) => p.id === e.target.value);
+                      onValueChange={(selectedValue) => {
+                        const list = operations.playlists.find((p) => p.id === selectedValue);
                         if (list) {
                           close();
                           void operations.onAdd(track, list);
                         }
                       }}
-                    >
-                      <option value="">
-                        {t(
-                          operations.playlists.length
-                            ? 'trackActions.addToPlaylist'
-                            : 'trackActions.noPlaylists',
-                        )}
-                      </option>
-                      {operations.playlists.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                      items={[
+                        {
+                          value: '',
+                          label: t(
+                            operations.playlists.length
+                              ? 'trackActions.addToPlaylist'
+                              : 'trackActions.noPlaylists',
+                          ),
+                        },
+                        ...operations.playlists.map((p) => ({ value: p.id, label: p.name })),
+                      ]}
+                    />
+                  </ControlRow>
                 )}
               </div>
             </div>

@@ -253,13 +253,18 @@ test('独立窗口保留系统安全区域，并隐藏重复安装入口', async
       await expect(page.getByRole('button', { name: '安装撒野' })).toHaveCount(0);
       const sidebar = page.locator('.sidebar');
       const player = page.locator('.player');
-      for (const [width, height, top, bottom] of [
-        [1360, 900, 34, 38],
-        [900, 720, 28, 38],
+      for (const [width, height, top] of [
+        [1360, 900, 34],
+        [900, 720, 28],
       ]) {
         await page.setViewportSize({ width, height });
         await expect(sidebar).toHaveCSS('padding-top', top + 'px');
-        await expect(player).toHaveCSS('padding-bottom', bottom + 'px');
+        const safeArea = await player.evaluate((bar) => {
+          const style = getComputedStyle(bar);
+          const inset = parseFloat(getComputedStyle(bar, '::before').bottom);
+          return parseFloat(style.paddingBottom) - parseFloat(style.paddingTop) - inset;
+        });
+        expect(safeArea).toBe(28);
         await expectSidebarAligned(page);
         await page.screenshot({
           path: info.outputPath(`standalone-${width}.png`),

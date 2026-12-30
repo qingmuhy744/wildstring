@@ -4,7 +4,7 @@ import { appendFile, copyFile, mkdtemp, rm, stat, unlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { manageTab } from './helpers';
+import { chooseOption, manageTab } from './helpers';
 
 function withLyrics(input: string, output: string, lyrics: string) {
   execFileSync('ffmpeg', [
@@ -122,10 +122,10 @@ test('单曲重绑和批量迁移共用预览，确认后保留原曲目', async
     const panel = page.getByRole('region', { name: '音乐库配置', exact: true });
     await panel.getByRole('button', { name, exact: true }).click();
     const storage = panel.getByLabel(`${name}的存储设置`, { exact: true });
-    await storage
-      .locator('select')
-      .filter({ has: page.locator('option[value="hardlink"]') })
-      .selectOption('hardlink');
+    await chooseOption(
+      storage.getByRole('combobox', { name: '存储模式', exact: true }),
+      'hardlink',
+    );
     await storage.getByRole('button', { name: '预览来源重绑', exact: true }).click();
     const review = storage.getByRole('region', { name: '预览来源重绑', exact: true });
     await expect(review.getByText('已经链接 · 1', { exact: true })).toBeVisible();

@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { type FormEvent, useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bookBackLabel } from './workspace-history';
@@ -413,7 +414,11 @@ export function PdfReader({
     <div
       className="pdf-reader"
       onKeyDown={(event) => {
-        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
+        if (
+          event.target instanceof HTMLInputElement ||
+          (event.target instanceof Element &&
+            event.target.closest('[role="combobox"],[role="listbox"]'))
+        )
           return;
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault();
@@ -692,17 +697,15 @@ export function PdfReader({
           {t('pdf.prev')}
         </button>
         <div>
-          <select
+          <Select
             aria-label={t('pdf.choose')}
-            value={page}
-            onChange={(e) => go(Number(e.target.value))}
-          >
-            {Array.from({ length: count }, (_, i) => (
-              <option key={i} value={i}>
-                {i + 1}
-              </option>
-            ))}
-          </select>
+            value={String(page)}
+            onValueChange={(selectedValue) => go(Number(selectedValue))}
+            items={Array.from({ length: count }, (_, i) => ({
+              value: String(i),
+              label: String(i + 1),
+            }))}
+          />
           <span>/ {count}</span>
         </div>
         <button type="button" disabled={page + 1 >= count} onClick={() => go(page + 1)}>

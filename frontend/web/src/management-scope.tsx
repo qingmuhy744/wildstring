@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bindManagementLibrary } from './library-context';
@@ -67,26 +68,24 @@ export function ManagementRange({
       {libraries.length > 1 && (
         <label className="management-scope">
           <span>{t('sharing.' + kind)}</span>
-          <select
+          <Select
             aria-label={t('manageScope.' + kind)}
             value={selected?.id ?? ''}
-            onChange={(e) => choose(e.target.value)}
-          >
-            <option value="">
-              {t(
-                kind === 'music'
-                  ? 'sharing.allMusic'
-                  : kind === 'book'
-                    ? 'sharing.allBooks'
-                    : 'podcasts.allLibraries',
-              )}
-            </option>
-            {libraries.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+            onValueChange={choose}
+            items={[
+              {
+                value: '',
+                label: t(
+                  kind === 'music'
+                    ? 'sharing.allMusic'
+                    : kind === 'book'
+                      ? 'sharing.allBooks'
+                      : 'podcasts.allLibraries',
+                ),
+              },
+              ...libraries.map((l) => ({ value: l.id, label: l.name })),
+            ]}
+          />
         </label>
       )}
       <div

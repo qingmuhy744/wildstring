@@ -1,8 +1,8 @@
+import { ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 type Resource = {
   id: string;
@@ -46,43 +46,21 @@ export function PodcastCleanupCandidatesDialog({
   onConfirmCleanup: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => openModalDialog(dialog.current), []);
 
   const candidates = preview.candidates ?? [];
 
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="podcast-cleanup-dialog"
       aria-labelledby="podcast-cleanup-dialog-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) {
-          const bounds = e.currentTarget.getBoundingClientRect();
-          if (
-            e.clientX < bounds.left ||
-            e.clientX > bounds.right ||
-            e.clientY < bounds.top ||
-            e.clientY > bounds.bottom
-          ) {
-            onClose();
-          }
-        }
-      }}
+      closedby="any"
+      title={t('podcastResources.dialogTitle')}
+      titleId="podcast-cleanup-dialog-title"
+      closeLabel={t('podcastResources.closeDialog')}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('podcastResources.dialogTitle')}
-        titleId="podcast-cleanup-dialog-title"
-        closeLabel={t('podcastResources.closeDialog')}
-        onClose={onClose}
-        disabled={busy}
-      />
-
       <div className="podcast-cleanup-dialog-body">
         <span className="podcast-cleanup-dialog-badge">
           {t('podcastResources.dialogBadge', {
@@ -120,11 +98,11 @@ export function PodcastCleanupCandidatesDialog({
         )}
       </div>
 
-      <footer className="podcast-cleanup-dialog-footer">
+      <ControlRow as="footer" className="podcast-cleanup-dialog-footer">
         <span className="podcast-cleanup-dialog-hint">
           {candidates.length > 0 ? t('podcastResources.irreversibleHint') : ''}
         </span>
-        <div className="podcast-cleanup-dialog-actions">
+        <ControlRow className="podcast-cleanup-dialog-actions">
           <button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>
             {t('podcastResources.close')}
           </button>
@@ -138,9 +116,9 @@ export function PodcastCleanupCandidatesDialog({
               ? t('podcastResources.cleaningUp')
               : t('podcastResources.confirmCleanupCount', { count: preview.candidate_count })}
           </button>
-        </div>
-      </footer>
-    </dialog>
+        </ControlRow>
+      </ControlRow>
+    </ModalShell>
   );
 }
 
@@ -330,7 +308,7 @@ export function PodcastResourceManager() {
                   size: size(preview.candidate_bytes),
                 })}
               </p>
-              <div className="podcast-cleanup-preview-actions">
+              <ControlRow className="podcast-cleanup-preview-actions">
                 <button
                   type="button"
                   disabled={busy || !preview.candidate_count}
@@ -348,7 +326,7 @@ export function PodcastResourceManager() {
                     count: preview.candidate_count,
                   })}
                 </button>
-              </div>
+              </ControlRow>
             </div>
           )}
         </div>

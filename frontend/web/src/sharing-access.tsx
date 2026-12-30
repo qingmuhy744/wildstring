@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
@@ -34,20 +35,18 @@ export function InitialMember({
       {feedback}
       <label>
         {t('sharing.initialMember')}
-        <select
+        <Select
+          aria-label={t('sharing.initialMember')}
           value={value}
           disabled={!data || disabled}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          <option value="">{t('sharing.myself')}</option>
-          {data?.items
-            .filter((user) => user.enabled && user.id !== libraryUser())
-            .map((user) => (
-              <option key={user.id} value={user.id}>
-                {user.username}
-              </option>
-            ))}
-        </select>
+          onValueChange={onChange}
+          items={[
+            { value: '', label: t('sharing.myself') },
+            ...(data?.items
+              .filter((user) => user.enabled && user.id !== libraryUser())
+              .map((user) => ({ value: user.id, label: user.username })) ?? []),
+          ]}
+        />
       </label>
     </>
   );
@@ -166,18 +165,16 @@ function Members({
               </button>
             ) : (
               <div className="sharing-line">
-                <select
+                <Select
                   disabled={busy || loading}
                   aria-label={t('sharing.memberRole', { name: member.username })}
                   value={member.role}
-                  onChange={(event) => void update(member, event.target.value)}
-                >
-                  {(owner ? roles : roles.slice(0, 2)).map((role) => (
-                    <option key={role} value={role}>
-                      {t('sharing.' + role)}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(selectedValue) => void update(member, selectedValue)}
+                  items={(owner ? roles : roles.slice(0, 2)).map((role) => ({
+                    value: role,
+                    label: t('sharing.' + role),
+                  }))}
+                />
                 {owner && (
                   <button disabled={busy || loading} onClick={() => void update(member, '')}>
                     {t('sharing.revoke')}

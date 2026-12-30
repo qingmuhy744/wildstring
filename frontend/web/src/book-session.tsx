@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import {
   useCallback,
   useEffect,
@@ -1264,7 +1265,7 @@ export function BookAudio({
   };
   return (
     <section className="book-audio">
-      <div className="book-audio-transport-buttons">
+      <ControlRow className="book-audio-transport-buttons">
         <button
           type="button"
           className="book-skip-pill tnum"
@@ -1296,7 +1297,7 @@ export function BookAudio({
         >
           +30s
         </button>
-      </div>
+      </ControlRow>
       <BookTimeline session={session} positionMs={positionMs} reader={!expanded} />
       <div className="book-audio-bar-options">
         <div className="book-chapter-navigation">
@@ -1338,30 +1339,28 @@ export function BookAudio({
           {session.cast.activeTargetId ? (
             <CastFixedRate label={t('bookshelf.speed')} />
           ) : (
-            <select
+            <Select
               aria-label={t('bookshelf.speed')}
-              value={session.rate}
-              onChange={(event) => session.setRate(Number(event.target.value))}
-            >
-              {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => (
-                <option key={value} value={value}>
-                  {value}×
-                </option>
-              ))}
-            </select>
+              value={String(session.rate)}
+              onValueChange={(selectedValue) => session.setRate(Number(selectedValue))}
+              items={[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => ({
+                value: String(value),
+                label: `${value}×`,
+              }))}
+            />
           )}
-          <select
+          <Select
             aria-label={t('bookshelf.sleep')}
-            value={session.timer}
-            onChange={(event) => session.setTimer(Number(event.target.value))}
-          >
-            <option value={0}>{t('bookshelf.sleep')}</option>
-            {[15, 30, 45, 60].map((minutes) => (
-              <option key={minutes} value={minutes}>
-                {t('bookshelf.minutes', { minutes })}
-              </option>
-            ))}
-          </select>
+            value={String(session.timer)}
+            onValueChange={(selectedValue) => session.setTimer(Number(selectedValue))}
+            items={[
+              { value: String(0), label: t('bookshelf.sleep') },
+              ...[15, 30, 45, 60].map((minutes) => ({
+                value: String(minutes),
+                label: t('bookshelf.minutes', { minutes }),
+              })),
+            ]}
+          />
           {session.hasSeries && (
             <label className="book-series-autoplay-toggle">
               <input

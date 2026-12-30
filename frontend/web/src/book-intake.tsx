@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -111,7 +112,7 @@ function SkippedFileRow({
         )}
       </summary>
       <div className="book-intake-file-body">
-        <div
+        <ControlRow
           className="book-intake-actions"
           role="group"
           aria-label={t('bookshelf.intake.preview')}
@@ -122,10 +123,10 @@ function SkippedFileRow({
           <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
             {t('bookshelf.intake.original')}
           </button>
-        </div>
+        </ControlRow>
         <p className="book-intake-preview">{preview || t('bookshelf.intake.emptyPreview')}</p>
         {item.status === 'pending' && (
-          <div className="book-intake-actions">
+          <ControlRow className="book-intake-actions">
             <button
               type="button"
               disabled={busy}
@@ -158,7 +159,7 @@ function SkippedFileRow({
                 {t('bookshelf.intake.ignoreMatching')}
               </button>
             )}
-          </div>
+          </ControlRow>
         )}
         {item.status === 'pending' && action && (
           <form className="book-intake-confirm" onSubmit={submit}>
@@ -191,37 +192,37 @@ function SkippedFileRow({
             {(needsPicker || (detail && action === 'import_ebook')) && (
               <>
                 <label htmlFor={`${id}-target`}>{t('bookshelf.intake.targetBook')}</label>
-                <select
+                <Select
+                  aria-label={t('bookshelf.intake.targetBook')}
                   id={`${id}-target`}
                   required={action === 'absorb_description'}
                   value={target}
                   disabled={busy}
-                  onChange={(event) => setTarget(event.target.value)}
-                >
-                  <option value="">
-                    {t(
-                      action === 'import_ebook'
-                        ? 'bookshelf.intake.newBook'
-                        : 'bookshelf.intake.chooseBook',
-                    )}
-                  </option>
-                  {detail && !detail.hasEbook && (
-                    <option value={detail.id}>{t('bookshelf.intake.thisBook')}</option>
-                  )}
-                  {!detail && item.book_id && action === 'absorb_description' && (
-                    <option value={item.book_id}>{t('bookshelf.intake.directoryBook')}</option>
-                  )}
-                  {search &&
-                    matches
-                      ?.filter((book) =>
-                        action === 'import_ebook' ? !book.has_ebook : book.id !== item.book_id,
-                      )
-                      .map((book) => (
-                        <option value={book.id} key={book.id}>
-                          {book.title}
-                        </option>
-                      ))}
-                </select>
+                  onValueChange={setTarget}
+                  items={[
+                    {
+                      value: '',
+                      label: t(
+                        action === 'import_ebook'
+                          ? 'bookshelf.intake.newBook'
+                          : 'bookshelf.intake.chooseBook',
+                      ),
+                    },
+                    ...(detail && !detail.hasEbook
+                      ? [{ value: detail.id, label: t('bookshelf.intake.thisBook') }]
+                      : []),
+                    ...(!detail && item.book_id && action === 'absorb_description'
+                      ? [{ value: item.book_id, label: t('bookshelf.intake.directoryBook') }]
+                      : []),
+                    ...(search
+                      ? (matches
+                          ?.filter((book) =>
+                            action === 'import_ebook' ? !book.has_ebook : book.id !== item.book_id,
+                          )
+                          .map((book) => ({ value: book.id, label: book.title })) ?? [])
+                      : []),
+                  ]}
+                />
               </>
             )}
             {!detail && !needsPicker && (
@@ -252,7 +253,7 @@ function SkippedFileRow({
                 />
               </>
             )}
-            <div className="book-intake-actions">
+            <ControlRow className="book-intake-actions">
               <button
                 type="submit"
                 className="primary"
@@ -269,7 +270,7 @@ function SkippedFileRow({
               <button type="button" disabled={busy} onClick={() => setAction(null)}>
                 {t('common.cancel')}
               </button>
-            </div>
+            </ControlRow>
           </form>
         )}
       </div>
@@ -383,14 +384,14 @@ export function BookIntakeQueue({
   const body = (
     <>
       {error && (
-        <div className="book-intake-actions">
+        <ControlRow className="book-intake-actions">
           <p role="alert" className="error">
             {error}
           </p>
           <button type="button" onClick={() => setRevision((value) => value + 1)}>
             {t('bookshelf.intake.retry')}
           </button>
-        </div>
+        </ControlRow>
       )}
       {batchResult && (
         <p className="book-intake-batch-result tnum" role="status">
@@ -399,7 +400,7 @@ export function BookIntakeQueue({
       )}
       {!!pendingItems.length && (
         <div className="book-intake-batch">
-          <div className="book-intake-actions tnum">
+          <ControlRow className="book-intake-actions tnum">
             <span role="status">
               {t('bookshelf.intake.batch.selected', { count: selected.length })}
             </span>
@@ -417,8 +418,8 @@ export function BookIntakeQueue({
             >
               {t('bookshelf.intake.batch.clear')}
             </button>
-          </div>
-          <div className="book-intake-actions">
+          </ControlRow>
+          <ControlRow className="book-intake-actions">
             {(['ignore', 'absorb_description', 'import_ebook'] as const).map((action) => (
               <button
                 key={action}
@@ -429,7 +430,7 @@ export function BookIntakeQueue({
                 {t(`bookshelf.intake.batch.${action}`)}
               </button>
             ))}
-          </div>
+          </ControlRow>
         </div>
       )}
       {loading && !page ? (
@@ -471,7 +472,7 @@ export function BookIntakeQueue({
         );
       })}
       {page && page.total > pageSize && (
-        <div className="book-intake-actions tnum">
+        <ControlRow className="book-intake-actions tnum">
           <button
             type="button"
             disabled={!offset || busy || loading}
@@ -497,7 +498,7 @@ export function BookIntakeQueue({
           >
             {t('bookshelf.intake.next')}
           </button>
-        </div>
+        </ControlRow>
       )}
     </>
   );
@@ -517,22 +518,21 @@ export function BookIntakeQueue({
         </h3>
         <label>
           {t('bookshelf.intake.filter')}
-          <select
+          <Select
+            aria-label={t('bookshelf.intake.filter')}
             value={filter}
             disabled={busy}
-            onChange={(event) => {
-              setFilter(event.target.value as Filter);
+            onValueChange={(selectedValue) => {
+              setFilter(selectedValue as Filter);
               setPage(null);
               setSelected([]);
               setOffset(0);
             }}
-          >
-            {statuses.map((status) => (
-              <option key={status} value={status}>
-                {t(`bookshelf.intake.status.${status}`)}
-              </option>
-            ))}
-          </select>
+            items={statuses.map((status) => ({
+              value: status,
+              label: t(`bookshelf.intake.status.${status}`),
+            }))}
+          />
         </label>
       </div>
       <div className="book-intake-body">{body}</div>

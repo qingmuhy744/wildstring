@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { copyTextToClipboard } from './clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -224,7 +225,7 @@ export function ExternalRecommendations({
       <div className="discovery-heading">
         <h2>{t('external.aria')}</h2>
         {enabled && (
-          <div className="toolbar-actions">
+          <ControlRow size="lg" className="toolbar-actions">
             <button
               className="primary"
               disabled={loading || busyIds.size > 0}
@@ -237,7 +238,7 @@ export function ExternalRecommendations({
                   ? t('external.refresh')
                   : t('external.get')}
             </button>
-          </div>
+          </ControlRow>
         )}
       </div>
       {error && (
@@ -321,14 +322,14 @@ export function ExternalRecommendations({
                   {versions.length > 0 && (
                     <details>
                       <summary>{t('external.chooseVersion')}</summary>
-                      <div className="external-suggestion-actions external-version-options">
+                      <ControlRow className="external-suggestion-actions external-version-options">
                         {versions.map((track) => (
                           <button key={track.id} onClick={() => player.start([track], 0)}>
                             <Icon name="play" />
                             {[track.album || track.title, track.format.toUpperCase()].join(' · ')}
                           </button>
                         ))}
-                      </div>
+                      </ControlRow>
                     </details>
                   )}
                   <details>
@@ -342,7 +343,7 @@ export function ExternalRecommendations({
                       </p>
                     ))}
                   </details>
-                  <div className="external-suggestion-actions">
+                  <ControlRow className="external-suggestion-actions">
                     {item.local_track && (
                       <button
                         onClick={() => player.start([item.local_track!], 0)}
@@ -378,7 +379,7 @@ export function ExternalRecommendations({
                     >
                       {t('external.dismiss')}
                     </button>
-                  </div>
+                  </ControlRow>
                 </article>
               );
             })}

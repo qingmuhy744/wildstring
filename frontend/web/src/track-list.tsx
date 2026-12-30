@@ -1,12 +1,8 @@
+import { AnimatePresence, usePresence } from 'motion/react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { trackUnavailableReason, listeningTime, time, type Track, type TrackPage } from './api';
-import {
-  openTrackContextMenu,
-  TrackActions,
-  TrackBatchActions,
-  type TrackOperations,
-} from './track-actions';
+import { TrackActions, TrackBatchActions, type TrackOperations } from './track-actions';
 import { Cover } from './cover';
 import { Icon } from './icons';
 import type { Player } from './player';
@@ -14,6 +10,7 @@ import { AlbumLink } from './album-link';
 import { beforeTrackListSizeChange, useTrackListSize } from './track-list-size';
 import { PlaybackIndicator } from './playback-indicator';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
+import { Button, ControlRow, openActionContextMenu } from './ui';
 
 export function useTrackSelection(identity: string, page: TrackPage | null) {
   const [ids, setIds] = useState<Set<string> | null>(null);
@@ -60,6 +57,51 @@ export function useTrackSelection(identity: string, page: TrackPage | null) {
     setIds(next);
   }
   return { ids, active, tracks, toggle, setIds };
+}
+
+function SelectionBar({
+  selection,
+  operations,
+}: {
+  selection: ReturnType<typeof useTrackSelection>;
+  operations: TrackOperations;
+}) {
+  const { t } = useTranslation();
+  const [present, remove] = usePresence();
+  const bar = useRef<HTMLDivElement>(null);
+  // Keep the last selection visible, but inert, until the CSS exit finishes.
+  useLayoutEffect(() => {
+    if (present) return;
+    const exit = bar.current!.getAnimations();
+    let cancelled = false;
+    void Promise.allSettled(exit.map((a) => a.finished)).then(() => {
+      if (!cancelled) remove();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [present, remove]);
+  return (
+    <ControlRow
+      ref={bar}
+      size="sm"
+      className="track-selection"
+      role="group"
+      aria-label={t('library.batchActions')}
+      inert={!present}
+    >
+      <span role="status">{t('order.selected', { count: selection.tracks.length })}</span>
+      <TrackBatchActions tracks={selection.tracks} operations={operations} />
+      <Button
+        variant="ghost"
+        iconOnly
+        aria-label={t('library.cancelSelection')}
+        onClick={() => selection.setIds(null)}
+      >
+        <Icon name="close" />
+      </Button>
+    </ControlRow>
+  );
 }
 
 export function TrackList({
@@ -179,7 +221,7 @@ export function TrackList({
           aria-rowindex={rowIndex}
           data-browse-id={track.id}
           aria-selected={selected}
-          onContextMenu={openTrackContextMenu}
+          onContextMenu={openActionContextMenu}
           onMouseDown={(event) => {
             if (event.button === 0 && event.shiftKey) event.preventDefault();
           }}
@@ -375,19 +417,9 @@ export function TrackList({
           renderTrack={renderTrack}
         />
       </div>
-      {selection.active && (
-        <div className="track-selection" role="group" aria-label={t('library.batchActions')}>
-          <span role="status">{t('order.selected', { count: selection.tracks.length })}</span>
-          <TrackBatchActions tracks={selection.tracks} operations={operations} />
-          <button
-            className="icon-button"
-            aria-label={t('library.cancelSelection')}
-            onClick={() => selection.setIds(null)}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-      )}
+      <AnimatePresence>
+        {selection.active && <SelectionBar selection={selection} operations={operations} />}
+      </AnimatePresence>
     </>
   );
 }

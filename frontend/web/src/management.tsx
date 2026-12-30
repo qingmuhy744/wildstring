@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { SharingAccess, SpaceAccess } from './sharing-access';
 import { SharingSubmissions, BookTrash } from './sharing-submissions';
 import { AiServices } from './assistant-settings';
@@ -217,7 +218,7 @@ function HistoryCleanup() {
           {error}
         </p>
       )}
-      <div className="history-cleanup-actions">
+      <ControlRow className="history-cleanup-actions">
         <button disabled={!!busy} onClick={() => void run(true)}>
           {t('historyCleanup.preview')}
         </button>
@@ -226,7 +227,7 @@ function HistoryCleanup() {
             {t('historyCleanup.execute')}
           </button>
         )}
-      </div>
+      </ControlRow>
     </section>
   );
 }
@@ -987,14 +988,14 @@ function ManagementContent({
                       <section className="management-card">
                         <h2>{overview.preferences.name}</h2>
                         {canManageMusic && (
-                          <div className="button-row">
+                          <ControlRow className="button-row">
                             <button onClick={onRefresh}>
                               {t('management.refreshLibraryMetadata')}
                             </button>
                             <button onClick={() => setReviewOpen(true)}>
                               {t('management.batchMetadataReview')}
                             </button>
-                          </div>
+                          </ControlRow>
                         )}
                         {canOwner &&
                           (overview.storage_backend === 'gdrive' ? (
@@ -1030,7 +1031,7 @@ function ManagementContent({
                             </div>
                           ))}
                         {canManageMusic && (overview.storage_backend !== 'gdrive' || canOwner) && (
-                          <div className="management-task-actions">
+                          <ControlRow className="management-task-actions">
                             {overview.storage_backend !== 'gdrive' && (
                               <div>
                                 <h3>{t('management.importNewMusic')}</h3>
@@ -1074,7 +1075,7 @@ function ManagementContent({
                                 )}
                               </button>
                             </div>
-                          </div>
+                          </ControlRow>
                         )}
                         {active && (
                           <p role="status" className="muted">

@@ -1,7 +1,9 @@
+import { Feedback, toast } from './ui/feedback';
+import { ControlRow, Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { HelpText } from './desktop-help';
 import { hints } from './help-content';
-import { Menu } from '@base-ui/react/menu';
+import { Menu, MenuSurface, ModalShell } from './ui/overlays';
 import { Icon } from './icons';
 import { managementLibrary } from './library-context';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -10,8 +12,6 @@ import type { AgentPage } from './agent-api';
 import { ReviewCovers, useReviewCovers, type CoverChoice } from './metadata-review-covers';
 import { ReviewLyrics, type ReviewLyric } from './metadata-review-lyrics';
 import { MetadataRefreshDialog } from './metadata-refresh';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
 import { errorFeedback, errorText } from './workspace-ui';
 import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnostics';
 import './metadata-review.css';
@@ -277,7 +277,6 @@ export function MetadataReviewDialog({
   const getProvider = (source: Candidate) =>
     page?.provider_names[source.provider] || source.provider;
 
-  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     reviewPane.current?.scrollTo(0, 0);
     songList.current
@@ -291,9 +290,23 @@ export function MetadataReviewDialog({
   }, [page?.album_id]);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(undefined), notice.undo ? 10000 : 5000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+    const previous = notice.undo;
+    const id = toast(<span role="status">{notice.text}</span>, {
+      toasterId: 'review',
+      id: 'review-decision',
+      duration: previous ? 10000 : 5000,
+      action: previous ? (
+        <button type="button" disabled={disabled} onClick={() => void undo(previous)}>
+          <Icon name="undo" />
+          {t('metadataReview.undo')}
+        </button>
+      ) : undefined,
+      onAutoClose: () => setNotice(undefined),
+    });
+    return () => {
+      toast.dismiss(id);
+    };
+  }, [notice, disabled]);
 
   function permissionDenied() {
     setDenied(true);
@@ -724,22 +737,18 @@ export function MetadataReviewDialog({
   );
   const more = t('common.moreActions', { label: t('metadataReview.headingTitle') });
   return (
-    <dialog
+    <ModalShell
+      layout="custom"
       className="metadata-review-dialog"
       data-compact={denied || (!!failed && !albums.length && !notice) || undefined}
       ref={dialog}
       aria-label={t('metadataReview.dialogAria')}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (e.target === e.currentTarget) close();
-      }}
+      title={t('metadataReview.headingTitle')}
+      closeLabel={t('metadataReview.closeAria')}
+      onClose={close}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('metadataReview.headingTitle')}
-        closeLabel={t('metadataReview.closeAria')}
-        onClose={close}
-        disabled={busy}
-      />
+      <Feedback id="review" position="bottom-center" offset={84} mobileOffset={120} />
       <section
         ref={workbench}
         className="metadata-review"
@@ -751,59 +760,52 @@ export function MetadataReviewDialog({
               <Icon name="more" />
             </Menu.Trigger>
             <Menu.Portal container={workbench}>
-              <Menu.Positioner
-                className="menu-positioner"
-                align="end"
-                sideOffset={4}
-                collisionPadding={8}
-              >
-                <Menu.Popup className="row-action-menu" aria-label={more}>
-                  <Menu.Item onClick={() => void reload()}>
-                    {t('metadataReview.reloadCandidates')}
-                  </Menu.Item>
-                  <Menu.Item disabled={!canQuery} onClick={() => setRefresh(true)}>
-                    {t('metadataReview.requery')}
-                  </Menu.Item>
-                  {page?.album_id &&
-                    !page.batch_id &&
-                    (page.release_lock ? (
-                      <Menu.Item onClick={() => void updateReleaseLock()}>
-                        {t('metadataReview.unlockRelease')} · {page.release_lock.provider}
-                      </Menu.Item>
-                    ) : releases.size ? (
-                      <Menu.Group className="review-releases">
-                        <Menu.GroupLabel>{t('metadataReview.lockRelease')}</Menu.GroupLabel>
-                        {[...releases.values()].map((source) => (
-                          <Menu.Item
-                            key={source.id}
-                            aria-label={[
-                              t('metadataReview.lockRelease'),
-                              getProvider(source),
-                              releaseId(source),
-                            ].join(' · ')}
-                            onClick={() => void updateReleaseLock(source)}
-                          >
-                            {getProvider(source)}
-                            <small>{releaseId(source)}</small>
-                          </Menu.Item>
-                        ))}
-                      </Menu.Group>
-                    ) : (
-                      <Menu.Item disabled>{t('metadataReview.lockRelease')}</Menu.Item>
-                    ))}
-                  <Menu.Item
-                    onClick={() => void purgeStale()}
-                    title={t('metadataReview.purgeStaleTitle')}
-                  >
-                    {t('metadataReview.purgeStale')}
-                  </Menu.Item>
-                  {page?.album_id && current && (
-                    <Menu.Item disabled={multiple} onClick={() => void decide('album')}>
-                      {t('metadataReview.rejectAlbum')}
+              <MenuSurface aria-label={more}>
+                <Menu.Item onClick={() => void reload()}>
+                  {t('metadataReview.reloadCandidates')}
+                </Menu.Item>
+                <Menu.Item disabled={!canQuery} onClick={() => setRefresh(true)}>
+                  {t('metadataReview.requery')}
+                </Menu.Item>
+                {page?.album_id &&
+                  !page.batch_id &&
+                  (page.release_lock ? (
+                    <Menu.Item onClick={() => void updateReleaseLock()}>
+                      {t('metadataReview.unlockRelease')} · {page.release_lock.provider}
                     </Menu.Item>
-                  )}
-                </Menu.Popup>
-              </Menu.Positioner>
+                  ) : releases.size ? (
+                    <Menu.Group className="review-releases">
+                      <Menu.GroupLabel>{t('metadataReview.lockRelease')}</Menu.GroupLabel>
+                      {[...releases.values()].map((source) => (
+                        <Menu.Item
+                          key={source.id}
+                          aria-label={[
+                            t('metadataReview.lockRelease'),
+                            getProvider(source),
+                            releaseId(source),
+                          ].join(' · ')}
+                          onClick={() => void updateReleaseLock(source)}
+                        >
+                          {getProvider(source)}
+                          <small>{releaseId(source)}</small>
+                        </Menu.Item>
+                      ))}
+                    </Menu.Group>
+                  ) : (
+                    <Menu.Item disabled>{t('metadataReview.lockRelease')}</Menu.Item>
+                  ))}
+                <Menu.Item
+                  onClick={() => void purgeStale()}
+                  title={t('metadataReview.purgeStaleTitle')}
+                >
+                  {t('metadataReview.purgeStale')}
+                </Menu.Item>
+                {page?.album_id && current && (
+                  <Menu.Item disabled={multiple} onClick={() => void decide('album')}>
+                    {t('metadataReview.rejectAlbum')}
+                  </Menu.Item>
+                )}
+              </MenuSurface>
             </Menu.Portal>
           </Menu.Root>
         )}
@@ -970,7 +972,7 @@ export function MetadataReviewDialog({
                   })}
                 </div>
                 {(page.offset > 0 || page.total > page.limit) && (
-                  <div className="workspace-actions">
+                  <ControlRow className="workspace-actions">
                     <button
                       disabled={disabled || page.offset === 0}
                       onClick={() =>
@@ -987,7 +989,7 @@ export function MetadataReviewDialog({
                     >
                       {t('metadataReview.nextPage')}
                     </button>
-                  </div>
+                  </ControlRow>
                 )}
               </>
             )}
@@ -1105,21 +1107,24 @@ export function MetadataReviewDialog({
                               </td>
                               <td data-label={t('metadataReview.colSuggested')}>
                                 {options.length > 1 ? (
-                                  <select
+                                  <Select
                                     aria-label={t('metadataReview.pickField', { field: name })}
                                     value={source.id}
                                     disabled={disabled || multiple}
                                     title={display(source.fields[field], t)}
-                                    onChange={(e) =>
-                                      choose(options[e.target.selectedIndex][0], checked)
+                                    onValueChange={(selectedValue) =>
+                                      choose(
+                                        options.find(
+                                          ([candidate]) => candidate.id === selectedValue,
+                                        )![0],
+                                        checked,
+                                      )
                                     }
-                                  >
-                                    {options.map(([option]) => (
-                                      <option key={option.id} value={option.id}>
-                                        {display(option.fields[field], t)}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    items={options.map(([option]) => ({
+                                      value: option.id,
+                                      label: display(option.fields[field], t),
+                                    }))}
+                                  />
                                 ) : (
                                   display(source.fields[field], t)
                                 )}
@@ -1184,18 +1189,7 @@ export function MetadataReviewDialog({
             )}
           </main>
         </div>
-        <footer className="review-actions">
-          {notice && (
-            <div className="review-toast" role="status">
-              <span>{notice.text}</span>
-              {notice.undo && (
-                <button disabled={disabled} onClick={() => void undo(notice.undo!)}>
-                  <Icon name="undo" />
-                  {t('metadataReview.undo')}
-                </button>
-              )}
-            </div>
-          )}
+        <ControlRow as="footer" className="review-actions">
           {multiple ? (
             <>
               <span>
@@ -1258,7 +1252,7 @@ export function MetadataReviewDialog({
               </div>
             </>
           )}
-        </footer>
+        </ControlRow>
         {refresh && (
           <MetadataRefreshDialog
             forceOnline
@@ -1268,6 +1262,6 @@ export function MetadataReviewDialog({
           />
         )}
       </section>
-    </dialog>
+    </ModalShell>
   );
 }

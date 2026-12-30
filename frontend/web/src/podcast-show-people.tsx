@@ -1,9 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { PodcastPeople } from './podcast-people';
 
 type Point = { episode_id: string; episode_title: string; speaker_id: string; name: string };
@@ -32,7 +31,6 @@ export function ShowPeople({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [directory, setDirectory] = useState<Directory>();
   const [discovery, setDiscovery] = useState<Discovery>();
@@ -45,7 +43,6 @@ export function ShowPeople({
   const discover = section === 'pending' || section === 'recurring';
   const rows = discover ? discovery?.[section] : directory?.[section];
 
-  useLayoutEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     if (rows || error) return;
     const controller = new AbortController();
@@ -65,21 +62,14 @@ export function ShowPeople({
   }, [endpoint, discover, rows, error]);
 
   return createPortal(
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="modal-dialog scroll-dialog people-dialog show-people"
       aria-labelledby="show-people-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }}
+      title={t('podcastPeople.directory')}
+      titleId="show-people-title"
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={t('podcastPeople.directory')}
-        titleId="show-people-title"
-        onClose={onClose}
-      />
       <div className="scroll-dialog-header">
         <p className="muted">{title}</p>
         <div className="show-people-filters" role="group" aria-label={t('podcastPeople.directory')}>
@@ -207,7 +197,7 @@ export function ShowPeople({
           }}
         />
       )}
-    </dialog>,
+    </ModalShell>,
     document.body,
   );
 }

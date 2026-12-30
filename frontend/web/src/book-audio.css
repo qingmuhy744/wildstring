@@ -12,7 +12,7 @@
   align-items: center;
   gap: 0.35rem;
   min-block-size: 2.75rem;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .book-detail-chapter-row:hover {
   background: var(--surface-subtle);
@@ -29,7 +29,7 @@
   align-items: center;
   gap: 0.75rem;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: inherit;
   text-align: start;
@@ -49,7 +49,7 @@
 }
 .book-chapter-symbol > svg {
   width: 16px;
-  height: 16px;
+  height: var(--icon-size);
 }
 .audio-chapters .book-detail-chapter-play:hover .book-chapter-symbol {
   color: var(--accent-text);
@@ -76,7 +76,7 @@
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: var(--text);
   text-align: start;
   font: 0.875rem/1.5 var(--font-sans);
@@ -121,8 +121,8 @@
   gap: 0.4rem;
 }
 .book-chapter-track {
-  height: 0.25rem;
-  border-radius: 1rem;
+  height: calc(var(--spacing) * 1);
+  border-radius: var(--radius-lg);
   background: var(--border);
 }
 .book-chapter-track span {
@@ -169,7 +169,7 @@
     margin: 0;
     padding: 12px;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     background: var(--surface);
     color: var(--text);
   }
@@ -243,7 +243,7 @@
   gap: 0.5rem 0.75rem;
   padding: 0.55rem 0.85rem;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   font-variant-numeric: tabular-nums;
 }
@@ -261,9 +261,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-}
-.book-audio-bar-options select {
-  min-block-size: 2.125rem;
 }
 
 .book-chapter-navigation,
@@ -288,7 +285,7 @@
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
 }
 .book-range-mode button {
@@ -299,7 +296,7 @@
   min-height: 30px;
   padding: 0.35rem 0.45rem;
   white-space: nowrap;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
 }
 .book-range-mode button[aria-pressed='true'] {
   color: var(--text);
@@ -327,7 +324,7 @@
   position: absolute;
   inset-inline: 7px;
   top: 50%;
-  height: 4px;
+  height: calc(var(--spacing) * 1);
   transform: translateY(-50%);
 }
 .book-ticks i {
@@ -343,7 +340,7 @@
   transform: translateX(-50%);
   background: var(--text);
   color: var(--surface);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   pointer-events: none;
   font: 500 0.8125rem/1.5 var(--font-sans);
   padding: 0.35rem 0.7rem;

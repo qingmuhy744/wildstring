@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ControlRow, Select } from './ui/controls';
+import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Playlist, type SmartDefinition } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { useTranslation } from 'react-i18next';
 
 type Row = { field: string; operator: string; value: string; end: string };
@@ -88,7 +88,6 @@ export function PlaylistEditor({
   onClose: () => void;
   onSaved: (playlist: Playlist) => Promise<void>;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
   const [name, setName] = useState(initial?.name || '');
   const [kind, setKind] = useState<'manual' | 'smart'>(
@@ -114,7 +113,6 @@ export function PlaylistEditor({
   );
   const [saving, setSaving] = useState(false),
     [error, setError] = useState('');
-  useEffect(() => openModalDialog(dialog.current), []);
   function definition(): SmartDefinition {
     if (advanced) return JSON.parse(json);
     return {
@@ -171,21 +169,15 @@ export function PlaylistEditor({
     setRows((current) => current.map((row, i) => (i === index ? { ...row, ...change } : row)));
   }
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="playlist-editor scroll-dialog"
       aria-label={initial ? t('playlistEditor.editTitle') : t('playlistEditor.newTitle')}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!saving) onClose();
-      }}
+      title={initial ? t('playlistEditor.editTitle') : t('playlistEditor.newTitle')}
+      closeLabel={t('playlistEditor.closeAria')}
+      onClose={onClose}
+      closeDisabled={saving}
     >
-      <DialogTitleBar
-        title={initial ? t('playlistEditor.editTitle') : t('playlistEditor.newTitle')}
-        closeLabel={t('playlistEditor.closeAria')}
-        onClose={onClose}
-        disabled={saving}
-      />
       <form className="scroll-dialog-frame" onSubmit={(event) => void save(event)}>
         <div className="scroll-dialog-body">
           <label>
@@ -202,69 +194,70 @@ export function PlaylistEditor({
           </label>
           <label>
             {t('playlistEditor.kindLabel')}
-            <select
+            <Select
               aria-label={t('playlistEditor.kindAria')}
               value={kind}
               disabled={!!initial}
-              onChange={(event) => setKind(event.target.value as 'manual' | 'smart')}
-            >
-              <option value="manual">{t('playlistEditor.kindManualOption')}</option>
-              <option value="smart">{t('playlistEditor.kindSmartOption')}</option>
-            </select>
+              onValueChange={(selectedValue) => setKind(selectedValue as 'manual' | 'smart')}
+              items={[
+                { value: 'manual', label: t('playlistEditor.kindManualOption') },
+                { value: 'smart', label: t('playlistEditor.kindSmartOption') },
+              ]}
+            />
           </label>
           {kind === 'smart' && (
             <fieldset className="smart-builder">
               <legend>{t('playlistEditor.rulesLegend')}</legend>
               {!advanced ? (
                 <>
-                  <select
+                  <Select
                     aria-label={t('playlistEditor.matchAria')}
                     value={match}
-                    onChange={(event) => setMatch(event.target.value as 'all' | 'any')}
-                  >
-                    <option value="all">{t('playlistEditor.matchAll')}</option>
-                    <option value="any">{t('playlistEditor.matchAny')}</option>
-                  </select>
+                    onValueChange={(selectedValue) => setMatch(selectedValue as 'all' | 'any')}
+                    items={[
+                      { value: 'all', label: t('playlistEditor.matchAll') },
+                      { value: 'any', label: t('playlistEditor.matchAny') },
+                    ]}
+                  />
                   {rows.map((row, index) => (
                     <div className="rule-row" key={index}>
-                      <select
+                      <Select
                         aria-label={t('playlistEditor.ruleFieldAria', { index: index + 1 })}
                         value={row.field}
-                        onChange={(event) =>
+                        onValueChange={(selectedValue) =>
                           update(index, {
-                            field: event.target.value,
-                            operator: choices(event.target.value)[0],
-                            value: fields[event.target.value].type === 'boolean' ? 'true' : '',
+                            field: selectedValue,
+                            operator: choices(selectedValue)[0],
+                            value: fields[selectedValue].type === 'boolean' ? 'true' : '',
                             end: '',
                           })
                         }
-                      >
-                        {Object.entries(fields).map(([key, field]) => (
-                          <option key={key} value={key}>
-                            {t(field.label)}
-                          </option>
-                        ))}
-                      </select>
-                      <select
+                        items={Object.entries(fields).map(([key, field]) => ({
+                          value: key,
+                          label: t(field.label),
+                        }))}
+                      />
+                      <Select
                         aria-label={t('playlistEditor.ruleOperatorAria', { index: index + 1 })}
                         value={row.operator}
-                        onChange={(event) => update(index, { operator: event.target.value })}
-                      >
-                        {choices(row.field).map((operator) => (
-                          <option key={operator} value={operator}>
-                            {t(operators[operator])}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(selectedValue) =>
+                          update(index, { operator: selectedValue })
+                        }
+                        items={choices(row.field).map((operator) => ({
+                          value: operator,
+                          label: t(operators[operator]),
+                        }))}
+                      />
                       {fields[row.field].type === 'boolean' ? (
-                        <select
+                        <Select
                           aria-label={t('playlistEditor.ruleValueAria', { index: index + 1 })}
                           value={row.value}
-                          onChange={(event) => update(index, { value: event.target.value })}
-                        >
-                          <option value="true">{t('playlistEditor.lovedTrue')}</option>
-                          <option value="false">{t('playlistEditor.lovedFalse')}</option>
-                        </select>
+                          onValueChange={(selectedValue) => update(index, { value: selectedValue })}
+                          items={[
+                            { value: 'true', label: t('playlistEditor.lovedTrue') },
+                            { value: 'false', label: t('playlistEditor.lovedFalse') },
+                          ]}
+                        />
                       ) : (
                         <input
                           aria-label={t('playlistEditor.ruleValueAria', { index: index + 1 })}
@@ -317,12 +310,11 @@ export function PlaylistEditor({
                   <div className="rule-sort">
                     <label>
                       {t('playlistEditor.sortLabel')}
-                      <select
+                      <Select
                         aria-label={t('playlistEditor.sortAria')}
                         value={sort}
-                        onChange={(event) => setSort(event.target.value)}
-                      >
-                        {[
+                        onValueChange={setSort}
+                        items={[
                           'title',
                           'artist',
                           'album',
@@ -332,23 +324,20 @@ export function PlaylistEditor({
                           'lastPlayed',
                           'dateAdded',
                           'dateLoved',
-                        ].map((field) => (
-                          <option key={field} value={field}>
-                            {t(fields[field].label)}
-                          </option>
-                        ))}
-                      </select>
+                        ].map((field) => ({ value: field, label: t(fields[field].label) }))}
+                      />
                     </label>
                     <label>
                       {t('playlistEditor.orderLabel')}
-                      <select
+                      <Select
                         aria-label={t('playlistEditor.orderAria')}
                         value={order}
-                        onChange={(event) => setOrder(event.target.value as 'asc' | 'desc')}
-                      >
-                        <option value="asc">{t('playlistEditor.orderAsc')}</option>
-                        <option value="desc">{t('playlistEditor.orderDesc')}</option>
-                      </select>
+                        onValueChange={(selectedValue) => setOrder(selectedValue as 'asc' | 'desc')}
+                        items={[
+                          { value: 'asc', label: t('playlistEditor.orderAsc') },
+                          { value: 'desc', label: t('playlistEditor.orderDesc') },
+                        ]}
+                      />
                     </label>
                     <label>
                       {t('playlistEditor.limitLabel')}
@@ -394,7 +383,7 @@ export function PlaylistEditor({
             </fieldset>
           )}
         </div>
-        <div className="editor-footer scroll-dialog-footer">
+        <ControlRow size="lg" className="editor-footer scroll-dialog-footer">
           {error && (
             <p className="form-error" role="alert">
               {error}
@@ -406,8 +395,8 @@ export function PlaylistEditor({
           <button className="primary" disabled={saving || !name.trim()}>
             {saving ? t('playlistEditor.saving') : t('playlistEditor.save')}
           </button>
-        </div>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

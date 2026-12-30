@@ -1,9 +1,9 @@
+import { ControlRow, Select } from './ui/controls';
 import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export type GainRecord = {
   track_id: string;
@@ -100,11 +100,6 @@ export function usePlaybackGain(
 export function GainControls({ trackId }: { trackId?: string }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    return openModalDialog(dialog.current);
-  }, [open]);
   const [record, setRecord] = useState<GainRecord | null>(null);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState('');
@@ -144,20 +139,14 @@ export function GainControls({ trackId }: { trackId?: string }) {
         {t('playbackGain.loudness')}
       </button>
       {open && (
-        <dialog
-          ref={dialog}
-          onCancel={(event) => {
-            event.preventDefault();
-            setOpen(false);
-          }}
+        <ModalShell
+          layout="custom"
           aria-label={t('playbackGain.dialogAria')}
           className="playlist-editor gain-dialog scroll-dialog"
+          title={t('playbackGain.dialogTitle')}
+          closeLabel={t('playbackGain.close')}
+          onClose={() => setOpen(false)}
         >
-          <DialogTitleBar
-            title={t('playbackGain.dialogTitle')}
-            closeLabel={t('playbackGain.close')}
-            onClose={() => setOpen(false)}
-          />
           <div className="scroll-dialog-body">
             <p className="muted">{t('playbackGain.dialogDescription')}</p>
             <p role="status">{message}</p>
@@ -166,19 +155,21 @@ export function GainControls({ trackId }: { trackId?: string }) {
                 <div className="gain-section-card">
                   <label>
                     <HelpLabel hint="replayGain">{t('playbackGain.autoReplayGain')}</HelpLabel>
-                    <select
+                    <Select
+                      aria-label={t('playbackGain.autoReplayGain')}
                       value={record.settings.mode}
-                      onChange={(e) =>
+                      onValueChange={(selectedValue) =>
                         setRecord({
                           ...record,
-                          settings: { ...record.settings, mode: e.target.value },
+                          settings: { ...record.settings, mode: selectedValue },
                         })
                       }
-                    >
-                      <option value="off">{t('playbackGain.off')}</option>
-                      <option value="track">{t('playbackGain.trackGain')}</option>
-                      <option value="album">{t('playbackGain.albumGain')}</option>
-                    </select>
+                      items={[
+                        { value: 'off', label: t('playbackGain.off') },
+                        { value: 'track', label: t('playbackGain.trackGain') },
+                        { value: 'album', label: t('playbackGain.albumGain') },
+                      ]}
+                    />
                   </label>
                   <label>
                     <HelpLabel hint="gainPreamp">{t('playbackGain.gainPreamp')}</HelpLabel>
@@ -253,7 +244,7 @@ export function GainControls({ trackId }: { trackId?: string }) {
                         }
                       />
                     </label>
-                    <div className="gain-actions">
+                    <ControlRow className="gain-actions">
                       <button
                         disabled={scope === 'album' && !record.album_id}
                         onClick={() =>
@@ -293,7 +284,7 @@ export function GainControls({ trackId }: { trackId?: string }) {
                           ? t('playbackGain.resetAlbum')
                           : t('playbackGain.resetTrack')}
                       </button>
-                    </div>
+                    </ControlRow>
                   </div>
                 ))}
                 <p className="gain-stats-row">
@@ -331,12 +322,12 @@ export function GainControls({ trackId }: { trackId?: string }) {
               </fieldset>
             )}
           </div>
-          <div className="editor-footer scroll-dialog-footer">
+          <ControlRow size="lg" className="editor-footer scroll-dialog-footer">
             <button type="button" onClick={() => setOpen(false)}>
               {t('playbackGain.closeSettings')}
             </button>
-          </div>
-        </dialog>
+          </ControlRow>
+        </ModalShell>
       )}
     </>
   );

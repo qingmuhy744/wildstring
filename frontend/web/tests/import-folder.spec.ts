@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { login, manageTab, test } from './helpers';
+import { chooseOption, login, manageTab, test } from './helpers';
 
 const sources = [
   { id: 'source-a', name: '磁盘 A', path: '/imports/a' },
@@ -106,7 +106,7 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
   await expect(dialog.getByRole('button', { name: /^新发行(?: 文件夹)?$/ })).toBeVisible();
   if (info.project.name === 'desktop')
     expect((await dialog.boundingBox())!.width).toBeGreaterThan(900);
-  await dialog.getByRole('combobox', { name: '导入来源', exact: true }).selectOption('source-b');
+  await chooseOption(dialog.getByRole('combobox', { name: '导入来源', exact: true }), 'source-b');
   await expect.poll(() => folders).toContain('source-b:.');
   await dialog.getByRole('button', { name: /^新发行(?: 文件夹)?$/ }).click();
   await expect(dialog.getByLabel('来源内路径', { exact: true })).toHaveValue('新发行');

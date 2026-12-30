@@ -74,7 +74,7 @@ dialog.book-stage[open] {
   aspect-ratio: 1;
   min-height: 120px;
   max-width: 75%;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   position: relative;
   overflow: hidden;
   background: var(--surface-subtle);
@@ -99,18 +99,18 @@ dialog.book-stage[open] {
 }
 .book-stage .book-audio-timeline {
   flex-basis: 100%;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .book-stage .book-audio-transport-buttons,
 .book-stage .book-audio-bar-options {
   justify-content: center;
 }
 .book-stage .book-audio-bar-options {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .book-stage .book-audio-transport-buttons button {
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   padding-inline: 18px;
 }
 .book-stage-sheet {
@@ -118,7 +118,7 @@ dialog.book-stage[open] {
   background: var(--surface);
   border: 1px solid var(--border);
   padding: clamp(16px, 2vw, 36px);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
 }
 .book-stage nav {
   border-bottom: 1px solid var(--border);
@@ -158,11 +158,11 @@ dialog.book-stage[open] {
 .book-stage-list label:hover {
   background: var(--bg-hover);
 }
-.book-stage-actions select {
+.book-stage-actions .ws-select {
   max-width: min(100%, 22em);
 }
 .book-stage-actions span[role] {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .book-stage-sheet progress {
@@ -220,7 +220,7 @@ dialog.book-stage[open] {
   }
   .book-stage .book-stage-art {
     width: 50px;
-    height: 68px;
+    height: calc(var(--spacing) * 17);
     min-height: 0;
     max-width: none;
   }
@@ -266,7 +266,7 @@ dialog.book-stage[open] {
 .book-recap time {
   color: var(--accent-text);
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .book-recap-source span {
   flex: 1 1 240px;
@@ -284,5 +284,5 @@ dialog.book-stage[open] {
   color: var(--accent-text);
   cursor: pointer;
   padding-block: 12px;
-  font-size: 14px;
+  font-size: var(--text-md);
 }

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import type { PodcastSummary } from './podcasts';
 
 export interface PodcastDownloadSettings {
@@ -38,13 +37,11 @@ export function PodcastDownloadDialog({
   onSaved: (value: PodcastDownloadSettings) => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const initialSlow = useRef(false);
   const [value, setValue] = useState<PodcastDownloadSettings | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
-  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     const controller = new AbortController();
     setValue(null);
@@ -100,26 +97,17 @@ export function PodcastDownloadDialog({
     }
   }
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="podcasts-modal podcast-storage-modal"
       aria-labelledby="personal-download-title"
-      onCancel={(event) => {
-        if (busy) event.preventDefault();
-        else onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
-      }}
+      closedby="any"
+      title={t('podcastDownloadSettings.dialogTitle')}
+      titleId="personal-download-title"
+      closeLabel={t('podcastDownloadSettings.closeDialog')}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('podcastDownloadSettings.dialogTitle')}
-        titleId="personal-download-title"
-        closeLabel={t('podcastDownloadSettings.closeDialog')}
-        onClose={onClose}
-        disabled={busy}
-      />
-
       <form
         className="podcast-storage-form"
         onSubmit={(event) => {
@@ -227,6 +215,6 @@ export function PodcastDownloadDialog({
           </button>
         </footer>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

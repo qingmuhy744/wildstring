@@ -1,9 +1,9 @@
+import { ControlRow, Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { HelpLabel, HelpText } from './desktop-help';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api';
-import { openModalDialog } from './modal-dialog';
-import { DialogTitleBar } from './dialog-title-bar';
+import { ModalShell } from './ui/overlays';
 import { OnlineLyrics } from './source-plugins';
 
 const levelKeys = [
@@ -229,44 +229,61 @@ export function LyricScans({
       <fieldset disabled={busy || !defaults} className="lyric-scan-options">
         <label>
           <HelpLabel hint="scanMode">{t('lyricScans.scanMode')}</HelpLabel>
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="upgrade">{t('lyricScans.modeUpgrade')}</option>
-            <option value="missing">{t('lyricScans.modeMissing')}</option>
-          </select>
+          <Select
+            aria-label={t('lyricScans.scanMode')}
+            value={mode}
+            onValueChange={setMode}
+            items={[
+              { value: 'upgrade', label: t('lyricScans.modeUpgrade') },
+              { value: 'missing', label: t('lyricScans.modeMissing') },
+            ]}
+          />
         </label>
         {mode === 'upgrade' && (
           <label>
             <HelpLabel hint="lyricGoal">{t('lyricScans.targetGoal')}</HelpLabel>
-            <select value={goal} onChange={(e) => setGoal(Number(e.target.value))}>
-              {levelKeys.slice(1).map((key, i) => (
-                <option value={i + 1} key={key}>
-                  {t(key)}
-                </option>
-              ))}
-            </select>
+            <Select
+              aria-label={t('lyricScans.targetGoal')}
+              value={String(goal)}
+              onValueChange={(selectedValue) => setGoal(Number(selectedValue))}
+              items={levelKeys.slice(1).map((key, i) => ({ value: String(i + 1), label: t(key) }))}
+            />
           </label>
         )}
         <label>
           <HelpLabel hint="lyricPreference">{t('lyricScans.preference')}</HelpLabel>
-          <select value={preference} onChange={(e) => setPreference(e.target.value)}>
-            <option value="timing">{t('lyricScans.prefTiming')}</option>
-            <option value="bilingual">{t('lyricScans.prefBilingual')}</option>
-          </select>
+          <Select
+            aria-label={t('lyricScans.preference')}
+            value={preference}
+            onValueChange={setPreference}
+            items={[
+              { value: 'timing', label: t('lyricScans.prefTiming') },
+              { value: 'bilingual', label: t('lyricScans.prefBilingual') },
+            ]}
+          />
         </label>
         <label>
           <HelpLabel hint="scanRate">{t('lyricScans.requestRate')}</HelpLabel>
-          <select value={rateProfile} onChange={(e) => setRateProfile(e.target.value)}>
-            <option value="low">
-              {t('lyricScans.rateLow', { seconds: defaults?.low_seconds ?? 10 })}
-            </option>
-            <option value="medium">
-              {t('lyricScans.rateMedium', { seconds: defaults?.medium_seconds ?? 5 })}
-            </option>
-            <option value="high">
-              {t('lyricScans.rateHigh', { seconds: defaults?.high_seconds ?? 2 })}
-            </option>
-            <option value="custom">{t('lyricScans.rateCustom')}</option>
-          </select>
+          <Select
+            aria-label={t('lyricScans.requestRate')}
+            value={rateProfile}
+            onValueChange={setRateProfile}
+            items={[
+              {
+                value: 'low',
+                label: t('lyricScans.rateLow', { seconds: defaults?.low_seconds ?? 10 }),
+              },
+              {
+                value: 'medium',
+                label: t('lyricScans.rateMedium', { seconds: defaults?.medium_seconds ?? 5 }),
+              },
+              {
+                value: 'high',
+                label: t('lyricScans.rateHigh', { seconds: defaults?.high_seconds ?? 2 }),
+              },
+              { value: 'custom', label: t('lyricScans.rateCustom') },
+            ]}
+          />
         </label>
         {rateProfile === 'custom' && (
           <label>
@@ -322,7 +339,7 @@ export function LyricScans({
         {t(albumId ? 'lyricScans.albumReviewBeforeApply' : 'lyricScans.headingMuted')}
       </p>
       {!albumId && scanOptions}
-      <div className="button-row">
+      <ControlRow className="button-row">
         <button
           className={albumId ? 'primary' : undefined}
           disabled={
@@ -356,7 +373,7 @@ export function LyricScans({
             {t('lyricScans.refreshTasks')}
           </button>
         )}
-      </div>
+      </ControlRow>
       {(message || (albumId && preview === 0)) && (
         <p role="status">{message || t('lyricScans.emptyAlbumScope')}</p>
       )}
@@ -387,14 +404,18 @@ export function LyricScans({
             })}
             <label>
               {t('lyricScans.defaultRateLabel')}
-              <select
+              <Select
+                aria-label={t('lyricScans.defaultRateLabel')}
                 value={defaults.default_profile}
-                onChange={(e) => setDefaults({ ...defaults, default_profile: e.target.value })}
-              >
-                <option value="low">{t('lyricScans.rateLabelLow')}</option>
-                <option value="medium">{t('lyricScans.rateLabelMedium')}</option>
-                <option value="high">{t('lyricScans.rateLabelHigh')}</option>
-              </select>
+                onValueChange={(selectedValue) =>
+                  setDefaults({ ...defaults, default_profile: selectedValue })
+                }
+                items={[
+                  { value: 'low', label: t('lyricScans.rateLabelLow') },
+                  { value: 'medium', label: t('lyricScans.rateLabelMedium') },
+                  { value: 'high', label: t('lyricScans.rateLabelHigh') },
+                ]}
+              />
             </label>
             <button
               disabled={
@@ -486,7 +507,7 @@ export function LyricScans({
               })}
             </p>
           ))}
-          <div className="button-row">
+          <ControlRow className="button-row">
             {batch.status === 'running' && (
               <button disabled={busy} onClick={() => void control('pause')}>
                 {t('lyricScans.pauseScan')}
@@ -516,7 +537,7 @@ export function LyricScans({
             <button disabled={busy || !selected.length} onClick={() => setConfirmation('apply')}>
               {t('lyricScans.confirmSelectedLyrics', { count: selected.length })}
             </button>
-          </div>
+          </ControlRow>
           {confirmation && (
             <div
               className="lyric-scan-confirm"
@@ -528,7 +549,7 @@ export function LyricScans({
                   ? t('lyricScans.confirmApplyPrompt', { count: selected.length })
                   : t('lyricScans.confirmCancelPrompt')}
               </p>
-              <div className="button-row">
+              <ControlRow className="button-row">
                 <button
                   className={confirmation === 'cancel' ? 'danger' : 'primary'}
                   disabled={busy}
@@ -568,7 +589,7 @@ export function LyricScans({
                 <button disabled={busy} onClick={() => setConfirmation(null)}>
                   {t('lyricScans.backButton')}
                 </button>
-              </div>
+              </ControlRow>
             </div>
           )}
           <ul className="lyric-scan-items">
@@ -606,7 +627,7 @@ export function LyricScans({
                     {item.error}
                   </p>
                 )}
-                <div className="button-row">
+                <ControlRow className="button-row">
                   <button
                     disabled={busy}
                     aria-expanded={expanded === item.id}
@@ -637,7 +658,7 @@ export function LyricScans({
                       {t('lyricScans.restorePreCleanup')}
                     </button>
                   )}
-                </div>
+                </ControlRow>
                 {expanded === item.id && (
                   <section
                     className="lyric-scan-candidates"
@@ -686,7 +707,7 @@ export function LyricScans({
               </li>
             ))}
           </ul>
-          <div className="button-row">
+          <ControlRow className="button-row">
             <button
               disabled={busy || offset === 0}
               onClick={() =>
@@ -717,7 +738,7 @@ export function LyricScans({
             >
               {t('lyricScans.nextPage')}
             </button>
-          </div>
+          </ControlRow>
         </div>
       )}
     </section>
@@ -740,24 +761,15 @@ export function LyricScanDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => openModalDialog(dialog.current), []);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="metadata-refresh-dialog lyric-scan-dialog scroll-dialog"
       aria-label={albumId ? t('lyricScans.albumHeader') : t('lyricScans.libraryHeader')}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
+      title={albumId ? t('lyricScans.albumHeader') : t('lyricScans.libraryHeader')}
+      closeLabel={t('lyricScans.closeAria')}
+      onClose={onClose}
     >
-      <DialogTitleBar
-        title={albumId ? t('lyricScans.albumHeader') : t('lyricScans.libraryHeader')}
-        closeLabel={t('lyricScans.closeAria')}
-        onClose={onClose}
-      />
-
       <div className="scroll-dialog-body">
         {albumTitle && <p className="lyric-scan-album-title">{albumTitle}</p>}
         <LyricScans
@@ -767,7 +779,7 @@ export function LyricScanDialog({
           initialBatchId={batchId}
         />
       </div>
-    </dialog>
+    </ModalShell>
   );
 }
 

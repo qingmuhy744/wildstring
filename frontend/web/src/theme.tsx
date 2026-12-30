@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { Icon } from './icons';
 import {
   preferencesChanged,
@@ -22,7 +23,7 @@ function apply(theme: Theme) {
   const dark =
     theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  const themeColor = dark ? '#121212' : '#fafafa';
+  const themeColor = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
     meta.setAttribute('content', themeColor);
   });
@@ -106,15 +107,16 @@ export function ThemeControl({ preview = false }: { preview?: boolean }) {
   return (
     <label className="theme-control">
       <span>{t('theme.label')}</span>
-      <select
+      <Select
         aria-label={t('theme.aria')}
         value={theme}
-        onChange={(event) => choose(event.target.value as Theme)}
-      >
-        <option value="system">{t('theme.system')}</option>
-        <option value="light">{t('theme.light')}</option>
-        <option value="dark">{t('theme.dark')}</option>
-      </select>
+        onValueChange={(selectedValue) => choose(selectedValue as Theme)}
+        items={[
+          { value: 'system', label: t('theme.system') },
+          { value: 'light', label: t('theme.light') },
+          { value: 'dark', label: t('theme.dark') },
+        ]}
+      />
     </label>
   );
 }

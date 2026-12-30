@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { PodcastCover } from './podcast-cover';
 import { useEffect, useRef, useState } from 'react';
 import { libraryUser } from './library-context';
@@ -389,7 +390,7 @@ export function PodcastSearchPage({
       >
         {explore ? t('podcastSearch.headingExplore') : t('podcastSearch.headingSearchOrAdd')}
       </h2>
-      <div className="podcast-search-controls">
+      <ControlRow className="podcast-search-controls">
         <form
           className="podcast-search-form"
           role="search"
@@ -430,27 +431,24 @@ export function PodcastSearchPage({
           </button>
           <label>
             {t('podcastSearch.regionLabel')}
-            <select
+            <Select
               disabled={!!term}
               aria-label={t('podcastSearch.regionAriaLabel')}
               value={region}
-              onChange={(event) => {
-                setRegion(event.target.value);
+              onValueChange={(selectedValue) => {
+                setRegion(selectedValue);
                 setSelection(null);
               }}
-            >
-              <option value="">{t('podcastSearch.serverDefault')}</option>
-              {Array.from(new Set([...availableRegions, 'us', 'tw', 'cn', 'hk', 'jp', 'gb'])).map(
-                (code) => (
-                  <option key={code} value={code}>
-                    {regionName(code)}
-                  </option>
-                ),
-              )}
-            </select>
+              items={[
+                { value: '', label: t('podcastSearch.serverDefault') },
+                ...Array.from(
+                  new Set([...availableRegions, 'us', 'tw', 'cn', 'hk', 'jp', 'gb']),
+                ).map((code) => ({ value: code, label: regionName(code) })),
+              ]}
+            />
           </label>
         </div>
-      </div>
+      </ControlRow>
       <p className="podcast-search-hint">
         {urlMode
           ? t('podcastSearch.hintUrlMode')
@@ -658,7 +656,7 @@ export function PodcastSearchPage({
                 {actionError}
               </div>
             )}
-            <div className="modal-actions">
+            <ControlRow className="modal-actions">
               {state?.followed && existing ? (
                 <button
                   type="button"
@@ -677,7 +675,7 @@ export function PodcastSearchPage({
                   {busy ? t('podcastSearch.adding') : actionLabel}
                 </button>
               )}
-            </div>
+            </ControlRow>
           </section>
         )}
       </div>

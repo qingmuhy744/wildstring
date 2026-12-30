@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { audio, login, section, test } from './helpers';
+import { chooseOption, audio, login, section, test } from './helpers';
 
 test('另一设备暂停通过账号事件提示，恢复播放撤回提示，接收端没有播放或回写', async ({ page }) => {
   const ready = page.waitForResponse((r) => r.url().endsWith('/api/v1/events') && r.ok());
@@ -147,13 +147,13 @@ test('接续可关闭或自动恢复，同一版本不重复弹窗', async ({ pa
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(dialog).toHaveCount(0);
   await section(page, '跨设备继续');
-  const mode = page.getByLabel('跨设备接续方式', { exact: true });
-  await expect(mode).toHaveValue('ask');
-  await mode.selectOption('off');
+  const mode = page.getByRole('combobox', { name: '跨设备接续方式', exact: true });
+  await expect(mode).toHaveAttribute('data-value', 'ask');
+  await chooseOption(mode, 'off');
   state = { ...state, version: 22, position_ms: 2000, paused_at: new Date().toISOString() };
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(dialog).toHaveCount(0);
-  await mode.selectOption('auto');
+  await chooseOption(mode, 'auto');
   await expect.poll(async () => (await audio(page)).time).toBeCloseTo(2, 1);
   expect((await audio(page)).paused).toBe(true);
   await expect(dialog).toHaveCount(0);

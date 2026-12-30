@@ -1,7 +1,7 @@
-import { useLayoutEffect, useId, useRef, useState } from 'react';
+import { ControlRow, Select } from './ui/controls';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 
 export type BatchResult = {
   succeeded: string[];
@@ -40,29 +40,20 @@ export function BookBatchDialog({
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [enabled, setEnabled] = useState<Field[]>([]);
   const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
   const [tagsMode, setTagsMode] = useState<TagsMode>('replace');
 
-  useLayoutEffect(() => openModalDialog(dialog.current), []);
-
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="book-batch-dialog scroll-dialog"
       aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+      title={t('bookshelf.batch.metadata')}
+      titleId={id}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('bookshelf.batch.metadata')}
-        titleId={id}
-        onClose={onClose}
-        disabled={busy}
-      />
       <form
         className="scroll-dialog-frame"
         onSubmit={(event) => {
@@ -114,17 +105,15 @@ export function BookBatchDialog({
                     onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
                   />
                   {field === 'tags' && selected && (
-                    <select
+                    <Select
                       aria-label={t('bookshelf.batch.tagsMode')}
                       value={tagsMode}
-                      onChange={(event) => setTagsMode(event.target.value as TagsMode)}
-                    >
-                      {(['replace', 'add', 'remove'] as const).map((mode) => (
-                        <option key={mode} value={mode}>
-                          {t(`bookshelf.batch.tags.${mode}`)}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(selectedValue) => setTagsMode(selectedValue as TagsMode)}
+                      items={(['replace', 'add', 'remove'] as const).map((mode) => ({
+                        value: mode,
+                        label: t(`bookshelf.batch.tags.${mode}`),
+                      }))}
+                    />
                   )}
                 </div>
               );
@@ -136,15 +125,15 @@ export function BookBatchDialog({
             </p>
           )}
         </div>
-        <footer className="book-batch-controls scroll-dialog-footer">
+        <ControlRow as="footer" className="book-batch-controls scroll-dialog-footer">
           <button type="button" disabled={busy} onClick={onClose}>
             {t('bookshelf.cancel')}
           </button>
           <button type="submit" className="primary" disabled={busy || !enabled.length}>
             {t('bookshelf.save')}
           </button>
-        </footer>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

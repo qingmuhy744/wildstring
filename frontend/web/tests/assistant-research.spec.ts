@@ -1,4 +1,4 @@
-import { mockAssistantModel } from './helpers';
+import { chooseOption, mockAssistantModel } from './helpers';
 import { section, test, manageTab, captureThemes } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login } from './helpers';
@@ -76,7 +76,7 @@ test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({
   await page.getByRole('button', { name: '联网搜索', exact: true }).click();
   const search = page.getByRole('region', { name: '联网搜索', exact: true });
   await expect(search.getByRole('button', { name: '保存搜索设置', exact: true })).toBeEnabled();
-  await search.getByLabel('搜索服务', { exact: true }).selectOption('tavily');
+  await chooseOption(search.getByRole('combobox', { name: '搜索服务', exact: true }), 'tavily');
   await search.getByLabel('搜索 API Key', { exact: true }).fill('synthetic-browser-search-key');
   await search.getByLabel('每日搜索请求上限').fill('12');
   await search.getByLabel('启用联网搜索').check();
@@ -219,8 +219,11 @@ test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', a
   await manageTab(page, 'AI 服务');
   const panel = page.getByRole('region', { name: '模型连接管理' });
   const name = `Gemini 原生-${info.project.name}`;
-  await panel.getByLabel('API 协议', { exact: true }).selectOption('gemini');
-  await expect(panel.getByLabel('供应商适配', { exact: true })).toHaveValue('gemini');
+  await chooseOption(panel.getByRole('combobox', { name: 'API 协议', exact: true }), 'gemini');
+  await expect(panel.getByRole('combobox', { name: '供应商适配', exact: true })).toHaveAttribute(
+    'data-value',
+    'gemini',
+  );
   const nativeSearch = panel.getByLabel('使用模型原生联网搜索（按供应商计费）');
   await expect(nativeSearch).toBeVisible();
   await nativeSearch.check();
@@ -231,7 +234,7 @@ test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', a
     .fill('https://generativelanguage.googleapis.com/v1beta');
   await panel.getByLabel('新连接模型 ID', { exact: true }).fill('gemini-2.5-flash');
   await panel.getByLabel('新连接 API Key', { exact: true }).fill('synthetic-gemini-browser-key');
-  await panel.getByLabel('推理强度', { exact: true }).selectOption('auto');
+  await chooseOption(panel.getByRole('combobox', { name: '推理强度', exact: true }), 'auto');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

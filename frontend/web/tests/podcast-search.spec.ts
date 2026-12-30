@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from '@playwright/test';
 import {
+  chooseOption,
   captureThemes,
   grantRole,
   login,
@@ -110,10 +111,10 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   await expect(searchInput).not.toBeFocused();
   const originalWidth = (await searchInput.boundingBox())!.width;
   await searchInput.fill('探索');
-  await expect(panel.getByLabel('探索区域')).toBeDisabled();
+  await expect(panel.getByRole('combobox', { name: '探索区域' })).toBeDisabled();
   expect((await searchInput.boundingBox())!.width).toBe(originalWidth);
   await searchInput.clear();
-  await expect(panel.getByLabel('探索区域')).toBeEnabled();
+  await expect(panel.getByRole('combobox', { name: '探索区域' })).toBeEnabled();
   await expect(cards).toHaveCount(24);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const widths = info.project.name === 'desktop' ? [1360, 820] : [393, 320];
@@ -131,11 +132,11 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
         input.y + input.height + 8 <= filters.y || input.x + input.width + 8 <= filters.x,
       ).toBe(true);
       expect(filters.x + filters.width).toBeLessThanOrEqual(width);
-      await expect(panel.getByLabel('探索区域')).toBeVisible();
+      await expect(panel.getByRole('combobox', { name: '探索区域' })).toBeVisible();
       await page.screenshot({ path: `../../artifacts/podcast-explore-${width}-${theme}.png` });
     }
   }
-  await panel.getByLabel('探索区域').selectOption('tw');
+  await chooseOption(panel.getByRole('combobox', { name: '探索区域' }), 'tw');
   await expect.poll(() => regions).toEqual(['default', 'tw']);
   await panel.locator('.podcast-search-card').last().click();
   const preview = panel.getByRole('region', { name: '节目预览' });
@@ -146,7 +147,10 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   });
   await preview.getByRole('button', { name: '返回结果', exact: false }).click();
   await expect(panel.locator('.podcast-search-card').last()).toBeFocused();
-  await expect(panel.getByLabel('探索区域')).toHaveValue('tw');
+  await expect(panel.getByRole('combobox', { name: '探索区域' })).toHaveAttribute(
+    'data-value',
+    'tw',
+  );
   expect(additions).toBe(0);
   await page.getByRole('button', { name: '我的关注', exact: true }).click();
   await expect(panel).toHaveCount(0);
@@ -357,12 +361,12 @@ test('切换目标库重读预览，已关注的节目也能向其他库提交�
       await section(listener, '播客');
       await listener.getByRole('button', { name: '播客库', exact: true }).click();
       const filter = listener.getByRole('combobox', { name: '筛选', exact: true });
-      await expect(filter).toHaveValue('');
+      await expect(filter).toHaveAttribute('data-value', '');
       const sync = listener.getByRole('button', { name: '同步活跃节目' });
       await expect(sync).toHaveCount(0);
-      await filter.selectOption(library.id);
+      await chooseOption(filter, library.id);
       await expect(sync).toHaveCount(0);
-      await filter.selectOption('family');
+      await chooseOption(filter, 'family');
       await listener.route('**/api/v1/podcasts/refresh-all?library_id=family', (route) =>
         route.fulfill({ json: { refreshed_count: 1, failed_count: 0 } }),
       );
@@ -370,12 +374,12 @@ test('切换目标库重读预览，已关注的节目也能向其他库提交�
       await expect(listener.getByText('已检查 1 档有关注者的节目。')).toBeVisible();
       await listener.getByRole('button', { name: '+ 添加节目' }).click();
       const picker = listener.getByRole('combobox', { name: '添加到' });
-      await picker.selectOption('family');
+      await chooseOption(picker, 'family');
       await listener
         .getByLabel('节目名称或 RSS 地址')
         .fill('https://example.invalid/radio-test.xml');
       await expect(listener.getByRole('button', { name: /已关注.*打开/ })).toBeVisible();
-      await picker.selectOption(library.id);
+      await chooseOption(picker, library.id);
       const submit = listener.getByRole('button', { name: '提交入库确认' });
       await expect(submit).toBeEnabled();
       await captureThemes(

@@ -7,7 +7,7 @@
 .worker-monitor dt,
 .worker-labels {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .worker-monitor-heading,
@@ -37,9 +37,9 @@
   padding: 6px;
 }
 .worker-online {
-  font-size: 13px;
+  font-size: var(--text-sm);
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--tag-bg);
   color: var(--text);
 }
@@ -50,7 +50,7 @@
   margin: 0 0 18px;
   background: var(--surface-subtle);
   padding: 16px 20px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
 }
 .worker-stats dd {
   margin: 5px 0 0;
@@ -76,8 +76,8 @@
   border: 0;
   background: transparent;
   color: var(--text);
-  border-radius: 8px;
-  font-size: 14px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
   white-space: normal;
   min-height: 68px;
 }
@@ -99,8 +99,8 @@
   white-space: normal;
 }
 .worker-meter {
-  height: 4px;
-  border-radius: 999px;
+  height: calc(var(--spacing) * 1);
+  border-radius: var(--radius-pill);
   background: var(--border);
   overflow: hidden;
 }
@@ -123,7 +123,7 @@
 .worker-monitor .worker-toggle .ui-icon {
   color: var(--muted);
   width: 18px;
-  height: 18px;
+  height: calc(var(--spacing) * 4.5);
 }
 .worker-table article {
   border-top: 1px solid var(--border);
@@ -135,7 +135,7 @@
 }
 .worker-detail {
   padding: 12px 12px 4px;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .worker-detail-grid {
   display: grid;
@@ -158,7 +158,7 @@
   min-width: 3em;
   font-weight: 500;
   color: var(--accent-text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .worker-lease span {
   min-width: 0;
@@ -188,7 +188,7 @@
 .worker-facts dd {
   margin: 0;
   text-align: end;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .worker-failure {
   color: var(--danger);

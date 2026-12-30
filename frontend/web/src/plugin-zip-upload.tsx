@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
@@ -97,7 +98,7 @@ export function PluginZipUpload({
               : t('pluginZipUpload.fileLimitHint')}
           </span>
         </div>
-        <div className="plugin-file-controls">
+        <ControlRow className="plugin-file-controls">
           <button
             type="button"
             disabled={disabled}
@@ -119,14 +120,14 @@ export function PluginZipUpload({
               {t('pluginZipUpload.removeFile')}
             </button>
           )}
-        </div>
+        </ControlRow>
       </div>
       {error && (
         <p className="plugin-feedback" data-kind="error" role="alert">
           {error}
         </p>
       )}
-      <div className="plugin-upload-actions">
+      <ControlRow className="plugin-upload-actions">
         <button
           type="button"
           className="primary"
@@ -139,7 +140,7 @@ export function PluginZipUpload({
           {working ? t('pluginZipUpload.workingUploading') : actionLabel}
         </button>
         {working && <span role="status">{t('pluginZipUpload.workingHint')}</span>}
-      </div>
+      </ControlRow>
     </div>
   );
 }

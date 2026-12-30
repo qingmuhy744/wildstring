@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, artist, type Track, type TrackPage, type Playlist } from './api';
@@ -148,7 +149,7 @@ export function PlaylistReorder({
         <p role="status">{t('order.empty')}</p>
       ) : (
         <>
-          <div className="order-tools">
+          <ControlRow size="md" className="order-tools">
             <span>{t('order.selected', { count: selected.size })}</span>
             {(['top', 'up', 'down', 'bottom'] as const).map((action) => (
               <button
@@ -164,7 +165,7 @@ export function PlaylistReorder({
                 {t('order.' + action)}
               </button>
             ))}
-          </div>
+          </ControlRow>
           <ol ref={listRef} data-reorder-scroll="">
             {tracks.map((track, i) => {
               function moveRow(target: 'up' | 'down' | number) {

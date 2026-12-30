@@ -1,4 +1,4 @@
-import { section, test } from './helpers';
+import { chooseOption, section, test } from './helpers';
 import { expect, type Page, type BrowserContext } from '@playwright/test';
 import { audio, login } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -119,14 +119,18 @@ test('模式、睡眠与账号播放恢复，恢复时暂停', async ({ page }) 
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   const full = page.getByRole('dialog', { name: '全屏播放' });
   await full.getByRole('button', { name: '睡眠定时设置', exact: true }).click();
-  await full.getByLabel('睡眠定时', { exact: true }).selectOption('track');
+  await chooseOption(full.getByRole('combobox', { name: '睡眠定时', exact: true }), 'track');
   await expect
     .poll(async () => await page.locator('audio').evaluate((a: HTMLAudioElement) => a.readyState))
     .toBeGreaterThan(0);
   const beforeSleep = (await persisted(page)).index;
   await page.locator('audio').evaluate((a) => a.dispatchEvent(new Event('ended')));
   await expect.poll(async () => (await persisted(page)).index).toBe(beforeSleep);
-  await expect(full.getByLabel('睡眠定时', { exact: true })).toHaveValue('');
+  await full.getByRole('button', { name: '睡眠定时设置', exact: true }).click();
+  await expect(full.getByRole('combobox', { name: '睡眠定时', exact: true })).toHaveAttribute(
+    'data-value',
+    '',
+  );
   await full.getByRole('button', { name: '播放', exact: true }).click();
   await full.getByRole('button', { name: '暂停', exact: true }).click();
   await full.getByLabel('播放进度', { exact: true }).evaluate((element: HTMLInputElement) => {
@@ -420,15 +424,15 @@ test('睡眠分钟截止会暂停，可取消与重新设置', async ({ page }) 
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   const full = page.getByRole('dialog', { name: '全屏播放', exact: true });
   await full.getByRole('button', { name: '睡眠定时设置', exact: true }).click();
-  await full.getByLabel('睡眠定时', { exact: true }).selectOption('15');
+  await chooseOption(full.getByRole('combobox', { name: '睡眠定时', exact: true }), '15');
   await page.clock.fastForward(15 * 60 * 1000 + 1000);
   await expect.poll(async () => (await audio(page)).paused).toBe(true);
   await full.getByRole('button', { name: '睡眠定时设置', exact: true }).click();
-  await full.getByLabel('睡眠定时', { exact: true }).selectOption('30');
+  await chooseOption(full.getByRole('combobox', { name: '睡眠定时', exact: true }), '30');
   await full.getByRole('button', { name: '睡眠定时设置', exact: true }).click();
-  await full.getByLabel('睡眠定时', { exact: true }).selectOption('');
+  await chooseOption(full.getByRole('combobox', { name: '睡眠定时', exact: true }), '');
   await expect(full.getByRole('button', { name: '睡眠定时设置', exact: true })).toHaveAttribute(
-    'title',
+    'data-help',
     '睡眠定时',
   );
 });

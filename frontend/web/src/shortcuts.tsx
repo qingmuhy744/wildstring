@@ -1,7 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import './shortcuts.css';
 
 export function DesktopDialog({
@@ -17,27 +16,21 @@ export function DesktopDialog({
   className: string;
   busy?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => openModalDialog(ref.current), []);
   return (
-    <dialog
-      ref={ref}
+    <ModalShell
+      layout="custom"
       className={'desktop-dialog ' + className}
       aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
-      }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') e.stopPropagation();
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) close();
-      }}
+      closedby="any"
+      title={title}
+      onClose={close}
+      closeDisabled={busy}
     >
-      <DialogTitleBar title={title} onClose={close} disabled={busy} />
       <div className="desktop-content">{children}</div>
-    </dialog>
+    </ModalShell>
   );
 }
 

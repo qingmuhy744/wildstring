@@ -1,12 +1,39 @@
-@layer ws.ui {
+@layer ws.layout {
+  button.ws-control {
+    display: inline-flex;
+  }
   .ws-control-row {
+    --row-h: var(--control-md);
+    --row-text: var(--text-sm);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     min-width: 0;
   }
-
+}
+@layer ws.ui {
+  .ws-control-row[data-size='sm'] {
+    --row-h: var(--control-sm);
+    --row-text: var(--text-xs);
+  }
+  .ws-control-row[data-size='lg'] {
+    --row-h: var(--control-lg);
+    --row-text: var(--text-md);
+  }
+  .ws-control-row
+    > :is(
+      button:not(.ws-control, .icon-button, .play-button, .transport-button),
+      input:is([type='text'], [type='search'], :not([type]))
+    ) {
+    min-block-size: var(--row-h);
+    block-size: var(--row-h);
+    border-radius: var(--radius-md);
+    padding-block: 0;
+    font-size: var(--row-text);
+    line-height: 1.25;
+    white-space: nowrap;
+  }
   .ws-control {
     --height: var(--control-md);
     --inset: 13px;
@@ -54,7 +81,6 @@
   }
 
   button.ws-control {
-    display: inline-flex;
     align-items: center;
     justify-content: center;
     position: relative;

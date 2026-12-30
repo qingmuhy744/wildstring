@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audio, login } from './helpers';
+import { chooseOption, audio, login } from './helpers';
 
 test.use({ actionTimeout: 7000 });
 
@@ -23,7 +23,7 @@ test('真实 FLAC 转 AAC，变码率与跳转保持完整进度及同一收听�
   });
   const dialog = await openPlayer(page, '夜晚测试曲');
   await dialog.getByRole('button', { name: '暂停', exact: true }).click();
-  await dialog.getByLabel('播放音质', { exact: true }).selectOption('320');
+  await chooseOption(dialog.getByRole('combobox', { name: '播放音质', exact: true }), '320');
   await expect.poll(async () => (await audio(page)).source).toContain('format=aac');
   await expect(dialog.locator('.fullscreen-quality')).toContainText('AAC 320 kbps');
   expect((await audio(page)).paused).toBe(true);
@@ -40,14 +40,14 @@ test('真实 FLAC 转 AAC，变码率与跳转保持完整进度及同一收听�
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
   await expect.poll(async () => (await audio(page)).time).toBeLessThan(3);
   await expect(dialog.getByRole('list', { name: '歌词', exact: true })).toContainText('内嵌第三行');
-  await dialog.getByLabel('播放音质', { exact: true }).selectOption('128');
+  await chooseOption(dialog.getByRole('combobox', { name: '播放音质', exact: true }), '128');
   await expect(dialog.locator('.fullscreen-quality')).toContainText('AAC 128 kbps');
   await expect.poll(async () => Number(await progress.inputValue())).toBeGreaterThanOrEqual(9);
   await expect(progress).toHaveAttribute('max', '25');
   await dialog.getByRole('button', { name: '暂停', exact: true }).click();
   await page.screenshot({ path: `../../artifacts/aac-playback-${info.project.name}.png` });
   expect(sessions.size).toBe(1);
-  await dialog.getByLabel('播放音质', { exact: true }).selectOption('original');
+  await chooseOption(dialog.getByRole('combobox', { name: '播放音质', exact: true }), 'original');
   await expect.poll(async () => (await audio(page)).source).not.toContain('format=aac');
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(9);
   expect((await audio(page)).paused).toBe(true);
@@ -56,7 +56,7 @@ test('真实 FLAC 转 AAC，变码率与跳转保持完整进度及同一收听�
 test('AAC 拖动仅请求最终位置，换源不发布跨设备暂停', async ({ page }) => {
   await login(page, { automaticSync: true });
   const dialog = await openPlayer(page, '夜晚测试曲');
-  await dialog.getByLabel('播放音质', { exact: true }).selectOption('320');
+  await chooseOption(dialog.getByRole('combobox', { name: '播放音质', exact: true }), '320');
   await expect.poll(async () => (await audio(page)).source).toContain('format=aac');
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
 
@@ -92,7 +92,7 @@ test('有损音源选择 AAC 仍保持原音及播放位置', async ({ page }) =
   await login(page);
   const dialog = await openPlayer(page, '晴天测试曲');
   const before = await audio(page);
-  await dialog.getByLabel('播放音质', { exact: true }).selectOption('320');
+  await chooseOption(dialog.getByRole('combobox', { name: '播放音质', exact: true }), '320');
   await expect(dialog.locator('.fullscreen-quality')).toContainText('原音直放');
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
   expect((await audio(page)).source).toBe(before.source);

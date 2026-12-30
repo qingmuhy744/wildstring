@@ -9,6 +9,8 @@ import type {
   CastSnapshot,
 } from '../src/cast';
 import {
+  expectSelectArrow,
+  chooseOption,
   captureExperience,
   captureThemes,
   audio,
@@ -727,11 +729,10 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      const settingsSelects = settingsAgain.locator('.theme-control select');
+      const settingsSelects = settingsAgain.locator('.theme-control .ws-select');
       expect(await settingsSelects.count()).toBeGreaterThan(0);
       for (const select of await settingsSelects.all()) {
-        await expect(select).toHaveCSS('background-image', /data:image\/svg\+xml/);
-        await expect(select).toHaveCSS('padding-right', '36px');
+        await expectSelectArrow(select);
       }
     }
 
@@ -1902,7 +1903,7 @@ for (const queued of [false, true]) {
         .toContain('/radio-' + episodes[index] + '/stream');
       await expect.poll(async () => (await audio(page)).time).toBeCloseTo(7, 0);
       expect(commands.at(-1)?.action).toBe('stop');
-      await expect(compact.locator('.playback-rate-control select')).toBeEnabled();
+      await expect(compact.locator('.playback-rate-control .ws-select')).toBeEnabled();
       await expect(compact.getByRole('button', { name: '接下来播放', exact: true })).toContainText(
         String(ids.length),
       );
@@ -2234,7 +2235,7 @@ test.describe('播客投放书签', () => {
     const now = Date.now();
     await page.clock.setFixedTime(now);
     await compact.getByRole('button', { name: '睡眠定时设置' }).click();
-    await page.getByLabel('睡眠定时', { exact: true }).selectOption('15');
+    await chooseOption(page.getByRole('combobox', { name: '睡眠定时', exact: true }), '15');
     await page.clock.setFixedTime(now + 901000);
     await expect.poll(() => commands.at(-1)?.action).toBe('pause');
     await report('paused', 901, undefined, 'radio-5');
@@ -7072,7 +7073,7 @@ test('有声书按章交接、定位、跳过隐藏章、系列连播和进度�
   const play = compact.getByRole('button', { name: '播放', exact: true });
   const pause = compact.getByRole('button', { name: '暂停', exact: true });
   await pause.click();
-  await compact.getByRole('combobox', { name: '播放倍速' }).selectOption('1.5');
+  await chooseOption(compact.getByRole('combobox', { name: '播放倍速' }), '1.5');
   await progress.fill('3.5');
   await expect
     .poll(() => media.evaluate((el: HTMLAudioElement) => el.currentTime))
@@ -7127,7 +7128,7 @@ test('有声书按章交接、定位、跳过隐藏章、系列连播和进度�
   await expect.poll(() => commands.at(-1)?.action).toBe('resume');
   await expect(pause).toBeVisible();
   await compact.getByRole('button', { name: '睡眠定时设置' }).click();
-  await compact.getByRole('combobox', { name: '睡眠定时', exact: true }).selectOption('15');
+  await chooseOption(compact.getByRole('combobox', { name: '睡眠定时', exact: true }), '15');
   await page.clock.fastForward(901000);
   await expect.poll(() => commands.at(-1)?.action).toBe('pause');
   await report(first.id, 0, 4000, 'paused');

@@ -1,10 +1,11 @@
+import { ControlRow, Select } from './ui/controls';
 import { ActionLabel } from './action-label';
 import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
 import { castHint } from './cast-output';
 import { AnimatePresence } from 'motion/react';
-import { Toaster, toast } from 'sonner';
+import { Feedback, toast } from './ui/feedback';
 import { trackUnavailableReason } from './api';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
@@ -60,6 +61,7 @@ import { PlaylistEditor } from './playlist-editor';
 import { PlaylistMenu } from './playlist-menu';
 import { AlbumEditor } from './album-editor';
 import { AlbumMenu } from './album-menu';
+import { keepNativeContextMenu, menuPoint } from './ui/overlays';
 import { PlaybackSync } from './playback-sync';
 import { PodcastProgressDialog } from './podcast-progress-dialog';
 import { QueuePanel } from './queue-panel';
@@ -704,11 +706,14 @@ export function Library({
   const [editor, setEditor] = useState<{ initial: Playlist | null } | null>(null);
   const [transfer, setTransfer] = useState<PlaylistTransfer | null>(null);
   const [reordering, setReordering] = useState<Playlist | null>(null);
-  const [playlistMenu, setPlaylistMenu] = useState<{ item: Playlist; x: number; y: number } | null>(
+  const [playlistMenu, setPlaylistMenu] = useState<{
+    item: Playlist;
+    anchor: HTMLElement | DOMRect;
+  } | null>(null);
+  const closePlaylistMenu = useCallback(() => setPlaylistMenu(null), []);
+  const [albumMenu, setAlbumMenu] = useState<{ item: Album; anchor: HTMLElement | DOMRect } | null>(
     null,
   );
-  const closePlaylistMenu = useCallback(() => setPlaylistMenu(null), []);
-  const [albumMenu, setAlbumMenu] = useState<{ item: Album; x: number; y: number } | null>(null);
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null);
   const [viewingTrackInfo, setViewingTrackInfo] = useState<Track | null>(null);
   const [trackFilters, setTrackFilters] = useState<Partial<Record<TrackFilter, string>>>({});
@@ -1698,27 +1703,22 @@ export function Library({
   const filterKind = view === 'tracks' && !album ? 'music' : view === 'books' ? 'book' : null;
   const displayedLibraries = spaces.filter((item) => item.displayed && item.kind === filterKind);
   const libraryFilter = filterKind && displayedLibraries.length > 1 && (
-    <select
+    <Select
       className="library-filter"
       aria-label={t(filterKind === 'music' ? 'sharing.filterMusic' : 'sharing.filterBook')}
       value={space?.id ?? ''}
       title={space?.name}
-      onChange={(event) => {
+      onValueChange={(selectedValue) => {
         captureCatalogScroll();
-        const id = event.target.value;
+        const id = selectedValue;
         selectLibrary(filterKind === 'music' ? id : '');
         setTemporary(id ? { kind: filterKind, id } : undefined);
       }}
-    >
-      <option value="">
-        {t(filterKind === 'music' ? 'sharing.allMusic' : 'sharing.allBooks')}
-      </option>
-      {displayedLibraries.map((item) => (
-        <option key={item.id} value={item.id}>
-          {item.name}
-        </option>
-      ))}
-    </select>
+      items={[
+        { value: '', label: t(filterKind === 'music' ? 'sharing.allMusic' : 'sharing.allBooks') },
+        ...displayedLibraries.map((item) => ({ value: item.id, label: item.name })),
+      ]}
+    />
   );
   const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
   const collectionCount = t(`collection.count.${kind}`, {
@@ -2156,7 +2156,7 @@ export function Library({
               </button>
             </div>
             {!accountOpen && <DesktopInstall compact playing={playing} />}
-            <div className="sidebar-bottom-actions">
+            <ControlRow className="sidebar-bottom-actions">
               <ThemeToggleCompact />
               <button
                 className="text-button logout-link"
@@ -2166,7 +2166,7 @@ export function Library({
               >
                 {t('nav.logoutArrow')}
               </button>
-            </div>
+            </ControlRow>
           </div>
         </aside>
         {manageOpen && !canManage && sharing.feedback}
@@ -2249,37 +2249,41 @@ export function Library({
                 {t('nav.logout')}
               </button>
             </div>
-            <select
+            <Select
               className="mobile-section"
               aria-label={t('nav.browseMode')}
               value={organizing ? 'drafts' : view}
-              onChange={(event) =>
-                event.target.value === 'manage'
+              onValueChange={(selectedValue) =>
+                selectedValue === 'manage'
                   ? openManagement()
-                  : event.target.value === 'account'
+                  : selectedValue === 'account'
                     ? openPersonalSettings()
-                    : event.target.value === 'drafts'
+                    : selectedValue === 'drafts'
                       ? openOrganize('drafts')
-                      : switchView(event.target.value as View)
+                      : switchView(selectedValue as View)
               }
-            >
-              {(Object.keys(labels) as View[])
-                .filter(
-                  (target) =>
-                    (hasAI || target !== 'assistant') &&
-                    !['devices', 'assistant-settings', 'intake', 'tasks', 'notifications'].includes(
-                      target,
-                    ),
-                )
-                .map((target) => (
-                  <option key={target} value={target}>
-                    {target === 'drafts' ? t('nav.organize') : t(`views.${target}`)}
-                  </option>
-                ))}
-              {canManage && <option value="manage">{t('nav.manage')}</option>}
-              <option value="account">{t('nav.account')}</option>
-            </select>
-            <div className="topbar-actions">
+              items={[
+                ...(Object.keys(labels) as View[])
+                  .filter(
+                    (target) =>
+                      (hasAI || target !== 'assistant') &&
+                      ![
+                        'devices',
+                        'assistant-settings',
+                        'intake',
+                        'tasks',
+                        'notifications',
+                      ].includes(target),
+                  )
+                  .map((target) => ({
+                    value: target,
+                    label: target === 'drafts' ? t('nav.organize') : t(`views.${target}`),
+                  })),
+                ...(canManage ? [{ value: 'manage', label: t('nav.manage') }] : []),
+                { value: 'account', label: t('nav.account') },
+              ]}
+            />
+            <ControlRow size="lg" className="topbar-actions">
               {!specialView && (
                 <form className="search" onSubmit={search} role="search" autoComplete="off">
                   <label className="sr-only" htmlFor="search">
@@ -2349,7 +2353,7 @@ export function Library({
                   />
                 )}
               </div>
-            </div>
+            </ControlRow>
             {isMusicOverview && (
               <div className="topbar-heading">
                 <h1>{title}</h1>
@@ -2574,10 +2578,10 @@ export function Library({
                   <div className="collection-stat">{collectionCount}</div>
                 )}
                 {album && (
-                  <div className="album-actions">
+                  <ControlRow className="album-actions">
                     {playCollection}
                     {moreCollection}
-                  </div>
+                  </ControlRow>
                 )}
                 {album?.description && <AlbumDescription key={album.id} text={album.description} />}
               </section>
@@ -2604,7 +2608,7 @@ export function Library({
                 </div>
               )}
               {hasTrackFilter && (
-                <div className="track-filter-bar">
+                <ControlRow className="track-filter-bar">
                   {(['tag', 'genre', 'label'] as const).map((key) => {
                     const value = trackFilters[key];
                     if (!value) return null;
@@ -2628,11 +2632,11 @@ export function Library({
                       </button>
                     );
                   })}
-                </div>
+                </ControlRow>
               )}
-              <div className="library-toolbar">
+              <ControlRow size="lg" className="library-toolbar">
                 {album && <h2 className="album-track-heading">{t('library.tabTracks')}</h2>}
-                <div className="toolbar-actions">
+                <ControlRow size="lg" className="toolbar-actions">
                   {selectedArtist && !album && (
                     <div
                       className="view-switch"
@@ -2656,24 +2660,25 @@ export function Library({
                   {view === 'artists' && !album && (
                     <label className="artist-role">
                       <span className="sr-only">{t('library.roleLabel')}</span>
-                      <select
+                      <Select
                         aria-label={t('library.roleSelectAria')}
                         value={artistRole}
-                        onChange={(e) => {
-                          setArtistRole(e.target.value);
+                        onValueChange={(selectedValue) => {
+                          setArtistRole(selectedValue);
                           setSelectedArtist(null);
                           setArtistLibraryId(undefined);
                           setAlbum(null);
                         }}
-                      >
-                        <option value="">{t('library.roleAll')}</option>
-                        <option value="album_artist">{t('library.roleAlbumArtist')}</option>
-                        <option value="artist">{t('library.roleArtist')}</option>
-                        <option value="vocalist">{t('library.roleVocalist')}</option>
-                        <option value="lyricist">{t('library.roleLyricist')}</option>
-                        <option value="composer">{t('library.roleComposer')}</option>
-                        <option value="arranger">{t('library.roleArranger')}</option>
-                      </select>
+                        items={[
+                          { value: '', label: t('library.roleAll') },
+                          { value: 'album_artist', label: t('library.roleAlbumArtist') },
+                          { value: 'artist', label: t('library.roleArtist') },
+                          { value: 'vocalist', label: t('library.roleVocalist') },
+                          { value: 'lyricist', label: t('library.roleLyricist') },
+                          { value: 'composer', label: t('library.roleComposer') },
+                          { value: 'arranger', label: t('library.roleArranger') },
+                        ]}
+                      />
                     </label>
                   )}
                   {libraryFilter}
@@ -2723,7 +2728,7 @@ export function Library({
                       {t('library.clearSearch')}
                     </button>
                   )}
-                </div>
+                </ControlRow>
                 <button
                   className="icon-button library-refresh"
                   onClick={() => setRevision((value) => value + 1)}
@@ -2734,7 +2739,7 @@ export function Library({
                 >
                   <Icon name="refresh" />
                 </button>
-              </div>
+              </ControlRow>
               {!specialView &&
                 (activePlaylist?.kind === 'manual' || activePlaylist?.kind === 'favorites') && (
                   <MissingTracks
@@ -2880,12 +2885,12 @@ export function Library({
                             aria-label={t('library.openPlaylistAria', { name: item.name })}
                             onClick={() => openPlaylist(item)}
                             onContextMenu={(event) => {
+                              if (keepNativeContextMenu(event.target)) return;
                               event.preventDefault();
-                              const rect = event.currentTarget.getBoundingClientRect();
+                              event.currentTarget.focus({ preventScroll: true });
                               setPlaylistMenu({
                                 item,
-                                x: event.clientX || rect.left + 24,
-                                y: event.clientY || rect.top + 24,
+                                anchor: menuPoint(event.clientX, event.clientY),
                               });
                             }}
                           >
@@ -2912,10 +2917,11 @@ export function Library({
                           </button>
                           <button
                             className="playlist-menu-trigger icon-button"
+                            aria-haspopup="menu"
+                            aria-expanded={playlistMenu?.item.id === item.id}
                             aria-label={t('library.playlistActionsAria', { name: item.name })}
                             onClick={(event) => {
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setPlaylistMenu({ item, x: rect.right - 220, y: rect.bottom + 4 });
+                              setPlaylistMenu({ item, anchor: event.currentTarget });
                             }}
                           >
                             <Icon name="more" />
@@ -2931,21 +2937,23 @@ export function Library({
                           key={item.id}
                           data-browse-id={item.id}
                           onContextMenu={(event) => {
+                            if (keepNativeContextMenu(event.target)) return;
                             event.preventDefault();
                             event.currentTarget
                               .querySelector<HTMLButtonElement>('.album-card-action')
                               ?.focus({ preventScroll: true });
-                            setAlbumMenu({ item, x: event.clientX, y: event.clientY });
+                            setAlbumMenu({ item, anchor: menuPoint(event.clientX, event.clientY) });
                           }}
                         >
                           <button
                             type="button"
                             className="album-card-action"
+                            aria-haspopup="menu"
+                            aria-expanded={albumMenu?.item.id === item.id}
                             aria-label={t('library.albumActionsAria', { name: item.title })}
                             onClick={(event) => {
                               event.stopPropagation();
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setAlbumMenu({ item, x: rect.right - 220, y: rect.bottom + 4 });
+                              setAlbumMenu({ item, anchor: event.currentTarget });
                             }}
                           >
                             <Icon name="more" />
@@ -3109,23 +3117,16 @@ export function Library({
           }}
         />
       </div>
-      <Toaster
+      <Feedback
         position={lyricsOpen ? 'top-center' : cast.activeTargetId ? 'top-right' : 'bottom-center'}
-        visibleToasts={1}
-        duration={2600}
         offset={{
           top: lyricsOpen ? 12 : 94,
-          bottom: selection.active
-            ? 'calc(var(--player-bar-height, var(--player-min-height)) + 84px)'
-            : 132,
+          bottom: 'var(--feedback-bottom)',
         }}
         mobileOffset={{
           top: lyricsOpen ? 12 : 100,
-          bottom: selection.active
-            ? 'calc(var(--player-bar-height, var(--player-min-height)) + 128px)'
-            : 192,
+          bottom: 'var(--feedback-bottom)',
         }}
-        toastOptions={{ className: 'feedback-toast' }}
       />
       <AnimatePresence>
         {(lyricsOpen || navigation.some((location) => location.playerOpen)) && (
@@ -3183,37 +3184,31 @@ export function Library({
       {playlistMenu && (
         <PlaylistMenu
           playlist={playlistMenu.item}
-          x={playlistMenu.x}
-          y={playlistMenu.y}
+          anchor={playlistMenu.anchor}
           following={followedPlaylists(currentUser.id).includes(playlistMenu.item.id)}
           onClose={closePlaylistMenu}
           onOpen={() => {
             openPlaylist(playlistMenu.item);
-            closePlaylistMenu();
           }}
           onEdit={() => {
             void api<Playlist>(`/playlists/${playlistMenu.item.id}?include_unavailable=true`)
               .then((initial) => setEditor({ initial }))
               .catch(() => setNotice(t('library.playlistLoadFailed')));
-            closePlaylistMenu();
           }}
           onDelete={() => {
             void deletePlaylist(playlistMenu.item);
-            closePlaylistMenu();
           }}
           onFollow={() => {
             const enabled = !followedPlaylists(currentUser.id).includes(playlistMenu.item.id);
             followPlaylist(currentUser.id, playlistMenu.item.id, enabled);
             setNotice(enabled ? t('library.autoDownloadOn') : t('library.autoDownloadOff'));
-            closePlaylistMenu();
           }}
         />
       )}
       {albumMenu && (
         <AlbumMenu
           album={albumMenu.item}
-          x={albumMenu.x}
-          y={albumMenu.y}
+          anchor={albumMenu.anchor}
           canManage={hasRole(musicRole(albumMenu.item), 'editor')}
           onClose={closeAlbumMenu}
           onNotice={setNotice}

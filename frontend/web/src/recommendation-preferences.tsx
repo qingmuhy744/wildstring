@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { ActionLabel } from './action-label';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
@@ -204,26 +205,21 @@ export function RecommendationPreferencesForm({
             <div className="recommendation-settings-grid">
               <label>
                 {t('recommendations.preferences.refreshLabel')}
-                <select
+                <Select
                   aria-label={t('recommendations.preferences.refreshAria')}
-                  value={value.external_refresh_days}
-                  onChange={(event) =>
-                    onChange({ ...value, external_refresh_days: Number(event.target.value) })
+                  value={String(value.external_refresh_days)}
+                  onValueChange={(selectedValue) =>
+                    onChange({ ...value, external_refresh_days: Number(selectedValue) })
                   }
-                >
-                  {[
+                  items={[
                     [0, t('recommendations.preferences.manual')],
                     [1, t('recommendations.preferences.daily')],
                     [3, t('recommendations.preferences.every3')],
                     [7, t('recommendations.preferences.every7')],
                     [14, t('recommendations.preferences.every14')],
                     [30, t('recommendations.preferences.every30')],
-                  ].map(([days, label]) => (
-                    <option value={days} key={days}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
+                  ].map(([days, label]) => ({ value: String(days), label: String(label) }))}
+                />
               </label>
               {connections.length > 0 && (
                 <label className="workspace-check">
@@ -262,7 +258,7 @@ export function RecommendationPreferencesForm({
             onChange={(event) => onChange({ ...value, count: Number(event.target.value) })}
           />
         </label>
-        <div className="workspace-actions">
+        <ControlRow className="workspace-actions">
           <button
             disabled={busy || JSON.stringify(value) === JSON.stringify(saved)}
             className="primary"
@@ -273,7 +269,7 @@ export function RecommendationPreferencesForm({
               alternate={t('recommendations.preferences.saving')}
             />
           </button>
-        </div>
+        </ControlRow>
       </div>
     </form>
   );

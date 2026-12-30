@@ -1,4 +1,7 @@
 import {
+  inspectOptions,
+  expectSelectArrow,
+  chooseOption,
   captureThemes,
   expectInstantFormFocus,
   section,
@@ -31,7 +34,7 @@ test('从离线音乐进入助手，历史返回时输入框与模型不换位',
       return {
         frame: edges('.assistant-workspace'),
         composer: edges('.assistant-composer'),
-        model: edges('.assistant-workspace select'),
+        model: edges('.assistant-workspace .ws-select'),
         refresh: edges('.assistant-page .workspace-refresh'),
       };
     });
@@ -778,7 +781,7 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await setup.getByLabel('MCP 地址', { exact: true }).fill('https://music.example.test/base/mcp');
   await setup.getByText('查看配置与提示词', { exact: true }).click();
   for (const client of ['codex', 'cursor', 'antigravity', 'opencode', 'generic']) {
-    await setup.getByLabel('AI 客户端', { exact: true }).selectOption(client);
+    await chooseOption(setup.getByRole('combobox', { name: 'AI 客户端', exact: true }), client);
     await expect(setup.getByLabel('AI 接入提示词', { exact: true })).toHaveValue(/保留其他 MCP/);
     expect(await setup.getByLabel('AI 接入提示词', { exact: true }).inputValue()).not.toContain(
       'ws_synthetic-once-only-secret',
@@ -837,7 +840,7 @@ test('手动模型可巡检，定时计划仍要求自动使用授权', async ({
   const submit = page.getByRole('button', { name: '开始 AI 辅助检查', exact: true });
   await expect(submit).toBeDisabled();
   await expect(page.getByText('请选择用于本次检查的 AI 连接。', { exact: true })).toBeVisible();
-  await page.getByLabel('检查模型连接', { exact: true }).selectOption('manual');
+  await chooseOption(page.getByRole('combobox', { name: '检查模型连接', exact: true }), 'manual');
   await expect(submit).toBeEnabled();
   await page.screenshot({ path: info.outputPath('manual-ai-inspection.png'), fullPage: true });
   await submit.click();
@@ -853,15 +856,19 @@ test('手动模型可巡检，定时计划仍要求自动使用授权', async ({
   await page.getByRole('button', { name: '定时检查', exact: true }).click();
   const save = page.getByRole('button', { name: '保存关闭的计划', exact: true });
   await expect(save).toBeDisabled();
-  await expect(page.getByLabel('检查模型连接').locator('option[value="legacy"]')).toHaveCount(0);
-  await page.getByLabel('检查模型连接').selectOption('automatic');
+  await inspectOptions(page.getByRole('combobox', { name: '检查模型连接' }), async (options) => {
+    await expect(options.and(page.locator('[data-value="legacy"]'))).toHaveCount(0);
+  });
+  await chooseOption(page.getByRole('combobox', { name: '检查模型连接' }), 'automatic');
   await expect(save).toBeEnabled();
   readOnly = true;
   await page.goto('/');
   await section(page, '曲库检查');
   await page.getByLabel('使用 AI 辅助检查', { exact: true }).check();
-  await expect(page.getByLabel('检查模型连接').locator('option[value="manual"]')).toHaveCount(0);
-  await expect(page.getByLabel('检查模型连接').locator('option[value="automatic"]')).toHaveCount(1);
+  await inspectOptions(page.getByRole('combobox', { name: '检查模型连接' }), async (options) => {
+    await expect(options.and(page.locator('[data-value="manual"]'))).toHaveCount(0);
+    await expect(options.and(page.locator('[data-value="automatic"]'))).toHaveCount(1);
+  });
 });
 
 test('规则巡检不调用模型，计划默认关闭并通过完整版本参数启用', async ({ page }) => {
@@ -917,7 +924,7 @@ test('规则巡检不调用模型，计划默认关闭并通过完整版本参�
     .poll(() => submitted)
     .toEqual({ scope: 'recent', max_tracks: 500, max_calls: 0, use_ai: false });
   const scope = page.getByRole('combobox', { name: '检查范围', exact: true });
-  await scope.selectOption('library');
+  await chooseOption(scope, 'library');
   await expect(page.getByLabel('检查歌曲上限', { exact: true })).toBeHidden();
   await page.getByRole('button', { name: '开始检查', exact: true }).click();
   await expect.poll(() => submitted).toEqual({ scope: 'library', max_calls: 0, use_ai: false });
@@ -1025,8 +1032,8 @@ test('受控诊断保存采集设置、展开错误栈，临时调试最长15分
     return r.fulfill({ json: logSettings });
   });
   await login(page);
-  if (await page.getByLabel('浏览方式', { exact: true }).isVisible())
-    await page.getByLabel('浏览方式', { exact: true }).selectOption('manage');
+  if (await page.getByRole('combobox', { name: '浏览方式', exact: true }).isVisible())
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式', exact: true }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '诊断');
   const panel = page.getByRole('region', { name: '系统诊断' });
@@ -1039,17 +1046,23 @@ test('受控诊断保存采集设置、展开错误栈，临时调试最长15分
   const search = panel.getByRole('region', { name: '日志查询' });
   await expect(logging.getByRole('checkbox', { name: '记录诊断调用栈' })).toBeChecked();
   await expect(search.getByRole('button', { name: '查询日志' })).toBeVisible();
-  await logging.getByLabel('最低记录等级', { exact: true }).selectOption('ERROR');
+  await chooseOption(logging.getByRole('combobox', { name: '最低记录等级', exact: true }), 'ERROR');
   await panel.getByLabel('记录诊断调用栈', { exact: true }).uncheck();
   await panel.getByRole('button', { name: '保存日志设置', exact: true }).click();
   await expect(panel.getByRole('alert')).toBeVisible();
-  await expect(panel.getByLabel('最低记录等级', { exact: true })).toHaveValue('ERROR');
+  await expect(panel.getByRole('combobox', { name: '最低记录等级', exact: true })).toHaveAttribute(
+    'data-value',
+    'ERROR',
+  );
   await expect(panel.getByLabel('记录诊断调用栈', { exact: true })).not.toBeChecked();
   await panel.getByRole('button', { name: '保存日志设置', exact: true }).click();
   await expect(panel).toContainText('日志设置已保存并生效。');
   expect(logSettings).toEqual({ level: 'ERROR', capture_stack: false });
   await panel.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(panel.getByLabel('最低记录等级', { exact: true })).toHaveValue('ERROR');
+  await expect(panel.getByRole('combobox', { name: '最低记录等级', exact: true })).toHaveAttribute(
+    'data-value',
+    'ERROR',
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await panel.getByLabel('筛选诊断编号', { exact: true }).fill('trace-log-040');
   await panel.getByRole('button', { name: '查询日志', exact: true }).click();
@@ -1443,7 +1456,7 @@ test('整理方式由用户选择、按类型授权并保存，重新打开仍�
   await section(page, '助手设置');
   await page.getByRole('button', { name: '整理方式', exact: true }).click();
   const panel = page.getByRole('region', { name: '自动整理设置' });
-  await panel.getByLabel('应用方式', { exact: true }).selectOption('automatic');
+  await chooseOption(panel.getByRole('combobox', { name: '应用方式', exact: true }), 'automatic');
   await expect(panel.getByRole('checkbox', { name: '专辑简介', exact: true })).toBeVisible();
   await panel.getByRole('checkbox', { name: '封面', exact: true }).uncheck();
   await panel.getByRole('button', { name: '保存整理方式', exact: true }).click();
@@ -1452,7 +1465,10 @@ test('整理方式由用户选择、按类型授权并保存，重新打开仍�
   await page.reload();
   await section(page, '助手设置');
   await page.getByRole('button', { name: '整理方式', exact: true }).click();
-  await expect(panel.getByLabel('应用方式', { exact: true })).toHaveValue('automatic');
+  await expect(panel.getByRole('combobox', { name: '应用方式', exact: true })).toHaveAttribute(
+    'data-value',
+    'automatic',
+  );
   await expect(panel.getByRole('checkbox', { name: '封面', exact: true })).not.toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({
@@ -1631,7 +1647,7 @@ test('助手发送快捷键即时生效、保护组合输入并在刷新后保�
     await section(page, '助手设置');
     await page.getByRole('button', { name: '对话历史', exact: true }).click();
     const shortcut = page.getByRole('combobox', { name: '发送快捷键' });
-    await expect(shortcut).toHaveValue('enter');
+    await expect(shortcut).toHaveAttribute('data-value', 'enter');
     const maxCalls = page.getByRole('spinbutton', { name: '单次对话最大调用轮数' });
     await expect(maxCalls).toHaveValue('12');
     await expect(maxCalls).toHaveAttribute('min', '1');
@@ -1642,7 +1658,7 @@ test('助手发送快捷键即时生效、保护组合输入并在刷新后保�
       if (request.url().endsWith('/agent/assistant-preferences') && request.method() === 'PUT')
         saves++;
     });
-    await shortcut.selectOption('mod_enter');
+    await chooseOption(shortcut, 'mod_enter');
     expect(saves).toBe(0);
     const settings = page.getByRole('region', { name: '助手历史设置' });
     const desktop = page.viewportSize()!;
@@ -1673,8 +1689,8 @@ test('助手发送快捷键即时生效、保护组合输入并在刷新后保�
     await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
     await section(page, '助手设置');
     await page.getByRole('button', { name: '对话历史', exact: true }).click();
-    await expect(shortcut).toHaveValue('mod_enter');
-    await shortcut.selectOption('enter');
+    await expect(shortcut).toHaveAttribute('data-value', 'mod_enter');
+    await chooseOption(shortcut, 'enter');
   } finally {
     await removeModel();
   }
@@ -1840,8 +1856,8 @@ for (const { width, height } of [
     if (width === 390) await panel.getByRole('button', { name: '展开最近对话' }).click();
     await panel.getByRole('button', { name: title, exact: true }).click();
     const select = panel.getByRole('combobox', { name: '助手模型' });
-    await expect(select).toHaveValue('quota-fixture');
-    await expect(select).toHaveCSS('background-image', /data:image\/svg\+xml/);
+    await expect(select).toHaveAttribute('data-value', 'quota-fixture');
+    await expectSelectArrow(select);
     const quota = panel.locator('.model-budget-chip');
     await expect(quota).toHaveText('今日余 174/200');
     await expect(quota).toHaveAttribute('title', /00:00 UTC/);
@@ -1923,7 +1939,9 @@ for (const { width, height } of [
 
     await page.clock.fastForward(2500);
     await expect(copy).toHaveText('复制诊断编号');
-    await expect(select.locator('option[value=local]')).toHaveCount(0);
+    await inspectOptions(select, async (options) => {
+      await expect(options.and(page.locator('[data-value="local"]'))).toHaveCount(0);
+    });
     await retry.click();
     await expect(box).toBeDisabled();
     await expect(panel.getByText('正在分析已有资料…', { exact: true })).toBeVisible();
@@ -2016,7 +2034,10 @@ test('没有可用模型时隐藏助手与提问，设置仍可用，停用最�
   enabled = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await link.click();
-  await expect(page.getByRole('combobox', { name: '助手模型' })).toHaveValue('available');
+  await expect(page.getByRole('combobox', { name: '助手模型' })).toHaveAttribute(
+    'data-value',
+    'available',
+  );
   await page.route('**/api/v1/agent/access', (route) =>
     route.fulfill({
       json: {

@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { libraryQuery, syncPodcastLibrary, type PodcastLibrary } from './podcast-libraries';
@@ -245,7 +246,7 @@ export function PodcastProgrammesAdmin({
             </div>
           </div>
 
-          <div className="podcast-admin-toolbar">
+          <ControlRow className="podcast-admin-toolbar">
             <div
               className="podcast-catalog-tabs"
               role="group"
@@ -280,7 +281,7 @@ export function PodcastProgrammesAdmin({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
-          </div>
+          </ControlRow>
 
           {notice && <p role="status">{notice}</p>}
           {error && (
@@ -340,7 +341,7 @@ export function PodcastProgrammesAdmin({
                         </p>
                       )}
                     </div>
-                    <div className="podcast-admin-programme-actions">
+                    <ControlRow className="podcast-admin-programme-actions">
                       {canManage && podcast.downloaded_episodes > 0 && !storage && (
                         <button
                           type="button"
@@ -394,7 +395,7 @@ export function PodcastProgrammesAdmin({
                           {null}
                         </RowMenu>
                       )}
-                    </div>
+                    </ControlRow>
                   </article>
                 );
               })}

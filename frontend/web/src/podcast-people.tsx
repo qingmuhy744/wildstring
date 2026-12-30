@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ControlRow, Select } from './ui/controls';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import {
   PODCAST_TRANSCRIPTION_EVENT,
   type TranscriptionEventPayload,
@@ -184,39 +184,39 @@ function SpeakerEditor({
       </div>
       <label>
         {t('podcastPeople.edit')}
-        <select
+        <Select
+          aria-label={t('podcastPeople.edit')}
           value={action}
-          onChange={(event) => {
-            const mode = event.target.value;
+          onValueChange={(selectedValue) => {
+            const mode = selectedValue;
             setAction(mode);
             setRemember(mode === 'bind' && person === speaker.person_id && speaker.remembered);
             setName(mode === 'rename' ? speaker.name : '');
           }}
-        >
-          <option value="rename">{t('podcastPeople.rename')}</option>
-          <option value="create">{t('podcastPeople.create')}</option>
-          {data.people.length > 0 && <option value="bind">{t('podcastPeople.bind')}</option>}
-          {speaker.segments.length > 1 && <option value="split">{t('podcastPeople.split')}</option>}
-          {others.length > 0 && <option value="merge">{t('podcastPeople.merge')}</option>}
-        </select>
+          items={[
+            { value: 'rename', label: t('podcastPeople.rename') },
+            { value: 'create', label: t('podcastPeople.create') },
+            ...(data.people.length > 0 ? [{ value: 'bind', label: t('podcastPeople.bind') }] : []),
+            ...(speaker.segments.length > 1
+              ? [{ value: 'split', label: t('podcastPeople.split') }]
+              : []),
+            ...(others.length > 0 ? [{ value: 'merge', label: t('podcastPeople.merge') }] : []),
+          ]}
+        />
       </label>
       {action === 'bind' && (
         <div className="people-row">
           <label>
             {t('podcastPeople.person')}
-            <select
+            <Select
+              aria-label={t('podcastPeople.person')}
               value={person}
-              onChange={(event) => {
-                setPerson(event.target.value);
-                setRemember(speaker.remembered && event.target.value === speaker.person_id);
+              onValueChange={(selectedValue) => {
+                setPerson(selectedValue);
+                setRemember(speaker.remembered && selectedValue === speaker.person_id);
               }}
-            >
-              {data.people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              items={data.people.map((p) => ({ value: p.id, label: p.name }))}
+            />
           </label>
           <button type="button" onClick={() => openProfile(person)}>
             {t('podcastPeople.profile')}
@@ -226,13 +226,15 @@ function SpeakerEditor({
       {action === 'merge' && (
         <label>
           {t('podcastPeople.mergeInto')}
-          <select value={target} onChange={(event) => setTarget(event.target.value)}>
-            {others.map((s) => (
-              <option key={s.speaker_id} value={s.speaker_id}>
-                {s.name} · {time(s.clip.start)}
-              </option>
-            ))}
-          </select>
+          <Select
+            aria-label={t('podcastPeople.mergeInto')}
+            value={target}
+            onValueChange={setTarget}
+            items={others.map((s) => ({
+              value: s.speaker_id,
+              label: `${s.name} · ${time(s.clip.start)}`,
+            }))}
+          />
         </label>
       )}
       {needsName && (
@@ -282,11 +284,11 @@ function SpeakerEditor({
             {listen(line)}
           </div>
         ))}
-      <div className="people-actions">
+      <ControlRow className="people-actions">
         <button className="primary" disabled={!valid} type="button" onClick={submit}>
           {t('podcastPeople.save')}
         </button>
-      </div>
+      </ControlRow>
     </>
   );
 }
@@ -305,7 +307,6 @@ function PeopleDialog({
   onClose,
 }: Props) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState('');
   const [data, setData] = useState<Speakers | null>(null);
@@ -322,7 +323,6 @@ function PeopleDialog({
   const endpoint = episodePath(episodeId) + '/speakers';
   const scope = { episode_id: episodeId, cross_podcast: cross };
 
-  useLayoutEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     const player = audio.current;
     void load(false, initialProfile);
@@ -440,23 +440,15 @@ function PeopleDialog({
     });
   }
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="modal-dialog scroll-dialog people-dialog"
       aria-labelledby={profile ? 'person-name' : 'people-title'}
-      onCancel={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!pending) onClose();
-      }}
+      title={t(profile ? 'podcastPeople.profile' : 'podcastPeople.title')}
+      titleId="people-title"
+      onClose={onClose}
+      closeDisabled={pending}
     >
-      <DialogTitleBar
-        title={t(profile ? 'podcastPeople.profile' : 'podcastPeople.title')}
-        titleId="people-title"
-        onClose={onClose}
-        disabled={pending}
-      />
-
       <div className="scroll-dialog-body">
         {profile && <h3 id="person-name">{profile.name}</h3>}
         <audio ref={audio} preload="none" onPause={() => setPlaying('')} />
@@ -476,21 +468,19 @@ function PeopleDialog({
                 <>
                   <label>
                     {t('podcastPeople.speaker')}
-                    <select
+                    <Select
+                      aria-label={t('podcastPeople.speaker')}
                       value={speaker.speaker_id}
-                      onChange={(e) => {
+                      onValueChange={(selectedValue) => {
                         audio.current?.pause();
-                        setSelected(e.target.value);
+                        setSelected(selectedValue);
                         setNotice('');
                       }}
-                    >
-                      {data.speakers.map((s) => (
-                        <option key={s.speaker_id} value={s.speaker_id}>
-                          {s.name} · {time(s.clip.start)}
-                          {s.auto_score != null ? ' · ' + t('podcastPeople.automatic') : ''}
-                        </option>
-                      ))}
-                    </select>
+                      items={data.speakers.map((s) => ({
+                        value: s.speaker_id,
+                        label: `${s.name} · ${time(s.clip.start)}${s.auto_score != null ? ' · ' + t('podcastPeople.automatic') : ''}`,
+                      }))}
+                    />
                   </label>
                   <SpeakerEditor
                     key={speaker.speaker_id + ':' + data.transcript_version + ':' + cross}
@@ -592,7 +582,7 @@ function PeopleDialog({
                         {listen(hit.episode_id, hit.clip)}
                       </div>
                     ))}
-                    <div className="people-actions">
+                    <ControlRow className="people-actions">
                       <button
                         type="button"
                         className="primary"
@@ -611,7 +601,7 @@ function PeopleDialog({
                       >
                         {t('podcastPeople.apply', { n: checked.length })}
                       </button>
-                    </div>
+                    </ControlRow>
                   </>
                 ))}
               {profile.batches.map((batch) => (
@@ -644,7 +634,7 @@ function PeopleDialog({
         </fieldset>
       </div>
       {(error || notice) && (
-        <footer className="scroll-dialog-footer">
+        <ControlRow as="footer" className="scroll-dialog-footer">
           {error ? (
             <div role="alert">
               {error}{' '}
@@ -657,8 +647,8 @@ function PeopleDialog({
           ) : (
             <span role="status">{notice}</span>
           )}
-        </footer>
+        </ControlRow>
       )}
-    </dialog>
+    </ModalShell>
   );
 }

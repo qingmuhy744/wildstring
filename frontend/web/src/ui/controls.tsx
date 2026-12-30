@@ -25,16 +25,29 @@ function useControl(kind: string, size?: ControlSize, className = '') {
 export function ControlRow({
   size = 'md',
   className = '',
-  ...props
-}: ComponentProps<'div'> & ControlProps) {
+  ...element
+}: ControlProps &
+  (
+    | (ComponentProps<'div'> & { as?: 'div' | 'span' | 'footer' | 'nav' })
+    | (ComponentProps<'form'> & { as: 'form' })
+  )) {
+  const row = {
+    'data-size': size,
+    'data-control-row': '',
+    className: `ws-control-row ${className}`.trim(),
+  };
+  if (element.as === 'form') {
+    const { as, ...props } = element;
+    return (
+      <RowSize value={size}>
+        <form {...props} {...row} />
+      </RowSize>
+    );
+  }
+  const { as: Element = 'div', ...props } = element;
   return (
     <RowSize value={size}>
-      <div
-        {...props}
-        className={`ws-control-row ${className}`.trim()}
-        data-control-row=""
-        data-size={size}
-      />
+      <Element {...props} {...row} />
     </RowSize>
   );
 }
@@ -103,7 +116,7 @@ export function Switch({ size, className, ...props }: SwitchProps) {
   );
 }
 
-export type SelectItem = { value: string; label: string; disabled?: boolean };
+export type SelectItem = { value: string; label: string; disabled?: boolean; lang?: string };
 
 type SelectProps = ControlProps &
   AriaAttributes &
@@ -112,8 +125,11 @@ type SelectProps = ControlProps &
     'id' | 'name' | 'form' | 'disabled' | 'required' | 'readOnly'
   > & {
     items: readonly SelectItem[];
-    value: string | null;
-    onValueChange: (value: string) => void;
+    title?: string;
+    tabIndex?: number;
+    value?: string | null;
+    defaultValue?: string;
+    onValueChange?: (value: string) => void;
     placeholder?: string;
   };
 
@@ -123,6 +139,7 @@ export function Select({
   items,
   value,
   onValueChange,
+  defaultValue,
   placeholder,
   id,
   name,
@@ -132,7 +149,7 @@ export function Select({
   readOnly,
   ...aria
 }: SelectProps) {
-  // A portal outside a modal <dialog> is inert, regardless of its stacking order.
+  // A portal outside a native modal is inert, regardless of its stacking order.
   const container = useRef<HTMLElement | null>(null);
   return (
     <BaseSelect.Root<string>
@@ -144,16 +161,21 @@ export function Select({
       readOnly={readOnly}
       items={items}
       value={value}
+      defaultValue={defaultValue}
       onValueChange={(next) => {
-        if (next !== null) onValueChange(next);
+        if (next !== null) onValueChange?.(next);
       }}
       modal={false}
     >
       <BaseSelect.Trigger
         {...aria}
+        data-value={value}
         {...useControl('select', size, className)}
         ref={(trigger) => {
-          container.current = trigger?.closest('dialog') ?? trigger?.ownerDocument.body ?? null;
+          container.current =
+            trigger?.closest<HTMLElement>('dialog,[popover]') ??
+            trigger?.ownerDocument.body ??
+            null;
         }}
       >
         <BaseSelect.Value className="ws-select-value" placeholder={placeholder} />
@@ -175,15 +197,30 @@ export function Select({
             aria-label={aria['aria-label']}
             aria-labelledby={aria['aria-labelledby']}
           >
-            {items.map(({ value, label, disabled }) => (
+            {items.map(({ value, label, disabled, lang }) => (
               <BaseSelect.Item
                 key={value}
+                data-value={value}
+                lang={lang}
                 value={value}
                 disabled={disabled}
                 className="ws-select-item"
               >
                 <BaseSelect.ItemText>{label}</BaseSelect.ItemText>
-                <BaseSelect.ItemIndicator aria-hidden="true">✓</BaseSelect.ItemIndicator>
+                <BaseSelect.ItemIndicator aria-hidden="true">
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3 8.5 6.5 12 13 4" />
+                  </svg>
+                </BaseSelect.ItemIndicator>
               </BaseSelect.Item>
             ))}
           </BaseSelect.Popup>

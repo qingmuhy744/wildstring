@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { ControlRow } from './ui/controls';
+import { Tabs } from './ui/feedback';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import type { AudioChapter, AudioManifest } from './book-session';
 import './book-chapters-editor.css';
 
@@ -27,7 +28,6 @@ export function BookChaptersEditor({
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<'chapters' | 'tracks'>('chapters');
   const [drafts, setDrafts] = useState(new Map<number, Partial<ChapterFields>>());
   const [order, setOrder] = useState<number[]>([]);
@@ -38,7 +38,6 @@ export function BookChaptersEditor({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const prefix = `/books/${bookId}/audiobook`;
-  useEffect(() => openModalDialog(dialog.current), []);
 
   const query = search.trim().toLocaleLowerCase();
   const chapters = manifest.chapters.map((chapter) => ({
@@ -101,46 +100,31 @@ export function BookChaptersEditor({
   }
 
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       aria-label={t('bookshelf.manageChapters')}
       className="book-chapter-dialog book-chapter-editor"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!pending) onClose();
-      }}
+      title={t('bookshelf.manageChapters')}
+      closeLabel={t('bookshelf.close')}
+      onClose={onClose}
+      closeDisabled={pending}
     >
-      <DialogTitleBar
-        title={t('bookshelf.manageChapters')}
-        closeLabel={t('bookshelf.close')}
-        onClose={onClose}
-        disabled={pending}
-      />
-
       {error && (
         <p className="book-editor-error" role="alert">
           {t('bookshelf.chapterSaveFailed', { error })}
         </p>
       )}
-      <div
-        className="book-segmented book-editor-tabs"
-        role="tablist"
-        aria-label={t('bookshelf.manageChapters')}
-      >
-        {(['chapters', 'tracks'] as const).map((item) => (
-          <button
-            type="button"
-            role="tab"
-            id={`${id}-${item}-tab`}
-            aria-controls={`${id}-${item}`}
-            aria-selected={tab === item}
-            key={item}
-            onClick={() => setTab(item)}
-          >
-            {t(`bookshelf.${item}`)}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        className="book-editor-tabs"
+        label={t('bookshelf.manageChapters')}
+        value={tab}
+        onValueChange={setTab}
+        items={(['chapters', 'tracks'] as const).map((value) => ({
+          value,
+          label: t(`bookshelf.${value}`),
+          controls: id + '-' + value,
+        }))}
+      />
       <div className="book-editor-columns">
         <section
           id={`${id}-chapters`}
@@ -149,7 +133,7 @@ export function BookChaptersEditor({
           aria-label={t('bookshelf.chapters')}
         >
           <h3>{t('bookshelf.chapters')}</h3>
-          <div className="book-chapter-tools">
+          <ControlRow size="lg" className="book-chapter-tools">
             <input
               type="search"
               aria-label={t('bookshelf.searchChapters')}
@@ -181,10 +165,14 @@ export function BookChaptersEditor({
                 {t('bookshelf.clearChapterSelection', { count: selected.size })}
               </button>
             )}
-          </div>
+          </ControlRow>
           {selected.size > 0 && (
             <>
-              <div className="book-chapter-tools" aria-label={t('bookshelf.batchActions')}>
+              <ControlRow
+                size="lg"
+                className="book-chapter-tools"
+                aria-label={t('bookshelf.batchActions')}
+              >
                 <button
                   type="button"
                   disabled={pending}
@@ -213,7 +201,7 @@ export function BookChaptersEditor({
                 >
                   {t('bookshelf.showSelected')}
                 </button>
-              </div>
+              </ControlRow>
               {tool && (
                 <form
                   className="book-chapter-tools"
@@ -333,7 +321,7 @@ export function BookChaptersEditor({
               {t('bookshelf.noChaptersMatch')}
             </p>
           )}
-          <footer className="book-chapter-tools">
+          <ControlRow as="footer" size="lg" className="book-chapter-tools">
             {drafts.size > 5000 && <p role="status">{t('bookshelf.chapterBatchLimit')}</p>}
             <button
               type="button"
@@ -350,7 +338,7 @@ export function BookChaptersEditor({
             >
               {t('bookshelf.saveChapterChanges', { count: drafts.size })}
             </button>
-          </footer>
+          </ControlRow>
         </section>
         <section
           id={`${id}-tracks`}
@@ -365,7 +353,7 @@ export function BookChaptersEditor({
                 <span className="book-editor-filename" title={file.relative_name}>
                   {file.relative_name}
                 </span>
-                <div className="book-chapter-tools">
+                <ControlRow size="lg" className="book-chapter-tools">
                   <time className="muted tnum">{time(file.duration_ms / 1000)}</time>
                   {file.codec && <span className="muted">{file.codec.toUpperCase()}</span>}
                   {canManage && local && orderedFiles.length > 1 && (
@@ -386,7 +374,7 @@ export function BookChaptersEditor({
                       </button>
                     </>
                   )}
-                </div>
+                </ControlRow>
               </li>
             ))}
           </ol>
@@ -396,7 +384,7 @@ export function BookChaptersEditor({
             </p>
           )}
           {canManage && orderedFiles.length > 0 && (
-            <footer className="book-chapter-tools">
+            <ControlRow as="footer" size="lg" className="book-chapter-tools">
               {local && orderedFiles.length > 1 && (
                 <button
                   type="button"
@@ -433,10 +421,10 @@ export function BookChaptersEditor({
                 </button>
               )}
               {drafts.size > 0 && <p className="muted">{t('bookshelf.saveBeforeTrackChanges')}</p>}
-            </footer>
+            </ControlRow>
           )}
         </section>
       </div>
-    </dialog>
+    </ModalShell>
   );
 }

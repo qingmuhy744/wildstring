@@ -1,4 +1,15 @@
-import { grantRole, captureExperience, audio, login, manageTab, section, test } from './helpers';
+import {
+  inspectOptions,
+  expectSelectArrow,
+  chooseOption,
+  grantRole,
+  captureExperience,
+  audio,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { Track } from '../src/api';
 
@@ -195,7 +206,10 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     expect(request.headers()['x-wildstring-library']).toBe(target.library_id);
     expect(new URL(request.url()).searchParams.get('exact')).toBe('true');
     expect((await works).ok()).toBe(true);
-    await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
+    await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveAttribute(
+      'data-value',
+      'lyricist',
+    );
     await expect(table(page)).toContainText(title);
     await expect(table(page)).not.toContainText(other);
     if (!mobile) {
@@ -375,7 +389,10 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
   returnMatch = true;
   await clickContributor(nelCredit);
   await expect(page.getByRole('heading', { name: 'Béla strasse', exact: true })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
+  await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveAttribute(
+    'data-value',
+    'lyricist',
+  );
   expect(new URL(page.url()).searchParams.get('artist')).toBe('correct-artist');
 });
 
@@ -461,27 +478,29 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
     const playlist = page.getByRole('dialog', { name: '新建歌单', exact: true });
     await expect(playlist.getByLabel('歌单名称')).toBeFocused();
     await playlist.getByLabel('歌单名称').fill('录音室作品');
-    await playlist.getByLabel('歌单类型').selectOption('smart');
-    const firstField = playlist.getByLabel('条件 1 字段');
-    for (const field of [
-      'tag',
-      'genre',
-      'lyricist',
-      'composer',
-      'arranger',
-      'vocalist',
-      'label',
-      'releaseYear',
-      'originalYear',
-    ]) {
-      await expect(firstField.locator(`option[value="${field}"]`)).toHaveCount(1);
-    }
-    await firstField.selectOption('tag');
-    await playlist.getByLabel('条件 1 运算').selectOption('is');
+    await chooseOption(playlist.getByRole('combobox', { name: '歌单类型' }), 'smart');
+    const firstField = playlist.getByRole('combobox', { name: '条件 1 字段' });
+    await inspectOptions(firstField, async (options) => {
+      for (const field of [
+        'tag',
+        'genre',
+        'lyricist',
+        'composer',
+        'arranger',
+        'vocalist',
+        'label',
+        'releaseYear',
+        'originalYear',
+      ]) {
+        await expect(options.and(page.locator(`[data-value="${field}"]`))).toHaveCount(1);
+      }
+    });
+    await chooseOption(firstField, 'tag');
+    await chooseOption(playlist.getByRole('combobox', { name: '条件 1 运算' }), 'is');
     await playlist.getByLabel('条件 1 值').fill('录音室');
     await playlist.getByRole('button', { name: /添加条件/ }).click();
-    await playlist.getByLabel('条件 2 字段').selectOption('releaseYear');
-    await playlist.getByLabel('条件 2 运算').selectOption('is');
+    await chooseOption(playlist.getByRole('combobox', { name: '条件 2 字段' }), 'releaseYear');
+    await chooseOption(playlist.getByRole('combobox', { name: '条件 2 运算' }), 'is');
     const year = playlist.getByLabel('条件 2 值');
     await expect(year).toHaveAttribute('type', 'number');
     await year.fill('2024');
@@ -490,11 +509,8 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
       : (['light', 'dark'] as const)) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await expect(firstField).toHaveCSS('background-image', /data:image\/svg\+xml/);
-      await expect(playlist.getByLabel('条件 1 运算')).toHaveCSS(
-        'background-image',
-        /data:image\/svg\+xml/,
-      );
+      await expectSelectArrow(firstField);
+      await expectSelectArrow(playlist.getByRole('combobox', { name: '条件 1 运算' }));
       await screenshot(page, `playlist-editor-${testInfo.project.name}-${theme}`);
     }
     await playlist.getByRole('button', { name: '保存歌单', exact: true }).click();
@@ -542,8 +558,8 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
   await expect.poll(async () => (await audio(page)).source).toContain(track.id);
   await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
   const filter = page.getByRole('combobox', { name: '筛选音乐库' });
-  await filter.selectOption(browsing);
-  await expect(filter).toHaveValue(browsing);
+  await chooseOption(filter, browsing);
+  await expect(filter).toHaveAttribute('data-value', browsing);
 
   const requests: { path: string; offset: number; limit: number; library?: string }[] = [];
   await page.route(/\/api\/v1\/(?:artists|browse-index)(?:[/?]|$)/, (route) => {
@@ -648,12 +664,11 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
   await page.getByRole('button', { name: `歌曲操作 ${title}`, exact: true }).click();
   await page.getByRole('button', { name: '更新元数据', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '更新元数据', exact: true });
-  const update = dialog.getByLabel('更新方式');
+  const update = dialog.getByRole('combobox', { name: '更新方式' });
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect(update).toHaveCSS('background-image', /data:image\/svg\+xml/);
-    await expect(update).toHaveCSS('padding-right', '36px');
+    await expectSelectArrow(update);
     await screenshot(page, `metadata-update-mode-${theme}`);
   }
   await page.keyboard.press('Escape');
@@ -665,8 +680,7 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect(role).toHaveCSS('background-image', /data:image\/svg\+xml/);
-    await expect(role).toHaveCSS('padding-right', '36px');
+    await expectSelectArrow(role);
     await screenshot(page, `account-role-${theme}`);
   }
 });

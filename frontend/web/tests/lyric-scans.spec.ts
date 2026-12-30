@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { pluginZip } from './plugin-fixture';
-import { login, manageTab, section, test } from './helpers';
+import { chooseOption, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 let cleanupAction: (() => Promise<void>) | null = null;
@@ -88,7 +88,8 @@ test('真实后台歌词洗版：范围、频率设置、确认与恢复，保�
     });
   };
 
-  if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('manage');
+  if (info.project.name === 'mobile')
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '当前音乐库设置');
   await page.getByRole('button', { name: '打开歌词补全与洗版', exact: true }).click();
@@ -97,8 +98,11 @@ test('真实后台歌词洗版：范围、频率设置、确认与恢复，保�
   await expect(rate).toBeDisabled();
   releaseDefaults();
   await expect(rate).toBeEnabled();
-  await expect(panel.getByRole('combobox', { name: '请求频率', exact: true })).toHaveValue('low');
-  await panel.getByRole('combobox', { name: '请求频率', exact: true }).selectOption('custom');
+  await expect(panel.getByRole('combobox', { name: '请求频率', exact: true })).toHaveAttribute(
+    'data-value',
+    'low',
+  );
+  await chooseOption(panel.getByRole('combobox', { name: '请求频率', exact: true }), 'custom');
   await panel.getByLabel('来源请求最短间隔（秒）').fill('3');
   await panel.getByRole('button', { name: '检查扫描范围', exact: true }).click();
   await expect(panel).toContainText('本次范围：2 首');

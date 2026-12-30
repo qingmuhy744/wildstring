@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Locator } from '@playwright/test';
-import { captureExperience, login, manageTab, test } from './helpers';
+import { chooseOption, captureExperience, login, manageTab, test } from './helpers';
 
 test('混合目录保护、恢复核对和只移动预览范围内的托管歌曲', async ({ page }, info) => {
   await login(page);
@@ -54,7 +54,10 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
     await page.reload();
     const select = async () => {
       await manageTab(page, '概览');
-      await page.getByLabel('选择音乐库', { exact: true }).selectOption(library.id);
+      await chooseOption(
+        page.getByRole('combobox', { name: '选择音乐库', exact: true }),
+        library.id,
+      );
     };
     await select();
     const panel = page.getByRole('region', { name: '按文件夹批量整理' });

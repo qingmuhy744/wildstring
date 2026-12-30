@@ -1,9 +1,9 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, login, manageTab, test, section } from './helpers';
+import { chooseOption, audio, login, manageTab, test, section } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function management(page: Page, mobile: boolean) {
-  if (mobile) await page.getByLabel('浏览方式').selectOption('manage');
+  if (mobile) await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
 }
 
@@ -121,7 +121,10 @@ test('歌曲、专辑、曲库手动更新先反馈再入队，保持当前音�
   await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '更新元数据', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '更新元数据', exact: true });
-  await expect(dialog.getByLabel('更新方式')).toHaveValue('missing');
+  await expect(dialog.getByRole('combobox', { name: '更新方式' })).toHaveAttribute(
+    'data-value',
+    'missing',
+  );
   const footer = dialog.locator('footer');
   const alignedGutter = await footer.evaluate((element) => {
     const body = element.previousElementSibling!;
@@ -137,7 +140,7 @@ test('歌曲、专辑、曲库手动更新先反馈再入队，保持当前音�
   await page.screenshot({
     path: `../../artifacts/metadata-refresh-options-${info.project.name}.png`,
   });
-  await dialog.getByLabel('更新方式').selectOption('all');
+  await chooseOption(dialog.getByRole('combobox', { name: '更新方式' }), 'all');
   await dialog.getByLabel('重新联网查询', { exact: true }).check();
   const start = dialog.getByRole('button', { name: '开始更新', exact: true });
   await start.click();

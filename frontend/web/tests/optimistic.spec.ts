@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { login, manageTab, personalCategory, test, section } from './helpers';
+import { chooseOption, login, manageTab, personalCategory, test, section } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 
 test('收藏在响应前反馈，失败回退，阻止重复提交并可重试', async ({ page }) => {
@@ -127,7 +127,8 @@ test('Last.fm 同步开关响应前更新，失败恢复', async ({ page }, info
     release = resolve;
   });
   try {
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('account');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'account');
     else await page.getByRole('button', { name: '个人设置', exact: true }).click();
     await personalCategory(page, 'account');
     await page.getByRole('button', { name: 'Last.fm', exact: true }).click();
@@ -155,10 +156,11 @@ test('管理员网页可保存代理模式，认证地址不回显', async ({ pa
     ...body
   } = original;
   try {
-    if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('manage');
+    if (info.project.name === 'mobile')
+      await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
     else await page.getByRole('button', { name: '管理中心', exact: true }).click();
     await manageTab(page, '数据源');
-    await page.getByLabel('联网代理', { exact: true }).selectOption('custom');
+    await chooseOption(page.getByRole('combobox', { name: '联网代理', exact: true }), 'custom');
     await page
       .getByLabel('HTTP 代理地址', { exact: true })
       .fill('http://fixture:password@127.0.0.1:7890');
@@ -169,7 +171,10 @@ test('管理员网页可保存代理模式，认证地址不回显', async ({ pa
     expect(response.proxy_mode).toBe('custom');
     expect(response.proxy_configured).toBe(true);
     expect(JSON.stringify(response)).not.toContain('password');
-    await page.getByLabel('联网代理', { exact: true }).selectOption('environment');
+    await chooseOption(
+      page.getByRole('combobox', { name: '联网代理', exact: true }),
+      'environment',
+    );
     await page.getByRole('button', { name: '保存联网设置', exact: true }).click();
     await expect
       .poll(

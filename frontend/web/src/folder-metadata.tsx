@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError } from './api';
@@ -332,7 +333,7 @@ export function FolderMetadataEditor({
           </div>
           <div className="folder-metadata-layout">
             <div className="folder-metadata-browser">
-              <div className="folder-metadata-toolbar">
+              <ControlRow className="folder-metadata-toolbar">
                 <input
                   value={query}
                   onChange={(event) => {
@@ -354,7 +355,7 @@ export function FolderMetadataEditor({
                     ? t('folderMetadata.showAll')
                     : t('folderMetadata.onlyWarnings', { count: warningCount })}
                 </button>
-              </div>
+              </ControlRow>
               <div className="folder-metadata-list-heading">
                 <h3>{t('folderMetadata.groupsHeading')}</h3>
                 <span>{t('folderMetadata.resultsCount', { count: filteredFolders.length })}</span>
@@ -473,7 +474,7 @@ export function FolderMetadataEditor({
                           {changes && (
                             <>
                               <TrackChanges changes={changes} />
-                              <div className="edit-recovery-actions">
+                              <ControlRow size="lg" className="edit-recovery-actions">
                                 {latest && !latest.mixed && (
                                   <>
                                     <button
@@ -504,7 +505,7 @@ export function FolderMetadataEditor({
                                 >
                                   {t('editRecovery.discard')}
                                 </button>
-                              </div>
+                              </ControlRow>
                             </>
                           )}
                         </RecoveryPanel>
@@ -524,7 +525,7 @@ export function FolderMetadataEditor({
                       {error}
                     </p>
                   )}
-                  <div className="folder-metadata-actions">
+                  <ControlRow className="folder-metadata-actions">
                     {selected.mixed && (
                       <button onClick={onOpenAlbums} disabled={busy}>
                         {t('folderMetadata.openAlbums')}
@@ -544,7 +545,7 @@ export function FolderMetadataEditor({
                         )}
                       </button>
                     )}
-                  </div>
+                  </ControlRow>
                 </>
               ) : (
                 <div className="folder-metadata-editor-empty">

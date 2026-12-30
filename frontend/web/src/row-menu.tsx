@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Menu } from '@base-ui/react/menu';
+import {
+  Menu,
+  MenuSurface,
+  MenuActions,
+  type MenuAction,
+  keepNativeContextMenu,
+  menuPoint,
+} from './ui/overlays';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
-
-type Action = {
-  label: string;
-  icon: Parameters<typeof Icon>[0]['name'];
-  run: () => void;
-  danger?: boolean;
-  disabled?: boolean;
-};
 
 /** One compact menu for pointer, touch and keyboard users. */
 export function RowMenu({
@@ -20,7 +19,7 @@ export function RowMenu({
   disabled = false,
 }: {
   label: string;
-  actions: Action[];
+  actions: readonly MenuAction[];
   children: ReactNode;
   className?: string;
   disabled?: boolean;
@@ -54,22 +53,14 @@ export function RowMenu({
   }, [open]);
   function openMenu(point: { x: number; y: number }, from: HTMLElement | null) {
     opener.current = from;
-    // Keep a virtual pointer anchor inside the collision padding even at viewport edges.
-    setAnchor(
-      new DOMRect(
-        Math.max(8, Math.min(point.x, innerWidth - 8)),
-        Math.max(12, Math.min(point.y, innerHeight - 12)),
-        0,
-        0,
-      ),
-    );
+    setAnchor(menuPoint(point.x, point.y));
     setOpen(true);
   }
   return (
     <div
       className={`row-with-menu ${className}`}
       onContextMenu={(event) => {
-        if (disabled || menu.current?.contains(event.target as Node)) return;
+        if (disabled || keepNativeContextMenu(event.target)) return;
         event.preventDefault();
         const focused = document.activeElement;
         openMenu(
@@ -80,11 +71,7 @@ export function RowMenu({
         );
       }}
       onPointerDown={(event) => {
-        if (
-          disabled ||
-          event.pointerType === 'mouse' ||
-          menu.current?.contains(event.target as Node)
-        )
+        if (disabled || event.pointerType === 'mouse' || keepNativeContextMenu(event.target))
           return;
         cancelHold();
         held.current = false;
@@ -130,62 +117,37 @@ export function RowMenu({
           <Icon name="more" />
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Positioner
-            className="menu-positioner"
-            anchor={anchor ? { getBoundingClientRect: () => anchor } : undefined}
-            align={anchor ? 'start' : 'end'}
-            sideOffset={anchor ? 0 : 4}
-            collisionPadding={8}
+          <MenuSurface
+            anchor={anchor}
+            className="ws-row-menu"
+            ref={menu}
+            onKeyDownCapture={(event) => {
+              if (event.key === 'Tab') {
+                // Let native Tab continue from the row instead of the portal.
+                trigger.current?.focus({ preventScroll: true });
+                opener.current = null;
+                setOpen(false);
+              }
+            }}
+            finalFocus={() => {
+              const active = document.activeElement;
+              // Base UI treats a callback finalFocus as explicit and bypasses its
+              // "focus moved elsewhere" guard; never steal focus if another dialog,
+              // menu, or control already owns focus when the exit transition ends.
+              if (
+                active &&
+                active !== document.body &&
+                active !== document.documentElement &&
+                !menu.current?.contains(active)
+              ) {
+                return false;
+              }
+              return opener.current ?? false;
+            }}
+            aria-label={t('common.actions', { label })}
           >
-            <Menu.Popup
-              ref={menu}
-              onKeyDownCapture={(event) => {
-                if (event.key === 'Tab') {
-                  // Let native Tab continue from the row instead of the portal.
-                  trigger.current?.focus({ preventScroll: true });
-                  opener.current = null;
-                  setOpen(false);
-                }
-              }}
-              onFocus={(event) => {
-                if (event.target === event.currentTarget)
-                  event.currentTarget
-                    .querySelector<HTMLButtonElement>('button:not(:disabled)')
-                    ?.focus({ preventScroll: true });
-              }}
-              finalFocus={() => {
-                const active = document.activeElement;
-                // Base UI treats a callback finalFocus as explicit and bypasses its
-                // "focus moved elsewhere" guard; never steal focus if another dialog,
-                // menu, or control already owns focus when the exit transition ends.
-                if (
-                  active &&
-                  active !== document.body &&
-                  active !== document.documentElement &&
-                  !menu.current?.contains(active)
-                ) {
-                  return false;
-                }
-                return opener.current ?? false;
-              }}
-              aria-label={t('common.actions', { label })}
-              className="row-action-menu"
-            >
-              {actions.map((action) => (
-                <Menu.Item
-                  key={action.label}
-                  nativeButton
-                  render={<button type="button" />}
-                  className={action.danger ? 'destructive' : ''}
-                  disabled={action.disabled}
-                  onClick={action.run}
-                >
-                  <Icon name={action.icon} />
-                  {action.label}
-                </Menu.Item>
-              ))}
-            </Menu.Popup>
-          </Menu.Positioner>
+            <MenuActions actions={actions} opener={opener} />
+          </MenuSurface>
         </Menu.Portal>
       </Menu.Root>
     </div>

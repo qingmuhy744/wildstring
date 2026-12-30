@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { useEffect, useRef, type ReactNode, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
@@ -43,18 +44,13 @@ export function SettingsLayout({
           <h1 ref={heading} tabIndex={-1}>
             {title}
           </h1>
-          <select
+          <Select
             className="settings-category-picker"
             aria-label={t('settings.categories')}
             value={category.id}
-            onChange={(event) => onSelect(event.target.value)}
-          >
-            {categories.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+            onValueChange={onSelect}
+            items={categories.map((item) => ({ value: item.id, label: item.label }))}
+          />
         </div>
       </header>
       <div className="settings-columns">

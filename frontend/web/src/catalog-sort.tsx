@@ -1,3 +1,4 @@
+import { Button, ControlRow, Select } from './ui/controls';
 import { hints } from './help-content';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -82,26 +83,21 @@ export function CatalogSortControl({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="catalog-sort-control" data-help={hints.sorting}>
-      <select
+    <ControlRow size="lg" className="catalog-sort-control" data-help={hints.sorting}>
+      <Select
         aria-label={t('catalogSort.ariaLabel')}
         value={selection.sort}
-        onChange={(event) => {
-          const sort = event.target.value;
+        onValueChange={(selectedValue) => {
+          const sort = selectedValue;
           change({
             sort,
             order: ['title', 'name', 'artist', 'track_number'].includes(sort) ? 'asc' : 'desc',
           });
         }}
-      >
-        {sortChoices(context).map(([key, label]) => (
-          <option key={key} value={key}>
-            {label}
-          </option>
-        ))}
-      </select>
-      <button
-        className="text-button"
+        items={sortChoices(context).map(([key, label]) => ({ value: key, label: label }))}
+      />
+      <Button
+        variant="ghost"
         aria-label={
           selection.order === 'asc' ? t('catalogSort.orderDescAria') : t('catalogSort.orderAscAria')
         }
@@ -111,7 +107,7 @@ export function CatalogSortControl({
         onClick={() => change({ ...selection, order: selection.order === 'asc' ? 'desc' : 'asc' })}
       >
         {selection.order === 'asc' ? t('catalogSort.asc') : t('catalogSort.desc')}
-      </button>
-    </div>
+      </Button>
+    </ControlRow>
   );
 }

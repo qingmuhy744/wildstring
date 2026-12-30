@@ -1,9 +1,9 @@
 import { expect, type Page } from '@playwright/test';
-import { captureExperience, login, manageTab, section, test } from './helpers';
+import { chooseOption, captureExperience, login, manageTab, section, test } from './helpers';
 
 async function management(page: Page) {
-  if (await page.getByLabel('浏览方式', { exact: true }).isVisible())
-    await page.getByLabel('浏览方式', { exact: true }).selectOption('manage');
+  if (await page.getByRole('combobox', { name: '浏览方式', exact: true }).isVisible())
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式', exact: true }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
 }
 async function settings(page: Page) {
@@ -76,7 +76,7 @@ test('真实后端：管理员允许联网来源，个人分别保存本库和�
     const external = form.getByRole('group', { name: '库外推荐，留给自己慢慢收' });
     await expect(external.getByLabel('ListenBrainz 相似艺人')).toHaveCount(0);
     await external.getByLabel('Apple Music 地区榜单').check();
-    await external.getByLabel('收歌建议更新频率').selectOption('0');
+    await chooseOption(external.getByRole('combobox', { name: '收歌建议更新频率' }), '0');
     await external.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await captureExperience(page, 'recommendation-real');
     await form.getByRole('button', { name: '保存推荐偏好' }).click();
@@ -211,7 +211,7 @@ test('网络检测使用代理草稿和已存密钥，先反馈不重复，不�
     });
   });
   await settings(page);
-  await page.getByLabel('联网代理', { exact: true }).selectOption('custom');
+  await chooseOption(page.getByRole('combobox', { name: '联网代理', exact: true }), 'custom');
   await page
     .getByLabel('HTTP 代理地址', { exact: true })
     .fill('http://fixture:diagnostic-password@127.0.0.1:7890');
@@ -236,7 +236,7 @@ test('网络检测使用代理草稿和已存密钥，先反馈不重复，不�
   expect(await (await page.request.get('/api/v1/manage/providers')).json()).toEqual(original);
   expect(await panel.textContent()).not.toContain('diagnostic-password');
   expect(await panel.textContent()).not.toContain('unsaved-api-key');
-  await page.getByLabel('联网代理', { exact: true }).selectOption('direct');
+  await chooseOption(page.getByRole('combobox', { name: '联网代理', exact: true }), 'direct');
   await page.getByLabel('HTTP 代理地址', { exact: true }).fill('');
   await expect(panel.getByRole('status')).toContainText('代理草稿已变化');
   fail = true;

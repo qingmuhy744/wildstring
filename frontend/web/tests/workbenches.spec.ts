@@ -1,10 +1,18 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, expectContrast, login, manageTab, personalCategory, test } from './helpers';
+import {
+  chooseOption,
+  audio,
+  expectContrast,
+  login,
+  manageTab,
+  personalCategory,
+  test,
+} from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 test.use({ actionTimeout: 7000 });
 async function manage(page: Page, mobile: boolean) {
-  if (mobile) await page.getByLabel('浏览方式').selectOption('manage');
+  if (mobile) await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
 }
@@ -113,11 +121,11 @@ test('管理员建号和重置、普通用户权限与自行改密', async ({ pa
   await page.getByRole('menuitem', { name: '编辑用户' }).click();
   const edit = page.getByRole('dialog', { name: '编辑用户 · ' + username });
   const role = edit.getByRole('combobox', { name: '角色' });
-  await role.selectOption('owner');
+  await chooseOption(role, 'owner');
   page.once('dialog', (entry) => entry.dismiss());
   await edit.getByRole('button', { name: '取消' }).click();
-  await expect(role).toHaveValue('owner');
-  await role.selectOption('user');
+  await expect(role).toHaveAttribute('data-value', 'owner');
+  await chooseOption(role, 'user');
   await page.keyboard.press('Escape');
   await expect(more).toBeFocused();
   await more.click();
@@ -149,7 +157,8 @@ test('管理员建号和重置、普通用户权限与自行改密', async ({ pa
   await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
   await expect(page.getByRole('button', { name: '编辑歌曲信息', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('account');
+  if (info.project.name === 'mobile')
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'account');
   else await page.getByRole('button', { name: '个人设置', exact: true }).click();
   await personalCategory(page, 'account');
   await page.getByRole('button', { name: '密码与安全', exact: true }).click();
@@ -210,7 +219,7 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await page.screenshot({ path: `../../artifacts/theme-dark-${info.project.name}.png` });
   if (info.project.name === 'mobile') {
-    await page.getByLabel('浏览方式').selectOption('account');
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'account');
     await personalCategory(page, 'appearance');
     await page.getByRole('radio', { name: '浅色' }).check();
     await expect(root).toHaveAttribute('data-theme', 'light');
@@ -218,7 +227,7 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
     await expect(root).toHaveAttribute('data-theme', 'light');
     await page.reload();
     await expect(root).toHaveAttribute('data-theme', 'light');
-    await page.getByLabel('浏览方式').selectOption('account');
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'account');
     await personalCategory(page, 'appearance');
     await page.getByRole('radio', { name: '跟随系统', exact: true }).check();
   } else {

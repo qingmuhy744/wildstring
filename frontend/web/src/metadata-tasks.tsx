@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { hints } from './help-content';
 import { useEffect, useRef, useState } from 'react';
@@ -217,7 +218,7 @@ export function MetadataJobs({
                 )}
               </small>
             </div>
-            <div className="metadata-task-actions">
+            <ControlRow className="metadata-task-actions">
               <button
                 className="primary"
                 aria-label={t(
@@ -263,7 +264,7 @@ export function MetadataJobs({
                   </button>
                 </details>
               )}
-            </div>
+            </ControlRow>
           </li>
         ))}
       </ul>
@@ -308,7 +309,7 @@ export function MetadataJobs({
             </button>
           )}
         </div>
-        <div className="metadata-task-toolbar">
+        <ControlRow className="metadata-task-toolbar">
           {value?.queued ? (
             <button
               disabled={busy}
@@ -349,7 +350,7 @@ export function MetadataJobs({
               </button>
             </details>
           ) : null}
-        </div>
+        </ControlRow>
       </div>
       {error && (
         <p role="alert" className="error">

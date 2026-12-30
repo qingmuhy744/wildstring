@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -228,7 +229,7 @@ export function MusicUploader({
           <span className="muted">
             {t(dialog ? 'musicUploader.companions' : 'musicUploader.dropzoneFormats')}
           </span>
-          <div className="dropzone-buttons">
+          <ControlRow className="dropzone-buttons">
             <button
               type="button"
               disabled={!canPick}
@@ -242,7 +243,7 @@ export function MusicUploader({
               <Icon name="folder" />
               {t('musicUploader.selectFolder')}
             </button>
-          </div>
+          </ControlRow>
         </div>
       </div>
       {message && (
@@ -344,7 +345,7 @@ export function MusicUploader({
               </div>
             ))}
           </div>
-          {!dialog && actions && <div className="source-actions">{actions}</div>}
+          {!dialog && actions && <ControlRow className="source-actions">{actions}</ControlRow>}
         </div>
       )}
     </>
@@ -362,18 +363,16 @@ export function MusicUploader({
       >
         <label>
           {t('sharing.destination')}
-          <select
+          <Select
+            aria-label={t('sharing.destination')}
             value={target?.id ?? ''}
             disabled={locked || !!items.length}
-            onChange={(e) => setDestination(e.target.value)}
-          >
-            <option value="">{t('sharing.chooseMusic')}</option>
-            {dialog.targets.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            onValueChange={setDestination}
+            items={[
+              { value: '', label: t('sharing.chooseMusic') },
+              ...dialog.targets.map((item) => ({ value: item.id, label: item.name })),
+            ]}
+          />
         </label>
         {target && (
           <p className="muted">

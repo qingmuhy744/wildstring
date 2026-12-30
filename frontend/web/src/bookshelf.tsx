@@ -1,7 +1,9 @@
+import { Tabs } from './ui/feedback';
+import { ControlRow, Select } from './ui/controls';
 import { hasRole, type Role, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
 import { PdfContents, PdfReader } from './pdf-reader';
-import { Toaster } from 'sonner';
+import { Feedback } from './ui/feedback';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import { bookBackLabel, pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -41,8 +43,7 @@ import {
   type BookAudioSession,
 } from './book-session';
 import { Icon } from './icons';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import './bookshelf.css';
 import {
   conflictGroups,
@@ -246,27 +247,18 @@ function BookEditDialog({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const editorDialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => openModalDialog(editorDialog.current), []);
   return (
-    <dialog
+    <ModalShell
+      layout="custom"
       className="book-edit-panel playlist-editor scroll-dialog"
-      ref={editorDialog}
       aria-labelledby="book-edit-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!pending) onClose();
-      }}
+      title={t('bookshelf.editBook')}
+      titleId="book-edit-title"
+      onClose={onClose}
+      closeDisabled={pending}
     >
-      <DialogTitleBar
-        title={t('bookshelf.editBook')}
-        titleId="book-edit-title"
-        onClose={onClose}
-        disabled={pending}
-      />
-
       <div className="scroll-dialog-body">{children}</div>
-      <footer className="scroll-dialog-footer editor-footer">
+      <ControlRow as="footer" className="scroll-dialog-footer editor-footer">
         {error && (
           <p className="error" role="alert">
             {error}
@@ -285,8 +277,8 @@ function BookEditDialog({
             {t('bookshelf.save')}
           </button>
         )}
-      </footer>
-    </dialog>
+      </ControlRow>
+    </ModalShell>
   );
 }
 
@@ -489,7 +481,6 @@ export function Bookshelf({
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [enabledSources, setEnabledSources] = useState<MetadataSource[]>([]);
   const [checkedSources, setCheckedSources] = useState<string[]>(['itunes', 'openlibrary']);
-  const readerDialog = useRef<HTMLDialogElement>(null);
   const readerRequest = useRef<AbortController | null>(null);
   const detailRequest = useRef<AbortController | null>(null);
   const curationRequest = useRef<AbortController | null>(null);
@@ -645,11 +636,6 @@ export function Bookshelf({
     });
     return () => request.abort();
   }, [seriesName, revision]);
-
-  useEffect(() => {
-    const dialog = readerDialog.current;
-    if (reading && dialog && !dialog.open) dialog.showModal();
-  }, [reading]);
 
   useEffect(() => {
     if (!focusedBook) return;
@@ -915,7 +901,6 @@ export function Bookshelf({
     if (!bookId) return;
     openReaderBook.current = null;
     returnFocusDetail.current = true;
-    readerDialog.current?.close();
     setReading(false);
     setInitialSpine(null);
     setListening(false);
@@ -1427,7 +1412,7 @@ export function Bookshelf({
           <Icon name="more" />
         </button>
         {openActions === id && (
-          <div className="book-actions-options">
+          <ControlRow size="sm" className="book-actions-options">
             {book.progress_status !== 'finished' && (
               <button type="button" disabled={pending} onClick={() => bookAction(book, 'complete')}>
                 {t('bookshelf.markComplete')}
@@ -1471,7 +1456,7 @@ export function Bookshelf({
                 )}
               </>
             )}
-          </div>
+          </ControlRow>
         )}
       </div>
     );
@@ -1629,17 +1614,14 @@ export function Bookshelf({
   );
   if (selected && reading) {
     return (
-      <dialog
+      <ModalShell
+        layout="custom"
         className="book-reader-layout"
         aria-label={selected.title}
-        ref={readerDialog}
-        onCancel={(event) => {
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          closeReader();
-        }}
+        onClose={closeReader}
+        restoreFocus={false}
       >
-        <Toaster
+        <Feedback
           id="book-reader"
           position="top-right"
           duration={2600}
@@ -1674,7 +1656,7 @@ export function Bookshelf({
             canEdit={canEdit}
           />
         )}
-      </dialog>
+      </ModalShell>
     );
   }
 
@@ -1901,24 +1883,25 @@ export function Bookshelf({
               </button>
             )}
           </div>
-          <div className="bookshelf-heading-actions" aria-busy={loading || !loadedLibraries}>
+          <ControlRow
+            size="lg"
+            className="bookshelf-heading-actions"
+            aria-busy={loading || !loadedLibraries}
+          >
             {!selecting && uploadTargets.length > 0 && (
               <>
-                <select
+                <Select
                   className="book-upload-target"
                   title={uploadTarget?.name}
                   aria-label={t('sharing.destination')}
                   value={uploadTarget?.id ?? ''}
                   disabled={pending}
-                  onChange={(event) => setUploadId(event.target.value)}
-                >
-                  <option value="">{t('sharing.chooseBook')}</option>
-                  {uploadTargets.map((target) => (
-                    <option key={target.id} value={target.id}>
-                      {target.name}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={setUploadId}
+                  items={[
+                    { value: '', label: t('sharing.chooseBook') },
+                    ...uploadTargets.map((target) => ({ value: target.id, label: target.name })),
+                  ]}
+                />
                 {canUploadAudio && (
                   <>
                     <input
@@ -2003,7 +1986,7 @@ export function Bookshelf({
                 {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
               </button>
             )}
-          </div>
+          </ControlRow>
         </header>
       )}
       {!selected && spaceBack}
@@ -2023,7 +2006,7 @@ export function Bookshelf({
       {error && !showBookEdit && (
         <p role="alert" className="bookshelf-banner bookshelf-banner-error">
           <span>{error}</span>
-          <span className="bookshelf-banner-actions">
+          <ControlRow as="span" className="bookshelf-banner-actions">
             <button
               type="button"
               onClick={() => {
@@ -2037,7 +2020,7 @@ export function Bookshelf({
             <button type="button" onClick={() => setError('')}>
               {t('common.close')}
             </button>
-          </span>
+          </ControlRow>
         </p>
       )}
       {!selected && loadedLibraries && !uploadTargets.length && (
@@ -2090,7 +2073,11 @@ export function Bookshelf({
                 </p>
               )}
               {selectedMeta && <p className="book-detail-meta">{selectedMeta}</p>}
-              <nav className="book-detail-actions" aria-label={t('bookshelf.title')}>
+              <ControlRow
+                as="nav"
+                className="book-detail-actions"
+                aria-label={t('bookshelf.title')}
+              >
                 {listeningPrimary ? [listenAction, readAction] : [readAction, listenAction]}
                 {isPdf && (
                   <PdfContents
@@ -2125,7 +2112,7 @@ export function Bookshelf({
                     {t('bookshelf.download')}
                   </a>
                 )}
-                <div className="book-detail-tools">
+                <ControlRow size="lg" className="book-detail-tools">
                   {canEdit && (
                     <button
                       type="button"
@@ -2148,8 +2135,8 @@ export function Bookshelf({
                     />
                   )}
                   {bookActions(selected, 'detail')}
-                </div>
-              </nav>
+                </ControlRow>
+              </ControlRow>
               {(readingProgress || listeningProgress) && (
                 <ul className="book-carrier-progress">
                   {readingProgress && (
@@ -2330,7 +2317,7 @@ export function Bookshelf({
                                 setBookChoices({ ...bookChoices, [key]: choice })
                               }
                             />
-                            <div className="edit-recovery-actions">
+                            <ControlRow size="lg" className="edit-recovery-actions">
                               <button
                                 type="button"
                                 className="primary"
@@ -2381,7 +2368,7 @@ export function Bookshelf({
                               >
                                 {t('editRecovery.discard')}
                               </button>
-                            </div>
+                            </ControlRow>
                           </>
                         )}
                       </RecoveryPanel>
@@ -2390,7 +2377,7 @@ export function Bookshelf({
                 />
               )}
               <div className="book-edit-row book-edit-row-stack">
-                <div className="book-edit-row-controls">
+                <ControlRow className="book-edit-row-controls">
                   <div
                     className="source-checkbox-group"
                     role="group"
@@ -2452,7 +2439,7 @@ export function Bookshelf({
                   >
                     {t('bookshelf.search')}
                   </button>
-                </div>
+                </ControlRow>
                 {candidates?.length === 0 && <p role="status">{t('bookshelf.metadataEmpty')}</p>}
                 {!!candidates?.length && (
                   <ul className="bookshelf-grid book-candidate-grid">
@@ -2503,7 +2490,7 @@ export function Bookshelf({
                     if (file) void uploadCoverFile(file, selected);
                   }}
                 />
-                <div className="book-edit-row-actions">
+                <ControlRow className="book-edit-row-actions">
                   <button
                     type="button"
                     disabled={pending}
@@ -2511,7 +2498,7 @@ export function Bookshelf({
                   >
                     {t('bookshelf.changeCover')}
                   </button>
-                </div>
+                </ControlRow>
               </div>
               {attachBlocked && !selected.has_ebook && (
                 <p className="muted">{t('organizeIntake.attachUnavailable')}</p>
@@ -2532,7 +2519,7 @@ export function Bookshelf({
                       if (file) void uploadBookFiles([file], 'ebook', selected);
                     }}
                   />
-                  <div className="book-edit-row-actions">
+                  <ControlRow className="book-edit-row-actions">
                     <button
                       type="button"
                       disabled={pending}
@@ -2544,7 +2531,7 @@ export function Bookshelf({
                         alternate={t('bookshelf.uploading')}
                       />
                     </button>
-                  </div>
+                  </ControlRow>
                 </div>
               )}
               {canManage &&
@@ -2555,7 +2542,7 @@ export function Bookshelf({
                         <span className="book-edit-label">
                           {t('bookshelf.carrierActionsLabel')}
                         </span>
-                        <div className="book-edit-row-actions book-edit-carrier-actions">
+                        <ControlRow className="book-edit-row-actions book-edit-carrier-actions">
                           <button
                             type="button"
                             disabled={pending}
@@ -2587,7 +2574,7 @@ export function Bookshelf({
                           >
                             {t('bookshelf.removeAudiobook')}
                           </button>
-                        </div>
+                        </ControlRow>
                       </>
                     ) : (
                       <>
@@ -2606,25 +2593,32 @@ export function Bookshelf({
                             });
                           }}
                         >
-                          <select name="book" required aria-label={t('bookshelf.carrierPairLabel')}>
-                            <option value="">
-                              {t(
-                                selected.has_audiobook
-                                  ? 'bookshelf.selectEbookToMerge'
-                                  : 'bookshelf.selectAudiobookToMerge',
-                              )}
-                            </option>
-                            {pairableBooks.map((book, index) => {
-                              const label = pairLabels[index];
-                              return (
-                                <option key={book.id} value={book.id}>
-                                  {pairLabels.indexOf(label) === pairLabels.lastIndexOf(label)
-                                    ? label
-                                    : `${label} · #${book.id.slice(-6)}`}
-                                </option>
-                              );
-                            })}
-                          </select>
+                          <Select
+                            name="book"
+                            required
+                            aria-label={t('bookshelf.carrierPairLabel')}
+                            defaultValue=""
+                            items={[
+                              {
+                                value: '',
+                                label: t(
+                                  selected.has_audiobook
+                                    ? 'bookshelf.selectEbookToMerge'
+                                    : 'bookshelf.selectAudiobookToMerge',
+                                ),
+                              },
+                              ...pairableBooks.map((book, index) => {
+                                const label = pairLabels[index];
+                                return {
+                                  value: book.id,
+                                  label:
+                                    pairLabels.indexOf(label) === pairLabels.lastIndexOf(label)
+                                      ? label
+                                      : `${label} · #${book.id.slice(-6)}`,
+                                };
+                              }),
+                            ]}
+                          />
                           <button type="submit" disabled={pending}>
                             {t('bookshelf.pairAction')}
                           </button>
@@ -2655,30 +2649,23 @@ export function Bookshelf({
             <section className="book-chapters-section">
               <div className="book-chapters-header">
                 {!isPdf && selected.has_ebook && selected.has_audiobook ? (
-                  <div
-                    className="book-segmented"
-                    role="tablist"
-                    aria-label={t('bookshelf.chapters')}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={chapterTab === 'audio'}
-                      onClick={() => setChapterTab('audio')}
-                    >
-                      {t('bookshelf.audioChapters', {
-                        count: displayedAudioChapters?.length ?? 0,
-                      })}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={chapterTab === 'ebook'}
-                      onClick={() => setChapterTab('ebook')}
-                    >
-                      {t('bookshelf.ebookContents', { count: ebookToc?.length ?? 0 })}
-                    </button>
-                  </div>
+                  <Tabs
+                    label={t('bookshelf.chapters')}
+                    value={chapterTab}
+                    onValueChange={setChapterTab}
+                    items={[
+                      {
+                        value: 'audio',
+                        label: t('bookshelf.audioChapters', {
+                          count: displayedAudioChapters?.length ?? 0,
+                        }),
+                      },
+                      {
+                        value: 'ebook',
+                        label: t('bookshelf.ebookContents', { count: ebookToc?.length ?? 0 }),
+                      },
+                    ]}
+                  />
                 ) : (
                   <>
                     <h2>
@@ -2692,7 +2679,7 @@ export function Bookshelf({
                   </>
                 )}
                 {showAudioChapters && audioManifest && (
-                  <div className="book-chapter-tools">
+                  <ControlRow size="lg" className="book-chapter-tools">
                     <span className="muted tnum">
                       {t('bookshelf.timeRemaining', {
                         time: time(remaining / 1000),
@@ -2703,17 +2690,17 @@ export function Bookshelf({
                         {t('bookshelf.manageChapters')}
                       </button>
                     )}
-                  </div>
+                  </ControlRow>
                 )}
               </div>
               {showAudioChapters ? (
                 audioError ? (
-                  <div className="book-chapter-tools">
+                  <ControlRow size="lg" className="book-chapter-tools">
                     <p role="alert">{t('bookshelf.audioListLoadFailed')}</p>
                     <button type="button" onClick={() => setAudioAttempt((attempt) => attempt + 1)}>
                       {t('bookshelf.retry')}
                     </button>
-                  </div>
+                  </ControlRow>
                 ) : displayedAudioChapters === null ? (
                   <p role="status" className="muted">
                     {t('bookshelf.loading')}
@@ -2812,7 +2799,7 @@ export function Bookshelf({
           format !== 'all' ||
           status !== 'all' ||
           searchMode === 'notes' ? (
-            <div className="bookshelf-controls bookshelf-filter-bar">
+            <ControlRow className="bookshelf-controls bookshelf-filter-bar">
               {libraryFilter}
               <input
                 ref={searchRef}
@@ -2830,7 +2817,11 @@ export function Bookshelf({
                   setFilter(event.target.value);
                 }}
               />
-              <div className="bookshelf-view-toggle" role="group" aria-label={t('pdf.search')}>
+              <ControlRow
+                className="bookshelf-view-toggle"
+                role="group"
+                aria-label={t('pdf.search')}
+              >
                 <button
                   type="button"
                   aria-pressed={searchMode === 'books'}
@@ -2845,55 +2836,57 @@ export function Bookshelf({
                 >
                   {t('pdf.modeNotes')}
                 </button>
-              </div>
-              <select
+              </ControlRow>
+              <Select
                 aria-label={t('bookshelf.format')}
                 value={format}
                 disabled={pending}
-                onChange={(event) => {
+                onValueChange={(selectedValue) => {
                   clearBookSelection();
-                  setFormat(event.target.value);
+                  setFormat(selectedValue);
                 }}
-              >
-                <option value="all">{t('bookshelf.allFormats')}</option>
-                <option value="ebook">{t('bookshelf.ebook')}</option>
-                <option value="audio">{t('bookshelf.audiobook')}</option>
-              </select>
-              <select
+                items={[
+                  { value: 'all', label: t('bookshelf.allFormats') },
+                  { value: 'ebook', label: t('bookshelf.ebook') },
+                  { value: 'audio', label: t('bookshelf.audiobook') },
+                ]}
+              />
+              <Select
                 aria-label={t('bookshelf.status')}
                 value={status}
                 disabled={pending}
-                onChange={(event) => {
+                onValueChange={(selectedValue) => {
                   clearBookSelection();
-                  setStatus(event.target.value);
+                  setStatus(selectedValue);
                 }}
-              >
-                <option value="all">{t('bookshelf.allStatuses')}</option>
-                <option value="unread">{t('bookshelf.unread')}</option>
-                <option value="in_progress">{t('bookshelf.inProgress')}</option>
-                <option value="finished">{t('bookshelf.finished')}</option>
-              </select>
-              <select
+                items={[
+                  { value: 'all', label: t('bookshelf.allStatuses') },
+                  { value: 'unread', label: t('bookshelf.unread') },
+                  { value: 'in_progress', label: t('bookshelf.inProgress') },
+                  { value: 'finished', label: t('bookshelf.finished') },
+                ]}
+              />
+              <Select
                 className="bookshelf-series-filter"
                 aria-label={t('bookshelf.allSeries')}
                 value={seriesNameFilter}
                 disabled={pending || (!seriesOptions && !seriesNameFilter)}
-                onChange={(event) => openSeries(event.target.value)}
-              >
-                <option value="">{t('bookshelf.allSeries')}</option>
-                {seriesNameFilter && !activeSeries && (
-                  <option value={seriesNameFilter}>{seriesNameFilter}</option>
-                )}
-                {seriesOptions?.map((series) => (
-                  <option key={series.series_name} value={series.series_name}>
-                    {t('bookshelf.seriesOption', {
+                onValueChange={openSeries}
+                items={[
+                  { value: '', label: t('bookshelf.allSeries') },
+                  ...(seriesNameFilter && !activeSeries
+                    ? [{ value: seriesNameFilter, label: seriesNameFilter }]
+                    : []),
+                  ...(seriesOptions?.map((series) => ({
+                    value: series.series_name,
+                    label: t('bookshelf.seriesOption', {
                       name: series.series_name,
                       count: series.book_count,
-                    })}
-                  </option>
-                ))}
-              </select>
-              <div
+                    }),
+                  })) ?? []),
+                ]}
+              />
+              <ControlRow
                 className="bookshelf-view-toggle"
                 role="group"
                 aria-label={t('bookshelf.shelfView')}
@@ -2914,8 +2907,8 @@ export function Bookshelf({
                 >
                   {t('bookshelf.flatView')}
                 </button>
-              </div>
-            </div>
+              </ControlRow>
+            </ControlRow>
           ) : (
             libraryFilter
           )}
@@ -2929,7 +2922,7 @@ export function Bookshelf({
           )}
           {selecting && !loading && visible.length > 0 && (
             <div className="bookshelf-batch-bar">
-              <div className="book-batch-controls">
+              <ControlRow className="book-batch-controls">
                 <span className="tnum" role="status">
                   {t('bookshelf.batch.selected', { count: checkedBooks.size })}
                 </span>
@@ -2947,9 +2940,9 @@ export function Bookshelf({
                 >
                   {t('bookshelf.batch.clear')}
                 </button>
-              </div>
-              <div className="bookshelf-batch-actions">
-                <div className="book-batch-controls">
+              </ControlRow>
+              <ControlRow className="bookshelf-batch-actions">
+                <ControlRow className="book-batch-controls">
                   {!oneTarget && <span role="status">{t('sharing.oneTarget')}</span>}
                   {batchEdit && enabledConnections.length > 0 && (
                     <button
@@ -2989,9 +2982,9 @@ export function Bookshelf({
                   >
                     {t('bookshelf.batch.clear_progress')}
                   </button>
-                </div>
+                </ControlRow>
                 {batchManage && (
-                  <div className="book-batch-controls">
+                  <ControlRow className="book-batch-controls">
                     <button
                       type="button"
                       disabled={pending || !checkedBooks.size}
@@ -3014,9 +3007,9 @@ export function Bookshelf({
                           {t(`bookshelf.batch.${action}`)}
                         </button>
                       ))}
-                  </div>
+                  </ControlRow>
                 )}
-              </div>
+              </ControlRow>
             </div>
           )}
           {batchCurationOpen ? (
@@ -3219,7 +3212,7 @@ export function Bookshelf({
                         </div>
                       </button>
                       {!selecting && book.resume_kind && (
-                        <div
+                        <ControlRow
                           className="bookshelf-card-actions"
                           role="group"
                           aria-label={book.title}
@@ -3250,7 +3243,7 @@ export function Bookshelf({
                               )}
                             </button>
                           )}
-                        </div>
+                        </ControlRow>
                       )}
                       {!selecting && bookActions(book, 'card')}
                     </li>

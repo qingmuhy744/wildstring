@@ -1,17 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audio, login, personalCategory, leaveSettings, section } from './helpers';
+import { chooseOption, audio, login, personalCategory, leaveSettings, section } from './helpers';
 
 const KEY = 'wildstring:user-preferences:admin:wildstring:track-list-size';
 async function settings(page: Page) {
-  const navigation = page.getByLabel('浏览方式', { exact: true });
-  if (await navigation.isVisible()) await navigation.selectOption('account');
+  const navigation = page.getByRole('combobox', { name: '浏览方式', exact: true });
+  if (await navigation.isVisible()) await chooseOption(navigation, 'account');
   else await page.getByRole('button', { name: '个人设置', exact: true }).click();
   await personalCategory(page, 'appearance');
   return page.getByRole('region', { name: '个人设置', exact: true });
 }
 async function choose(page: Page, value: string) {
   const dialog = await settings(page);
-  await dialog.getByLabel('歌曲列表大小', { exact: true }).selectOption(value);
+  await chooseOption(dialog.getByRole('combobox', { name: '歌曲列表大小', exact: true }), value);
   await leaveSettings(page);
 }
 async function tab(page: Page, name: string) {
@@ -103,7 +103,10 @@ test('歌曲列表中号默认，小中大即时生效、居中对齐并保留�
   await page.reload();
   await expect(list).toHaveAttribute('data-list-size', 'large');
   const dialog = await settings(page);
-  await expect(dialog.getByLabel('歌曲列表大小', { exact: true })).toHaveValue('large');
+  await expect(dialog.getByRole('combobox', { name: '歌曲列表大小', exact: true })).toHaveAttribute(
+    'data-value',
+    'large',
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -246,17 +249,23 @@ test('存储不可用时仍即时切换，改变大小不会将滚动位置重�
   await login(page);
   await page.setViewportSize({ width: 390, height: 540 });
   const dialog = await settings(page);
-  await page.evaluate(() => window.scrollTo(0, 20));
+  // Open the in-page menu from a visible trigger. A click on an offscreen control
+  // first scrolls it into view, before any change to the list size.
+  const picker = dialog.getByRole('combobox', { name: '歌曲列表大小', exact: true });
+  await picker.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const scroll = await page.evaluate(() => scrollY);
   expect(scroll).toBeGreaterThan(0);
-  await dialog.getByLabel('歌曲列表大小', { exact: true }).selectOption('small');
+  await chooseOption(picker, 'small');
   await expect(page.locator('.track-list')).toHaveAttribute('data-list-size', 'small');
   expect(await page.evaluate(() => scrollY)).toBe(scroll);
-  await dialog.getByLabel('歌曲列表大小', { exact: true }).selectOption('large');
+  await chooseOption(dialog.getByRole('combobox', { name: '歌曲列表大小', exact: true }), 'large');
   await leaveSettings(page);
   await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'large');
   const again = await settings(page);
-  await expect(again.getByLabel('歌曲列表大小', { exact: true })).toHaveValue('large');
+  await expect(again.getByRole('combobox', { name: '歌曲列表大小', exact: true })).toHaveAttribute(
+    'data-value',
+    'large',
+  );
   await page.reload();
   await expect(page.getByRole('region', { name: '个人设置', exact: true })).toBeVisible();
   await leaveSettings(page);

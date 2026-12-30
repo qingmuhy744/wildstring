@@ -1,8 +1,8 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { errorFeedback } from './workspace-ui';
 
 export interface ReaderFont {
@@ -163,7 +163,7 @@ export function ReaderFontsManager({
         </p>
       )}
       {data?.can_manage && (
-        <div className="reader-font-upload button-row">
+        <ControlRow className="reader-font-upload button-row">
           <input
             type="text"
             maxLength={80}
@@ -191,7 +191,7 @@ export function ReaderFontsManager({
           >
             {busy ? t('readerFonts.uploading') : t('readerFonts.upload')}
           </button>
-        </div>
+        </ControlRow>
       )}
       {loading && !data ? (
         <p role="status" className="muted">
@@ -239,23 +239,18 @@ export function ReaderFontsDialog({
   onChanged?: (list: ReaderFontList) => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => openModalDialog(dialog.current), []);
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="playlist-editor scroll-dialog reader-fonts-dialog"
       aria-label={t('readerFonts.title')}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
+      title={t('readerFonts.title')}
+      onClose={onClose}
     >
-      <DialogTitleBar title={t('readerFonts.title')} onClose={onClose} />
       <div className="scroll-dialog-body">
         <p className="muted">{t('readerFonts.description')}</p>
         <ReaderFontsManager compact onChanged={onChanged} />
       </div>
-    </dialog>
+    </ModalShell>
   );
 }

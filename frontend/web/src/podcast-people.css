@@ -3,11 +3,11 @@ dialog.people-dialog {
   max-height: calc(100dvh - 48px);
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--modal-shadow);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -29,7 +29,11 @@ dialog.people-dialog {
   min-width: 0;
   gap: 6px;
 }
-.people-dialog :is(select, input[type='text']) {
+.people-dialog :is(.ws-select, input[type='text']) {
+  width: 100%;
+  min-width: 0;
+}
+.people-dialog :is(input[type='text']) {
   width: 100%;
   min-width: 0;
   min-height: 36px;
@@ -39,7 +43,7 @@ dialog.people-dialog {
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
 }
 .people-row,
@@ -78,17 +82,12 @@ dialog.people-dialog {
 .people-dialog [role='alert'] {
   color: var(--danger);
 }
-
-.people-dialog::backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
-}
 .people-dialog #person-name {
   margin: 0 0 12px;
   overflow-wrap: anywhere;
 }
 .people-dialog .primary {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding-inline: 18px;
 }
 
@@ -102,7 +101,7 @@ dialog.show-people {
 }
 .show-people .muted,
 .show-people-item > span {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .show-people-filters,
@@ -119,9 +118,9 @@ dialog.show-people {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   min-height: 36px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .show-people-filters button[aria-pressed='true'] {
   background: var(--row-active);

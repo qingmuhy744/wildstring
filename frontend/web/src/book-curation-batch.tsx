@@ -1,9 +1,9 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenDrafts, AgentConnection, BookCurationJob } from './agent-api';
 import { api, errorCodeMessage } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import { connectionLabel } from './model-connection';
 import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
@@ -100,17 +100,13 @@ export function BookCurationConnectionField({
     <div className="book-curation-batch-fields">
       <label>
         {t('modelConnection.defaultLabel')}
-        <select
+        <Select
+          aria-label={t('modelConnection.defaultLabel')}
           value={connectionId}
           disabled={disabled}
-          onChange={(event) => onConnection(event.target.value)}
-        >
-          {connections.map((item) => (
-            <option key={item.id} value={item.id}>
-              {connectionLabel(item)}
-            </option>
-          ))}
-        </select>
+          onValueChange={onConnection}
+          items={connections.map((item) => ({ value: item.id, label: connectionLabel(item) }))}
+        />
       </label>
     </div>
   );
@@ -217,7 +213,6 @@ export function BookCurationBatchDialog({
 }) {
   const { t } = useTranslation();
   const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [chosenId, setChosenId] = useState('');
   const [maxCalls, setMaxCalls] = useState(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
   const [instructions, setInstructions] = useState('');
@@ -229,8 +224,6 @@ export function BookCurationBatchDialog({
   const blocked =
     mixed || !libraryId || books.length > 50 || !connectionId || parsedMaxCalls === null;
   const completed = batch.job?.status === 'completed';
-
-  useEffect(() => openModalDialog(dialog.current), []);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -248,17 +241,14 @@ export function BookCurationBatchDialog({
   }
 
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="book-chapter-dialog book-curation-dialog book-curation-batch-dialog"
       aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
+      title={t('bookCurationBatch.title')}
+      titleId={titleId}
+      onClose={onClose}
     >
-      <DialogTitleBar title={t('bookCurationBatch.title')} titleId={titleId} onClose={onClose} />
-
       <form className="book-curation-batch-form" noValidate onSubmit={submit}>
         <div className="book-curation-body" aria-busy={batch.running}>
           {mixed ? (
@@ -296,7 +286,7 @@ export function BookCurationBatchDialog({
             </>
           )}
         </div>
-        <footer className="book-curation-actions">
+        <ControlRow as="footer" className="book-curation-actions">
           <button
             type="submit"
             className="primary"
@@ -304,8 +294,8 @@ export function BookCurationBatchDialog({
           >
             {t(batch.error ? 'bookshelf.retry' : 'bookCurationBatch.title')}
           </button>
-        </footer>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

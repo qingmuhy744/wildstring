@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { captureThemes, grantRole, login, section, podcastCatalog } from './helpers';
+import { chooseOption, captureThemes, grantRole, login, section, podcastCatalog } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PUBLISHERS !== '1', 'Run make test-publisher-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -81,7 +81,10 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await expect(page.locator('.podcast-meta-card')).toHaveCount(0);
   await open(page, 'publisher-second', '同出品方节目测试');
   await editPublisher(page);
-  await dialog.getByLabel('选择出品方', { exact: true }).selectOption(publisher.id);
+  await chooseOption(
+    dialog.getByRole('combobox', { name: '选择出品方', exact: true }),
+    publisher.id,
+  );
   await dialog.getByRole('button', { name: '确认并保存', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name, exact: true }).click();
@@ -146,7 +149,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
     animations: 'disabled',
     path: `../../artifacts/publisher-editor-dark-${info.project.name}.png`,
   });
-  await dialog.getByLabel('选择出品方', { exact: true }).selectOption('new');
+  await chooseOption(dialog.getByRole('combobox', { name: '选择出品方', exact: true }), 'new');
   const correction = `修正-${name}-${'LongStudioName'.repeat(5)}`;
   await dialog.getByLabel('出品方名称', { exact: true }).fill(correction);
   await dialog.getByRole('button', { name: '确认并保存', exact: true }).click();
@@ -158,7 +161,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   ).json();
   expect(oldGroup.podcasts.map((item: { id: string }) => item.id)).toEqual(['radio-test']);
   await editPublisher(page);
-  await dialog.getByLabel('选择出品方', { exact: true }).selectOption('none');
+  await chooseOption(dialog.getByRole('combobox', { name: '选择出品方', exact: true }), 'none');
   await dialog.getByRole('button', { name: '确认并保存', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(byline).toHaveText('另一种作者署名');

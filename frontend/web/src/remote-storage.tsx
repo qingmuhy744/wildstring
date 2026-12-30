@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
@@ -168,7 +169,7 @@ export function DriveAccounts() {
               </p>
             )}
           </div>
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             {account.status === 'auth_required' ? (
               <button
                 type="button"
@@ -207,7 +208,7 @@ export function DriveAccounts() {
                 </button>
               </>
             )}
-          </div>
+          </ControlRow>
         </div>
       ))}
       {adding ? (
@@ -221,15 +222,17 @@ export function DriveAccounts() {
           <label htmlFor={`${id}-name`}>{t('drive.accountName')}</label>
           <input id={`${id}-name`} name="name" required maxLength={100} disabled={Boolean(busy)} />
           <label htmlFor={`${id}-scope`}>{t('drive.accessMode')}</label>
-          <select
+          <Select
+            aria-label={t('drive.accessMode')}
             id={`${id}-scope`}
             value={scope}
-            onChange={(event) => setScope(event.target.value as Scope)}
+            onValueChange={(selectedValue) => setScope(selectedValue as Scope)}
             disabled={Boolean(busy)}
-          >
-            <option value="drive_file">{t('drive.drive_file')}</option>
-            <option value="drive_readonly">{t('drive.drive_readonly')}</option>
-          </select>
+            items={[
+              { value: 'drive_file', label: t('drive.drive_file') },
+              { value: 'drive_readonly', label: t('drive.drive_readonly') },
+            ]}
+          />
           <label htmlFor={`${id}-client`}>Client ID</label>
           <input
             id={`${id}-client`}
@@ -249,14 +252,14 @@ export function DriveAccounts() {
             disabled={Boolean(busy)}
             autoComplete="new-password"
           />
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             <button type="submit" className="primary" disabled={Boolean(busy)}>
               {t('drive.saveAccount')}
             </button>
             <button type="button" disabled={Boolean(busy)} onClick={() => setAdding(false)}>
               {t('common.cancel')}
             </button>
-          </div>
+          </ControlRow>
         </form>
       ) : (
         <button type="button" onClick={() => setAdding(true)}>
@@ -395,7 +398,7 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
             </span>
           </div>
           <p className="muted">{t('drive.serverHint')}</p>
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             <button
               type="submit"
               className="primary"
@@ -410,7 +413,7 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
             >
               {t('drive.clearServer')}
             </button>
-          </div>
+          </ControlRow>
         </form>
         <form
           aria-labelledby={id + '-podcasts'}
@@ -421,27 +424,23 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
         >
           <h3 id={id + '-podcasts'}>{t('drive.podcastStorage')}</h3>
           <label htmlFor={id + '-where'}>{t('drive.podcastDestination')}</label>
-          <select
+          <Select
+            aria-label={t('drive.podcastDestination')}
             id={id + '-where'}
             value={target}
             disabled={!!busy}
-            onChange={(event) => {
-              setTarget(event.target.value);
+            onValueChange={(selectedValue) => {
+              setTarget(selectedValue);
               setFolder('');
             }}
-          >
-            <option value="">{t('drive.local')}</option>
-            {unavailable && (
-              <option disabled value={target}>
-                {t('drive.authRequired')}
-              </option>
-            )}
-            {writable.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+            items={[
+              { value: '', label: t('drive.local') },
+              ...(unavailable
+                ? [{ value: target, label: t('drive.authRequired'), disabled: true }]
+                : []),
+              ...writable.map((a) => ({ value: a.id, label: a.name })),
+            ]}
+          />
           {target && !unavailable && (
             <>
               <label htmlFor={id + '-folder'}>{t('drive.podcastFolder')}</label>
@@ -463,7 +462,7 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
               ? t('drive.podcastNeedsWrite')
               : t('drive.podcastHint', { count: podcasts.remote_episodes })}
           </p>
-          <div className="music-library-actions">
+          <ControlRow className="music-library-actions">
             <button
               type="submit"
               className="primary"
@@ -473,7 +472,7 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
             >
               {t('drive.saveDestination')}
             </button>
-          </div>
+          </ControlRow>
         </form>
       </div>
       {error && (
@@ -506,15 +505,17 @@ export function StorageBackendField({
   return (
     <>
       <label htmlFor={id}>{t('drive.backend')}</label>
-      <select
+      <Select
+        aria-label={t('drive.backend')}
         id={id}
         value={value}
-        onChange={(event) => onChange(event.target.value as Backend)}
+        onValueChange={(selectedValue) => onChange(selectedValue as Backend)}
         disabled={disabled}
-      >
-        <option value="local">{t('drive.local')}</option>
-        <option value="gdrive">Google Drive</option>
-      </select>
+        items={[
+          { value: 'local', label: t('drive.local') },
+          { value: 'gdrive', label: 'Google Drive' },
+        ]}
+      />
     </>
   );
 }
@@ -573,20 +574,18 @@ export function DriveFields({
         <p className="muted">{t('drive.connectFirst')}</p>
       )}
       <label htmlFor={`${id}-account`}>{t('drive.account')}</label>
-      <select
+      <Select
+        aria-label={t('drive.account')}
         id={`${id}-account`}
         value={draft.account_id}
-        onChange={(event) => onChange({ ...draft, account_id: event.target.value })}
+        onValueChange={(selectedValue) => onChange({ ...draft, account_id: selectedValue })}
         disabled={disabled}
         required
-      >
-        <option value="">{t('drive.choose')}</option>
-        {connected.map((account) => (
-          <option key={account.id} value={account.id}>
-            {account.name}
-          </option>
-        ))}
-      </select>
+        items={[
+          { value: '', label: t('drive.choose') },
+          ...connected.map((account) => ({ value: account.id, label: account.name })),
+        ]}
+      />
       <label htmlFor={`${id}-folder`}>{t('drive.folderId')}</label>
       <input
         id={`${id}-folder`}
@@ -685,7 +684,7 @@ export function DriveLibraryControls({
       {(notice || busy === 'sync') && (
         <p role="status">{busy === 'sync' ? t('drive.syncing') : notice}</p>
       )}
-      <div className="music-library-actions">
+      <ControlRow className="music-library-actions">
         {needsAuth ? (
           <button type="button" disabled={Boolean(busy)} onClick={() => void act('authorize')}>
             {t('drive.reconnect')}
@@ -695,7 +694,7 @@ export function DriveLibraryControls({
             {t('drive.sync')}
           </button>
         )}
-      </div>
+      </ControlRow>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -720,7 +719,7 @@ export function DriveLibraryControls({
             ),
           })}
         </p>
-        <div className="music-library-actions">
+        <ControlRow className="music-library-actions">
           <button type="submit" disabled={Boolean(busy) || Number(limit) === binding.cache_max_mb}>
             {t('drive.saveLimit')}
           </button>
@@ -731,7 +730,7 @@ export function DriveLibraryControls({
           >
             {t('drive.clear')}
           </button>
-        </div>
+        </ControlRow>
       </form>
     </section>
   );

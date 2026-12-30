@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api } from './api';
@@ -210,7 +211,7 @@ export function PodcastIdentityAdmin() {
         />
         <span>{t('podcastIdentityAdmin.retryUnmatched')}</span>
       </label>
-      <div className="podcast-search-settings-actions">
+      <ControlRow className="podcast-search-settings-actions">
         <button
           type="button"
           disabled={Boolean(busy) || !status || status.running}
@@ -220,7 +221,7 @@ export function PodcastIdentityAdmin() {
             ? t('podcastIdentityAdmin.backfillRunning')
             : t('podcastIdentityAdmin.startBackfill')}
         </button>
-      </div>
+      </ControlRow>
 
       <h3>{t('podcastIdentityAdmin.duplicateShowsHeading')}</h3>
       <p className="muted">{t('podcastIdentityAdmin.mergeRuleHelp')}</p>
@@ -295,7 +296,7 @@ export function PodcastIdentityAdmin() {
                 </div>
                 {isVerified ? (
                   confirming === id ? (
-                    <div className="podcast-search-settings-actions">
+                    <ControlRow className="podcast-search-settings-actions">
                       <span>{t('podcastIdentityAdmin.confirmMergePrompt')}</span>
                       <button
                         type="button"
@@ -313,9 +314,9 @@ export function PodcastIdentityAdmin() {
                       >
                         {t('podcastIdentityAdmin.cancel')}
                       </button>
-                    </div>
+                    </ControlRow>
                   ) : (
-                    <div className="podcast-search-settings-actions">
+                    <ControlRow className="podcast-search-settings-actions">
                       <button
                         type="button"
                         disabled={Boolean(busy)}
@@ -323,7 +324,7 @@ export function PodcastIdentityAdmin() {
                       >
                         {t('podcastIdentityAdmin.mergeButton')}
                       </button>
-                    </div>
+                    </ControlRow>
                   )
                 ) : (
                   <p className="muted">{t('podcastIdentityAdmin.lowConfidenceHelp')}</p>

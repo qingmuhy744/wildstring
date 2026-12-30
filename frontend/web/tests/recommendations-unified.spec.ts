@@ -1,4 +1,12 @@
-import { captureExperience, captureThemes, expectInstantFormFocus, section, test } from './helpers';
+import {
+  inspectOptions,
+  chooseOption,
+  captureExperience,
+  captureThemes,
+  expectInstantFormFocus,
+  section,
+  test,
+} from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login, audio } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -172,13 +180,17 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   await captureExperience(page, 'discover');
   await panel.locator('.ai-discover > summary').click();
   await captureExperience(page, 'discover-open');
-  const selector = panel.getByLabel('这次找歌使用的连接', { exact: true });
-  await expect(selector).toHaveValue('local');
-  await expect(selector.locator('option')).toHaveCount(3);
-  await selector.selectOption('shared');
+  const selector = panel.getByRole('combobox', { name: '这次找歌使用的连接', exact: true });
+  await expect(selector).toHaveAttribute('data-value', 'local');
+  await inspectOptions(selector, async (options) => {
+    await expect(options).toHaveCount(3);
+  });
+  await chooseOption(selector, 'shared');
   await expect(panel.locator('.model-budget').first()).toContainText('今日剩余 16 次');
   await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
-  await expect(panel.getByLabel('找歌与推荐模型连接', { exact: true })).toHaveValue('shared');
+  await expect(
+    panel.getByRole('combobox', { name: '找歌与推荐模型连接', exact: true }),
+  ).toHaveAttribute('data-value', 'shared');
   await panel.getByLabel('我常听', { exact: true }).uncheck();
   const online = panel.getByRole('group', { name: '本库推荐的可选联网来源' });
   const apple = online.getByLabel('Apple Music 地区榜单');
@@ -205,7 +217,7 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   await outside.getByLabel('Apple Music 地区榜单').check();
   await outside.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await captureExperience(page, 'recommendation-external-sources');
-  await panel.getByLabel('收歌建议更新频率', { exact: true }).selectOption('14');
+  await chooseOption(panel.getByRole('combobox', { name: '收歌建议更新频率', exact: true }), '14');
   await panel.getByRole('button', { name: '保存推荐偏好', exact: true }).click();
   await expect(panel.getByRole('status').first()).toContainText('偏好已保存');
   expect(calls.discover).toHaveLength(0);
@@ -252,8 +264,10 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   await preview.getByText('部分来源不可用，查看推荐依据', { exact: true }).click();
   await expect(preview).toContainText('模型额度不足');
   await preview.getByRole('button', { name: '修改需求' }).click();
-  await selector.selectOption('local');
-  await expect(panel.getByLabel('找歌与推荐模型连接', { exact: true })).toHaveValue('local');
+  await chooseOption(selector, 'local');
+  await expect(
+    panel.getByRole('combobox', { name: '找歌与推荐模型连接', exact: true }),
+  ).toHaveAttribute('data-value', 'local');
   await expect(panel.getByLabel('使用已选模型整理收歌建议')).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -473,8 +487,8 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
   expect(titleBox!.width).toBeGreaterThan(120);
   expect(rowBox!.height).toBeLessThan(180);
   await panel.getByRole('button', { name: '大家常听', exact: true }).click();
-  await panel.getByLabel('排行时间范围').selectOption('7d');
-  await panel.getByLabel('排行指标').selectOption('listened_ms');
+  await chooseOption(panel.getByRole('combobox', { name: '排行时间范围' }), '7d');
+  await chooseOption(panel.getByRole('combobox', { name: '排行指标' }), 'listened_ms');
   await expect.poll(() => calls.rank.at(-1)).toContain('metric=listened_ms');
   await expect(panel).not.toContainText('不展示个人记录');
   await expect(
@@ -730,7 +744,9 @@ test('真实后端：账号推荐设置、本地请求和收听排行可回读',
   await section(page, '推荐');
   const panel = page.getByRole('region', { name: '推荐', exact: true });
   await panel.locator('.ai-discover > summary').click();
-  await expect(panel.getByLabel('这次找歌使用的连接', { exact: true })).toHaveValue('local');
+  await expect(
+    panel.getByRole('combobox', { name: '这次找歌使用的连接', exact: true }),
+  ).toHaveAttribute('data-value', 'local');
   await panel.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await panel.getByLabel('每日首数', { exact: true }).fill('8');
   await panel.getByRole('button', { name: '保存推荐偏好', exact: true }).click();
@@ -890,12 +906,13 @@ test('真实后端：切换账号后推荐偏好与所有者连接隔离', async
   await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveValue(
     'private-admin-preference',
   );
-  await expect(
-    panel
-      .getByLabel('找歌与推荐模型连接')
-      .locator('option')
-      .filter({ hasText: `所有者推荐连接-${info.project.name}` }),
-  ).toHaveCount(1);
+  const modelName = `所有者推荐连接-${info.project.name}`;
+  await inspectOptions(
+    panel.getByRole('combobox', { name: '找歌与推荐模型连接' }),
+    async (options) => {
+      await expect(options.filter({ hasText: modelName })).toHaveCount(1);
+    },
+  );
   await page
     .getByRole('button', { name: /^退出登录/ })
     .first()
@@ -910,13 +927,8 @@ test('真实后端：切换账号后推荐偏好与所有者连接隔离', async
     (await (await page.request.get('/api/v1/recommendations/preferences')).json()).lastfm_tags,
   ).toEqual([]);
   await expect(panel.getByLabel('Last.fm 推荐标签', { exact: true })).toHaveCount(0);
-  await expect(
-    panel
-      .getByLabel('找歌与推荐模型连接')
-      .locator('option')
-      .filter({ hasText: `所有者推荐连接-${info.project.name}` }),
-  ).toHaveCount(0);
-  await expect(panel.getByLabel('找歌与推荐模型连接')).toHaveCount(0);
+  await expect(panel).not.toContainText(modelName);
+  await expect(panel.getByRole('combobox', { name: '找歌与推荐模型连接' })).toHaveCount(0);
   await expect(
     page.locator('.sidebar').getByRole('button', { name: '助手', exact: true }),
   ).toHaveCount(0);
@@ -1009,7 +1021,7 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
     .getByRole('button', { name: '加入歌单…', exact: true })
     .click();
   const dialog = page.getByRole('dialog', { name: '加入歌单', exact: true });
-  await dialog.getByLabel('目标歌单').selectOption('new');
+  await chooseOption(dialog.getByRole('combobox', { name: '目标歌单' }), 'new');
   const playlistName = `我的今日挑选-${info.project.name}`;
   await dialog.getByLabel('歌单名称').fill(playlistName);
   await dialog.getByRole('button', { name: '确认加入' }).click();
@@ -1066,7 +1078,7 @@ test('每日推荐加入已有歌单失败保留所选，可重试且不重复�
     .getByRole('button', { name: '加入歌单…' })
     .click();
   const dialog = page.getByRole('dialog', { name: '加入歌单', exact: true });
-  await dialog.getByLabel('目标歌单').selectOption('new');
+  await chooseOption(dialog.getByRole('combobox', { name: '目标歌单' }), 'new');
   await dialog.getByLabel('歌单名称').fill(list.name);
   await dialog.getByRole('button', { name: '确认加入' }).click();
   await expect(dialog.getByRole('alert')).toContainText('歌单已创建');

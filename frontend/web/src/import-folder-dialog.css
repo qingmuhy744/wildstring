@@ -5,7 +5,7 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
 }
@@ -13,15 +13,11 @@
   display: flex;
   flex-direction: column;
 }
-.import-folder-dialog::backdrop {
-  background: var(--modal-backdrop);
-  backdrop-filter: blur(4px);
-}
 .import-folder-heading {
   padding: 16px 28px;
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .dialog-title-bar + .import-folder-location {
   padding-top: 16px;
@@ -34,7 +30,7 @@
 .import-folder-location label {
   display: grid;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   min-width: 0;
 }
@@ -51,19 +47,18 @@
 .import-folder-location form label {
   flex: 1;
 }
-.import-folder-dialog input,
-.import-folder-dialog select {
+.import-folder-dialog .ws-select {
+  width: 100%;
+}
+.import-folder-dialog input {
   width: 100%;
   min-width: 0;
   color: var(--text);
   background-color: var(--surface-subtle);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 9px 11px;
   font: inherit;
-}
-.import-folder-dialog select {
-  padding-right: 36px;
 }
 .import-folder-dialog button {
   font: inherit;
@@ -71,7 +66,7 @@
 .import-folder-dialog > .source-breadcrumbs {
   padding: 0 28px;
   margin: 18px 0 14px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .import-folder-workspace {
   display: grid;
@@ -102,14 +97,14 @@
   flex: 1;
 }
 .import-folder-list {
-  height: 330px;
+  height: calc(var(--spacing) * 82.5);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0 20px;
 }
 .import-folder-list > p {
   padding: 16px 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .import-folder-entry {
   display: flex;
@@ -140,12 +135,12 @@ div.import-folder-entry > span {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .import-folder-entry > small,
 button.import-folder-entry > span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-micro);
   white-space: nowrap;
 }
 .import-folder-summary {
@@ -160,11 +155,11 @@ button.import-folder-entry > span {
 }
 .import-folder-summary > svg {
   width: 30px;
-  height: 30px;
+  height: calc(var(--spacing) * 7.5);
   color: var(--accent);
 }
 .import-folder-summary h3 {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   font-weight: 500;
   margin: 0;
@@ -174,14 +169,14 @@ button.import-folder-entry > span {
   overflow-wrap: anywhere;
 }
 .import-folder-summary code {
-  font-size: 11px;
+  font-size: var(--text-micro);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 .import-folder-summary p,
 .import-folder-summary small,
 .import-folder-result span {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.65;
   margin: 0;
@@ -209,7 +204,7 @@ button.import-folder-entry > span {
 }
 .import-folder-dialog footer > span {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -220,7 +215,7 @@ button.import-folder-entry > span {
 }
 .import-folder-error {
   padding: 0 28px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .source-folder-selection {
   display: flex;
@@ -228,14 +223,14 @@ button.import-folder-entry > span {
   gap: 16px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 .source-folder-selection > svg {
   color: var(--accent);
   flex-shrink: 0;
   width: 28px;
-  height: 28px;
+  height: calc(var(--spacing) * 7);
 }
 .source-folder-selection > div {
   display: grid;
@@ -249,7 +244,7 @@ button.import-folder-entry > span {
 }
 .source-folder-selection small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .source-folder-selection > button {
   flex-shrink: 0;
@@ -280,7 +275,7 @@ button.import-folder-entry > span {
     padding: 10px;
   }
   .import-folder-list {
-    height: 220px;
+    height: calc(var(--spacing) * 55);
     padding: 0 12px;
   }
   button.import-folder-entry > span {

@@ -29,7 +29,12 @@
   min-inline-size: 0;
 }
 
-.book-curation-body :is(select, textarea) {
+.book-curation-body :is(.ws-select, textarea) {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.book-curation-body :is(textarea) {
   inline-size: 100%;
   min-inline-size: 0;
   font-size: 1rem;
@@ -199,30 +204,21 @@
   min-block-size: 2.75rem;
 }
 
-.book-curation-batch-fields > label > select,
 .book-curation-advanced-body > label > input {
   box-sizing: border-box;
   block-size: 2.5rem;
   min-block-size: 2.5rem;
   padding-block: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: calc(var(--radius-sm) - 2px);
   font-size: 0.875rem;
   line-height: 1.4;
   min-inline-size: 0;
   max-inline-size: 100%;
 }
 
-.book-curation-batch-fields > label > select {
+.book-curation-batch-fields > label > .ws-select {
   inline-size: 100%;
-  background-image: var(--select-chevron);
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 14px 14px;
-  padding-inline: 0.75rem 2rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .book-curation-advanced {
@@ -308,8 +304,9 @@
   gap: 0.5rem;
   width: 100%;
 }
+.rule-generator :is(.ws-select, textarea),
 .book-rule-alias-row input,
-.rule-generator :is(select, textarea) {
+.rule-generator :is(textarea) {
   width: 100%;
   min-width: 0;
 }

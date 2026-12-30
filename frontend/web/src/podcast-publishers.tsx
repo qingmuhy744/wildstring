@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { ControlRow, Select } from './ui/controls';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import type { PodcastDetail, PodcastSummary } from './podcasts';
 
 export interface PodcastPublisher {
@@ -60,7 +60,6 @@ export function PublisherEditor({
   onSaved: (detail: PodcastDetail) => void;
 }) {
   const { t } = useTranslation();
-  const dialog = useRef<HTMLDialogElement>(null);
   const choiceId = useId();
   const nameId = useId();
   const [current, setCurrent] = useState(podcast);
@@ -71,7 +70,6 @@ export function PublisherEditor({
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   useEffect(() => {
-    const closeDialog = openModalDialog(dialog.current);
     let active = true;
     void api<PublisherSummary[]>('/podcasts/publishers')
       .then((items) => {
@@ -82,7 +80,6 @@ export function PublisherEditor({
       });
     return () => {
       active = false;
-      closeDialog();
     };
   }, []);
 
@@ -128,23 +125,16 @@ export function PublisherEditor({
   }
 
   return (
-    <dialog
-      ref={dialog}
+    <ModalShell
+      layout="custom"
       className="podcasts-modal podcast-publisher-editor scroll-dialog"
       aria-labelledby="publisher-editor-title"
-      onCancel={(event) => {
-        if (busy) event.preventDefault();
-        else onClose();
-      }}
+      title={t('podcastPublishers.dialogTitle')}
+      titleId="publisher-editor-title"
+      closeLabel={t('podcastPublishers.closeDialog')}
+      onClose={onClose}
+      closeDisabled={busy}
     >
-      <DialogTitleBar
-        title={t('podcastPublishers.dialogTitle')}
-        titleId="publisher-editor-title"
-        closeLabel={t('podcastPublishers.closeDialog')}
-        onClose={onClose}
-        disabled={busy}
-      />
-
       <form
         className="scroll-dialog-frame"
         onSubmit={(event) => {
@@ -166,27 +156,28 @@ export function PublisherEditor({
           </p>
           <div className="publisher-field">
             <label htmlFor={choiceId}>{t('podcastPublishers.selectPublisher')}</label>
-            <select
+            <Select
+              aria-label={t('podcastPublishers.selectPublisher')}
               id={choiceId}
               value={choice}
-              onChange={(event) => setChoice(event.target.value)}
+              onValueChange={setChoice}
               disabled={busy}
-            >
-              <option value="new">{t('podcastPublishers.inputPublisherName')}</option>
-              {current.publisher &&
-                !publishers.some((item) => item.id === current.publisher!.id) && (
-                  <option value={current.publisher.id}>{current.publisher.name}</option>
-                )}
-              {publishers.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {t('podcastPublishers.publisherItem', {
+              items={[
+                { value: 'new', label: t('podcastPublishers.inputPublisherName') },
+                ...(current.publisher &&
+                !publishers.some((item) => item.id === current.publisher!.id)
+                  ? [{ value: current.publisher.id, label: current.publisher.name }]
+                  : []),
+                ...publishers.map((item) => ({
+                  value: item.id,
+                  label: t('podcastPublishers.publisherItem', {
                     name: item.name,
                     count: item.podcast_count,
-                  })}
-                </option>
-              ))}
-              <option value="none">{t('podcastPublishers.unlinkPublisher')}</option>
-            </select>
+                  }),
+                })),
+                { value: 'none', label: t('podcastPublishers.unlinkPublisher') },
+              ]}
+            />
           </div>
           {choice === 'new' && (
             <div className="publisher-field">
@@ -213,7 +204,7 @@ export function PublisherEditor({
             </button>
           )}
         </div>
-        <footer className="publisher-form-actions scroll-dialog-footer">
+        <ControlRow as="footer" className="publisher-form-actions scroll-dialog-footer">
           <button type="button" className="modal-cancel-btn" disabled={busy} onClick={onClose}>
             {t('podcastPublishers.cancel')}
           </button>
@@ -224,8 +215,8 @@ export function PublisherEditor({
           >
             {busy ? t('podcastPublishers.saving') : t('podcastPublishers.confirmAndSave')}
           </button>
-        </footer>
+        </ControlRow>
       </form>
-    </dialog>
+    </ModalShell>
   );
 }

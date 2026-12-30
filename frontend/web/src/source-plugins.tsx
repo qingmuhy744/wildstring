@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { useSingleTrackSources, type SourceOption } from './single-track-sources';
 import { hints } from './help-content';
 import { HelpLabel } from './desktop-help';
@@ -351,7 +352,7 @@ export function SourcePlugins() {
                   </label>
                 ))}
               </div>
-              <div className="plugin-main-actions">
+              <ControlRow className="plugin-main-actions">
                 <button
                   className="primary"
                   aria-label={t('sourcePlugins.savePluginAria', { name: p.name })}
@@ -388,7 +389,7 @@ export function SourcePlugins() {
                     ? t('sourcePlugins.testingButton')
                     : t('sourcePlugins.testConnection')}
                 </button>
-              </div>
+              </ControlRow>
               {dirty(p) && (
                 <p className="muted plugin-unsaved">{t('sourcePlugins.unsavedSettings')}</p>
               )}
@@ -426,7 +427,7 @@ export function SourcePlugins() {
                     )
                   }
                 />
-                <div className="plugin-maintenance-actions">
+                <ControlRow className="plugin-maintenance-actions">
                   <a
                     className="plugin-export"
                     href={`/api/v1/manage/source-plugins/${p.id}/export`}
@@ -458,7 +459,7 @@ export function SourcePlugins() {
                         : t('sourcePlugins.uninstallHint')}
                     </small>
                   </div>
-                </div>
+                </ControlRow>
               </div>
             </details>
           </article>
@@ -638,7 +639,7 @@ function InteractiveCandidateAudition({
         </button>
       ) : null}
 
-      <div
+      <ControlRow
         className="audition-offset-controls"
         role="group"
         aria-label={t('sourcePlugins.fineTune')}
@@ -696,7 +697,7 @@ function InteractiveCandidateAudition({
             +500ms
           </button>
         </div>
-      </div>
+      </ControlRow>
       <div
         ref={listRef}
         className="candidate-lyric-list"
@@ -924,7 +925,7 @@ export function OnlineLyrics({
         </p>
       ))}
       {candidates.length > 1 && (
-        <div className="button-row lyric-candidate-filters">
+        <ControlRow className="button-row lyric-candidate-filters">
           <button
             type="button"
             aria-pressed={filterMode === 'all'}
@@ -949,7 +950,7 @@ export function OnlineLyrics({
           >
             {t('sourcePlugins.filterBilingual', { count: bilingual.length })}
           </button>
-        </div>
+        </ControlRow>
       )}
       {candidates.length > 0 && visibleCandidates.length === 0 && (
         <p className="muted">{t('sourcePlugins.noFilteredCandidates')}</p>
@@ -975,7 +976,7 @@ export function OnlineLyrics({
 
         return (
           <article className="suggestion-card lyric-candidate" key={candidate.id}>
-            <div className="lyric-candidate-toolbar">
+            <ControlRow className="lyric-candidate-toolbar">
               <div className="lyric-candidate-heading">
                 <div className="lyric-candidate-title">
                   <h4>
@@ -987,7 +988,7 @@ export function OnlineLyrics({
                     {match.artists.join(' / ')} · {candidate.plugin_id}
                   </p>
                 </div>
-                <div className="lyric-candidate-actions">
+                <ControlRow className="lyric-candidate-actions">
                   <button
                     type="button"
                     className="text-button"
@@ -1015,14 +1016,14 @@ export function OnlineLyrics({
                       ? feedback.text
                       : t(saved ? 'sourcePlugins.lyricsApplied' : 'sourcePlugins.confirmLyrics')}
                   </button>
-                </div>
+                </ControlRow>
               </div>
               {feedback && !saving && (
                 <p role="status" data-kind={feedback.kind} className="lyric-candidate-feedback">
                   {feedback.text}
                 </p>
               )}
-            </div>
+            </ControlRow>
             <div className="lyric-candidate-match">
               {verifyVersion && (
                 <span className="lyric-candidate-badge lyric-candidate-warning">

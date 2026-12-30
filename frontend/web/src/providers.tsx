@@ -1,3 +1,4 @@
+import { Select } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -158,17 +159,18 @@ export function ProviderSettings() {
             <p className="muted">{t('providersPage.priorityHint')}</p>
             <label>
               <HelpLabel hint="proxy">{t('providersPage.proxyLabel')}</HelpLabel>
-              <select
+              <Select
                 aria-label={t('providersPage.proxyAria')}
                 value={config.proxy_mode}
-                onChange={(e) =>
-                  setConfig({ ...config, proxy_mode: e.target.value as Config['proxy_mode'] })
+                onValueChange={(selectedValue) =>
+                  setConfig({ ...config, proxy_mode: selectedValue as Config['proxy_mode'] })
                 }
-              >
-                <option value="environment">{t('providersPage.proxyEnv')}</option>
-                <option value="custom">{t('providersPage.proxyCustom')}</option>
-                <option value="direct">{t('providersPage.proxyDirect')}</option>
-              </select>
+                items={[
+                  { value: 'environment', label: t('providersPage.proxyEnv') },
+                  { value: 'custom', label: t('providersPage.proxyCustom') },
+                  { value: 'direct', label: t('providersPage.proxyDirect') },
+                ]}
+              />
             </label>
             <p className="muted">
               {config.environment_proxy_configured

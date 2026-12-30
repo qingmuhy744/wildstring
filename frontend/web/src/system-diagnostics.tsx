@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -199,18 +200,19 @@ export function SystemDiagnostics() {
             >
               <label>
                 {t('diagnostics.minimumLevel')}
-                <select
+                <Select
                   aria-label={t('diagnostics.minimumLevel')}
                   value={configured.level}
                   disabled={busy || !status.value}
-                  onChange={(e) =>
-                    setLogSettings({ ...configured, level: e.target.value as LogSettings['level'] })
+                  onValueChange={(selectedValue) =>
+                    setLogSettings({ ...configured, level: selectedValue as LogSettings['level'] })
                   }
-                >
-                  <option value="INFO">{t('diagnostics.levelInfo')}</option>
-                  <option value="WARNING">{t('diagnostics.levelWarning')}</option>
-                  <option value="ERROR">{t('diagnostics.levelError')}</option>
-                </select>
+                  items={[
+                    { value: 'INFO', label: t('diagnostics.levelInfo') },
+                    { value: 'WARNING', label: t('diagnostics.levelWarning') },
+                    { value: 'ERROR', label: t('diagnostics.levelError') },
+                  ]}
+                />
               </label>
               <div>
                 <label className="workspace-check">
@@ -229,11 +231,11 @@ export function SystemDiagnostics() {
                   {t('diagnostics.stackHint')}
                 </small>
               </div>
-              <div className="span-all workspace-actions">
+              <ControlRow className="span-all workspace-actions">
                 <button type="submit" disabled={busy || !status.value || !logSettings}>
                   {t('diagnostics.saveSettings')}
                 </button>
-              </div>
+              </ControlRow>
             </form>
           </section>
           <section className="workspace-card" aria-labelledby="log-query-heading">
@@ -264,16 +266,18 @@ export function SystemDiagnostics() {
               </label>
               <label>
                 {t('systemDiagnostics.levelLabel')}
-                <select
+                <Select
                   aria-label={t('systemDiagnostics.levelAria')}
                   value={level}
-                  onChange={(e) => setLevel(e.target.value)}
-                >
-                  <option value="">{t('systemDiagnostics.levelAll')}</option>
-                  {['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'].map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
-                </select>
+                  onValueChange={setLevel}
+                  items={[
+                    { value: '', label: t('systemDiagnostics.levelAll') },
+                    ...['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'].map((value) => ({
+                      value: value,
+                      label: value,
+                    })),
+                  ]}
+                />
               </label>
               <label>
                 {t('systemDiagnostics.eventNameLabel')}
@@ -293,14 +297,14 @@ export function SystemDiagnostics() {
                   maxLength={100}
                 />
               </label>
-              <div className="span-all workspace-actions">
+              <ControlRow className="span-all workspace-actions">
                 <button className="primary" disabled={logs.loading}>
                   {t('systemDiagnostics.queryLogs')}
                 </button>
                 <button type="button" disabled={busy} onClick={() => void bundle()}>
                   {t('systemDiagnostics.downloadBundle')}
                 </button>
-              </div>
+              </ControlRow>
             </form>
           </section>
           <div className="workspace-card" aria-label={t('systemDiagnostics.eventsListAria')}>
@@ -395,15 +399,16 @@ export function SystemDiagnostics() {
             <div className="workspace-inline">
               <label>
                 {t('systemDiagnostics.scopeLabel')}
-                <select
+                <Select
                   aria-label={t('systemDiagnostics.scopeAria')}
                   value={debugModule}
-                  onChange={(e) => setDebugModule(e.target.value)}
-                >
-                  <option value="outbound">{t('systemDiagnostics.scopeOutbound')}</option>
-                  <option value="agent">{t('systemDiagnostics.scopeAgent')}</option>
-                  <option value="all">{t('systemDiagnostics.scopeAll')}</option>
-                </select>
+                  onValueChange={setDebugModule}
+                  items={[
+                    { value: 'outbound', label: t('systemDiagnostics.scopeOutbound') },
+                    { value: 'agent', label: t('systemDiagnostics.scopeAgent') },
+                    { value: 'all', label: t('systemDiagnostics.scopeAll') },
+                  ]}
+                />
               </label>
               <label>
                 {t('systemDiagnostics.minutesLabel')}

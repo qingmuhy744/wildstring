@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { audio, login, podcastCatalog, test } from './helpers';
+import { chooseOption, audio, login, podcastCatalog, test } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Requires the isolated podcast fixture.');
 
@@ -95,7 +95,7 @@ test('逐字稿认领需明确记住声音，跨集预览选中后才应用，�
   const dialog = page.getByRole('dialog', { name: '确认说话人' });
   await dialog.getByRole('button', { name: /试听/ }).click();
   await dialog.getByRole('button', { name: /停止/ }).click();
-  await dialog.getByRole('combobox', { name: '操作' }).selectOption({ label: '新建人物' });
+  await chooseOption(dialog.getByRole('combobox', { name: '操作' }), { label: '新建人物' });
   await dialog.getByRole('textbox', { name: '姓名' }).fill('小林');
   const remember = dialog.getByRole('checkbox', { name: '记住这个声音' });
   await expect(remember).not.toBeChecked();
@@ -215,7 +215,7 @@ test('说话人长列表滚动不带动背景，过期修改需重新读取', as
   await open.click();
   const dialog = page.getByRole('dialog', { name: '确认说话人' });
   const body = dialog.locator('.scroll-dialog-body');
-  await dialog.getByRole('combobox', { name: '操作' }).selectOption({ label: '拆出部分发言' });
+  await chooseOption(dialog.getByRole('combobox', { name: '操作' }), { label: '拆出部分发言' });
   await dialog.getByRole('textbox', { name: '姓名' }).fill('另一位嘉宾');
   await dialog.getByRole('checkbox', { name: /第1段发言/ }).check();
   const scroll = () => body.evaluate((el) => el.scrollTop);
@@ -316,7 +316,10 @@ test('相近候选保留待确认状态，展示来源并支持排除', async ({
     .click();
   await page.getByRole('button', { name: '确认说话人' }).click();
   const dialog = page.getByRole('dialog', { name: '确认说话人' });
-  await expect(dialog.getByRole('combobox', { name: '操作' })).toHaveValue('rename');
+  await expect(dialog.getByRole('combobox', { name: '操作' })).toHaveAttribute(
+    'data-value',
+    'rename',
+  );
   await expect(dialog.getByText(/夏日特辑/)).toHaveCount(2);
   await page.screenshot({ path: '../../artifacts/podcast-people-candidates.png' });
   await dialog.getByRole('button', { name: '不是此人' }).first().click();
@@ -327,7 +330,10 @@ test('相近候选保留待确认状态，展示来源并支持排除', async ({
     changes: [{ speaker_id: 'A', action: 'reject', person_id: 'a' }],
   });
   await dialog.getByRole('button', { name: '选择此人' }).click();
-  await expect(dialog.getByRole('combobox', { name: '人物', exact: true })).toHaveValue('b');
+  await expect(dialog.getByRole('combobox', { name: '人物', exact: true })).toHaveAttribute(
+    'data-value',
+    'b',
+  );
   await expect(dialog.getByRole('checkbox', { name: '记住这个声音' })).not.toBeChecked();
 });
 
@@ -419,7 +425,10 @@ test('节目人物只在查看时发现声音，自动归名可以撤销并排�
   await expect(directory.getByText(/出现在 8 集/)).toBeVisible();
   await directory.getByRole('button', { name: '试听与确认' }).click();
   const create = page.getByRole('dialog', { name: '确认说话人' });
-  await expect(create.getByRole('combobox', { name: '操作' })).toHaveValue('create');
+  await expect(create.getByRole('combobox', { name: '操作' })).toHaveAttribute(
+    'data-value',
+    'create',
+  );
   await expect(create.getByRole('checkbox', { name: '记住这个声音' })).not.toBeChecked();
   await page.keyboard.press('Escape');
   await directory.getByRole('button', { name: /待确认/ }).click();

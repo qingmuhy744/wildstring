@@ -1,3 +1,4 @@
+import { ControlRow } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -151,7 +152,7 @@ export function TranscodingSettings() {
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      <div className="settings-actions">
+      <ControlRow className="settings-actions">
         <button className="primary" disabled={!record || busy}>
           {t('transcodingSettings.save')}
         </button>
@@ -161,7 +162,7 @@ export function TranscodingSettings() {
         <button type="button" disabled={busy} onClick={() => void refresh()}>
           {t('transcodingSettings.refresh')}
         </button>
-      </div>
+      </ControlRow>
     </form>
   );
 }

@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { useModelConnections } from './model-connection';
 import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -649,7 +650,7 @@ function DraftDetail({
           />
         )}
       {needsRuleRefresh && permitted && (
-        <div className="workspace-actions">
+        <ControlRow className="workspace-actions">
           <button disabled={busy} onClick={() => void action('edit')}>
             {t('bookRules.refresh')}
           </button>
@@ -659,10 +660,10 @@ function DraftDetail({
           >
             {t(onDefer ? 'review.reject' : 'agentWorkbench.rejectDraft')}
           </button>
-        </div>
+        </ControlRow>
       )}
       {!aligning && !needsRuleRefresh && actionable(draft) && (
-        <div className="workspace-actions">
+        <ControlRow className="workspace-actions">
           {editing ? (
             <>
               <button className="primary" disabled={busy} onClick={() => void action('edit')}>
@@ -721,7 +722,7 @@ function DraftDetail({
               </button>
             </>
           )}
-        </div>
+        </ControlRow>
       )}
       {onDefer && needsRuleRefresh && actionable(draft) && (
         <button disabled={busy} onClick={onDefer}>
@@ -767,7 +768,7 @@ function DraftDetail({
                   t('agentWorkbench.revertScope', { count: draft.payload.items.length })}{' '}
                 {batchRevertMessage(draft.kind, t)}
               </p>
-              <div className="workspace-actions">
+              <ControlRow className="workspace-actions">
                 <button
                   type="button"
                   className="danger"
@@ -779,10 +780,10 @@ function DraftDetail({
                 <button type="button" disabled={busy} onClick={() => setConfirmRevert(false)}>
                   {t('agentWorkbench.revertCancel')}
                 </button>
-              </div>
+              </ControlRow>
             </div>
           ) : (
-            <div className="workspace-actions">
+            <ControlRow className="workspace-actions">
               <button
                 type="button"
                 disabled={busy}
@@ -792,7 +793,7 @@ function DraftDetail({
               >
                 {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revert')}
               </button>
-            </div>
+            </ControlRow>
           )
         ) : (
           <p className="muted">{t('agentWorkbench.statusNotRevertible')}</p>
@@ -939,7 +940,7 @@ function TaskDrafts({
         </div>
         {scope.summary && <p>{scope.summary}</p>}
         {summary && <h3>{t('review.summary')}</h3>}
-        <div className="companion-actions tnum" role="status">
+        <ControlRow className="companion-actions tnum" role="status">
           {current && (
             <strong>
               {t('review.progress', { index: ids.indexOf(current.id) + 1, n: ids.length })}
@@ -969,7 +970,7 @@ function TaskDrafts({
             </button>
           )}
           <button onClick={() => reload(revision + 1)}>{t('review.refresh')}</button>
-        </div>
+        </ControlRow>
         {failures.map((f) => (
           <p role="alert" key={f.index}>
             {t(f.missing ? 'review.missing' : 'review.failed', { index: f.index })}
@@ -1206,7 +1207,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
   }
   return (
     <section aria-label={t('agentWorkbench.pageAriaLabel')}>
-      <div className="workspace-actions organize-toolbar">
+      <ControlRow size="lg" className="workspace-actions organize-toolbar">
         {selected && (
           <div className="draft-detail-nav">
             <button
@@ -1223,7 +1224,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
               {t('agentWorkbench.backToList')}
             </button>
             {selectedIndex >= 0 && total > 1 && (
-              <div className="draft-detail-nav-controls">
+              <ControlRow className="draft-detail-nav-controls">
                 <span className="draft-queue-position">
                   {offset + selectedIndex + 1} / {total}
                 </span>
@@ -1241,7 +1242,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
                 >
                   {t('agentWorkbench.nextDraft')}
                 </button>
-              </div>
+              </ControlRow>
             )}
           </div>
         )}
@@ -1273,7 +1274,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
             if (filter !== 'pending') void pendingSummary.reload();
           }}
         />
-      </div>
+      </ControlRow>
       <WorkspaceNotice error={error || listError} unavailable={list.unsupported} />
       {filter !== 'pending' && (
         <div className="workspace-tabs">
@@ -1700,8 +1701,8 @@ export function AgentTasks({
         )[stage] || t('agentWorkbench.stageChecking');
   return (
     <section aria-label={t('agentWorkbench.tasksAriaLabel')}>
-      <div className="workspace-actions organize-toolbar">
-        <div className="workspace-actions inspection-modes">
+      <ControlRow size="lg" className="workspace-actions organize-toolbar">
+        <ControlRow className="workspace-actions inspection-modes">
           <button
             aria-pressed={tab === 'tasks'}
             onClick={() => {
@@ -1715,7 +1716,7 @@ export function AgentTasks({
           <button aria-pressed={tab === 'schedules'} onClick={() => setTab('schedules')}>
             {t('agentWorkbench.tabSchedules')}
           </button>
-        </div>
+        </ControlRow>
         <RefreshWorkspace
           busy={tasks.loading}
           onClick={() => {
@@ -1724,7 +1725,7 @@ export function AgentTasks({
             void schedules.reload();
           }}
         />
-      </div>
+      </ControlRow>
       <WorkspaceNotice
         error={error || tasks.error || schedules.error || detail.error}
         notice={notice}
@@ -1814,13 +1815,18 @@ export function AgentTasks({
               )}
               <label>
                 {t('agentWorkbench.inspectionScope')}
-                <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-                  <option value="recent">{scopeNames.recent}</option>
-                  <option value="library">{scopeNames.library}</option>
-                  {editingSchedule?.parameters.track_ids != null && (
-                    <option value="selection">{scopeNames.selection}</option>
-                  )}
-                </select>
+                <Select
+                  aria-label={t('agentWorkbench.inspectionScope')}
+                  value={scope}
+                  onValueChange={(selectedValue) => setScope(selectedValue as typeof scope)}
+                  items={[
+                    { value: 'recent', label: scopeNames.recent },
+                    { value: 'library', label: scopeNames.library },
+                    ...(editingSchedule?.parameters.track_ids != null
+                      ? [{ value: 'selection', label: scopeNames.selection }]
+                      : []),
+                  ]}
+                />
               </label>
               {scope !== 'library' && (
                 <label>
@@ -1861,19 +1867,19 @@ export function AgentTasks({
                     {tab === 'tasks'
                       ? t('agentWorkbench.currentModelLabel')
                       : t('agentWorkbench.scheduleModelLabel')}
-                    <select
+                    <Select
                       aria-label={t('agentWorkbench.modelSelectAriaLabel')}
                       required
                       value={selectedConnectionAvailable ? connection : ''}
-                      onChange={(e) => setConnection(e.target.value)}
-                    >
-                      <option value="">{t('agentWorkbench.selectAiConnection')}</option>
-                      {availableConnections.map((c) => (
-                        <option value={c.id} key={c.id}>
-                          {c.name} · {c.model}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={setConnection}
+                      items={[
+                        { value: '', label: t('agentWorkbench.selectAiConnection') },
+                        ...availableConnections.map((c) => ({
+                          value: c.id,
+                          label: `${c.name} · ${c.model}`,
+                        })),
+                      ]}
+                    />
                   </label>
                   {!selectedConnectionAvailable && !connections.loading && (
                     <p role="status">{t('agentWorkbench.selectAiConnectionHint')}</p>
@@ -1985,7 +1991,7 @@ export function AgentTasks({
                   {(item.error_code || item.counts.failed > 0) && (
                     <DiagnosticId id={item.trace_id} code={item.error_code} />
                   )}
-                  <div className="workspace-actions">
+                  <ControlRow className="workspace-actions">
                     {['queued', 'running', 'retry_wait'].includes(item.status) && (
                       <button
                         disabled={busy}
@@ -2022,7 +2028,7 @@ export function AgentTasks({
                         {t('agentWorkbench.resumeFromProgress')}
                       </button>
                     )}
-                  </div>
+                  </ControlRow>
                   {item.issue_groups ? (
                     <>
                       <InspectionGroups

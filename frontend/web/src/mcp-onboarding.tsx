@@ -1,3 +1,4 @@
+import { ControlRow, Select } from './ui/controls';
 import { copyTextToClipboard } from './clipboard';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,20 +32,18 @@ export function McpOnboarding() {
       <div className="workspace-form">
         <label>
           {t('mcpOnboarding.clientLabel')}
-          <select
+          <Select
             aria-label={t('mcpOnboarding.clientLabel')}
             value={client}
-            onChange={(e) => {
-              setClient(e.target.value as McpClient);
+            onValueChange={(selectedValue) => {
+              setClient(selectedValue as McpClient);
               setNotice('');
             }}
-          >
-            {Object.entries(mcpClients).map(([key, label]) => (
-              <option key={key} value={key}>
-                {key === 'generic' ? t('mcpSetup.clientGeneric') : label}
-              </option>
-            ))}
-          </select>
+            items={Object.entries(mcpClients).map(([key, label]) => ({
+              value: key,
+              label: key === 'generic' ? t('mcpSetup.clientGeneric') : label,
+            }))}
+          />
         </label>
         <label>
           {t('mcpOnboarding.nameLabel')}
@@ -89,7 +88,7 @@ export function McpOnboarding() {
       {setup && (
         <>
           <p className="muted">{setup.instructions}</p>
-          <div className="workspace-actions">
+          <ControlRow className="workspace-actions">
             <button
               type="button"
               onClick={() => void copy(setup!.prompt, t('mcpOnboarding.labelPrompt'))}
@@ -104,7 +103,7 @@ export function McpOnboarding() {
                 {t('mcpOnboarding.copyConfig')}
               </button>
             )}
-          </div>
+          </ControlRow>
           <details>
             <summary>{t('mcpOnboarding.viewConfigAndPrompt')}</summary>
             {setup.config && (

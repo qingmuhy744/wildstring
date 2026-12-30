@@ -181,9 +181,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
           expect(Math.abs(titleBox.y - titleOrigin.y)).toBeLessThanOrEqual(2);
           expect(Math.abs(titleBox.y + titleBox.height / 2 - center)).toBeLessThanOrEqual(2);
         }
-        const actions = music
-          ? header.locator('form.search')
-          : header.locator('button:visible, select:visible');
+        const actions = music ? header.locator('form.search') : header.locator('button:visible');
         if (music) await expect(actions).toHaveCount(1);
         const actionBoxes = await actions.evaluateAll((elements) =>
           elements.map((element) => element.getBoundingClientRect().toJSON()),

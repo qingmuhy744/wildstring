@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import net from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { manageTab } from './helpers';
+import { chooseOption, manageTab } from './helpers';
 
 const ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const EVIDENCE_DIR = resolve(ROOT, 'artifacts/zero-default-evidence');
@@ -154,7 +154,7 @@ test('零音乐库冷启动、管理页无阻塞切换、首库自选硬链建�
         '尚未配置音乐库。播客、书库和系统设置均可正常使用；需要管理音乐时请先新建音乐库。',
       ),
     ).toBeVisible();
-    await expect(page.getByLabel('选择音乐库', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: '选择音乐库', exact: true })).toHaveCount(0);
     await captureThemes(page, 'zero-overview');
 
     await manageTab(page, '节目管理');
@@ -183,7 +183,7 @@ test('零音乐库冷启动、管理页无阻塞切换、首库自选硬链建�
     const picker = page.getByRole('dialog', { name: '选择音乐来源文件夹', exact: true });
     await picker.getByRole('button', { name: /^默认音乐来源（只读）/ }).click();
     await picker.getByRole('button', { name: '选择此文件夹', exact: true }).click();
-    await panel.getByLabel('存储模式', { exact: true }).selectOption('hardlink');
+    await chooseOption(panel.getByRole('combobox', { name: '存储模式', exact: true }), 'hardlink');
     await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
 
     await expect(panel.getByRole('heading', { name: '极简硬链首库', exact: true })).toBeVisible();

@@ -18,6 +18,46 @@ export const test = base.extend({
   },
 });
 
+async function openOptions(trigger: Locator) {
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-controls', /.+/);
+  const id = await trigger.getAttribute('aria-controls');
+  const list = trigger.page().locator(`[role="listbox"][id=${JSON.stringify(id)}]`);
+  await expect(list).toBeVisible();
+  return list;
+}
+
+export async function chooseOption(trigger: Locator, choice: string | { label: string }) {
+  const list = await openOptions(trigger);
+  const option =
+    typeof choice === 'string'
+      ? list.getByRole('option').and(list.locator(`[data-value=${JSON.stringify(choice)}]`))
+      : list.getByRole('option', { name: choice.label, exact: true });
+  await option.click();
+  await expect(list).toBeHidden();
+}
+
+export async function inspectOptions(
+  trigger: Locator,
+  inspect: (options: Locator) => Promise<void>,
+) {
+  const list = await openOptions(trigger);
+  await inspect(list.getByRole('option'));
+  await trigger.page().keyboard.press('Escape');
+  await expect(list).toBeHidden();
+}
+
+export async function expectSelectArrow(trigger: Locator) {
+  const arrow = trigger.locator('.ws-select-icon svg');
+  await expect(arrow).toBeVisible();
+  const icon = (await arrow.boundingBox())!;
+  const label = (await trigger.locator('.ws-select-value').boundingBox())!;
+  const box = (await trigger.boundingBox())!;
+  expect(icon.x).toBeGreaterThan(label.x + label.width);
+  expect(icon.x + icon.width).toBeLessThan(box.x + box.width);
+  expect(Math.abs(icon.y + icon.height / 2 - box.y - box.height / 2)).toBeLessThan(1);
+}
+
 export async function expectSidebarAligned(page: Page) {
   // The viewport changes before ResizeObserver updates the sidebar inset.
   // Compare both edges in one layout pass, retaining the one-pixel limit.
@@ -60,9 +100,9 @@ export async function section(page: Page, name: string) {
   }
   const workbench = name === '待确认' || name === '曲库检查';
   const entry = workbench ? '整理' : name;
-  const mobileSection = page.locator('select.mobile-section');
+  const mobileSection = page.locator('.ws-select.mobile-section');
   if (await mobileSection.isVisible()) {
-    await mobileSection.selectOption({ label: entry });
+    await chooseOption(mobileSection, { label: entry });
   } else {
     await page
       .locator('.sidebar')
@@ -144,7 +184,7 @@ export async function personalCategory(page: Page, category: string) {
   const root = page.locator('.personal-settings');
   await expect(root).toBeVisible();
   const picker = root.getByRole('combobox', { name: '设置分类' });
-  if (await picker.isVisible()) await picker.selectOption({ label: names[category] });
+  if (await picker.isVisible()) await chooseOption(picker, { label: names[category] });
   else
     await root
       .getByRole('navigation', { name: '设置分类' })
@@ -191,7 +231,7 @@ export async function manageTab(page: Page, tab: string) {
   const category = categories[tab];
   const picker = root.getByRole('combobox', { name: '设置分类' });
   if (await picker.isVisible()) {
-    await picker.selectOption({ label: category });
+    await chooseOption(picker, { label: category });
   } else {
     await root
       .getByRole('navigation', { name: '设置分类' })
@@ -455,8 +495,8 @@ export async function openBookLibrary(page: Page, id: string) {
   await section(page, '书架');
   if (books.length > 1) {
     const filter = page.getByRole('combobox', { name: '筛选书库' });
-    await filter.selectOption(id);
-    await expect(filter).toHaveValue(id);
+    await chooseOption(filter, id);
+    await expect(filter).toHaveAttribute('data-value', id);
   }
 }
 
@@ -482,7 +522,9 @@ export async function assertLayoutInvariants(page: Page) {
     const label = (el: HTMLElement) =>
       el.getAttribute('aria-label') || el.innerText.slice(0, 32) || el.className;
     const rows = visible('[data-control-row]');
-    const controls = visible('[data-control]');
+    const controls = visible(
+      '[data-control], [data-control-row] > button:not(.icon-button,.play-button,.transport-button), [data-control-row] > input:is([type=text],[type=search],:not([type]))',
+    );
     const popups = visible('[role=menu],[role=listbox],[role=tooltip]');
     if (document.documentElement.scrollWidth > innerWidth) errors.add('页面横向溢出');
     for (const row of rows) {
@@ -551,4 +593,14 @@ export async function assertLayoutInvariants(page: Page) {
     return [...errors];
   });
   expect(issues).toEqual([]);
+}
+
+export async function waitForEntrance(target: Locator) {
+  await expect(target).toBeVisible();
+  await target.evaluate(async (node) => {
+    // Floating positioning and CSS entry styles are published on adjacent frames.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    await Promise.allSettled(node.getAnimations().map((a) => a.finished));
+  });
 }

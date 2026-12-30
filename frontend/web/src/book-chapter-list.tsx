@@ -1,11 +1,11 @@
+import { ControlRow } from './ui/controls';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
 import { Icon } from './icons';
 import { PlaybackIndicator } from './playback-indicator';
 import { type PositionSource, usePlaybackPosition } from './playback-state';
-import { DialogTitleBar } from './dialog-title-bar';
-import { openModalDialog } from './modal-dialog';
+import { ModalShell } from './ui/overlays';
 import type { AudioChapter } from './book-session';
 import './book-chapters-editor.css';
 
@@ -160,7 +160,7 @@ export function AudioChapterList({
         </div>
       )}
       {(chapters.length >= 20 || hidden > 0) && (
-        <div className="book-chapter-tools">
+        <ControlRow size="lg" className="book-chapter-tools">
           {chapters.length >= 20 && (
             <>
               <input
@@ -197,7 +197,7 @@ export function AudioChapterList({
               })}
             </button>
           )}
-        </div>
+        </ControlRow>
       )}
       {visible.length ? (
         <ol className="book-detail-chapter-list audio-chapters">
@@ -320,15 +320,9 @@ export function AudioChapterDrawer({
   onChoose: (index: number, position: number) => void;
 }) {
   const { t } = useTranslation();
-  const drawer = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const id = useId();
-  const closePanel = () => {
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  };
-  const list = open && (
+  const list = (!compact || open) && (
     <div className="book-chapter-drawer-content">
       <AudioChapterList
         key={bookId}
@@ -341,7 +335,7 @@ export function AudioChapterDrawer({
         onChoose={(index, position) => {
           onChoose(index, position);
           if (compact) document.getElementById(id)?.hidePopover();
-          else drawer.current?.close();
+          else setOpen(false);
         }}
       />
     </div>
@@ -350,7 +344,6 @@ export function AudioChapterDrawer({
     return (
       <>
         <button
-          ref={trigger}
           type="button"
           popoverTarget={id}
           aria-expanded={open}
@@ -386,31 +379,24 @@ export function AudioChapterDrawer({
   return (
     <>
       <button
-        ref={trigger}
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => {
-          openModalDialog(drawer.current, { restoreFocus: false });
-          setOpen(true);
-        }}
+        onClick={() => setOpen(true)}
       >
         {t('bookshelf.chapters')}
       </button>
-      <dialog
-        ref={drawer}
-        onClose={closePanel}
+      <ModalShell
+        layout="custom"
         className="book-chapter-dialog book-chapter-drawer"
         aria-label={t('bookshelf.chapters')}
+        title={t('bookshelf.chapters')}
+        closeLabel={t('bookshelf.close')}
+        open={open}
+        onClose={() => setOpen(false)}
       >
-        <DialogTitleBar
-          title={t('bookshelf.chapters')}
-          closeLabel={t('bookshelf.close')}
-          onClose={() => drawer.current?.close()}
-        />
-
         {list}
-      </dialog>
+      </ModalShell>
     </>
   );
 }

@@ -97,6 +97,10 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
       album: 'Historical'.repeat(20),
       artists: ['演奏者'.repeat(28), 'Chamber'.repeat(15), '合唱团', '客席测试'],
     });
+    Object.assign(body.items[1], {
+      artists: ['撒野测试', '客席测试'],
+      album: 'Archive'.repeat(40),
+    });
     await route.fulfill({ response, json: body });
   });
   await login(page);
@@ -147,4 +151,13 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
   await expect(player.locator('h1')).not.toHaveText(title);
   await expect(cover).toBeVisible();
   expect(await cover.boundingBox()).toEqual(original);
+  await page.keyboard.press('Escape');
+  await expect(player).toBeHidden();
+  await page.setViewportSize({ width: 900, height: 720 });
+  const links = page.locator('.player').getByRole('button', { name: /^查看(艺人|所属专辑) / });
+  await expect(links).toHaveCount(3);
+  const widths = await links.evaluateAll((nodes) =>
+    nodes.map((el) => el.getBoundingClientRect().width),
+  );
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(28);
 });

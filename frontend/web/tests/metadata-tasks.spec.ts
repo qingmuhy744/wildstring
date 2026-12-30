@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { login, manageTab, test } from './helpers';
+import { chooseOption, login, manageTab, test } from './helpers';
 
 test('单一队列说明待办原因，归档与清理都可恢复且历史默认折叠', async ({ page }, info) => {
   await login(page);
@@ -58,7 +58,8 @@ test('单一队列说明待办原因，归档与清理都可恢复且历史默�
     });
   });
   await page.clock.install();
-  if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('manage');
+  if (info.project.name === 'mobile')
+    await chooseOption(page.getByRole('combobox', { name: '浏览方式' }), 'manage');
   else await page.getByRole('button', { name: '管理中心', exact: true }).click();
   await manageTab(page, '任务记录');
   const panel = page.getByRole('region', { name: '歌曲信息补全', exact: true });
