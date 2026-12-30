@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -10,29 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
-	dsn := os.Getenv("WILDSTRING_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("set WILDSTRING_TEST_POSTGRES_DSN to an isolated PostgreSQL database")
-	}
-	ctx := context.Background()
-	db, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for _, ddl := range []string{schema, serverSettingsSchema, musicSchema, agentSchema, agentMCPSchema, agentOAuthSchema} {
-		if _, err = db.Exec(ctx, ddl); err != nil {
-			t.Fatal(err)
-		}
-	}
+	ctx, s := isolatedContractServer(t)
+	db := s.db
 	id, err := agentID()
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +30,10 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 	if _, err = db.Exec(ctx, `INSERT INTO sessions VALUES($1,$2,now()+interval '1 day')`, tokenHash(session), id); err != nil {
 		t.Fatal(err)
 	}
-	s := &server{db: db}
+	if _, err = db.Exec(ctx, `WITH lib AS (INSERT INTO libraries(id,name) VALUES($1,'shared') RETURNING id)
+ INSERT INTO user_library_access(library_id,user_id,role) SELECT id,$1,'editor' FROM lib`, id); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	s.registerAgentMCP(mux)
 	s.registerAgentOAuth(mux, t.TempDir())
@@ -98,12 +84,19 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 	redirect := "http://127.0.0.1:17890/callback"
 	authorize := func() string {
 		t.Helper()
-		body := fmt.Sprintf(`{"client_id":%q,"redirect_uri":%q,"response_type":"code","code_challenge":%q,"code_challenge_method":"S256","scope":"library:read personal:read drafts:write","state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
+		body := fmt.Sprintf(`{"client_id":%q,"redirect_uri":%q,"response_type":"code","code_challenge":%q,"code_challenge_method":"S256","scope":"library:read personal:read drafts:write media:upload","state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
 		response := call("POST", "/api/v1/oauth/authorize/context", body, "application/json", true, "")
 		if response.Code != 200 || !strings.Contains(response.Body.String(), "library:read") {
 			t.Fatalf("context: %d %s", response.Code, response.Body.String())
 		}
-		decision := fmt.Sprintf(`{"decision":"approve","client_id":%q,"redirect_uri":%q,"code_challenge":%q,"code_challenge_method":"S256","scopes":["library:read","personal:read","drafts:write"],"state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
+		var rights struct {
+			Allowed  []string `json:"allowed_scopes"`
+			Defaults []string `json:"default_scopes"`
+		}
+		if json.Unmarshal(response.Body.Bytes(), &rights) != nil || !containsAgentScope(rights.Allowed, "media:upload") || containsAgentScope(rights.Defaults, "media:upload") {
+			t.Fatal("editor must explicitly opt into media uploads")
+		}
+		decision := fmt.Sprintf(`{"decision":"approve","client_id":%q,"redirect_uri":%q,"code_challenge":%q,"code_challenge_method":"S256","scopes":["library:read","personal:read","drafts:write","media:upload"],"state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
 		response = call("POST", "/api/v1/oauth/authorize/decision", decision, "application/json", true, "")
 		if response.Code != 200 {
 			t.Fatalf("decision: %d %s", response.Code, response.Body.String())
@@ -135,6 +128,9 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("exchange: %d %s", w.Code, w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), "media:upload") {
+		t.Fatal("code exchange dropped library role")
+	}
 	var issued struct {
 		Access  string `json:"access_token"`
 		Refresh string `json:"refresh_token"`
@@ -151,10 +147,13 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 		t.Fatalf("OAuth mixed into PAT list: %s", w.Body.String())
 	}
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "client_id": {client.ID}, "refresh_token": {issued.Refresh}, "resource": {resource}}
-	refreshForm.Set("scope", "library:read")
+	refreshForm.Set("scope", "library:read media:upload")
 	w = call("POST", "/oauth/token", refreshForm.Encode(), "application/x-www-form-urlencoded", false, "")
 	if w.Code != 200 {
 		t.Fatalf("refresh: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "media:upload") {
+		t.Fatal("refresh dropped library role")
 	}
 	var rotated struct {
 		Access  string `json:"access_token"`

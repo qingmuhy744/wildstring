@@ -200,6 +200,8 @@ CREATE TABLE IF NOT EXISTS podcast_library_shows (
     added_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(library_id,show_id)
 );
+ALTER TABLE podcast_library_shows ADD COLUMN IF NOT EXISTS cover_path text,
+    ADD COLUMN IF NOT EXISTS cover_version integer NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS podcast_mount_show ON podcast_library_shows(show_id,library_id);
 CREATE TABLE IF NOT EXISTS media_submissions (
     id text PRIMARY KEY, kind text NOT NULL CHECK(kind IN ('music','book','podcast')),

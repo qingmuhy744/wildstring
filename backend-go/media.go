@@ -436,6 +436,18 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 	if err != nil {
 		return err
 	}
+	if r.Header.Get("Authorization") != "" {
+		if target := selectedLibrary(r); target != "" && library != target {
+			return failure(404, "track_not_found")
+		}
+		space, err := s.space(r.Context(), u, "music", library)
+		if err != nil {
+			return err
+		}
+		if !space.canEdit() {
+			return failure(403, "permission_denied")
+		}
+	}
 	if path == "" {
 		return failure(404, "cover_not_found")
 	}
@@ -445,6 +457,9 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 		if err != nil || size < 64 || size > 768 {
 			return failure(422, "invalid_cover_size")
 		}
+	}
+	if r.Header.Get("Authorization") != "" {
+		size = min(size, 320)
 	}
 	switch {
 	case size <= 96:

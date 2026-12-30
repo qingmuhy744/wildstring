@@ -17,7 +17,7 @@ import (
 )
 
 func (s *server) registerMusicUpload(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/manage/library/upload", s.protected(s.uploadMusic))
+	mux.HandleFunc("POST /api/v1/manage/library/upload", s.mediaUpload(s.uploadMusic))
 	mux.HandleFunc("PUT /api/v1/libraries/{library}", s.protected(s.updateLocalLibrary))
 }
 
@@ -175,6 +175,16 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return failure(422, "library_required")
 	}
 	ctx := r.Context()
+	bearer := r.Header.Get("Authorization") != ""
+	if bearer {
+		space, err := s.space(ctx, u, "music", selectedLibrary(r))
+		if err != nil {
+			return err
+		}
+		if !space.canEdit() {
+			return failure(403, "permission_denied")
+		}
+	}
 	var library string
 	var remoteAccount, remoteFolder *string
 	var addOnly, needsReview bool
@@ -209,14 +219,14 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 			return failure(409, "local_copy_required")
 		}
 		for field := range r.Form {
-			if field == "relative_path" || strings.HasPrefix(field, "override_") {
+			if (field == "relative_path" && !bearer) || strings.HasPrefix(field, "override_") {
 				return failure(403, "permission_denied")
 			}
 			if field == "lyrics" || field == "cover" {
 				return failure(422, "invalid_"+field)
 			}
 		}
-	} else if len(r.MultipartForm.File) != 1 {
+	} else if len(r.MultipartForm.File) != 1 && !(bearer && len(r.MultipartForm.File) == 2 && len(r.MultipartForm.File["lyrics"]) == 1) {
 		return failure(422, "invalid_request")
 	}
 	file, header, err := r.FormFile("file")
@@ -225,7 +235,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	defer file.Close()
 	name := strings.ReplaceAll(strings.TrimSpace(r.FormValue("relative_path")), "\\", "/")
-	if name == "" {
+	if name == "" || addOnly {
 		name = header.Filename
 	}
 	target, err := filepath.Localize(name)
@@ -281,6 +291,14 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	_, copyErr := io.Copy(destination, file)
 	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
+	}
+	if !addOnly && len(r.MultipartForm.File["lyrics"]) > 0 {
+		if remoteAccount != nil || lyrics {
+			return failure(422, "invalid_lyrics")
+		}
+		if err := stageMusicSidecars(source, name, r.MultipartForm); err != nil {
+			return err
+		}
 	}
 	if remoteAccount != nil {
 		drive := s.drive()
@@ -380,7 +398,7 @@ func stageMusicSidecars(source *os.Root, name string, form *multipart.Form) erro
 		header := files[0]
 		base := strings.TrimSuffix(header.Filename, path.Ext(header.Filename))
 		ext := strings.ToLower(path.Ext(header.Filename))
-		match := strings.EqualFold(base, stem)
+		match := strings.EqualFold(base, filepath.Base(stem))
 		switch field {
 		case "lyrics":
 			if !match || (ext != ".lrc" && ext != ".lryc" && ext != ".txt") {
@@ -412,7 +430,7 @@ func stageMusicSidecars(source *os.Root, name string, form *multipart.Form) erro
 		if field == "cover" && !validMusicCover(data) {
 			return failure(422, "invalid_cover")
 		}
-		if err := source.WriteFile(header.Filename, data, 0600); err != nil {
+		if err := source.WriteFile(filepath.Join(filepath.Dir(name), header.Filename), data, 0600); err != nil {
 			return err
 		}
 		if field == "lyrics" {

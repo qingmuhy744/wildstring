@@ -201,9 +201,6 @@ func (s *server) agentPatchGeneralDraft(w http.ResponseWriter, r *http.Request, 
 type agentCoverPatchContext struct{}
 
 func (s *server) agentPatchCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentReviewPermission(u); err != nil {
-		return err
-	}
 	var body struct {
 		Version  int              `json:"version"`
 		Title    *string          `json:"title"`
@@ -320,7 +317,7 @@ func (s *server) agentPatchCoverPayload(w http.ResponseWriter, r *http.Request, 
 	if current.Version != version || current.Status == "applied" || current.Status == "reverted" {
 		return failure(409, "draft_version_conflict")
 	}
-	result, err := tx.Exec(ctx, `UPDATE go_agent_cover_drafts AS d SET title=n.title,suggestion_id=n.suggestion_id,candidate_digest=n.candidate_digest,source_track_id=n.source_track_id,source_version=n.source_version,provider=n.provider,release_id=n.release_id,targets=n.targets,image_path=n.image_path,image_sha256=n.image_sha256,preview_digest=n.preview_digest,before_values=n.before_values,evidence=n.evidence,status='pending',approved_version=NULL,version=d.version+1,updated_at=now() FROM go_agent_cover_drafts n WHERE d.id=$1 AND d.user_id=$2 AND n.id=$3 AND n.user_id=$2`, old.ID, u.ID, fresh.ID)
+	result, err := tx.Exec(ctx, `UPDATE go_agent_cover_drafts AS d SET title=n.title,upload_asset_id=n.upload_asset_id,suggestion_id=n.suggestion_id,candidate_digest=n.candidate_digest,source_track_id=n.source_track_id,source_version=n.source_version,provider=n.provider,release_id=n.release_id,targets=n.targets,image_path=n.image_path,image_sha256=n.image_sha256,preview_digest=n.preview_digest,before_values=n.before_values,evidence=n.evidence,status='pending',approved_version=NULL,version=d.version+1,updated_at=now() FROM go_agent_cover_drafts n WHERE d.id=$1 AND d.user_id=$2 AND n.id=$3 AND n.user_id=$2`, old.ID, u.ID, fresh.ID)
 	if err != nil {
 		return err
 	}

@@ -60,9 +60,6 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	if isCover {
-		if err := agentReviewPermission(u); err != nil {
-			return err
-		}
 		tx, err := s.db.Begin(ctx)
 		if err != nil {
 			return err
@@ -221,12 +218,18 @@ func (s *server) agentRevertDraft(w http.ResponseWriter, r *http.Request, u user
 	if isBook {
 		return s.agentBookRevertDraft(w, r, u)
 	}
-	var isCover bool
-	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM go_agent_cover_drafts WHERE id=$1 AND user_id=$2)`, r.PathValue("draft"), u.ID).Scan(&isCover); err != nil {
-		return err
-	}
-	if isCover {
+	var musicCover bool
+	err := s.db.QueryRow(r.Context(), `SELECT source_track_id<>'' FROM go_agent_cover_drafts c`+coverDraftAccess+` WHERE id=$1 AND user_id=$2`, r.PathValue("draft"), u.ID).Scan(&musicCover)
+	if err == nil {
+		if musicCover {
+			if err = agentReviewPermission(u); err != nil {
+				return err
+			}
+		}
 		return s.agentRevertCoverDraft(w, r, u)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
 	var body struct {
 		Version int `json:"version"`
@@ -351,9 +354,6 @@ func (s *server) agentRevertBatch(w http.ResponseWriter, r *http.Request, u user
 	alias := map[string]agentRevertAlias{}
 	for _, row := range drafts {
 		if row.IsCover {
-			if err = agentReviewPermission(u); err != nil {
-				return err
-			}
 			draft, loadErr := s.agentCoverDraft(ctx, tx, u, row.ID, true)
 			if loadErr != nil {
 				return loadErr
@@ -398,6 +398,9 @@ func (s *server) agentRevertBatch(w http.ResponseWriter, r *http.Request, u user
 			draft, err := s.agentCoverDraft(ctx, s.db, u, row.ID, false)
 			if err != nil {
 				return err
+			}
+			if id := draft.Targets[0].BookID; id != "" {
+				s.exportChangedBook(r, id)
 			}
 			doc, err := json.Marshal(coverDraftDoc(draft))
 			if err != nil {

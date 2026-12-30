@@ -209,7 +209,8 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		return result, nil
 	case "create_draft":
 		var discriminator struct {
-			Kind string `json:"kind"`
+			Kind    string `json:"kind"`
+			Summary *bool  `json:"summary"`
 		}
 		if err := json.Unmarshal(raw, &discriminator); err != nil {
 			return nil, failure(422, "agent_invalid_input")
@@ -241,7 +242,11 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 			if err = json.Unmarshal(data, &cover); err != nil {
 				return nil, err
 			}
-			return s.agentMaybeAutoApply(r, u, cover.ID, "cover", doc)
+			result, err := s.agentMaybeAutoApply(r, u, cover.ID, "cover", doc)
+			if err != nil {
+				return nil, err
+			}
+			return agentDraftProjection(result, discriminator.Summary)
 		}
 		if discriminator.Kind == reviewKindPodcastTranscript {
 			return s.createPodcastReview(r, u, raw, true)

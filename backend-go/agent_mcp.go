@@ -235,7 +235,7 @@ func (s *server) agentCapabilities(w http.ResponseWriter, r *http.Request, u use
 			tools = append(tools, tool)
 		}
 	}
-	writeJSON(w, 200, object{"version": 1, "scopes": scopes, "tools": tools, "profile": u.Profile, "features": object{
+	writeJSON(w, 200, object{"version": 1, "scopes": scopes, "tools": tools, "user": object{"id": u.ID, "username": u.Username}, "profile": u.Profile, "features": object{
 		"drafts": true, "draft_accept_and_apply": true, "draft_revert": true, "automatic_application": true,
 		"notifications": true, "telegram": true, "inspections": true, "schedules": true, "assistant": true,
 		"research": true, "context_summary": true, "long_term_memory": true,
@@ -502,6 +502,9 @@ func agentToolInputIssues(name string, raw json.RawMessage) []object {
 			return missing[:min(8, len(missing))]
 		}
 		break
+	}
+	if name == "create_draft" && string(input["kind"]) == `"cover"` {
+		return []object{{"field": "payload", "type": "invalid_value", "message": "Choose one source: suggestion_id, source_track_id or upload_asset_id. For an upload choose one target: track_id, album_id, book_id, podcast_id or targets with per-track versions."}}
 	}
 	return []object{{"field": "$", "type": "invalid_value", "message": "Check argument types and bounds against the tool schema"}}
 }

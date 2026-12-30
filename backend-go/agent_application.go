@@ -21,6 +21,8 @@ func agentAllowedApplicationKinds(u user) []string {
 	kinds := []string{"playlist"}
 	if u.editsMusic {
 		kinds = append(kinds, albumDraftKind, "metadata", "metadata_batch", "cover", "lyrics")
+	} else if u.editsBooks || u.editsPodcasts {
+		kinds = append(kinds, "cover")
 	}
 	if u.managesMusic {
 		kinds = append(kinds, "intake")

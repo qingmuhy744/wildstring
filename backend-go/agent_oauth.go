@@ -368,7 +368,7 @@ func (s *server) oauthContext(w http.ResponseWriter, r *http.Request, u user) er
 	for _, scope := range requested {
 		if agentRoleAllows(u, scope) {
 			allowed = append(allowed, scope)
-			if scope != "lyrics:review" && scope != "books:review" && scope != "books:text" {
+			if scope != "lyrics:review" && scope != "books:review" && scope != "books:text" && scope != "media:upload" {
 				defaults = append(defaults, scope)
 			}
 		}
@@ -592,7 +592,8 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	var grantID, userID, scope, profile string
+	var grantID, userID, scope string
+	var actor user
 	if form["grant_type"] == "authorization_code" {
 		var savedClient, redirect, challenge string
 		var resource *string
@@ -625,9 +626,8 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 			oauthFail(w, 400, "invalid_grant")
 			return
 		}
-		var enabled bool
-		err = tx.QueryRow(ctx, `SELECT enabled,profile FROM users WHERE id=$1 FOR SHARE`, userID).Scan(&enabled, &profile)
-		if err != nil || !enabled {
+		err = tx.QueryRow(ctx, "SELECT "+userColumns+" FROM users u WHERE u.id=$1 FOR SHARE OF u", userID).Scan(actor.fields()...)
+		if err != nil || !actor.Enabled {
 			oauthFail(w, 400, "invalid_grant")
 			return
 		}
@@ -655,8 +655,7 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		var resource *string
 		var used, revoked, grantRevoked *time.Time
 		var expires time.Time
-		var enabled bool
-		err = tx.QueryRow(ctx, `SELECT g.id,g.user_id,g.client_id,t.used_at,t.revoked_at,g.revoked_at,t.expires_at,u.enabled,g.resource,g.scope,u.profile FROM go_oauth_refresh t JOIN go_oauth_grants g ON g.id=t.grant_id JOIN users u ON u.id=g.user_id WHERE t.token_hash=$1 FOR UPDATE OF t,g`, tokenHash(form["refresh_token"])).Scan(&grantID, &userID, &savedClient, &used, &revoked, &grantRevoked, &expires, &enabled, &resource, &scope, &profile)
+		err = tx.QueryRow(ctx, `SELECT g.id,g.user_id,g.client_id,t.used_at,t.revoked_at,g.revoked_at,t.expires_at,g.resource,g.scope,`+userColumns+` FROM go_oauth_refresh t JOIN go_oauth_grants g ON g.id=t.grant_id JOIN users u ON u.id=g.user_id WHERE t.token_hash=$1 FOR UPDATE OF t,g`, tokenHash(form["refresh_token"])).Scan(append([]any{&grantID, &userID, &savedClient, &used, &revoked, &grantRevoked, &expires, &resource, &scope}, actor.fields()...)...)
 		if err != nil || savedClient != c.ID {
 			oauthFail(w, 400, "invalid_grant")
 			return
@@ -673,7 +672,7 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 			oauthFail(w, 400, "invalid_grant")
 			return
 		}
-		if revoked != nil || grantRevoked != nil || !enabled || time.Now().After(expires) || !oauthScope(form["scope"]) || (resource != nil && form["resource"] != "" && form["resource"] != *resource) {
+		if revoked != nil || grantRevoked != nil || !actor.Enabled || time.Now().After(expires) || !oauthScope(form["scope"]) || (resource != nil && form["resource"] != "" && form["resource"] != *resource) {
 			oauthFail(w, 400, "invalid_grant")
 			return
 		}
@@ -704,7 +703,7 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 	}
 	permitted := []string{}
 	for _, granted := range strings.Fields(scope) {
-		if agentRoleAllows(user{Profile: profile}, granted) {
+		if agentRoleAllows(actor, granted) {
 			permitted = append(permitted, granted)
 		}
 	}

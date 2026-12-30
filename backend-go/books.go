@@ -87,8 +87,8 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/books", s.protected(s.books))
 	mux.HandleFunc("GET /api/v1/books/series", s.protected(s.bookSeries))
 	mux.HandleFunc("POST /api/v1/book-libraries/{library}/audiobooks", s.protected(s.uploadDriveAudiobook))
-	mux.HandleFunc("POST /api/v1/books", s.protected(s.uploadBook))
-	mux.HandleFunc("POST /api/v1/books/{book}/ebook", s.protected(s.uploadBook))
+	mux.HandleFunc("POST /api/v1/books", s.mediaUpload(s.uploadBook))
+	mux.HandleFunc("POST /api/v1/books/{book}/ebook", s.mediaUpload(s.uploadBook))
 	mux.HandleFunc("POST /api/v1/books/{book}/split", s.protected(s.splitBook))
 	mux.HandleFunc("GET /api/v1/books/{book}", s.protected(s.bookDetail))
 	mux.HandleFunc("GET /api/v1/books/{book}/metadata", s.protected(s.getBookMetadata))
@@ -98,8 +98,8 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/download", s.protected(s.bookDownload))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/search", s.protected(s.searchBookText))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/assets/{asset}", s.protected(s.bookEbookAsset))
-	mux.HandleFunc("GET /api/v1/books/{book}/cover", s.protected(s.bookCover))
-	mux.HandleFunc("POST /api/v1/books/{book}/cover", s.protected(s.uploadBookCover))
+	mux.HandleFunc("GET /api/v1/books/{book}/cover", s.mediaUpload(s.bookCover))
+	mux.HandleFunc("POST /api/v1/books/{book}/cover", s.mediaUpload(s.uploadMediaCover))
 	mux.HandleFunc("GET /api/v1/books/{book}/reading-progress", s.protected(s.readingProgress))
 	mux.HandleFunc("PUT /api/v1/books/{book}/reading-progress", s.protected(s.saveReadingProgress))
 	for _, kind := range []string{"bookmarks", "annotations"} {
@@ -725,6 +725,9 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 			return err
 		}
 		if lib != "" && lib != target {
+			if r.Header.Get("Authorization") != "" {
+				return failure(404, "book_not_found")
+			}
 			return failure(422, "library_mismatch")
 		}
 		lib = target
@@ -738,7 +741,7 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if err != nil {
 		return err
 	}
-	if !space.canAdd() {
+	if !space.canAdd() || (r.Header.Get("Authorization") != "" && !space.canEdit()) {
 		return failure(403, "permission_denied")
 	}
 	f, header, err := r.FormFile("file")
