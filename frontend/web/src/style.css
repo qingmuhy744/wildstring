@@ -44,7 +44,7 @@ button.danger:not(:disabled):hover {
   color: var(--on-danger-container);
 }
 button:disabled {
-  opacity: 0.35;
+  opacity: 0.48;
   cursor: default;
 }
 .tnum {
@@ -91,7 +91,7 @@ input[type='range'] {
 /* Native macOS controls can lose their accent when the PWA is inactive. */
 @media (forced-colors: none) {
   @supports selector(input::-webkit-slider-thumb) {
-    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input[type='range']:enabled {
+    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input[type='range'] {
       appearance: none;
       border: 0;
       border-radius: var(--radius-pill);
@@ -106,7 +106,7 @@ input[type='range'] {
       background-repeat: no-repeat;
       background-position: center;
     }
-    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input:enabled::-webkit-slider-thumb {
+    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input::-webkit-slider-thumb {
       appearance: none;
       width: 14px;
       height: calc(var(--spacing) * 3.5);
@@ -114,6 +114,14 @@ input[type='range'] {
       border: 2px solid var(--surface-input);
       background: var(--accent);
       box-shadow: 0 0 0 1px var(--border);
+    }
+    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input[type='range']:disabled {
+      opacity: 0.5;
+    }
+    :is(.player, .fullscreen-controls)
+      :is(.timeline, .volume)
+      input:disabled::-webkit-slider-thumb {
+      background: var(--muted);
     }
   }
 }
@@ -2828,7 +2836,8 @@ textarea {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.footprint-page .ws-footprint-items button {
+.ws-footprint-items button {
+  border: 0;
   overflow-wrap: anywhere;
 }
 .footprint-page .listening-summary strong {

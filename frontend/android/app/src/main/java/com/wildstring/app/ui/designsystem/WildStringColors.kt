@@ -48,7 +48,7 @@ internal object WildStringColors {
     fun artworkTint(rgb: Int): Color {
         val color = Color(rgb)
         val gray = (.30f * color.red + .59f * color.green + .11f * color.blue).coerceIn(.3f, .7f)
-        return Color(color.red * .5f + gray * .5f, color.green * .5f + gray * .5f, color.blue * .5f + gray * .5f)
+        return Color(color.red * .55f + gray * .45f, color.green * .55f + gray * .45f, color.blue * .55f + gray * .45f)
     }
 
     fun artworkEdge(dark: Boolean) = if (dark) Color(0xFFFFF8F0).copy(alpha = .10f) else dayText.copy(alpha = .09f)

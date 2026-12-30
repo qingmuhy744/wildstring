@@ -278,7 +278,7 @@ fun PodcastChannelPage(
                         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
                     )
                     PageDisplay(entries, LocalWaveformMotion.current && playbackMotionAllowed(), foreground, vm::back,
-                        containerColor = if (split) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
+                        containerColor = MaterialTheme.colorScheme.background)
                 }
             }
         }
@@ -1132,7 +1132,7 @@ private fun PodcastListView(
                 modifier = Modifier.weight(1f),
             )
             if (displayed && (podcasts.isNotEmpty() || loading)) IconButton(onLibrary, Modifier.testTag("podcast-library")) {
-                Icon(Icons.Default.LibraryMusic, stringResource(R.string.podcast_library))
+                Icon(Icons.Default.Podcasts, stringResource(R.string.podcast_library))
             }
             if (canAdd) FilledTonalIconButton(
                 onClick = onExplore,
@@ -1622,8 +1622,8 @@ private fun PodcastDetailView(
                                 label = { Text(stringResource(label), maxLines = 1, softWrap = false) },
                                 shape = MaterialTheme.shapes.small,
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = colors.onSurface,
-                                    selectedLabelColor = colors.surface,
+                                    selectedContainerColor = colors.primaryContainer,
+                                    selectedLabelColor = colors.onPrimaryContainer,
                                 ),
                             )
                         }

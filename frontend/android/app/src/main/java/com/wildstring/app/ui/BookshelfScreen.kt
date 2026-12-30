@@ -153,6 +153,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.source
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.WildStringColors
 import com.wildstring.app.ui.designsystem.ReaderColors
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
@@ -1119,15 +1120,15 @@ private fun RowScope.BookshelfGridCard(
                                     else -> Icons.AutoMirrored.Filled.MenuBook
                                 },
                                 description,
-                                Modifier.size(32.dp).background(if (playing) colors.primaryContainer else colors.surface, CircleShape).padding(7.dp),
-                                tint = if (playing) colors.onPrimaryContainer else colors.onSurface,
+                                Modifier.size(32.dp).background(if (playing) colors.primaryContainer else WildStringColors.audioBadge, CircleShape).padding(7.dp),
+                                tint = if (playing) colors.onPrimaryContainer else Color.White,
                             )
                         }
                     }
                 } else if (showDrillChevron) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                        Modifier.padding(8.dp).size(32.dp).background(MaterialTheme.colorScheme.surface, CircleShape).padding(6.dp),
-                        tint = MaterialTheme.colorScheme.onSurface)
+                        Modifier.padding(8.dp).size(32.dp).background(WildStringColors.audioBadge, CircleShape).padding(6.dp),
+                        tint = Color.White)
                 }
             }) {
             BookCoverThumb(vm, coverBook, Modifier.fillMaxSize(), shape = null, cacheRevision = coverRevision,

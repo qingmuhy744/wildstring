@@ -151,7 +151,7 @@ export function AvatarEditor({
         )}
       </div>
       <ControlRow className="avatar-controls">
-        <label>
+        <label className="avatar-file-picker">
           {t('avatar.choose')}
           <input
             type="file"
@@ -169,6 +169,7 @@ export function AvatarEditor({
             }}
           />
         </label>
+        {file && <span className="muted">{file.name}</span>}
         <small className="muted">{t('avatar.hint')}</small>
         <ControlRow className="avatar-actions">
           <button

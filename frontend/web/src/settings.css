@@ -137,18 +137,40 @@
   color: var(--on-accent-container);
   background: var(--accent-container);
 }
-.personal-settings .avatar-editor input::file-selector-button {
-  border: 0;
-  border-radius: calc(var(--radius-sm) - 2px);
-  padding: 6px 10px;
-  margin-inline-end: 10px;
+.personal-settings .avatar-file-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--control-md);
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   color: var(--text);
-  background: var(--surface-subtle);
-  font: inherit;
+  font-size: var(--text-sm);
   cursor: pointer;
+  width: fit-content;
 }
-.personal-settings .avatar-editor input:hover::file-selector-button {
+.personal-settings .avatar-file-picker:hover {
   background: var(--bg-hover);
+}
+.personal-settings .avatar-file-picker:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.personal-settings .avatar-file-picker:has(input:disabled) {
+  opacity: 0.48;
+  cursor: default;
+}
+.personal-settings .avatar-file-picker input[type='file'] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
 }
 .settings-control-card > .muted:last-child {
   margin: 4px 0 0;
@@ -356,6 +378,10 @@
 .settings-content .offline-options {
   display: grid;
   gap: 18px;
+  justify-items: start;
+}
+.settings-content .offline-options input[type='number'] {
+  inline-size: min(100%, 15rem);
 }
 .settings-content .offline-options > label:not(.check-label) {
   display: grid;

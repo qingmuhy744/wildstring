@@ -58,13 +58,13 @@
   margin: 8px 0 0;
   line-height: 1.7;
 }
-.music-discovery .discovery-heading .toolbar-actions button {
+.discovery-heading .toolbar-actions button {
   display: inline-flex;
   gap: 8px;
   align-items: center;
   min-height: 42px;
 }
-.music-discovery .discovery-heading .toolbar-actions .icon {
+.discovery-heading .toolbar-actions .icon {
   width: 18px;
   height: calc(var(--spacing) * 4.5);
 }
@@ -477,6 +477,7 @@
 .music-discovery .discovery-track {
   gap: 12px;
   padding: 10px 6px;
+  border-bottom: 0;
   border-radius: var(--radius-md);
 }
 .daily-track .cover,
@@ -876,7 +877,10 @@
 .home-section .ws-section-heading {
   margin-block-end: 12px;
 }
-.home-additions,
+.home-additions {
+  display: grid;
+  gap: 28px;
+}
 .home-grid {
   display: flex;
   flex-wrap: wrap;
