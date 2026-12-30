@@ -286,7 +286,7 @@ func (s *server) agentPatchCoverPayload(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	clone := r.Clone(context.WithValue(ctx, agentCoverPatchContext{}, true))
-	prepared, err := agentCallHandler(clone, u, s.agentPrepareCoverDraft, "/api/v1/agent/metadata-review/cover", string(requestBody), nil, nil)
+	prepared, err := agentCallHandler(clone, u, s.agentPrepareCoverDraft, "/api/v1/agent/drafts", string(requestBody), nil, nil)
 	if err != nil {
 		return err
 	}

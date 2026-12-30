@@ -57,7 +57,6 @@ type agentCoverDraft struct {
 }
 
 func (s *server) registerAgentCoverDrafts(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/agent/metadata-review/cover", s.protected(s.agentPrepareCoverDraft))
 	mux.HandleFunc("GET /api/v1/agent/drafts/{draft}/cover-preview", s.protected(s.agentCoverPreview))
 }
 

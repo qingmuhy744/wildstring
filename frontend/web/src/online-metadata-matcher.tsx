@@ -14,6 +14,7 @@ export interface MetadataSuggestionItem {
     score?: number;
     [key: string]: unknown;
   };
+  display?: { title?: string; artists?: string[]; album?: string };
   fields: {
     title?: string;
     artists?: string[];
@@ -221,11 +222,11 @@ export function OnlineMetadataMatcher({
             </div>
             <ul className="matcher-card-list">
               {suggestions.slice(0, 5).map((item) => {
-                const title = item.fields.title || t('onlineMetadataMatcher.unknownTitle');
+                const summary = item.display ?? item.fields;
+                const title = summary.title || t('onlineMetadataMatcher.unknownTitle');
                 const artists =
-                  (item.fields.artists || []).join(' / ') ||
-                  t('onlineMetadataMatcher.unknownArtist');
-                const album = item.fields.album || t('onlineMetadataMatcher.unknownAlbum');
+                  (summary.artists || []).join(' / ') || t('onlineMetadataMatcher.unknownArtist');
+                const album = summary.album || t('onlineMetadataMatcher.unknownAlbum');
                 const date = item.fields.release_date || item.fields.original_date || '';
                 const trackNo = item.fields.track_number
                   ? t('onlineMetadataMatcher.trackNo', { number: item.fields.track_number })
@@ -278,6 +279,7 @@ export function OnlineMetadataMatcher({
                       <button
                         type="button"
                         className="fill-button"
+                        disabled={!Object.keys(item.fields).length}
                         onClick={() => onApply(item.fields)}
                       >
                         {t('onlineMetadataMatcher.fillForm')}

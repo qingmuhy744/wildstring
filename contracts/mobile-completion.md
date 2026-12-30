@@ -17,7 +17,7 @@
 
 接口字段确需调整时，先通知其他实现者并更新本文，避免各端自行猜测。
 
-- `GET /manage/providers/suggestions/{id}/cover-preview`：管理员同源预览 CAA 候选封面，复用服务端代理与 URL 白名单，返回有尺寸限制的 JPEG；`private,no-store`，不应用建议、不修改音频、封面选择或元数据版本。
+- `GET /manage/providers/suggestions/{id}/cover-preview` 的访问范围、去重、失效处理和大图摘要见[封面预览](metadata-providers.md#封面预览)。
 
 ## 客户端验收范围
 

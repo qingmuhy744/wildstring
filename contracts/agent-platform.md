@@ -175,15 +175,19 @@ MCP 仍需 `web:search`。只读的 `get_search_settings` 仅返回本人 `{avai
 
 ## 专辑批量核对
 
-对音乐库有编辑或管理权的会话可读取 `GET /metadata-review/albums`。列表仅统计已显示库中可用歌曲的有效待核对候选。有效候选必须为 `pending`、匹配当前资料版本与查询摘要，并提供不同的文字字段或非空候选封面地址。`count` 为歌曲去重数。
+站内登录会话按当前库的资料编辑或管理权限核对。`GET /metadata-review/albums` 只统计显示范围内可用且有有效资料建议的歌曲，按歌曲计数。查询与写入都校验库权限。一次提交只允许一个目标库。
 
-`GET /metadata-review` 可按 `album_id`、`batch_id` 或 `track_id` 读取整页歌曲。单曲入口定位到目标所在页。结果包括生效值、文件原始值、人工覆盖及候选，每个候选带 `candidate_digest` 与 `stale`。保留整页数据供[全部歌曲及同专辑封面预览](../docs/product/metadata-review-candidates.md)。`lyric_candidate_count` 为匹配当前文件和歌词版本的歌词候选数量，歌词单独应用。
+`GET /metadata-review` 按 `album_id`、`batch_id` 或 `track_id` 读取[待核对歌曲](../docs/product/metadata-review-candidates.md)。`total` 和 `offset` 只计算有效待核对曲目。单曲入口定位其所在页。每首返回资料版本、生效值、原值、人工覆盖、`album_track_count` 和有效建议。每条建议给出 `id`、`provider`、`candidate_digest`、差异 `fields`、可补缺字段名数组 `fill_fields`、用于同值分组的 `field_keys` 和可选封面地址。摘要绑定原始候选，不能由客户端拼装。歌词区仅展示匹配 `lyric_file_version` 和当前歌词版本的候选，独立走在线歌词接口，采用歌词不改变资料版本或本次核对的撤销范围。
 
-`POST /metadata-review/stale/purge` 仅清理有编辑权且在请求库范围内的失效、无变化待处理候选，返回 `purged_count` 和 `remaining_pending`。清理将状态改为 `stale`，保留历史记录。
+`POST /metadata-review/accept` 接收 `{items, idempotency_key, fill_only?}`。每曲一次出现，最多 500 首。各项包含 `track_id`、`metadata_version`、`fields: [{field, suggestion_id, candidate_digest}]`。不同字段可来自不同候选。`fill_only: true` 时只允许当前为空的字段，不允许封面。单曲可附加 `cover_suggestion_id`、`cover_digest`（候选摘要）、`cover_sha256`（预览响应头）与 `apply_cover_to_album`。只换封面时传空字段数组。选中整张专辑时，封面范围为改资料前同库同专辑所有可用歌曲，其他曲目的文字建议保留。图片内容变化需重新预览。
 
-`POST /metadata-review/accept` 提交 `items[{track_id,suggestion_id,metadata_version,candidate_digest,fields}]`、`idempotency_key` 和可选 `cover_draft_id`，返回 applied 草案或 conflict 列表。最多 500 首，批次所有写入同一事务，重试同键同内容只执行一次。
+服务端复核版本、查询依据、来源、发行锁与权限。同批同事务，发生冲突整批不落库。成功返回 `{status:"applied",items,undo_id}`，每首只增加一次资料版本，写一条含来源和封面的编辑历史。当前曲已用候选标记为已应用，其余待处理候选结束。相同幂等键和内容只提交一次。冲突返回 `{status:"conflict",conflicts}` 或相应的 HTTP 错误。
 
-`POST /metadata-review/cover` 为登录会话准备状态为 `preview` 的封面快照，可带同专辑 `targets[{track_id,metadata_version}]`。预览不进入 `/drafts` 列表或通知，显式接受后进入处理记录。封面与文字一起接受时，两者原子应用，每曲元数据版本只增加一次。客户端不能提交伪造的 `cover_snapshot`。显式提交的封面草案沿用现有审批规则。`GET /drafts?status=history` 查询待应用、已应用和已拒绝的记录。
+`POST /metadata-review/reject` 传 `{track_ids:[…]}` 或 `{album_id}`，忽略目标歌曲全部有效建议，返回 `{status:"ignored",ignored_count,undo_id}`。保留原资料并记住[相同内容](metadata-providers.md)。`POST /metadata-review/undo` 传 `{undo_id}`，仅原操作者仍有权限、被处理的歌曲版本仍一致时可一次撤销整批。恢复刚忽略的候选，或恢复应用前资料、来源、封面和候选。撤销应用会递增版本，避免覆盖后续编辑。成功返回 `{status:"undone"}`。
+
+`POST /metadata-review/stale/purge` 清理有编辑权且在请求库范围内的过期和无变化待处理候选，返回 `purged_count` 和 `remaining_pending`。清理将状态改为 `stale`，保留其他有效建议。
+
+手工核对走[封面代理](metadata-providers.md)，不创建或接受封面草案。MCP 与助手的显式草案仍按原有权限、快照和审批规则运行。
 
 ## Web MCP 接入引导（2026-11-05）
 

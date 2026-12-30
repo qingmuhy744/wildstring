@@ -76,7 +76,7 @@ func (s *server) agentCreateModelDraft(r *http.Request, u user, raw json.RawMess
 				return nil, "", failure(422, "agent_track_not_observed")
 			}
 		}
-		doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/metadata-review/cover", string(raw), nil, nil)
+		doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/drafts", string(raw), nil, nil)
 		if err != nil {
 			return nil, "", err
 		}

@@ -28,19 +28,21 @@ export function MetadataRefreshDialog({
   onClose,
   onQueued,
   onReviewBatch,
+  forceOnline = false,
 }: {
   target: RefreshTarget;
   onClose: () => void;
   onQueued?: () => void;
   onReviewBatch?: (batchId: string) => void;
+  forceOnline?: boolean;
 }) {
   const { t } = useTranslation();
   const { libraryId } = target;
   const dialog = useRef<HTMLDialogElement>(null),
     pending = useRef(false);
   const progress = useRef<HTMLParagraphElement>(null);
-  const [mode, setMode] = useState('missing'),
-    [force, setForce] = useState(false);
+  const [mode, setMode] = useState(forceOnline ? 'all' : 'missing'),
+    [force, setForce] = useState(forceOnline);
   const [availableSources, setAvailableSources] = useState<{ id: string; name: string }[]>([]),
     [checkedSources, setCheckedSources] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
@@ -191,10 +193,15 @@ export function MetadataRefreshDialog({
               </select>
             </label>
             <label className="check-label">
-              <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+              <input
+                type="checkbox"
+                disabled={forceOnline}
+                checked={force}
+                onChange={(e) => setForce(e.target.checked)}
+              />
               {t('metadataRefresh.forceRequery')}
             </label>
-            <p className="muted">{t('metadataRefresh.forceRequeryHelp')}</p>
+            {!forceOnline && <p className="muted">{t('metadataRefresh.forceRequeryHelp')}</p>}
             {availableSources.length >= 2 && (
               <div
                 className="source-checkbox-group"

@@ -161,6 +161,9 @@ export const hints = {
   get reviewReject(): string {
     return i18n.t('helpContent.reviewReject');
   },
+  get reviewAlbumCover(): string {
+    return i18n.t('helpContent.reviewAlbumCover');
+  },
   get reviewAccept(): string {
     return i18n.t('helpContent.reviewAccept');
   },

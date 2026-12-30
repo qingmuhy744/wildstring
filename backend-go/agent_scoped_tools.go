@@ -230,7 +230,7 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 			return s.agentMaybeAutoApply(r, u, id, "intake", doc)
 		}
 		if discriminator.Kind == "cover" {
-			doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/metadata-review/cover", string(raw), nil, nil)
+			doc, err := agentCallHandler(r, u, s.agentPrepareCoverDraft, "/api/v1/agent/drafts", string(raw), nil, nil)
 			if err != nil {
 				return nil, err
 			}

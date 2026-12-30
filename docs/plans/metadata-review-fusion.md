@@ -1,4 +1,4 @@
-状态：已确认
+状态：已实施
 
 # 批量资料核对单页融合
 
@@ -15,6 +15,12 @@
 
 ## 验收
 按 L2 覆盖组件、滚动和焦点、浅深主题与窄窗。Go 和 Web 接口联动另按 L3 检查。已反查 agent_review_test、providers_integration_test、Web metadata-review、metadata-refresh、agent-real、provider-diagnostics、curation、draft-revert 与 Android AgentWorkspaceTest、MobileCompletionTest，替换旧的候选、预建封面和默认批量断言，保留独立草案与权限回归。运行 make check、受影响测试、数据库与浏览器场景，使用隔离体验服务复核四类样本。
+
+## 实施与验证
+
+- 单页和服务端共用有效差异结果。核对列表和进度按当前专辑或批次计算。多选限当前页，整张专辑操作由服务端在当前库展开。接口见[专辑批量核对](../../contracts/agent-platform.md#专辑批量核对)。
+- 已在隔离 PostgreSQL 与浏览器验证跨来源应用、仅换封面、整曲忽略、撤销、批量补缺和歌词独立采用。回归覆盖同图来源次序反转、自动扫描与主动重查、预览短缓存和封面失效。已逐张核对桌面和窄窗口的浅深色截图。
+- 体验环境只用合成数据和模拟上游，未对真实外部资料源或家庭曲库执行写入。
 
 ## 风险与回滚
 同步升级 Web 和 Go，发布前备份数据库和托管目录。遇到版本变化拒绝覆盖后续编辑，回退需一并恢复匹配的数据库与服务版本。

@@ -12,7 +12,7 @@
 | POST /manage/providers/refresh | `{scope: track/album/library, id?, mode: missing/all, force: boolean}`；默认 missing、不强制联网；library 不带 id，其余必须带 id；返回 queued、already_active、total |
 | GET /manage/providers/tasks | 按曲目合并当前库的查询记录，支持 `view=queue/history/active/attention`、`batch_id` 与分页。批次仅筛选任务，`job_count` 保留该曲全部查询数，`suggestion_count` 为有效待核对建议数 |
 | GET /manage/providers/jobs | 当前曲库等待／运行数量与最近 20 个逐曲任务，用于后台进度和打开建议 |
-| GET /manage/providers/tracks/{id} | 最近任务、候选字段、来源、版本和封面候选 |
+| GET /manage/providers/tracks/{id} | 最近任务、有效候选字段、来源、版本和封面候选。`display` 供卡片展示标题、艺人和专辑，只有 `fields` 可填入 |
 | POST /manage/providers/suggestions/{id}/apply | `{version, fields: [...]}`，选择要替换的字段；元数据变化返回 409，已应用返回 404 |
 | POST /manage/providers/suggestions/{id}/cover | `{version}`，明确确认此候选封面，下载/解码/版本检查通过后保存 |
 | GET /lastfm | 当前用户连接、同步开关、授权状态、队列计数；不返回 session key |
@@ -23,9 +23,17 @@
 
 所有者通过 `apple_music` 和 `listenbrainz` 分别允许两个推荐来源。首次配置时两项跟随联网总开关，旧配置未记录单项开关时也沿用总开关。PUT 省略单项时保留其原值。关闭总开关会阻止所有推荐来源的外发请求。两项不参与自动补资料或曲目标签优先级。用户在[推荐偏好](recommendations.md)里另行选择，选中本库榜单不会打开库外建议。
 
-成功匹配但文字字段均与生效资料相同、也没有候选封面时，查询照常完成，不新增待核对建议。任务与[专辑核对](agent-platform.md#专辑批量核对)按相同规则排除历史无变化建议。Web 任务页在 `queued` 和 `running` 均为零时停止轮询，手动刷新、操作任务或关闭核对窗口时重新读取。
+### 有效建议与拒绝记忆
 
-已结束的查询任务、候选及审阅记录遵循[历史保留规则](history-retention.md#保留规则)。当前版本仍可处理的待决候选与未决草案引用的候选继续保留。
+入库、统计、核对、采用与清理共用有效差异规则。忽略空值、日期精度降低及无变化字段。普通文本去首尾空白、执行 NFKC 和大小写折叠后比较。数组去除空项和重复项并保留顺序。外部标识保留大小写。只有原值为空时才默认勾选补缺，已有值与人工值冲突时由用户决定。没有文字差异且没有有效封面的记录不计入待核对。Web 任务页空闲时停止轮询。
+
+同曲目、同 `input_fingerprint` 下，`content_hash` 用来源、规范化字段与封面地址计算 SHA-256，不含任务 ID、建议 ID 或时间。`force=false` 不再写入已忽略的相同内容。新内容、查询依据变化或 `force=true` 主动重查可再次产生候选。已结束任务可清理，保留已忽略候选以供后续匹配。旧拒绝记录首次匹配时回填指纹。
+
+### 封面预览
+
+`GET /manage/providers/suggestions/{id}/cover-preview` 每次校验歌曲访问与编辑权，返回 JPEG 缩略图。`?size=original` 返回经规范化的保存版大图。两者的 `X-Cover-SHA256` 均指向保存版图片；响应为 `private, no-store`。服务端按封面 URL 哈希短时复用下载结果，同一批的重复 URL 通过 `match.cover_providers` 汇总来源。忽略后，即使这些来源的返回顺序变化，也不再推送同一张纯封面建议。客户端按图片摘要合并不同 URL 的相同图片。
+
+上游 404 或 410、原图或保存版与本地当前封面字节相同时，标记封面无效并返回 410。其他文字建议保留。临时故障可重试。预览不修改已有资料和封面，不创建草案，也不写入音频文件。采用时校验预览摘要，见[批量核对接口](agent-platform.md#专辑批量核对)。
 
 代理模式 `environment` 默认、`custom` 或 `direct`。手动地址支持 `http://[user:password@]host:port`；留空字段不变，改为直连可停止使用。环境支持大小写 HTTP_PROXY / HTTPS_PROXY、ALL_PROXY 回退及 NO_PROXY。仅 HTTP 代理端点；HTTPS 目标通过 CONNECT。代理错误只回传固定错误码。
 
