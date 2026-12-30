@@ -31,7 +31,7 @@ func (s *server) agentCreateModelDraft(r *http.Request, u user, raw json.RawMess
 		return nil, "", failure(422, "agent_invalid_input")
 	}
 	switch envelope.Kind {
-	case "playlist", "metadata", "metadata_batch", reviewKindBookTranscript:
+	case "playlist", "metadata", "metadata_batch", albumDraftKind, reviewKindBookTranscript:
 		return s.createAgentProposal(r, u, raw, true, observed)
 	case "lyrics":
 		var payload agentLyricPayload
@@ -57,11 +57,7 @@ func (s *server) agentCreateModelDraft(r *http.Request, u user, raw json.RawMess
 		doc, id, err := s.agentCreateBookDraft(r, u, raw)
 		return doc, id, err
 	case "cover":
-		var payload struct {
-			SuggestionID  string                      `json:"suggestion_id"`
-			SourceTrackID string                      `json:"source_track_id"`
-			Targets       []agentCoverRequestedTarget `json:"targets"`
-		}
+		var payload agentCoverPayload
 		if json.Unmarshal(envelope.Payload, &payload) != nil {
 			return nil, "", failure(422, "agent_invalid_input")
 		}
@@ -70,6 +66,11 @@ func (s *server) agentCreateModelDraft(r *http.Request, u user, raw json.RawMess
 		}
 		if payload.SourceTrackID != "" && !observed[payload.SourceTrackID] {
 			return nil, "", failure(422, "agent_track_not_observed")
+		}
+		for _, id := range []string{payload.TrackID, payload.AlbumID, payload.BookID, payload.PodcastID, payload.UploadAssetID} {
+			if id != "" && !observed[id] {
+				return nil, "", failure(422, "agent_candidate_not_observed")
+			}
 		}
 		for _, target := range payload.Targets {
 			if !observed[target.TrackID] {

@@ -247,9 +247,10 @@ import-music: ## Import an absolute SOURCE into LIBRARY with the configured Post
 	@test -n "$(LIBRARY)" && test -n "$(SOURCE)"
 	$(GO) -C backend-go run . import-music "$(LIBRARY)" "$(SOURCE)"
 
-upload-music: ## Upload a local folder or file via CLI (e.g. make upload-music TARGET=/path/to/music)
-	@test -n "$(TARGET)" || (echo "Usage: make upload-music TARGET=/path/to/music [SERVER=http://127.0.0.1:$${WILDSTRING_PORT:-18791}]" >&2; exit 1)
-	$(PYTHON) scripts/upload_music.py "$(TARGET)" $${SERVER:+--server "$$SERVER"}
+.PHONY: upload-music
+upload-music: ## Upload a music folder or file with ws (TARGET and LIBRARY required)
+	@test -n "$(TARGET)" && test -n "$(LIBRARY)" || (echo "Usage: make upload-music TARGET=/path/to/music LIBRARY=id [SERVER=https://example.org]" >&2; exit 1)
+	$(GO) -C backend-go run . ws upload music "$$(realpath -- "$$TARGET")" --library "$(LIBRARY)" $${SERVER:+--server "$$SERVER"}
 
 ##@ Checks and visual regression
 hooks-check: ## Check tracked and new project files

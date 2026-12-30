@@ -105,11 +105,11 @@ func TestProviderCoverCleanupPreservesReferences(t *testing.T) {
 	old := now.Add(-coverWriteGrace - time.Hour)
 	// Give every independent reference a distinct file, so none can mask another.
 	var paths []string
-	for i := 1; i <= 12; i++ {
+	for i := 1; i <= 13; i++ {
 		paths = append(paths, fmt.Sprintf("provider-covers/%032x.jpg", i))
 	}
 	paths = append(paths, "provider-covers/unknown.txt")
-	orphans := []string{fmt.Sprintf("provider-covers/%064x.jpg", 13), fmt.Sprintf("provider-covers/reuse-%032x", 14)}
+	orphans := []string{fmt.Sprintf("provider-covers/%064x.jpg", 16), fmt.Sprintf("provider-covers/reuse-%032x", 14)}
 	recent := fmt.Sprintf("provider-covers/%032x.jpg", 15)
 	for _, path := range append(paths, orphans...) {
 		if err := publishPortableAsset(s.media, path, []byte("art")); err != nil {
@@ -134,6 +134,8 @@ func TestProviderCoverCleanupPreservesReferences(t *testing.T) {
 	 INSERT INTO album_edit_history(id,album_id,library_id,actor_id,action,before_state,after_state)
 	   VALUES('a','album','m','u','cover',jsonb_build_object('tracks',jsonb_build_array(jsonb_build_object('filename',($1::text[])[5]))),
 	      jsonb_build_object('tracks',jsonb_build_array(jsonb_build_object('filename',($1::text[])[6]))));
+	 INSERT INTO podcast_shows(id,title,metadata) VALUES('show','Show','{}');
+	 INSERT INTO podcast_library_shows(library_id,show_id,cover_path) VALUES('family','show',($1::text[])[13]);
 	 INSERT INTO go_agent_cover_drafts(id,user_id,title,suggestion_id,candidate_digest,source_track_id,source_version,
 	    provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,revert_values)
 	   VALUES('d','u','cover','sid','digest','t',1,'demo','',jsonb_build_array(jsonb_build_object('cover_path',($1::text[])[7])),

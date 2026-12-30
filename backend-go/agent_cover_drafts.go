@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const agentCoverDraftSchema = `
+const agentCoverDraftSchema = agentUploadSchema + `
 CREATE TABLE IF NOT EXISTS go_agent_cover_drafts (
  id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
  title text NOT NULL, suggestion_id text NOT NULL, candidate_digest text NOT NULL,
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS go_agent_cover_drafts (
  targets jsonb NOT NULL, image_path text NOT NULL, image_sha256 text NOT NULL, preview_digest text NOT NULL,
  before_values jsonb NOT NULL, status text NOT NULL DEFAULT 'pending', version integer NOT NULL DEFAULT 1,
  result jsonb, idempotency_key text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE go_agent_cover_drafts ADD COLUMN IF NOT EXISTS upload_asset_id text NOT NULL DEFAULT '';
 ALTER TABLE go_agent_cover_drafts ADD COLUMN IF NOT EXISTS evidence jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE go_agent_cover_drafts ADD COLUMN IF NOT EXISTS approved_version integer;
 ALTER TABLE go_agent_cover_drafts ADD COLUMN IF NOT EXISTS revert_values jsonb;
@@ -34,6 +36,10 @@ type agentCoverRequestedTarget struct {
 	MetadataVersion int    `json:"metadata_version"`
 }
 type agentCoverTarget struct {
+	LibraryID       string          `json:"library_id,omitempty"`
+	BookID          string          `json:"book_id,omitempty"`
+	PodcastID       string          `json:"podcast_id,omitempty"`
+	AlbumID         string          `json:"album_id,omitempty"`
 	TrackID         string          `json:"track_id"`
 	MetadataVersion int             `json:"metadata_version"`
 	CoverPath       *string         `json:"cover_path"`
@@ -43,6 +49,7 @@ type agentCoverTarget struct {
 }
 type agentCoverDraft struct {
 	CanApply                                                                                                                     bool
+	UploadAssetID                                                                                                                string
 	ID, UserID, Title, SuggestionID, CandidateDigest, SourceTrack, Provider, Release, ImagePath, ImageSHA, PreviewDigest, Status string
 	SourceVersion, Version                                                                                                       int
 	Targets                                                                                                                      []agentCoverTarget
@@ -57,28 +64,41 @@ type agentCoverDraft struct {
 }
 
 func (s *server) registerAgentCoverDrafts(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/agent/uploads/cover", s.mediaUpload(s.uploadAgentCover))
+	mux.HandleFunc("POST /api/v1/podcasts/{show}/cover", s.mediaUpload(s.uploadMediaCover))
 	mux.HandleFunc("GET /api/v1/agent/drafts/{draft}/cover-preview", s.protected(s.agentCoverPreview))
 }
 
-const coverDraftAccess = ` JOIN LATERAL (
+const coverDraftRole = `
  SELECT g.role FROM tracks t JOIN libraries l ON l.id=t.library_id JOIN user_library_access g ON g.library_id=l.id
- WHERE t.id=c.source_track_id AND l.enabled AND g.user_id=c.user_id
-) access ON true `
+ WHERE t.id=c.source_track_id AND l.enabled AND g.user_id=c.user_id AND NOT t.trashed
+ AND (c.upload_asset_id='' OR t.library_id=c.targets#>>'{0,library_id}')
+ UNION ALL SELECT g.role FROM books b JOIN book_library_grants g USING(library_id)
+ WHERE b.id=c.targets#>>'{0,book_id}' AND b.library_id=c.targets#>>'{0,library_id}'
+ AND b.trashed_at IS NULL AND g.user_id=c.user_id
+ UNION ALL SELECT g.role FROM podcast_library_shows p JOIN podcast_library_members g USING(library_id)
+ WHERE p.show_id=c.targets#>>'{0,podcast_id}' AND p.library_id=c.targets#>>'{0,library_id}' AND g.user_id=c.user_id
+`
+
+const coverDraftAccess = ` JOIN LATERAL (` + coverDraftRole + `) access ON true `
 
 func (s *server) agentCoverDraft(ctx context.Context, db queryable, u user, id string, lock bool) (agentCoverDraft, error) {
 	var c agentCoverDraft
 	var targets []byte
-	query := `SELECT id,user_id,title,suggestion_id,candidate_digest,source_track_id,source_version,provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,evidence,status,version,approved_version,result,revert_values,reverted_at,idempotency_key,created_at,updated_at,
+	query := `SELECT id,user_id,title,upload_asset_id,suggestion_id,candidate_digest,source_track_id,source_version,provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,evidence,status,version,approved_version,result,revert_values,reverted_at,idempotency_key,created_at,updated_at,
     access.role IN ('editor','manager') FROM go_agent_cover_drafts c` + coverDraftAccess + ` WHERE id=$1 AND user_id=$2`
 	if lock {
 		query += " FOR UPDATE OF c"
 	}
-	err := db.QueryRow(ctx, query, id, u.ID).Scan(&c.ID, &c.UserID, &c.Title, &c.SuggestionID, &c.CandidateDigest, &c.SourceTrack, &c.SourceVersion, &c.Provider, &c.Release, &targets, &c.ImagePath, &c.ImageSHA, &c.PreviewDigest, &c.Before, &c.Evidence, &c.Status, &c.Version, &c.Approved, &c.Result, &c.RevertValues, &c.RevertedAt, &c.Idempotency, &c.Created, &c.Updated, &c.CanApply)
+	err := db.QueryRow(ctx, query, id, u.ID).Scan(&c.ID, &c.UserID, &c.Title, &c.UploadAssetID, &c.SuggestionID, &c.CandidateDigest, &c.SourceTrack, &c.SourceVersion, &c.Provider, &c.Release, &targets, &c.ImagePath, &c.ImageSHA, &c.PreviewDigest, &c.Before, &c.Evidence, &c.Status, &c.Version, &c.Approved, &c.Result, &c.RevertValues, &c.RevertedAt, &c.Idempotency, &c.Created, &c.Updated, &c.CanApply)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, failure(404, "draft_not_found")
 	}
 	if err != nil {
 		return c, err
+	}
+	if lock && !c.CanApply {
+		return c, failure(403, "permission_denied")
 	}
 	err = json.Unmarshal(targets, &c.Targets)
 	return c, err
@@ -86,7 +106,9 @@ func (s *server) agentCoverDraft(ctx context.Context, db queryable, u user, id s
 func coverDraftDoc(c agentCoverDraft) object {
 	targets := []object{}
 	for _, target := range c.Targets {
-		targets = append(targets, object{"track_id": target.TrackID, "metadata_version": target.MetadataVersion})
+		if target.TrackID != "" {
+			targets = append(targets, object{"track_id": target.TrackID, "metadata_version": target.MetadataVersion})
+		}
 	}
 	var result any
 	if len(c.Result) > 0 && string(c.Result) != "null" {
@@ -99,67 +121,104 @@ func coverDraftDoc(c agentCoverDraft) object {
 		payload["source_track_id"] = c.SourceTrack
 		payload["source_metadata_version"] = c.SourceVersion
 	}
-	return object{"id": c.ID, "can_apply": c.CanApply, "kind": "cover", "title": c.Title, "payload": payload, "before": c.Before, "evidence": c.Evidence, "status": c.Status, "version": c.Version, "approved_version": c.Approved, "reverted_at": c.RevertedAt, "revertible": c.Status == "applied" && len(c.RevertValues) > 0 && string(c.RevertValues) != "null", "preview_digest": c.PreviewDigest, "result": result, "created_at": c.Created, "updated_at": c.Updated, "trace_id": c.ID}
-}
-func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentReviewPermission(u); err != nil {
-		return err
+	if c.UploadAssetID != "" {
+		first := c.Targets[0]
+		payload = object{"upload_asset_id": c.UploadAssetID, "image_sha256": c.ImageSHA, "library_id": first.LibraryID}
+		switch {
+		case first.BookID != "":
+			payload["book_id"], payload["metadata_version"] = first.BookID, first.MetadataVersion
+		case first.PodcastID != "":
+			payload["podcast_id"], payload["metadata_version"] = first.PodcastID, first.MetadataVersion
+		default:
+			payload["targets"] = targets
+			if first.AlbumID != "" {
+				payload["album_id"] = first.AlbumID
+			}
+		}
 	}
+	revertible := c.Status == "applied" && len(c.RevertValues) > 0 && string(c.RevertValues) != "null"
+	return object{"id": c.ID, "can_apply": c.CanApply, "kind": "cover", "title": c.Title, "payload": payload, "before": c.Before, "evidence": c.Evidence, "status": c.Status, "version": c.Version, "approved_version": c.Approved, "reverted_at": c.RevertedAt, "revertible": revertible, "mcp_revertible": revertible && time.Since(c.Updated) <= 7*24*time.Hour, "preview_digest": c.PreviewDigest, "result": result, "created_at": c.Created, "updated_at": c.Updated, "trace_id": c.ID}
+}
+
+type agentCoverPayload struct {
+	SuggestionID          string                      `json:"suggestion_id"`
+	MetadataVersion       *int                        `json:"metadata_version"`
+	SourceTrackID         string                      `json:"source_track_id"`
+	SourceMetadataVersion int                         `json:"source_metadata_version"`
+	Targets               []agentCoverRequestedTarget `json:"targets"`
+	UploadAssetID         string                      `json:"upload_asset_id"`
+	TrackID               string                      `json:"track_id"`
+	BookID                string                      `json:"book_id"`
+	PodcastID             string                      `json:"podcast_id"`
+	AlbumID               string                      `json:"album_id"`
+	LibraryID             string                      `json:"library_id"`
+}
+
+func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
-		Kind      string          `json:"kind"`
-		LibraryID string          `json:"library_id,omitempty"`
-		Title     string          `json:"title"`
-		Evidence  []agentEvidence `json:"evidence"`
-		Payload   struct {
-			SuggestionID          string                      `json:"suggestion_id"`
-			MetadataVersion       int                         `json:"metadata_version"`
-			SourceTrackID         string                      `json:"source_track_id"`
-			SourceMetadataVersion int                         `json:"source_metadata_version"`
-			Targets               []agentCoverRequestedTarget `json:"targets"`
-		} `json:"payload"`
+		Kind      string            `json:"kind"`
+		LibraryID string            `json:"library_id,omitempty"`
+		Title     string            `json:"title"`
+		Evidence  []agentEvidence   `json:"evidence"`
+		Payload   agentCoverPayload `json:"payload"`
+		Summary   *bool             `json:"summary"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
-		return err
+		return failure(422, "agent_invalid_input")
 	}
+	body.Title = strings.TrimSpace(body.Title)
 	if body.Kind != "cover" || body.Title == "" || len([]rune(body.Title)) > 200 || len(body.Payload.Targets) > 500 {
 		return failure(422, "agent_invalid_input")
 	}
-	if body.LibraryID != "" {
-		r = agentToolLibrary(r, body.LibraryID)
+	if err := validateDraftEvidence(body.Evidence); err != nil {
+		return err
 	}
-	if len(body.Evidence) > 20 {
-		return failure(422, "agent_invalid_input")
-	}
-	for _, evidence := range body.Evidence {
-		test := agentDraftInput{Kind: "playlist", Title: "validation", Payload: agentPlaylistPayload{Name: "validation", TrackIDs: []string{}}, Evidence: []agentEvidence{evidence}}
-		if err := validateDraftInput(&test); err != nil {
-			return err
-		}
-	}
-	if body.Payload.SourceTrackID != "" {
-		if body.Payload.SuggestionID != "" || body.Payload.SourceMetadataVersion < 1 || len(body.Payload.Targets) == 0 {
+	p := body.Payload
+	if p.UploadAssetID != "" {
+		if p.LibraryID != "" && body.LibraryID != "" && p.LibraryID != body.LibraryID {
 			return failure(422, "agent_invalid_input")
 		}
-		doc, err := s.agentPrepareReusedCover(r, u, body.Title, body.Payload.SourceTrackID, body.Payload.SourceMetadataVersion, body.Payload.Targets, body.Evidence)
+		if p.LibraryID == "" {
+			p.LibraryID = body.LibraryID
+		}
+		doc, err := s.agentPrepareUploadedCover(r, u, body.Title, p, body.Evidence)
 		if err != nil {
 			return err
 		}
 		writeJSON(w, 200, doc)
 		return nil
 	}
-	if body.Payload.SuggestionID == "" || body.Payload.MetadataVersion < 1 {
+	if p.TrackID != "" || p.BookID != "" || p.PodcastID != "" || p.AlbumID != "" || p.LibraryID != "" {
+		return failure(422, "agent_invalid_input")
+	}
+	if err := agentReviewPermission(u); err != nil {
+		return err
+	}
+	r = agentToolLibrary(r, body.LibraryID)
+	if p.SourceTrackID != "" {
+		if p.SuggestionID != "" || p.MetadataVersion != nil || p.SourceMetadataVersion < 1 || len(p.Targets) == 0 {
+			return failure(422, "agent_invalid_input")
+		}
+		doc, err := s.agentPrepareReusedCover(r, u, body.Title, p.SourceTrackID, p.SourceMetadataVersion, p.Targets, body.Evidence)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, doc)
+		return nil
+	}
+	if p.SuggestionID == "" || p.SourceMetadataVersion != 0 || p.MetadataVersion == nil || *p.MetadataVersion < 1 {
 		return failure(422, "agent_invalid_input")
 	}
 	ctx := r.Context()
-	candidate, err := s.loadProviderCover(ctx, r, u, body.Payload.SuggestionID)
+	candidate, err := s.loadProviderCover(ctx, r, u, p.SuggestionID)
 	if err != nil {
 		return err
 	}
-	if candidate.Version != body.Payload.MetadataVersion {
+	if candidate.Version != *p.MetadataVersion {
 		return failure(409, "metadata_version_conflict")
 	}
-	if len(body.Payload.Targets) == 0 {
-		body.Payload.Targets = append(body.Payload.Targets, agentCoverRequestedTarget{candidate.Track, candidate.Version})
+	if len(p.Targets) == 0 {
+		p.Targets = append(p.Targets, agentCoverRequestedTarget{candidate.Track, candidate.Version})
 	}
 	source, err := findTrack(ctx, s.db, catalogArgs(r, u), candidate.Track)
 	if err != nil {
@@ -178,7 +237,7 @@ func (s *server) agentPrepareCoverDraft(w http.ResponseWriter, r *http.Request, 
 	}
 	targets := []agentCoverTarget{}
 	seen := map[string]bool{}
-	for _, target := range body.Payload.Targets {
+	for _, target := range p.Targets {
 		if target.TrackID == "" || target.MetadataVersion < 1 || seen[target.TrackID] {
 			return failure(422, "agent_invalid_input")
 		}
@@ -237,16 +296,21 @@ func (s *server) agentSaveCoverDraft(ctx context.Context, u user, title string, 
 	}
 	sum := sha256.Sum256(image)
 	imageSHA := hex.EncodeToString(sum[:])
-	id, err := agentID()
-	if err != nil {
-		return nil, err
-	}
 	for i := range targets {
 		if err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM music_cover_overrides WHERE track_id=$1)`, targets[i].TrackID).Scan(&targets[i].HadOverride); err != nil {
 			return nil, err
 		}
 	}
-	rawTargets, err := json.Marshal(targets)
+	d := agentCoverDraft{Title: title, SuggestionID: candidate.ID, CandidateDigest: candidateDigest, SourceTrack: candidate.Track, SourceVersion: candidate.Version, Provider: candidate.Provider, Release: candidate.Release, Targets: targets, ImagePath: path, ImageSHA: imageSHA}
+	return s.agentStoreCoverDraft(ctx, u, d, before, suppliedEvidence...)
+}
+
+func (s *server) agentStoreCoverDraft(ctx context.Context, u user, d agentCoverDraft, before object, suppliedEvidence ...[]agentEvidence) (object, error) {
+	id, err := agentID()
+	if err != nil {
+		return nil, err
+	}
+	rawTargets, err := json.Marshal(d.Targets)
 	if err != nil {
 		return nil, err
 	}
@@ -259,18 +323,18 @@ func (s *server) agentSaveCoverDraft(ctx context.Context, u user, title string, 
 		evidence = suppliedEvidence[0]
 	}
 	rawEvidence, _ := json.Marshal(evidence)
-	digest := coverPreviewDigest(candidate.ID, candidateDigest, candidate.Version, imageSHA, targets)
+	digest := coverPreviewDigest(cmp.Or(d.SuggestionID, d.UploadAssetID), d.CandidateDigest, d.SourceVersion, d.ImageSHA, d.Targets)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO go_agent_cover_drafts(id,user_id,title,suggestion_id,candidate_digest,source_track_id,source_version,provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,evidence) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, id, u.ID, title, candidate.ID, candidateDigest, candidate.Track, candidate.Version, candidate.Provider, candidate.Release, rawTargets, path, imageSHA, digest, rawBefore, rawEvidence)
+	_, err = tx.Exec(ctx, `INSERT INTO go_agent_cover_drafts(id,user_id,title,suggestion_id,candidate_digest,source_track_id,source_version,provider,release_id,targets,image_path,image_sha256,preview_digest,before_values,evidence,upload_asset_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, id, u.ID, d.Title, d.SuggestionID, d.CandidateDigest, d.SourceTrack, d.SourceVersion, d.Provider, d.Release, rawTargets, d.ImagePath, d.ImageSHA, digest, rawBefore, rawEvidence, d.UploadAssetID)
 	if err != nil {
 		return nil, err
 	}
 	if ctx.Value(agentCoverPatchContext{}) == nil {
-		if err = agentNotify(ctx, tx, u.ID, "draft.pending", "草案待确认", title, &id, false); err != nil {
+		if err = agentNotify(ctx, tx, u.ID, "draft.pending", "草案待确认", d.Title, &id, false); err != nil {
 			return nil, err
 		}
 	}
@@ -284,15 +348,17 @@ func (s *server) agentSaveCoverDraft(ctx context.Context, u user, title string, 
 	return coverDraftDoc(draft), nil
 }
 func (s *server) agentCoverPreview(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentReviewPermission(u); err != nil {
-		return err
-	}
 	draft, err := s.agentCoverDraft(r.Context(), s.db, u, r.PathValue("draft"), false)
 	if err != nil {
 		return err
 	}
-	if _, err = findTrack(r.Context(), s.db, catalogArgs(r, u), draft.SourceTrack); err != nil {
-		return err
+	if !draft.CanApply {
+		return failure(403, "permission_denied")
+	}
+	if draft.SourceTrack != "" && draft.UploadAssetID == "" {
+		if _, err = findTrack(r.Context(), s.db, catalogArgs(r, u), draft.SourceTrack); err != nil {
+			return err
+		}
 	}
 	data, err := s.media.ReadFile(draft.ImagePath)
 	if err != nil {
@@ -313,6 +379,12 @@ func (s *server) agentValidateCover(ctx context.Context, tx pgx.Tx, catalog []an
 func (s *server) validateCoverTargets(ctx context.Context, tx pgx.Tx, catalog []any, draft agentCoverDraft, lookup lookupDraftTrack) (providerCoverSuggestion, error) {
 	if draft.Status != "pending" && draft.Status != "approved" {
 		return providerCoverSuggestion{}, failure(409, "cover_candidate_changed")
+	}
+	if _, err := s.verifiedCoverImage(draft.ImagePath, draft.ImageSHA); err != nil {
+		return providerCoverSuggestion{}, err
+	}
+	if draft.UploadAssetID != "" {
+		return providerCoverSuggestion{}, validateUploadedCover(ctx, tx, draft, catalog[2].(string))
 	}
 	source, err := findTrack(ctx, tx, catalog, draft.SourceTrack)
 	if err != nil {
@@ -362,14 +434,6 @@ func (s *server) validateCoverTargets(ctx context.Context, tx pgx.Tx, catalog []
 			return providerCoverSuggestion{}, failure(409, "metadata_version_conflict")
 		}
 	}
-	image, err := s.media.ReadFile(draft.ImagePath)
-	if err != nil {
-		return providerCoverSuggestion{}, failure(409, "cover_candidate_changed")
-	}
-	sum := sha256.Sum256(image)
-	if hex.EncodeToString(sum[:]) != draft.ImageSHA {
-		return providerCoverSuggestion{}, failure(409, "cover_candidate_changed")
-	}
 	return providerCoverSuggestion{ID: draft.SuggestionID, Track: draft.SourceTrack, Provider: draft.Provider, Release: draft.Release, Version: draft.SourceVersion}, nil
 }
 func sameOptionalString(a, b *string) bool {
@@ -379,23 +443,81 @@ func sameOptionalString(a, b *string) bool {
 	return *a == *b
 }
 func (s *server) agentApplyCover(ctx context.Context, tx pgx.Tx, draft agentCoverDraft, candidate providerCoverSuggestion, metadataUpdated map[string]bool, notificationRead bool) error {
+	first := draft.Targets[0]
+	path := draft.ImagePath
+	result := object{"application_mode": "manual"}
+	var ids []string
+	if first.TrackID != "" {
+		if err := applyTrackCovers(ctx, tx, draft, candidate, metadataUpdated); err != nil {
+			return err
+		}
+		ids = coverTargetIDs(draft.Targets)
+		result["track_ids"] = ids
+	} else {
+		if first.BookID != "" {
+			data, err := s.verifiedCoverImage(draft.ImagePath, draft.ImageSHA)
+			if err != nil {
+				return err
+			}
+			path, err = s.saveBookCover(ctx, first.LibraryID, data)
+			if err != nil {
+				return err
+			}
+			ids = []string{first.BookID}
+			result["book_id"] = first.BookID
+		} else {
+			ids = []string{first.PodcastID}
+			result["podcast_id"] = first.PodcastID
+		}
+		if err := updateMediaCover(ctx, tx, draft.UserID, first, &path); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO go_agent_draft_audit(user_id,draft_id,action,object_id) SELECT $1,$2,'apply',unnest($3::text[])`, draft.UserID, draft.ID, ids); err != nil {
+		return err
+	}
+	var revert any
+	if len(metadataUpdated) == 0 {
+		raw, err := json.Marshal(object{"kind": "cover", "targets": draft.Targets, "applied_path": path})
+		if err != nil {
+			return err
+		}
+		revert = raw
+	}
+	_, err := tx.Exec(ctx, `UPDATE go_agent_cover_drafts SET status='applied',approved_version=version,updated_at=now(),result=$2,revert_values=$3 WHERE id=$1`, draft.ID, result, revert)
+	if err != nil {
+		return err
+	}
+	if err = agentSettleDraftNotification(ctx, tx, draft.UserID, draft.ID); err != nil {
+		return err
+	}
+	return agentNotify(ctx, tx, draft.UserID, "draft.applied", "草案已应用", draft.Title, &draft.ID, notificationRead)
+}
+func applyTrackCovers(ctx context.Context, tx pgx.Tx, draft agentCoverDraft, candidate providerCoverSuggestion, metadataUpdated map[string]bool) error {
 	for _, target := range draft.Targets {
 		version := target.MetadataVersion
 		if metadataUpdated[target.TrackID] {
 			version++
 		}
-		if draft.Provider == "album_track" {
-			var current int
-			if err := tx.QueryRow(ctx, `SELECT coalesce(m.version,1) FROM tracks t LEFT JOIN music_metadata m ON m.track_id=t.id WHERE t.id=$1 FOR UPDATE OF t`, target.TrackID).Scan(&current); err != nil {
-				return err
-			}
-			if current != version {
-				return failure(409, "metadata_version_conflict")
+		if draft.Provider == "album_track" || draft.UploadAssetID != "" {
+			// Uploaded targets were locked as one set by validateUploadedCover.
+			if draft.UploadAssetID == "" {
+				var current int
+				if err := tx.QueryRow(ctx, `SELECT coalesce(m.version,1) FROM tracks t LEFT JOIN music_metadata m ON m.track_id=t.id WHERE t.id=$1 FOR UPDATE OF t`, target.TrackID).Scan(&current); err != nil {
+					return err
+				}
+				if current != version {
+					return failure(409, "metadata_version_conflict")
+				}
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO music_cover_overrides(track_id,original_path,original_source,original_has_cover) SELECT id,cover_path,metadata->>'cover_source',coalesce((metadata->>'has_cover')::boolean,false) FROM tracks WHERE id=$1 ON CONFLICT(track_id) DO NOTHING`, target.TrackID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE tracks SET cover_path=$2,metadata=metadata||'{"cover_source":"album_track","has_cover":true}'::jsonb WHERE id=$1`, target.TrackID, draft.ImagePath); err != nil {
+			source := "album_track"
+			if draft.UploadAssetID != "" {
+				source = "user"
+			}
+			if _, err := tx.Exec(ctx, `UPDATE tracks SET cover_path=$2,metadata=metadata||jsonb_build_object('cover_source',$3::text,'has_cover',true) WHERE id=$1`, target.TrackID, draft.ImagePath, source); err != nil {
 				return err
 			}
 		} else if err := setProviderCover(ctx, tx, target.TrackID, version, candidate, draft.ImagePath); err != nil {
@@ -408,23 +530,9 @@ func (s *server) agentApplyCover(ctx context.Context, tx pgx.Tx, draft agentCove
 			}
 		}
 	}
-	var revert any
-	if len(metadataUpdated) == 0 {
-		raw, err := json.Marshal(object{"kind": "cover", "targets": draft.Targets, "applied_path": draft.ImagePath})
-		if err != nil {
-			return err
-		}
-		revert = raw
-	}
-	_, err := tx.Exec(ctx, `UPDATE go_agent_cover_drafts SET status='applied',approved_version=version,updated_at=now(),result=jsonb_build_object('track_ids',$2::text[],'application_mode','manual'),revert_values=$3 WHERE id=$1`, draft.ID, coverTargetIDs(draft.Targets), revert)
-	if err != nil {
-		return err
-	}
-	if err = agentSettleDraftNotification(ctx, tx, draft.UserID, draft.ID); err != nil {
-		return err
-	}
-	return agentNotify(ctx, tx, draft.UserID, "draft.applied", "草案已应用", draft.Title, &draft.ID, notificationRead)
+	return nil
 }
+
 func coverTargetIDs(targets []agentCoverTarget) []string {
 	ids := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -433,9 +541,6 @@ func coverTargetIDs(targets []agentCoverTarget) []string {
 	return ids
 }
 func (s *server) agentAcceptCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentReviewPermission(u); err != nil {
-		return err
-	}
 	var body struct {
 		Version        int    `json:"version"`
 		IdempotencyKey string `json:"idempotency_key"`
@@ -444,7 +549,7 @@ func (s *server) agentAcceptCoverDraft(w http.ResponseWriter, r *http.Request, u
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if body.Version < 1 || len(body.IdempotencyKey) < 8 || len(body.IdempotencyKey) > 128 {
+	if body.Version < 1 || !validDraftKey(body.IdempotencyKey) {
 		return failure(422, "agent_invalid_input")
 	}
 	ctx := r.Context()
@@ -510,6 +615,9 @@ func (s *server) agentAcceptCoverDraft(w http.ResponseWriter, r *http.Request, u
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	if id := draft.Targets[0].BookID; id != "" {
+		s.exportChangedBook(r, id)
+	}
 	saved, err := s.agentCoverDraft(ctx, s.db, u, draft.ID, false)
 	if err != nil {
 		return err
@@ -519,9 +627,6 @@ func (s *server) agentAcceptCoverDraft(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *server) agentRevertCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentReviewPermission(u); err != nil {
-		return err
-	}
 	var body struct {
 		Version int `json:"version"`
 	}
@@ -543,6 +648,9 @@ func (s *server) agentRevertCoverDraft(w http.ResponseWriter, r *http.Request, u
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
+	}
+	if id := draft.Targets[0].BookID; id != "" {
+		s.exportChangedBook(r, id)
 	}
 	saved, err := s.agentCoverDraft(ctx, s.db, u, draft.ID, false)
 	if err != nil {
@@ -577,8 +685,41 @@ func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Req
 	if snapshot.Kind != "cover" {
 		return failure(409, "draft_not_revertible")
 	}
-	for _, target := range snapshot.Targets {
-		track, findErr := findEditableTrack(ctx, tx, catalogArgs(r, u), target.TrackID)
+	if len(snapshot.Targets) == 0 {
+		return failure(409, "draft_not_revertible")
+	}
+	if first := snapshot.Targets[0]; first.TrackID == "" {
+		err = s.revertMediaCover(ctx, tx, u, draft.ID, first, snapshot.AppliedPath, alias)
+	} else {
+		err = s.revertTrackCovers(ctx, tx, r, u, draft.ID, snapshot.Targets, snapshot.AppliedPath, alias)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE go_agent_cover_drafts SET status='reverted',version=version+1,reverted_at=now(),revert_values=NULL,updated_at=now() WHERE id=$1`, draft.ID)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type IN ('draft.pending','draft.applied')`, u.ID, draft.ID); err != nil {
+		return err
+	}
+	if err = agentNotify(ctx, tx, u.ID, "draft.reverted", "草案已撤销", draft.Title, &draft.ID, true); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *server) revertTrackCovers(ctx context.Context, tx pgx.Tx, r *http.Request, u user, draftID string, targets []agentCoverTarget, appliedPath string, alias map[string]agentRevertAlias) error {
+	var err error
+	for _, target := range targets {
+		args := catalogArgs(r, u)
+		if target.LibraryID != "" {
+			if scope := selectedLibrary(r); scope != "" && scope != target.LibraryID {
+				return failure(404, "track_not_found")
+			}
+			args[2] = target.LibraryID
+		}
+		track, findErr := findEditableTrack(ctx, tx, args, target.TrackID)
 		if findErr != nil {
 			return findErr
 		}
@@ -595,7 +736,7 @@ func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Req
 			}
 			logical = entry.logical
 		}
-		if logical != expected || track.CoverPath == nil || *track.CoverPath != snapshot.AppliedPath {
+		if logical != expected || track.CoverPath == nil || *track.CoverPath != appliedPath {
 			return agentRevertConflict{ObjectID: target.TrackID, Reason: "version_conflict", Expected: expected, Current: &logical}
 		}
 		if target.CoverPath != nil {
@@ -604,7 +745,7 @@ func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Req
 			}
 		}
 	}
-	for _, target := range snapshot.Targets {
+	for _, target := range targets {
 		source := target.CoverSource
 		if len(source) == 0 {
 			source = json.RawMessage(`null`)
@@ -623,27 +764,14 @@ func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Req
 			return err
 		}
 		alias["metadata:"+target.TrackID] = agentRevertAlias{logical: target.MetadataVersion, physical: version}
-		if _, err = tx.Exec(ctx, `INSERT INTO go_agent_draft_audit(user_id,draft_id,action,object_id) VALUES($1,$2,'revert',$3)`, u.ID, draft.ID, target.TrackID); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO go_agent_draft_audit(user_id,draft_id,action,object_id) VALUES($1,$2,'revert',$3)`, u.ID, draftID, target.TrackID); err != nil {
 			return err
 		}
-	}
-	_, err = tx.Exec(ctx, `UPDATE go_agent_cover_drafts SET status='reverted',version=version+1,reverted_at=now(),revert_values=NULL,updated_at=now() WHERE id=$1`, draft.ID)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type IN ('draft.pending','draft.applied')`, u.ID, draft.ID); err != nil {
-		return err
-	}
-	if err = agentNotify(ctx, tx, u.ID, "draft.reverted", "草案已撤销", draft.Title, &draft.ID, true); err != nil {
-		return err
 	}
 	return nil
 }
 
 func (s *server) agentRejectCoverDraft(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := agentReviewPermission(u); err != nil {
-		return err
-	}
 	var body struct {
 		Version int `json:"version"`
 	}

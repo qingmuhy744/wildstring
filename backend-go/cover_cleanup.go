@@ -26,6 +26,9 @@ func (s *server) runCoverCleanup(ctx context.Context) {
 		if err := s.pruneCoverCache(ctx, now, coverCacheLimit); err != nil && ctx.Err() == nil {
 			log.Printf("cover thumbnail cleanup: %v", err)
 		}
+		if err := s.pruneCoverUploads(ctx, now); err != nil && ctx.Err() == nil {
+			log.Printf("cover upload cleanup: %v", err)
+		}
 		if err := s.pruneProviderCovers(ctx, now); err != nil && ctx.Err() == nil {
 			log.Printf("provider cover cleanup: %v", err)
 		}
@@ -85,6 +88,7 @@ const providerCoverReferences = `WITH draft_snapshots(snapshot) AS (
 ), paths(path) AS (
  SELECT cover_path FROM tracks
  UNION ALL SELECT original_path FROM music_cover_overrides
+ UNION ALL SELECT cover_path FROM podcast_library_shows
  UNION ALL SELECT snapshot#>>'{cover,path}' FROM track_edit_history h
    CROSS JOIN LATERAL (VALUES(h.before_state),(h.after_state)) states(snapshot)
    WHERE h.action='track_metadata'

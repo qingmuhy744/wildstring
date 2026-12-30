@@ -47,7 +47,7 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/podcasts/resume-mode", s.protected(s.savePodcastResume))
 }
 
-const showCoverField = `'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' OR s.itunes_id IS NOT NULL OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=s.id) THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END`
+const showCoverField = `'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' OR s.itunes_id IS NOT NULL OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=s.id) OR EXISTS(SELECT FROM podcast_library_shows m JOIN podcast_library_members g USING(library_id) WHERE m.show_id=s.id AND g.user_id=$1 AND m.cover_path IS NOT NULL) THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END`
 
 const showDocuments = showFields + " AND g.user_id IS NOT NULL" + showDetails
 const showFields = `SELECT (s.metadata - 'upstream_cover' - 'description_override' - 'title_override') || jsonb_build_object('id',s.id,'title',s.title,
@@ -80,7 +80,7 @@ const episodePlaybackFields = `
 	'id',e.id,'podcast_id',e.show_id,'position_seconds',coalesce(p.position_seconds,0),
 	'progress_version',coalesce(p.version,0),'completed',coalesce(p.completed,false),'favorite',f.user_id IS NOT NULL,
 	'favorited',f.user_id IS NOT NULL,'loved',f.user_id IS NOT NULL,'favorited_at',f.created_at,
-	'podcast_title',p_show.title,'author',p_show.metadata->>'author','cover_url',CASE WHEN coalesce(p_show.metadata->>'upstream_cover','')<>'' OR p_show.itunes_id IS NOT NULL OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=p_show.id) THEN '/api/v1/podcasts/'||p_show.id||'/cover' ELSE '' END,'last_listened_at',p.updated_at)`
+	'podcast_title',p_show.title,'author',p_show.metadata->>'author','cover_url',CASE WHEN coalesce(p_show.metadata->>'upstream_cover','')<>'' OR p_show.itunes_id IS NOT NULL OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=p_show.id) OR EXISTS(SELECT FROM podcast_library_shows m JOIN podcast_library_members g USING(library_id) WHERE m.show_id=p_show.id AND g.user_id=$1 AND m.cover_path IS NOT NULL) THEN '/api/v1/podcasts/'||p_show.id||'/cover' ELSE '' END,'last_listened_at',p.updated_at)`
 
 const episodePlaybackJoins = `
 	FROM podcast_episodes e JOIN podcast_shows p_show ON p_show.id=e.show_id LEFT JOIN podcast_progress p ON p.episode_id=e.id AND p.user_id=$1

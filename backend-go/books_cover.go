@@ -62,97 +62,10 @@ func (s *server) searchBookText(w http.ResponseWriter, r *http.Request, u user) 
 	writeJSON(w, 200, object{"items": items})
 	return nil
 }
-func (s *server) uploadBookCover(w http.ResponseWriter, r *http.Request, u user) error {
-	if err := s.requireBookAccess(r, u, "edit"); err != nil {
-		return err
-	}
-	id := r.PathValue("book")
-	r.Body = http.MaxBytesReader(w, r.Body, 9<<20)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		return failure(422, "invalid_request")
-	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		return failure(422, "invalid_request")
-	}
-	defer file.Close()
-	ext := strings.ToLower(filepath.Ext(header.Filename))
-	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
-		return failure(422, "book_image_invalid")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, 8<<20+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > 8<<20 {
-		return failure(413, "cover_too_large")
-	}
-	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 24_000_000 || (kind != "jpeg" && kind != "png" && kind != "webp") {
-		return failure(422, "book_image_invalid")
-	}
-	imageData, err := normalizeBookImage(data, 24_000_000)
-	if err != nil {
-		return failure(422, "book_image_invalid")
-	}
-	var library string
-	var old *string
-	if err = s.db.QueryRow(r.Context(), `SELECT library_id,cover_path FROM books WHERE id=$1`, id).Scan(&library, &old); err != nil {
-		return err
-	}
-	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
-	if err != nil {
-		return err
-	}
-	defer closeStorage()
-	dir := "books/" + library + "/covers"
-	if err = storage.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	sum := sha256.Sum256(imageData)
-	name := dir + "/" + hex.EncodeToString(sum[:]) + ".jpg"
-	out, err := storage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err == nil {
-		_, writeErr := out.Write(imageData)
-		closeErr := out.Close()
-		if err = errors.Join(writeErr, closeErr); err != nil {
-			_ = storage.Remove(name)
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	tx, err := s.db.Begin(r.Context())
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(r.Context())
-	if _, err = tx.Exec(r.Context(), `UPDATE books SET cover_path=$2 WHERE id=$1`, id, name); err != nil {
-		return err
-	}
-	var previous string
-	if old != nil {
-		previous = filepath.Base(*old)
-	}
-	if err = auditSharing(r.Context(), tx, u, "book", library, "cover", id, object{"before": previous, "after": filepath.Base(name)}); err != nil {
-		return err
-	}
-	if err = tx.Commit(r.Context()); err != nil {
-		return err
-	}
-	if old != nil && *old != name {
-		s.removeUnusedBookCover(r, library, *old)
-	}
-	s.exportChangedBook(r, id)
-	writeJSON(w, 200, object{"id": id})
-	return nil
-}
 func (s *server) removeUnusedBookCover(r *http.Request, library, name string) {
 	var exists bool
-	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM books WHERE cover_path=$1)`, name).Scan(&exists); err == nil && !exists {
+	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM books WHERE cover_path=$1)
+ OR EXISTS(SELECT FROM go_agent_cover_drafts WHERE status='applied' AND revert_values#>>'{targets,0,cover_path}'=$1)`, name).Scan(&exists); err == nil && !exists {
 		storage, closeStorage, e := s.bookStorageRoot(r.Context(), library)
 		if e == nil {
 			defer closeStorage()
@@ -172,6 +85,15 @@ func (s *server) bookCover(w http.ResponseWriter, r *http.Request, u user) error
 	if err != nil {
 		return err
 	}
+	bearer := r.Header.Get("Authorization") != ""
+	if bearer {
+		if target := selectedLibrary(r); target != "" && target != library {
+			return failure(404, "book_not_found")
+		}
+		if err := s.requireBookAccess(r, u, "edit"); err != nil {
+			return err
+		}
+	}
 	if cover == nil {
 		return failure(404, "book_cover_not_found")
 	}
@@ -188,6 +110,15 @@ func (s *server) bookCover(w http.ResponseWriter, r *http.Request, u user) error
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return failure(404, "book_cover_not_found")
+	}
+	if bearer {
+		imageBytes, err := s.coverThumbnail(r.Context(), f, coverFileKey(f.Name(), info, 320), 320)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, err = w.Write(imageBytes)
+		return err
 	}
 	setPrivateJPEGHeaders(w, `W/"`+coverFileKey(f.Name(), info, 0)+`"`, coverCacheControl)
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)

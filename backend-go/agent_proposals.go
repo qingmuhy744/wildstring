@@ -165,6 +165,9 @@ func (s *server) createAgentProposal(r *http.Request, u user, raw json.RawMessag
 		if err != nil {
 			return nil, "", err
 		}
+		if observed != nil && !observed[album.Album] {
+			return nil, "", failure(422, "agent_album_not_observed")
+		}
 		state, err = currentDraftAlbum(ctx, tx, u, library, album.Album)
 		if err != nil {
 			return nil, "", err
@@ -278,6 +281,12 @@ func summarizeAgentDraft(draft map[string]any) {
 		case "book_curation_batch":
 			draft["book_count"] = len(items)
 		case "cover":
+			if payload["book_id"] != nil {
+				draft["book_count"] = 1
+			}
+			if payload["podcast_id"] != nil {
+				draft["podcast_count"] = 1
+			}
 			if targets, ok := payload["targets"].([]any); ok {
 				draft["track_count"] = len(targets)
 			}

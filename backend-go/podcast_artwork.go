@@ -152,15 +152,26 @@ const showArtworkQuery = `SELECT p.id,coalesce(p.metadata->>'upstream_cover','')
 func (s *server) programmeCover(w http.ResponseWriter, r *http.Request, u user) error {
 	var source showArtworkSource
 	var saved []byte
-	err := s.db.QueryRow(r.Context(), showArtworkQuery+`,c.image
+	var custom *string
+	err := s.db.QueryRow(r.Context(), showArtworkQuery+`,c.image,
+        (SELECT m.cover_path FROM podcast_library_shows m JOIN podcast_library_members g USING(library_id)
+        WHERE m.show_id=p.id AND g.user_id=$2 AND m.cover_path IS NOT NULL AND ($3='' OR m.library_id=$3)
+        ORDER BY g.displayed DESC,m.library_id LIMIT 1)
         FROM podcast_shows p LEFT JOIN podcast_show_artwork c ON c.show_id=p.id WHERE p.id=$1
-        AND EXISTS(SELECT FROM podcast_visible_access a WHERE a.show_id=p.id AND a.user_id=$2)`,
-		r.PathValue("show"), u.ID).Scan(&source.id, &source.cover, &source.feed, &source.itunes, &saved)
+        AND EXISTS(SELECT FROM podcast_library_shows m JOIN podcast_library_members g USING(library_id)
+         WHERE m.show_id=p.id AND g.user_id=$2 AND ($3='' OR m.library_id=$3))`,
+		r.PathValue("show"), u.ID, r.URL.Query().Get("library_id")).Scan(&source.id, &source.cover, &source.feed, &source.itunes, &saved, &custom)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "podcast_artwork_not_found")
 	}
 	if err != nil {
 		return err
+	}
+	if custom != nil {
+		saved, err = s.media.ReadFile(*custom)
+		if err != nil {
+			return failure(404, "podcast_artwork_not_found")
+		}
 	}
 	// Even an out-of-date image is immediately usable without internet.
 	if len(saved) == 0 {

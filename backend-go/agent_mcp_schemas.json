@@ -1300,72 +1300,105 @@
               "const": "cover"
             },
             "payload": {
-              "additionalProperties": false,
+              "type": "object",
               "oneOf": [
                 {
+                  "additionalProperties": false,
+                  "properties": {
+                    "suggestion_id": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "metadata_version": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "targets": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "$ref": "#/$defs/CoverTarget"
+                          },
+                          "maxItems": 500,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
                   "required": [
                     "suggestion_id",
                     "metadata_version"
-                  ]
+                  ],
+                  "type": "object"
                 },
                 {
+                  "additionalProperties": false,
+                  "properties": {
+                    "source_track_id": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "source_metadata_version": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "targets": {
+                      "items": {
+                        "$ref": "#/$defs/CoverTarget"
+                      },
+                      "maxItems": 500,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
                   "required": [
                     "source_track_id",
                     "source_metadata_version",
                     "targets"
-                  ]
-                }
-              ],
-              "properties": {
-                "metadata_version": {
-                  "anyOf": [
-                    {
-                      "minimum": 1,
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  ],
+                  "type": "object"
                 },
-                "source_metadata_version": {
-                  "anyOf": [
-                    {
-                      "minimum": 1,
-                      "type": "integer"
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "upload_asset_id": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string",
+                      "description": "本人通过 POST /api/v1/agent/uploads/cover 上传的临时封面 ID。仅传一个目标，省略版本时由服务端锁定。"
                     },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "source_track_id": {
-                  "anyOf": [
-                    {
+                    "library_id": {
                       "maxLength": 128,
                       "minLength": 1,
                       "type": "string"
                     },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "suggestion_id": {
-                  "anyOf": [
-                    {
+                    "track_id": {
                       "maxLength": 128,
                       "minLength": 1,
                       "type": "string"
                     },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "targets": {
-                  "anyOf": [
-                    {
+                    "album_id": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "book_id": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "podcast_id": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "targets": {
                       "items": {
                         "$ref": "#/$defs/CoverTarget"
                       },
@@ -1373,13 +1406,54 @@
                       "minItems": 1,
                       "type": "array"
                     },
+                    "metadata_version": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "upload_asset_id"
+                  ],
+                  "type": "object",
+                  "oneOf": [
                     {
-                      "type": "null"
+                      "required": [
+                        "track_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "album_id"
+                      ],
+                      "not": {
+                        "required": [
+                          "metadata_version"
+                        ]
+                      }
+                    },
+                    {
+                      "required": [
+                        "book_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "podcast_id"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "targets"
+                      ],
+                      "not": {
+                        "required": [
+                          "metadata_version"
+                        ]
+                      }
                     }
                   ]
                 }
-              },
-              "type": "object"
+              ]
             }
           },
           "required": [

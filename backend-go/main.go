@@ -150,6 +150,12 @@ func goMediaDir(dataDir string) string {
 }
 
 func run() error {
+	if filepath.Base(os.Args[0]) == "ws" {
+		return runWS(os.Args[1:], os.Stdout, os.Stderr)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "ws" {
+		return runWS(os.Args[2:], os.Stdout, os.Stderr)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "mcp-stdio" {
 		return mcpStdio(os.Stdin, os.Stdout)
 	}
@@ -228,7 +234,7 @@ func run() error {
 		return err
 	}
 	if len(os.Args) != 1 {
-		return errors.New("usage: wildstring-go [mcp-stdio | healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE | import-sqlite --sqlite PATH --data-dir DIR]")
+		return errors.New("usage: wildstring-go [ws COMMAND | mcp-stdio | healthcheck --url URL | seed-preview | import-music LIBRARY SOURCE | import-sqlite --sqlite PATH --data-dir DIR]")
 	}
 	if err := os.MkdirAll(mediaDir, 0700); err != nil {
 		return err
@@ -359,6 +365,36 @@ func main() {
 
 type actorHandler func(http.ResponseWriter, *http.Request, user) error
 
+// Only explicitly registered media routes may accept an upload credential.
+// An invalid bearer never falls back to a browser session.
+func (s *server) mediaUpload(handler actorHandler) http.HandlerFunc {
+	session := s.protected(handler)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			session(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		u, err := s.agentIdentity(r)
+		if err == nil {
+			err = s.agentRequireScope(r, u, "media:upload")
+		}
+		if err == nil && selectedLibrary(r) == "all" {
+			err = failure(422, "invalid_library_id")
+		}
+		if err == nil {
+			err = handler(w, r, u)
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if r.Method == http.MethodPost && isCatalogMutationPath(r.URL.Path) {
+			s.invalidateCatalogCache()
+		}
+	}
+}
+
 func (s *server) protected(handler actorHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -465,7 +501,7 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("HEAD /api/v1/tracks/{track}/stream", s.protected(s.stream))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/playback", s.protected(s.playback))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/lyrics", s.protected(s.lyrics))
-	mux.HandleFunc("GET /api/v1/tracks/{track}/cover", s.protected(s.cover))
+	mux.HandleFunc("GET /api/v1/tracks/{track}/cover", s.mediaUpload(s.cover))
 	mux.HandleFunc("GET /api/v1/albums", s.protected(s.albums))
 	mux.HandleFunc("GET /api/v1/albums/{album}", s.protected(s.album))
 	mux.HandleFunc("GET /api/v1/albums/{album}/tracks", s.protected(s.tracks))

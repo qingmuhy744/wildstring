@@ -109,6 +109,7 @@ func (s *server) agentNotifications(w http.ResponseWriter, r *http.Request, u us
 	if err != nil {
 		return err
 	}
+	clause += " AND (c.id IS NULL OR EXISTS (" + coverDraftRole + "))"
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -117,7 +118,7 @@ func (s *server) agentNotifications(w http.ResponseWriter, r *http.Request, u us
 	defer tx.Rollback(ctx)
 	var unread, total int
 	var high int64
-	err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE read_at IS NULL),coalesce(max(changed_seq),0),count(*) FILTER(WHERE $2::boolean=false OR changed_seq>$3) FROM go_agent_notifications n LEFT JOIN go_agent_drafts d ON d.id=n.draft_id AND d.user_id=n.user_id WHERE n.user_id=$1 AND `+clause, u.ID, cursor != "", since).Scan(&unread, &high, &total)
+	err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE read_at IS NULL),coalesce(max(changed_seq),0),count(*) FILTER(WHERE $2::boolean=false OR changed_seq>$3) FROM go_agent_notifications n LEFT JOIN go_agent_drafts d ON d.id=n.draft_id AND d.user_id=n.user_id LEFT JOIN go_agent_cover_drafts c ON c.id=n.draft_id AND c.user_id=n.user_id WHERE n.user_id=$1 AND `+clause, u.ID, cursor != "", since).Scan(&unread, &high, &total)
 	if err != nil {
 		return err
 	}
