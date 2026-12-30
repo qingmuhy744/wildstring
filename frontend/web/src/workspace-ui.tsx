@@ -138,6 +138,27 @@ export function WorkspaceHeader({
     </header>
   );
 }
+
+// The outer frame is identical for empty and populated history. Wait for the
+// first response before placing controls that depend on the number of columns.
+export function AssistantLoading() {
+  const { t } = useTranslation();
+  return (
+    <section
+      className="workspace-page assistant-page"
+      aria-label={t('assistant.aria')}
+      aria-busy="true"
+    >
+      <WorkspaceHeader title={t('assistant.aria')} />
+      <div className="workspace-two-column assistant-workspace no-sessions">
+        <div className="workspace-empty-guide muted" role="status">
+          {t('common.loading')}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function WorkspaceNotice({
   error,
   notice,

@@ -18,6 +18,52 @@ const list = (items: unknown[], extra = {}) => ({
   ...extra,
 });
 
+test('从离线音乐进入助手，历史返回时输入框与模型不换位', async ({ page }) => {
+  await fixture(page);
+  await login(page);
+  const history = [{ id: 'entry', title: '测试对话', created_at: now, updated_at: now }];
+  const measure = () =>
+    page.evaluate(() => {
+      const edges = (selector: string) => {
+        const rect = document.querySelector(selector)?.getBoundingClientRect();
+        return rect && [rect.left, rect.top, rect.right, rect.bottom];
+      };
+      return {
+        frame: edges('.assistant-workspace'),
+        composer: edges('.assistant-composer'),
+        model: edges('.assistant-workspace select'),
+        refresh: edges('.assistant-page .workspace-refresh'),
+      };
+    });
+  for (const items of [history, []]) {
+    await section(page, '离线音乐');
+    const response = page.waitForRequest('**/api/v1/agent/conversations?*');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      '**/api/v1/agent/conversations?*',
+      async (route) => {
+        await gate;
+        await route.fulfill({ json: list(items) });
+      },
+      { times: 1 },
+    );
+    await section(page, '助手');
+    await response;
+    await expect(page.locator('.assistant-workspace')).toBeVisible();
+    const pending = await measure();
+    release();
+    await expect(page.locator('.assistant-composer textarea')).toBeEnabled();
+    await expect(page.locator('#assistant-history')).toHaveCount(items.length);
+    await expect(page.locator('.assistant-page .workspace-refresh')).toBeEnabled();
+    const ready = await measure();
+    expect(pending.frame).toEqual(ready.frame);
+    for (const key of ['composer', 'model', 'refresh'] as const) {
+      if (pending[key]) expect(pending[key]).toEqual(ready[key]);
+    }
+  }
+});
+
 test('历史逐条改名和删除，失败保留对话，删除其他历史不影响当前会话', async ({ page }, info) => {
   await fixture(page);
   let history = ['a', 'b'].map((id) => ({

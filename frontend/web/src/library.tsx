@@ -28,6 +28,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type FormEvent,
   type SetStateAction,
 } from 'react';
@@ -93,11 +94,14 @@ import { Discover } from './discover';
 import { OfflinePanel } from './offline-panel';
 import { Notifications, useNotifications } from './notifications';
 import type {
+  AgentPage,
   AssistantContext,
+  Conversation,
   ReaderChat,
   DraftReviewScope,
   NotificationAction,
 } from './agent-api';
+import { AssistantLoading, useWorkspaceResource } from './workspace-ui';
 import './workspace.css';
 import { followPlaylist, followedPlaylists, useOfflinePlaylistSync } from './offline-playlists';
 import {
@@ -120,6 +124,19 @@ const Management = lazy(() =>
 const Assistant = lazy(() =>
   import('./assistant').then((module) => ({ default: module.Assistant })),
 );
+
+// Start fetching the conversation list while the lazy chat bundle loads.
+function AssistantEntry(props: Omit<ComponentProps<typeof Assistant>, 'sessions'>) {
+  const { reader } = props;
+  const sessions = useWorkspaceResource<AgentPage<Conversation>>(
+    reader
+      ? `/agent/conversations?scope=book&book_id=${encodeURIComponent(reader.book_id)}&limit=100`
+      : '/agent/conversations?limit=100',
+  );
+  const chat = <Assistant {...props} sessions={sessions} />;
+  return reader ? chat : <Suspense fallback={<AssistantLoading />}>{chat}</Suspense>;
+}
+
 const AgentTasks = lazy(() =>
   import('./agent-workbench').then((module) => ({ default: module.AgentTasks })),
 );
@@ -1781,7 +1798,7 @@ export function Library({
     switchView('podcasts');
   }
   const renderAssistant = (reader?: ReaderChat) => (
-    <Assistant
+    <AssistantEntry
       onOpenDrafts={openDrafts}
       initialContext={reader ? undefined : context}
       reader={reader}
