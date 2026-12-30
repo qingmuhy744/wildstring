@@ -61,7 +61,7 @@ Android: the same instrumented capture as the quick layer, on one device.
   # PNGs land in artifacts/android-instrumented/iteration-1/attempt-<N>/screenshots/<Class>/
   # A one-off full-screen grab instead: adb -s <serial> exec-out screencap -p > out.png
 
-Review the images against DESIGN.md §5 and record which states you saw.
+Use AGENTS.md for review scope and DESIGN.md for the relevant screen guide.
 MANUAL
 }
 
