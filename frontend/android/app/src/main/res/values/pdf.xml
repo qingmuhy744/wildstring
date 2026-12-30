@@ -55,7 +55,7 @@
     <string name="pdf_restore">Reset to default</string>
     <string name="pdf_restore_marker">Reset highlight gestures</string>
     <string name="pdf_page_number_label">Page %1$d</string>
-    <string name="pdf_no_outline">This PDF has no embedded table of contents. Use the page number in the reader to jump to a page.</string>
+    <string name="pdf_no_outline">This PDF has no embedded table of contents.</string>
     <string name="pdf_ballpoint">Ballpoint</string>
     <string name="pdf_fountain">Fountain pen</string>
     <string name="pdf_fineliner">Fineliner</string>

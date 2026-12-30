@@ -152,7 +152,7 @@ internal fun ShelfFilterBar(
                 formats.find { it.first != "all" && it.first == filters.format }?.let { add(it.second) }
                 statuses.find { it.first != "all" && it.first == filters.status }?.let { add(it.second) }
                 filters.tag?.let { add(it) }
-                series.find { it.key == filters.series }?.let { add(it.seriesName) }
+                // The series and its back action already occupy the row below.
             }
         }
         PhoneShelfBar(
@@ -293,15 +293,20 @@ private fun <T> ShelfMenu(
         } else {
             CatalogChip(selected.second, selected != choices.first(), { expanded = true }, modifier, trailing = Icons.Default.ArrowDropDown)
         }
-        DropdownMenu(expanded, { expanded = false }) {
-            choices.forEach { item ->
-                DropdownMenuItem(
-                    text = { Text(item.second) },
-                    trailingIcon = if (item == selected) {
-                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                    } else null,
-                    onClick = { expanded = false; select(item.first) },
-                )
+        // On a phone the whole row is tappable. Anchor the popup to its
+        // trailing edge, not the label at the start of the row.
+        val anchor = if (panel) Modifier.matchParentSize().wrapContentWidth(Alignment.End) else Modifier.matchParentSize()
+        Box(anchor) {
+            DropdownMenu(expanded, { expanded = false }) {
+                choices.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(item.second) },
+                        trailingIcon = if (item == selected) {
+                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
+                        } else null,
+                        onClick = { expanded = false; select(item.first) },
+                    )
+                }
             }
         }
     }

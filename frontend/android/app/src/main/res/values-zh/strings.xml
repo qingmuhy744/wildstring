@@ -1795,7 +1795,7 @@
     <string name="books_chapter_actions">%1$s 的章节操作</string>
     <string name="books_edit_chapter">校对章名</string>
     <string name="books_chapter_title_label">章节标题</string>
-    <string name="books_all_libraries">全部显示的书库</string>
+    <string name="books_all_libraries">全部书库</string>
     <string name="books_all_formats">全部载体</string>
     <string name="books_all_statuses">全部状态</string>
     <string name="books_status_in_progress">进行中</string>

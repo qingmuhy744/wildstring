@@ -27,8 +27,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -42,27 +40,10 @@ import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
 import kotlinx.coroutines.CancellationException
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PdfContentsSheet(
-    repository: Repository, directory: BookDirectory, page: Int?,
-    close: () -> Unit, select: (Int) -> Unit,
-) {
-    val sheet = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-    ModalBottomSheet(onDismissRequest = close, sheetState = sheet) {
-        val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .78f }
-        PdfContents(repository, directory, page,
-            Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(horizontal = 16.dp).padding(bottom = 16.dp)
-                .testTag("pdf-contents"), close, select = select)
-    }
-}
-
 @Composable
 internal fun PdfContents(
     repository: Repository, directory: BookDirectory, page: Int?, modifier: Modifier,
-    close: (() -> Unit)? = null, previewEmpty: Boolean = false, select: (Int) -> Unit,
+    previewEmpty: Boolean = false, select: (Int) -> Unit,
 ) {
     val bookId = directory.id
     var entries by remember(directory) { mutableStateOf(directory.outline) }
@@ -84,14 +65,6 @@ internal fun PdfContents(
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (close != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.books_contents), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(close, Modifier.testTag("pdf-contents-close")) {
-                    Icon(Icons.Default.Close, stringResource(R.string.close))
-                }
-            }
-        }
         val all = entries
         when {
             failed -> TextButton({ retry++ }) {
@@ -104,7 +77,6 @@ internal fun PdfContents(
                 if (!previews) {
                     TextButton({ previews = true }, Modifier.testTag("pdf-previews")) { Text(stringResource(R.string.pdf_thumbnails)) }
                 } else PagePreviews(repository, bookId, checkNotNull(directory.manifest), page) {
-                    close?.invoke()
                     select(it)
                 }
             }
@@ -141,7 +113,7 @@ internal fun PdfContents(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                                     .semantics { selected = active }
-                                    .clickable { close?.invoke(); select(chapter.index) }
+                                    .clickable { select(chapter.index) }
                                     .padding(
                                         start = (12 + (chapter.level ?: 0).coerceAtMost(4) * 12).dp,
                                         end = 12.dp, top = 10.dp, bottom = 10.dp,

@@ -564,7 +564,11 @@ class BookshelfRealBackendTest {
                     automation.waitForIdle(500, 5_000)
                 }
                 capture("pdf-inline.png")
-            } else compose.onNodeWithTag("pdf-detail-contents").assertIsDisplayed()
+            } else {
+                compose.onNodeWithTag("pdf-inline-contents").assertIsDisplayed()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("pdf-thumb-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                capture("pdf-inline-phone.png")
+            }
             compose.onNodeWithText(uiString(R.string.books_read)).performClick()
             fun surface(): SemanticsNodeInteraction {
                 compose.waitUntil(15_000) { compose.onAllNodesWithTag("pdf-surface").fetchSemanticsNodes().isNotEmpty() }
@@ -1216,6 +1220,7 @@ class BookshelfRealBackendTest {
         compose.onAllNodes(hasText(uiString(R.string.books_series_volume, "2"), substring = true)).onFirst().assertIsDisplayed()
         compose.onNode(audio).assertIsDisplayed()
         compose.onAllNodes(hasText("撒野漫游指南", substring = true) and hasClickAction()).onFirst().assertIsDisplayed()
+        if (compact) compose.onNodeWithTag("books-clear-active-filters").assertDoesNotExist()
         capture("bookshelf-series-expanded-light.png")
         compose.onAllNodes(audio).onFirst().performClick()
         val listen = (hasText(uiString(R.string.books_listen), substring = false) or hasText(uiString(R.string.books_continue_listening_action), substring = false)) and hasClickAction()
