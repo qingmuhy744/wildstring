@@ -101,7 +101,7 @@ func (s *server) agentConversations(w http.ResponseWriter, r *http.Request, u us
 	var total int
 	var items []json.RawMessage
 	err = s.db.QueryRow(r.Context(), `WITH matching AS (
- SELECT id,title,connection_id,scope,book_id,created_at,updated_at FROM go_agent_conversations
+ SELECT id,title,connection_id,model_role,scope,book_id,created_at,updated_at FROM go_agent_conversations
  WHERE user_id=$1 AND scope=$2 AND ($3::text IS NULL OR book_id=$3))
  SELECT (SELECT count(*) FROM matching),coalesce(jsonb_agg(c ORDER BY updated_at DESC,id DESC),'[]'::jsonb)
  FROM (SELECT * FROM matching ORDER BY updated_at DESC,id DESC LIMIT $4 OFFSET $5) c`, u.ID, scope, book, limit, offset).Scan(&total, &items)
@@ -113,7 +113,7 @@ func (s *server) agentConversations(w http.ResponseWriter, r *http.Request, u us
 }
 func (s *server) agentConversation(ctx context.Context, u user, id string) (json.RawMessage, error) {
 	var result json.RawMessage
-	err := s.db.QueryRow(ctx, `SELECT jsonb_build_object('id',c.id,'title',c.title,'connection_id',c.connection_id,'scope',c.scope,'book_id',c.book_id,
+	err := s.db.QueryRow(ctx, `SELECT jsonb_build_object('id',c.id,'title',c.title,'connection_id',c.connection_id,'model_role',c.model_role,'scope',c.scope,'book_id',c.book_id,
  'context_summary',(SELECT to_jsonb(saved_context)-'conversation_id' FROM go_agent_contexts saved_context WHERE saved_context.conversation_id=c.id),
  'created_at',c.created_at,'updated_at',c.updated_at,
  'messages',coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'role',m.role,'content',m.content,
@@ -145,10 +145,10 @@ func (s *server) agentGetConversation(w http.ResponseWriter, r *http.Request, u 
 }
 func (s *server) agentCreateConversation(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
-		Title        string  `json:"title"`
-		Scope        string  `json:"scope"`
-		Book         string  `json:"book_id"`
-		ConnectionID *string `json:"connection_id"`
+		Title string `json:"title"`
+		Scope string `json:"scope"`
+		Book  string `json:"book_id"`
+		agentModelChoice
 	}
 	body.Scope = "assistant"
 	if err := readJSON(w, r, &body); err != nil {
@@ -158,13 +158,14 @@ func (s *server) agentCreateConversation(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	var connection *string
-	if body.ConnectionID != nil && *body.ConnectionID != "" && *body.ConnectionID != "local" {
-		_, err := s.agentConnection(r.Context(), u, *body.ConnectionID)
-		if err != nil {
+	connection, err := body.resolve(r.Context(), s.db, u.ID, body.Title, nil)
+	if err != nil {
+		return err
+	}
+	if connection != nil {
+		if _, err := s.agentConnection(r.Context(), u, *connection); err != nil {
 			return err
 		}
-		connection = body.ConnectionID
 	}
 	title := strings.TrimSpace(body.Title)
 	if title == "" {
@@ -177,7 +178,7 @@ func (s *server) agentCreateConversation(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO go_agent_conversations(id,user_id,title,connection_id,scope,book_id) VALUES($1,$2,$3,$4,$5,$6)`, id, u.ID, title, connection, body.Scope, book)
+	_, err = s.db.Exec(r.Context(), `INSERT INTO go_agent_conversations(id,user_id,title,connection_id,scope,book_id,model_role) VALUES($1,$2,$3,$4,$5,$6,nullif($7,''))`, id, u.ID, title, connection, body.Scope, book, body.ModelRole)
 	if err != nil {
 		return err
 	}

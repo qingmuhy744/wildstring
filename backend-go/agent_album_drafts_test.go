@@ -75,6 +75,12 @@ func TestAlbumDraftTransportAndVersionChecks(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "/", nil)
 	curator := user{ID: "curator", Profile: "user", editsMusic: true}
+	if _, _, err = s.agentCreateModelDraft(req, curator, json.RawMessage(input), map[string]bool{}); err != failure(422, "agent_album_not_observed") {
+		t.Fatalf("unobserved album was not rejected: %v", err)
+	}
+	if _, draftID, err := s.agentCreateModelDraft(req, curator, json.RawMessage(strings.Replace(input, "album-test", "model-album", 1)), map[string]bool{"one": true}); err != nil || draftID == "" {
+		t.Fatalf("model could not propose a visible album: %v", err)
+	}
 	call := func(handler actorHandler, body object, code int) object {
 		t.Helper()
 		data, _ := json.Marshal(body)

@@ -211,14 +211,18 @@ func TestReaderScopedConversationsAndAsk(t *testing.T) {
 	exec("UPDATE books SET path='private.pdf',sha256='newpdf',reader_revision='r2' WHERE id='book'")
 	area := object{"left": 0, "right": 1, "top": 0, "bottom": 0.2, "image": false}
 	pdf := object{"book_id": "book", "mode": "safe", "sha256": "newpdf", "revision": "r2", "end": readerPosition{}, "pdf": area}
-	ask := object{"reader": pdf, "content": "请赏析", "connection_id": connection}
+	vision := call("POST", "/agent/connections", object{"name": "pictures", "base_url": model.URL, "model": "vision"}, 200)["id"]
+	call("PUT", "/agent/model-roles", object{"chat": connection, "vision": vision, "version": 1}, 200)
+	ask := object{"reader": pdf, "content": "请赏析"}
 	responses <- "已解读"
-	call("POST", "/agent/reader/ask", ask, 200)
+	if result := call("POST", "/agent/reader/ask", ask, 200); result["connection_id"] != connection {
+		t.Fatal(result)
+	}
 	if p := takePrompt(); !strings.Contains(p, "Selected PDF text") || strings.Contains(p, "海宁") {
 		t.Fatal("wrong PDF text selection", p)
 	}
 	user = "listener"
-	call("POST", "/agent/reader/ask", ask, 404)
+	call("POST", "/agent/reader/ask", object{"reader": pdf, "content": "请赏析", "connection_id": connection}, 404)
 	user = "owner"
 	if call("GET", byBook, nil, 200)["total"] != float64(0) {
 		t.Fatal("temporary PDF question persisted")
@@ -226,7 +230,9 @@ func TestReaderScopedConversationsAndAsk(t *testing.T) {
 	area["image"] = true
 	pdfPath := base + "/" + call("POST", base, scoped, 200)["id"].(string)
 	responses <- "图片解读"
-	call("POST", pdfPath+"/messages", ask, 200)
+	if result := call("POST", pdfPath+"/messages", ask, 200); result["connection_id"] != vision {
+		t.Fatal(result)
+	}
 	if p := takePrompt(); !strings.Contains(p, "data:image/jpeg;base64,") || strings.Contains(p, "Selected PDF text") {
 		t.Fatal("wrong PDF image selection")
 	}

@@ -50,11 +50,11 @@ func (s *server) recapBookAudiobook(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	var body struct {
-		ChapterIndex int    `json:"chapter_index"`
-		PositionMS   int64  `json:"position_ms"`
-		ConnectionID string `json:"connection_id"`
-		Question     string `json:"question"`
-		Locale       string `json:"locale"`
+		ChapterIndex int   `json:"chapter_index"`
+		PositionMS   int64 `json:"position_ms"`
+		agentModelChoice
+		Question string `json:"question"`
+		Locale   string `json:"locale"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -147,7 +147,7 @@ func (s *server) recapBookAudiobook(w http.ResponseWriter, r *http.Request, u us
 	for i := range rev {
 		passages[i] = rev[len(rev)-1-i]
 	}
-	connection, err := s.agentConnection(r.Context(), u, body.ConnectionID)
+	connection, err := s.questionModel(r.Context(), u, body.agentModelChoice, body.Question, nil)
 	if err != nil {
 		return err
 	}
@@ -174,6 +174,6 @@ func (s *server) recapBookAudiobook(w http.ResponseWriter, r *http.Request, u us
 		answer, _ := truncateReviewText(content, 4000)
 		summary, passages = parseListeningAnswer(answer, passages)
 	}
-	writeJSON(w, http.StatusOK, object{"passages": passages, "summary": summary})
+	writeJSON(w, http.StatusOK, object{"passages": passages, "summary": summary, "connection_id": connection.ID})
 	return nil
 }

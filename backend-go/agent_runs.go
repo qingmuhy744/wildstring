@@ -24,11 +24,11 @@ CREATE TABLE IF NOT EXISTS go_agent_run_events (
 `
 
 type agentRunInput struct {
-	Reader       *readerScope    `json:"reader"`
-	Content      string          `json:"content"`
-	ConnectionID json.RawMessage `json:"connection_id"`
-	MaxCalls     *int            `json:"max_calls"`
-	Locale       string          `json:"locale"`
+	Reader  *readerScope `json:"reader"`
+	Content string       `json:"content"`
+	agentModelChoice
+	MaxCalls *int   `json:"max_calls"`
+	Locale   string `json:"locale"`
 }
 type agentRunWork struct {
 	Reader                                                  *readerQuestion
@@ -107,8 +107,9 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 	}
 	defer tx.Rollback(ctx)
 	var selected *string
+	var storedRole string
 	var book *string
-	err = tx.QueryRow(ctx, `SELECT connection_id,book_id FROM go_agent_conversations c WHERE `+visibleConversation+` FOR UPDATE`, u.ID, u.Profile, id).Scan(&selected, &book)
+	err = tx.QueryRow(ctx, `SELECT connection_id,coalesce(model_role,''),book_id FROM go_agent_conversations c WHERE `+visibleConversation+` FOR UPDATE`, u.ID, u.Profile, id).Scan(&selected, &storedRole, &book)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "conversation_not_found")
 	}
@@ -154,21 +155,6 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 		}
 		originalTime = &stamp
 	}
-	if len(body.ConnectionID) > 0 {
-		if string(body.ConnectionID) == "null" {
-			selected = nil
-		} else {
-			var value string
-			if json.Unmarshal(body.ConnectionID, &value) != nil {
-				return failure(422, "invalid_request")
-			}
-			if value == "" || value == "local" {
-				selected = nil
-			} else {
-				selected = &value
-			}
-		}
-	}
 	var reader *readerQuestion
 	if body.Reader != nil {
 		reader = &readerQuestion{scope: *body.Reader, question: body.Content, locale: body.Locale}
@@ -178,9 +164,19 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 		if err = reader.prepare(r, s, tx, u); err != nil {
 			return err
 		}
-		if selected == nil {
-			return failure(422, "ai_connection_required")
+		body.Reader = &reader.scope
+	}
+	if body.ConnectionID == nil && body.ModelRole == "" {
+		body.ModelRole = storedRole
+	}
+	if body.ConnectionID != nil || body.ModelRole != "" {
+		selected, err = body.resolve(ctx, tx, u.ID, body.Content, body.Reader)
+		if err != nil {
+			return err
 		}
+	}
+	if reader != nil && selected == nil {
+		return failure(422, "ai_connection_required")
 	}
 	var timeout int
 	if selected != nil {
@@ -223,12 +219,12 @@ func (s *server) agentStartRun(w http.ResponseWriter, r *http.Request, u user, b
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE go_agent_conversations SET connection_id=$1,updated_at=now() WHERE id=$2`, selected, id)
+	_, err = tx.Exec(ctx, `UPDATE go_agent_conversations SET connection_id=$1,updated_at=now(),model_role=nullif($3,'') WHERE id=$2`, selected, id, body.ModelRole)
 	if err != nil {
 		return err
 	}
 	start := time.Now().UTC()
-	payload, _ := json.Marshal(object{"message_id": replyID, "conversation_id": id, "trace_id": runID, "max_calls": maxCalls, "started_at": start})
+	payload, _ := json.Marshal(object{"message_id": replyID, "conversation_id": id, "connection_id": selected, "trace_id": runID, "max_calls": maxCalls, "started_at": start})
 	_, err = tx.Exec(ctx, `INSERT INTO go_agent_run_events(run_id,seq,event,data) VALUES($1,1,'run.started',$2)`, runID, payload)
 	if err != nil {
 		return err

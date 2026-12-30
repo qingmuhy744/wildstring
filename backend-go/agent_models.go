@@ -31,7 +31,7 @@ ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS connection_id text;
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS error_code text;
 ALTER TABLE go_agent_messages ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DEFAULT '[]';
-`
+` + agentModelRolesSchema
 
 type modelOptions struct {
 	Protocol         string `json:"protocol"`
@@ -72,6 +72,8 @@ func (s *server) registerAgentModels(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/agent/connections/{connection}", s.protected(s.agentSaveConnection))
 	mux.HandleFunc("DELETE /api/v1/agent/connections/{connection}", s.protected(s.agentDeleteConnection))
 	mux.HandleFunc("POST /api/v1/agent/connections/{connection}/test", s.protected(s.agentTestConnection))
+	mux.HandleFunc("GET /api/v1/agent/model-roles", s.protected(s.agentModelRoles))
+	mux.HandleFunc("PUT /api/v1/agent/model-roles", s.protected(s.agentModelRoles))
 	mux.HandleFunc("GET /api/v1/agent/access", s.protected(s.agentAccess))
 	mux.HandleFunc("PUT /api/v1/agent/access", s.protected(s.agentAccess))
 	mux.HandleFunc("GET /api/v1/manage/users/{user}/ai-access", s.protected(s.agentAccess))
@@ -342,11 +344,14 @@ func (s *server) agentModelCall(ctx context.Context, u user, c modelConnection, 
 			definitions = append(definitions, object{"type": "function", "function": object{"name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}})
 		}
 		kinds := []string{"playlist", "metadata", "metadata_batch", "lyrics", "cover", "book_curation"}
+		if agentReviewPermission(u) == nil {
+			kinds = append(kinds, albumDraftKind)
+		}
 		if agentRoleAllows(u, "books:review") {
 			kinds = append(kinds, reviewKindBookTranscript)
 		}
 		definitions = append(definitions, object{"type": "function", "function": object{
-			"name": "create_draft", "description": "Create a draft of an allowed kind. Use only track and candidate IDs returned by earlier tools. The user's application policy determines whether it remains pending or is applied; report its returned status.",
+			"name": "create_draft", "description": "Create a draft of an allowed kind. Use only IDs returned by earlier tools. For a new playlist provide payload {name,track_ids}. For album_metadata use get_album_tracks first, then provide payload {album_id,metadata_version,description}. The user's application policy determines whether it remains pending or is applied; report its returned status.",
 			"parameters": object{"type": "object", "properties": object{
 				"kind": object{"type": "string", "enum": kinds}, "title": object{"type": "string"},
 				"payload":  object{"type": "object"},

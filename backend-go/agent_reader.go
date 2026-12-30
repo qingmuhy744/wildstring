@@ -84,11 +84,11 @@ type readerQuestion struct {
 
 func (s *server) agentReaderAsk(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
-		Content    string       `json:"content"`
-		Reader     *readerScope `json:"reader"`
-		Connection string       `json:"connection_id"`
-		Locale     string       `json:"locale"`
-		History    []struct {
+		Content string       `json:"content"`
+		Reader  *readerScope `json:"reader"`
+		agentModelChoice
+		Locale  string `json:"locale"`
+		History []struct {
 			Role    string          `json:"role"`
 			Content string          `json:"content"`
 			End     *readerPosition `json:"end"`
@@ -99,7 +99,7 @@ func (s *server) agentReaderAsk(w http.ResponseWriter, r *http.Request, u user) 
 		return err
 	}
 	if body.Reader == nil || strings.TrimSpace(body.Content) == "" || utf8.RuneCountInString(body.Content) > 8000 ||
-		body.Connection == "" || utf8.RuneCountInString(body.Connection) > 128 || len(body.History) > 6 ||
+		len(body.History) > 6 ||
 		(body.Locale != "" && body.Locale != "zh" && body.Locale != "en") {
 		return failure(422, "invalid_request")
 	}
@@ -116,7 +116,7 @@ func (s *server) agentReaderAsk(w http.ResponseWriter, r *http.Request, u user) 
 		}
 	}
 	ctx := r.Context()
-	c, err := s.agentConnection(ctx, u, body.Connection)
+	c, err := s.questionModel(ctx, u, body.agentModelChoice, body.Content, body.Reader)
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func (s *server) agentReaderAsk(w http.ResponseWriter, r *http.Request, u user) 
 		card = sources[0]["card"]
 		sources = sources[1:]
 	}
-	writeJSON(w, 200, object{"content": answer, "passages": sources, "card": card})
+	writeJSON(w, 200, object{"content": answer, "passages": sources, "card": card, "connection_id": c.ID})
 	return nil
 }
 
