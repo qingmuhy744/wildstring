@@ -17,6 +17,46 @@ class AgentContractsTest {
         assertNull(draftWebLink(endpoint, "../other"))
     }
 
+    @Test fun automaticModelsDoNotPinTheLastConnectionOrSendExplicitNull() {
+        for (role in listOf("auto", "chat", "deep", "vision")) {
+            val conversation = jsonBody("connection_id" to "resolved", "model_role" to role)
+            assertNull(conversation.manualModel())
+            val next = jsonBody().withAssistantModel(conversation.manualModel(), role)
+            assertEquals(jsonBody("model_role" to role), next)
+        }
+        val manual = jsonBody("connection_id" to "picked", "model_role" to null)
+        assertEquals(jsonBody("connection_id" to "picked"), jsonBody().withAssistantModel(manual.manualModel(), "vision"))
+        assertNull(jsonBody("connection_id" to null).manualModel())
+    }
+
+    @Test fun shortcutsBindTheVisibleObjectAndOnlyEditorsCanDraftAnAlbumDescription() {
+        val album = Album("album-one", "山海", listOf("林川", "河岸"), 3, null, libraryId = "library-one")
+        val playlist = albumActions(album, editable = false).single()
+        assertEquals("chat", playlist.role)
+        assertTrue(playlist.prompt.contains("album-one") && playlist.prompt.contains("林川 / 河岸"))
+        assertTrue(playlist.prompt.contains("playlist") && playlist.prompt.contains("track_ids"))
+        val description = albumActions(album, editable = true).last()
+        assertEquals("deep", description.role)
+        assertTrue(description.prompt.contains("album_metadata") && description.prompt.contains("library-one"))
+        val book = BookSummary("book-one", "沿河而行", null, listOf("林川"), "fiction", true, false)
+        val choices = bookActions(book)
+        assertEquals(listOf(R.string.quick_guide, R.string.quick_plan), choices.map { it.label })
+        assertTrue(choices.all { it.role == "deep" && it.prompt.contains("book-one") && it.prompt.contains("沿河而行") })
+    }
+
+    @Test fun uploadedCoversUseTheSourceTitleAndMediaTypeWithoutInventingTrackCounts() {
+        for ((field, label) in listOf("book_id" to "书籍", "podcast_id" to "播客", "album_id" to "专辑")) {
+            val draft = jsonBody(
+                "kind" to "cover", "title" to "提交人的说明", "payload" to jsonBody(field to "id"),
+                "before" to jsonBody("title" to "沿河而行", "provider" to "upload"),
+            )
+            assertEquals("上传的${label}封面 · 沿河而行", uploadedCoverTarget(draft))
+            assertEquals(listOf(uploadedCoverTarget(draft)), summarizeProcessedDraft(draft))
+        }
+        assertTrue("cover" in webReviewKinds)
+        assertFalse("album_metadata" in webReviewKinds)
+    }
+
     @Test fun playlistCardsPreviewOnlyStructuredAdditions() {
         fun ids(raw: String) = playlistPreviewIds(JsonParser.parseString(raw).asJsonObject)
         assertEquals(listOf("a", "b"), ids("""{"track_ids":["a","b"]}"""))

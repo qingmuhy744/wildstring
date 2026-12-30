@@ -226,6 +226,7 @@ class AgentWorkspaceTest {
             compose.runOnIdle { vm.settings.appearance("light") }
             compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
             compose.onNodeWithTag("setting-category-account").performScrollTo().performClick()
+            compose.onNodeWithTag("setting-model-roles").assertExists()
             compose.onNodeWithTag("setting-model-routing").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("本地模型").fetchSemanticsNodes().isNotEmpty() }
             val toggle = compose.onNodeWithText("本地模型")
@@ -559,15 +560,24 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("agent-chat-input").performTextInput("调整夜行歌单")
             compose.onNodeWithTag("agent-chat-send").assertIsEnabled().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("试听新增").fetchSemanticsNodes().isNotEmpty() }
+            val message = fixture.requests.single { it.first.endsWith("/conversation-one/messages") }.second
+            assertEquals("auto", message.text("model_role"))
+            assertFalse(message.has("connection_id"))
             compose.onNodeWithText("无权访问或不可用").assertExists()
             compose.onNodeWithText("试听新增").performScrollTo().performClick()
             compose.waitUntil(15_000) { vm.state.value.playing && vm.state.value.current?.id == "song-a" }
             compose.onNodeWithText("接到队尾").performScrollTo().performClick()
             compose.waitUntil(15_000) { vm.state.value.queue.map { it.trackId } == listOf("song-a", "song-a") }
+            assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") })
+            fixture.noticeDraftRevertible = true
             compose.onNodeWithText("接受更改").performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
             assertFalse(fixture.requests.any { it.first.endsWith("/tracks/song-b") })
             assertEquals("reviewed", fixture.requests.single { it.first.endsWith("/draft-one/accept") }.second.text("preview_digest"))
+            compose.onNodeWithTag("reply-undo").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("已撤销").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/revert") })
+            compose.onNodeWithTag("reply-save").assertDoesNotExist()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
     @Test fun currentTrackRequiresExplicitSelectionAndPromptsProtectInput() {

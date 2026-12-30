@@ -191,7 +191,7 @@ private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 internal fun BookshelfScreen(
     phoneMenu: @Composable () -> Unit,
     foreground: Boolean,
-    onAsk: ((AssistantTopic) -> Unit)? = null,
+    onAsk: ((AssistantEntry) -> Unit)? = null,
     vm: MusicViewModel,
     suppressSystemBars: Boolean = false,
     openHandwritingModels: (String) -> Unit = {},
@@ -1216,7 +1216,7 @@ private fun BookAlignment.label(reading: Boolean, source: BookCarrierProgress): 
 @Composable
 private fun BookDetailScreen(
     directory: BookDirectory,
-    onAsk: ((AssistantTopic) -> Unit)?,
+    onAsk: ((AssistantEntry) -> Unit)?,
     vm: MusicViewModel,
     book: BookSummary,
     allBooks: List<BookSummary>,
@@ -1328,6 +1328,9 @@ private fun BookDetailScreen(
                 }
                 Text(stringResource(R.string.books_detail_title), Modifier.weight(1f).padding(start = 8.dp),
                     style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onAsk != null && !managing) {
+                AssistantQuickActions(vm, book.title, bookActions(book), onAsk)
             }
             Box {
                 IconButton(
