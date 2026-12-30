@@ -388,6 +388,13 @@ health: ## Check the local Go API
 	curl -fsS http://127.0.0.1:$(GO_API_PORT)/health/ready
 
 ##@ Containers
+.PHONY: trial-deploy trial-android-env
+trial-deploy: ## Back up and update a trial API and signed Dev APK (TRIAL_ARGS=--dry-run)
+	@$(RUN) python scripts/trial_deploy.py $(TRIAL_ARGS)
+
+trial-android-env:
+	@printf '%s\n' "$(ANDROID_JAVA_HOME)" "$(ANDROID_SDK_DIR)" "$(ANDROID_BUILD_TOOLS)"
+
 docker-config: env ## Validate resolved Compose configuration
 	$(DOCKER) config --quiet
 

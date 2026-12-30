@@ -26,7 +26,9 @@ def _normalize(field, value):
     raise ValueError(f"Invalid {field}")
 
 
-def _git_fields(root):
+def git_build(root: Path):
+    """Read local HEAD without any release or environment overrides."""
+
     def git(*args):
         return subprocess.check_output(
             ["git", *args], cwd=root, stderr=subprocess.DEVNULL, text=True
@@ -38,7 +40,7 @@ def _git_fields(root):
         if git("rev-parse", "--is-shallow-repository") != "false":
             return {}
         return {
-            "build_number": git("rev-list", "--count", "HEAD"),
+            "build_number": int(git("rev-list", "--count", "HEAD")),
             "commit_sha": git("rev-parse", "HEAD"),
             "commit_time": git("show", "-s", "--format=%cI", "HEAD"),
             "dirty": bool(git("status", "--porcelain", "--", ".", ":(exclude,glob)**/.env*")),
@@ -64,7 +66,7 @@ def resolve_build(root: Path, info_file: Path, *, strict=False):
         return {field: os.getenv(f"WILDSTRING_{field.upper()}") for field in FIELDS}
 
     result = {}
-    for load in (environment, embedded, lambda: _git_fields(root)):
+    for load in (environment, embedded, lambda: git_build(root)):
         if len(result) == len(FIELDS):
             break
         source = load()
