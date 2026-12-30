@@ -51,7 +51,8 @@ func TestPlaylistAndAlbumPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	lists := readCatalogPage(t, s, s.playlists, "/playlists?limit=3", 1)
-	if lists.Total != 4 || len(lists.Items) != 3 || lists.Items[0]["id"] != "favorites-u" || lists.Items[0]["duration_ms"] != float64(50) ||
+	if lists.Total != 4 || len(lists.Items) != 3 || lists.Items[0]["id"] != "favorites-u" || lists.Items[0]["name"] != "我喜欢" ||
+		lists.Items[0]["duration_ms"] != float64(50) ||
 		lists.Items[1]["id"] != "p" || lists.Items[1]["cover_track_id"] != "a" || lists.Items[1]["track_count"] != float64(1) ||
 		lists.Items[2]["id"] != "q" || lists.Items[2]["cover_track_id"] != nil || lists.Items[2]["duration_ms"] != float64(0) {
 		t.Fatal(lists)

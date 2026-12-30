@@ -18,7 +18,7 @@
 
 ## 默认收藏与普通歌单
 
-每个账号保留一个“♥ 我喜欢”歌单，统一展示当前可见范围内的收藏。心形对应登录用户的 `user_track_state.loved`；重复设置幂等。该歌单不能删除、改名或手动增删曲目。`PUT /api/v1/tracks/{id}/favorite` 接收 `{loved: true|false}`，`GET /api/v1/favorites/ids` 仅返回当前可见范围内的真实曲目 ID。
+每个账号保留一个“我喜欢”歌单，统一展示当前可见范围内的收藏。心形对应登录用户的 `user_track_state.loved`；重复设置幂等。该歌单不能删除、改名或手动增删曲目。`PUT /api/v1/tracks/{id}/favorite` 接收 `{loved: true|false}`，`GET /api/v1/favorites/ids` 仅返回当前可见范围内的真实曲目 ID。
 
 普通歌单归个人所有，可跨获授权库保存真实曲目 ID 与顺序，支持创建、改名、单曲、多选或整单加入、移除与排序。加入重复曲目保留原顺序，每个普通歌单最多 5000 项，计入失效条目。隐藏库、撤销授权和文件暂时缺失均保留引用与位置，恢复可见性和可用性后重新出现。查看暂时缺失或不可读的文件见[曲目可用状态](track-availability.md)。
 

@@ -61,3 +61,32 @@
     }
   }
 }
+
+@layer ws.ui {
+  .ws-kit-media {
+    display: grid;
+    gap: 24px;
+    margin-block-start: 40px;
+  }
+  .ws-kit-covers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+    gap: 22px;
+  }
+  .ws-kit-media .ws-split {
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .ws-kit-media .ws-split-side,
+  .ws-kit-media .ws-split-body {
+    padding: 24px;
+  }
+  .ws-kit-media .ws-detail-hero > .ws-art {
+    inline-size: 144px;
+    block-size: auto;
+    border-radius: var(--radius-md);
+  }
+  .ws-kit-media .ws-detail-hero {
+    padding: 0;
+  }
+}

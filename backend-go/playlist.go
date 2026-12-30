@@ -39,7 +39,7 @@ func playlistSummaries(r *http.Request, db queryable, u user, id, q string, limi
 	err := db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`), lists AS (
 		SELECT id,name,kind,CASE WHEN kind='smart' THEN definition END AS definition,version,created_at,updated_at
 		FROM playlists WHERE user_id=$1
-		UNION ALL SELECT 'favorites-'||$1,'♥ 我喜欢','favorites',NULL,1,now(),now()
+		UNION ALL SELECT 'favorites-'||$1,'我喜欢','favorites',NULL,1,now(),now()
 	), matched AS (
 		SELECT * FROM lists WHERE ($5='' OR id=$5) AND strpos(lower(name),$6)>0
 	), page AS (

@@ -2,6 +2,18 @@ import { useEffect, useState } from 'react';
 import { Brand } from '../brand';
 import { Icon } from '../icons';
 import {
+  ArtworkPlaceholder,
+  BookCoverCard,
+  BrowseShell,
+  ControlStrip,
+  DetailHeroShell,
+  FilterPill,
+  MediaCard,
+  PageHeader,
+  ProfileFootprintCard,
+  SectionHeader,
+  SegmentedControl,
+  TwoPaneSplitShell,
   Button,
   Select,
   Input,
@@ -32,6 +44,7 @@ const sources = [
 ];
 
 export default function Gallery() {
+  const [mode, setMode] = useState('books');
   const [library, choose] = useState('all');
   const [follow, toggle] = useState(true);
   const [view, activate] = useState('music');
@@ -169,6 +182,80 @@ export default function Gallery() {
           />
           <EmptyState state="denied" title="只读音乐库" detail="联系库管理员申请添加权限。" />
         </section>
+      </div>
+      <div className="ws-kit-media">
+        <BrowseShell
+          header={
+            <PageHeader
+              title="书架"
+              search={<Input aria-label="搜索书名" placeholder="搜索书名" />}
+              action={<Button onClick={() => toast('已选择电子书')}>上传电子书</Button>}
+            />
+          }
+          controls={
+            <ControlStrip
+              filters={
+                <FilterPill
+                  aria-label="书库"
+                  value={library}
+                  onValueChange={choose}
+                  items={sources}
+                />
+              }
+            >
+              <SegmentedControl
+                label="书架视图"
+                value={mode}
+                onValueChange={setMode}
+                items={[
+                  { value: 'books', label: '书目' },
+                  { value: 'notes', label: '笔记' },
+                ]}
+              />
+            </ControlStrip>
+          }
+        >
+          {mode === 'notes' ? (
+            <EmptyState title="暂无笔记" />
+          ) : (
+            <div className="ws-kit-covers">
+              <BookCoverCard
+                title="雨巷手记"
+                author="林知遥"
+                progress={0.4}
+                badge={<Icon name="book" />}
+              />
+              <BookCoverCard title="海岸的四季" author="陆原" progress={0.63} />
+              <MediaCard artwork={<ArtworkPlaceholder kind="favorite" />}>我喜欢</MediaCard>
+              <MediaCard artwork={<ArtworkPlaceholder title="归途" />}>归途</MediaCard>
+              <MediaCard artwork={<ArtworkPlaceholder kind="podcast" title="河畔散步" />}>
+                河畔散步
+              </MediaCard>
+            </div>
+          )}
+        </BrowseShell>
+        <TwoPaneSplitShell sidebar={<SectionHeader title="我的关注" count="12" />}>
+          <DetailHeroShell
+            title="河畔散步"
+            cover={<ArtworkPlaceholder kind="podcast" title="河畔散步" />}
+            action={
+              <Button variant="primary" onClick={() => toast('已加入待播')}>
+                加入待播
+              </Button>
+            }
+          >
+            <span className="text-muted">第 16 集 · 夏夜来信</span>
+          </DetailHeroShell>
+        </TwoPaneSplitShell>
+        <ProfileFootprintCard
+          avatar={<Icon name="artist" />}
+          name="林间来信"
+          items={['最近听过', '离线保存', '收听统计'].map((label, i) => ({
+            label,
+            value: ['12', '5', '3.4 h'][i],
+            onClick: () => toast(label),
+          }))}
+        />
       </div>
       <ModalShell open={dialog} title="编辑资料" footer={footer} onClose={() => open(false)}>
         <div className="grid gap-4">
