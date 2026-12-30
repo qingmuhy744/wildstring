@@ -6,7 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 
-/** DESIGN.md §3. Material surfaces and their inverse roles share the same two palettes. */
+/** Material surfaces and their inverse roles share the same two palettes. */
 internal object WildStringColors {
     private val dayText = Color(0xFF202020)
     private val nightText = Color(0xFFF3F3F3)

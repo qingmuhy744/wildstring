@@ -8,7 +8,7 @@
 
 ## 范围与排查依据
 
-以 [DESIGN.md §5.4](../../DESIGN.md#54-boundary-state-patterns) 为准。静态扫描 Android 主应用目录的 137 个 Kotlin 文件和 Web src 的 156 个 TS/TSX 文件，复核下表中的具体路径。Android 找到 58 处 `AlertDialog` 调用、8 处 `showSnackbar`、4 处系统 Toast 和 4 处共享 `ErrorMessage` 调用。Web 有 136 处显式 `role="alert"`，分布在 68 个文件。计数包含正常确认、说明、授权等场景，只说明现有反馈方式分散，不能作为缺陷数量。
+以 [边界状态](../../DESIGN.md#边界状态) 为准。静态扫描 Android 主应用目录的 137 个 Kotlin 文件和 Web src 的 156 个 TS/TSX 文件，复核下表中的具体路径。Android 找到 58 处 `AlertDialog` 调用、8 处 `showSnackbar`、4 处系统 Toast 和 4 处共享 `ErrorMessage` 调用。Web 有 136 处显式 `role="alert"`，分布在 68 个文件。计数包含正常确认、说明、授权等场景，只说明现有反馈方式分散，不能作为缺陷数量。
 
 | 优先级 | 复核位置 | 观察与建议 |
 | --- | --- | --- |

@@ -6188,7 +6188,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 .fullscreen-player .fullscreen-metadata h1 {
   font-weight: 600;
 }
-/* Music fullscreen: queue floats over the stage instead of replacing lyrics (DESIGN.md §6.6). */
+/* Music fullscreen: queue floats over the stage instead of replacing lyrics (docs/design/player.md). */
 .fullscreen-queue-scrim {
   position: absolute;
   inset: 0;

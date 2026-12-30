@@ -34,8 +34,7 @@ import com.wildstring.app.data.formatTime
 import com.wildstring.app.ui.designsystem.WildStringSizes
 
 /**
- * Seek bar per DESIGN.md §5.3: 5px `--border` inactive track, `--accent` @ 28% buffered range,
- * `--accent-text` played range, 14px thumb with 2px `--accent` stroke.
+ * See docs/design/player.md for seek preview, cancellation and accessibility requirements.
  * Values and range are in milliseconds. A null preview cancels the drag without seeking.
  */
 @Composable internal fun PlaybackSlider(
