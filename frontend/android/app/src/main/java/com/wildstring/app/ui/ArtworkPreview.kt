@@ -75,7 +75,7 @@ import kotlinx.coroutines.withContext
             }
             // Keep gesture coordinates in screen space even when the cover is scaled.
             Box(Modifier.fillMaxSize().transformable(transformState), contentAlignment = Alignment.Center) {
-                Cover(vm, track.coverId, track.title,
+                Cover(vm, track, track.title,
                     Modifier.padding(20.dp).size(imageSize)
                         .graphicsLayer {
                             scaleX = scale

@@ -1,5 +1,6 @@
 package com.wildstring.app.ui.designsystem
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.material3.OutlinedIconButton
@@ -14,13 +15,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -29,18 +31,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wildstring.app.data.ArtworkPixels
+import com.wildstring.app.ui.LocalDarkAppearance
+import com.wildstring.app.ui.artworkSample
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Draw over the page's opaque canvas, never blend with a previous navigation entry. */
 @Composable
-private fun Modifier.warmLight(detail: Boolean = false): Modifier {
-    val warm = MaterialTheme.colorScheme.primary
+private fun Modifier.warmLight(accent: Color? = null): Modifier {
+    val detail = accent != null
+    val warm = accent ?: MaterialTheme.colorScheme.primary
     return drawWithCache {
-        val radius = if (detail) minOf(size.height / 2, size.width * .25f)
+        val radius = if (detail) minOf(size.height, size.width * .54f)
             else minOf(size.height, size.width, 580.dp.toPx())
-        val strength = if (detail) .08f else .06f
+        val strength = if (detail) WildStringColors.detailGlow else WildStringColors.browseGlow
         val glow = Brush.radialGradient(
             colors = listOf(warm.copy(alpha = strength), warm.copy(alpha = 0f)),
-            center = if (detail) Offset(radius, radius) else Offset(size.width * .19f, 0f),
+            center = Offset(size.width * if (detail) .14f else .19f, 0f),
             radius = radius.coerceAtLeast(1f),
         )
         onDrawBehind { drawRect(glow) }
@@ -143,9 +151,10 @@ internal fun ControlStrip(
 internal fun BrowseShell(
     header: @Composable () -> Unit,
     controls: @Composable () -> Unit = {},
+    showGlow: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().warmLight()) {
+    Column(Modifier.fillMaxSize().then(if (showGlow) Modifier.warmLight() else Modifier)) {
         header()
         controls()
         content()
@@ -171,10 +180,25 @@ internal fun TwoPaneSplitShell(
 @Composable
 internal fun DetailHeroShell(
     modifier: Modifier = Modifier,
+    artworkId: String,
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.((Bitmap?) -> Unit) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().warmLight(detail = true).then(modifier), verticalArrangement = verticalArrangement, content = content)
+    var source by remember(artworkId) { mutableStateOf<Bitmap?>(null) }
+    val fallback = WildStringColors.artwork(artworkId, LocalDarkAppearance.current).light
+    val tint = source?.let { image ->
+        key(image) {
+            produceState<Color?>(null) {
+                value = withContext(Dispatchers.Default) {
+                    val sample = image.artworkSample().filter { it ushr 24 >= 128 }
+                    ArtworkPixels.dominant(sample)?.let(WildStringColors::artworkTint)
+                }
+            }.value
+        }
+    }
+    Column(Modifier.fillMaxWidth().warmLight(tint ?: fallback).then(modifier), verticalArrangement = verticalArrangement) {
+        content { source = it }
+    }
 }
 
 @Composable

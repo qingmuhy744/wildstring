@@ -1130,7 +1130,8 @@ private fun RowScope.BookshelfGridCard(
                         tint = MaterialTheme.colorScheme.onSurface)
                 }
             }) {
-            BookCoverThumb(vm, coverBook, Modifier.fillMaxSize(), cacheRevision = coverRevision)
+            BookCoverThumb(vm, coverBook, Modifier.fillMaxSize(), shape = null, cacheRevision = coverRevision,
+                showAudioBadge = resumeBook?.hasAudiobook != true || isActiveAudio)
         }
     }
     val summary: @Composable (Modifier) -> Unit = { modifier ->
@@ -1390,9 +1391,9 @@ private fun BookDetailScreen(
                 color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
                 DetailHeroShell(
-                    Modifier.padding(16.dp),
+                    Modifier.padding(16.dp), artworkId = book.id,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                ) { onArtwork ->
                     val inlineActions = !pad && (book.hasAudiobook != book.hasEbook) &&
                         config.screenWidthDp >= 360 && config.fontScale <= 1.15f
                     val actions: @Composable () -> Unit = {
@@ -1452,7 +1453,7 @@ private fun BookDetailScreen(
                         val progress = if (book.resumeKind == "listening") book.listeningProgress else book.readingProgress
                         BookCoverCard(progress?.overallRatio?.toFloat(),
                             Modifier.width(if (sideBySide) 100.dp else 80.dp)) {
-                            BookCoverThumb(vm, book, Modifier.fillMaxSize(), cacheRevision = coverRevision)
+                            BookCoverThumb(vm, book, Modifier.fillMaxSize(), shape = null, cacheRevision = coverRevision, onArtwork = onArtwork)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -1943,13 +1944,12 @@ private fun BookEditDialog(
                 .clickable(enabled = !uploading && !busy, role = Role.Button, onClick = onPickCover),
             contentAlignment = Alignment.Center,
         ) {
-            if (book.hasCover) BookCoverThumb(vm, book, Modifier.fillMaxSize(), cacheRevision = coverRevision)
+            BookCoverThumb(vm, book, Modifier.fillMaxSize(), cacheRevision = coverRevision, showAudioBadge = false)
             when {
                 uploading -> CircularProgressIndicator(Modifier.size(24.dp))
-                book.hasCover -> Icon(Icons.Default.Edit, null, Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                    .background(MaterialTheme.colorScheme.surface, CircleShape).padding(6.dp).size(16.dp))
-                else -> Icon(Icons.Default.AddPhotoAlternate, null, Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Icon(if (book.hasCover) Icons.Default.Edit else Icons.Default.AddPhotoAlternate, null,
+                    Modifier.align(Alignment.BottomEnd).padding(4.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
+                        .padding(6.dp).size(16.dp))
             }
         }
     }

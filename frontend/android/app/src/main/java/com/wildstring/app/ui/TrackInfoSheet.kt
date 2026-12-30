@@ -35,14 +35,17 @@ import androidx.compose.ui.unit.sp
 import com.wildstring.app.R
 import com.wildstring.app.data.Track
 import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.ArtworkKind
 
 @Composable
 internal fun MusicSheetHeader(
     vm: MusicViewModel,
+    artworkId: String,
     coverId: String?,
     title: String,
     closeLabel: String,
     onClose: () -> Unit,
+    kind: ArtworkKind = ArtworkKind.Album,
     favorite: (@Composable () -> Unit)? = null,
     subtitle: @Composable ColumnScope.() -> Unit,
 ) {
@@ -51,7 +54,7 @@ internal fun MusicSheetHeader(
     Row(Modifier.fillMaxWidth().testTag("music-sheet-header").padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 8.dp),
         verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top) {
         Cover(vm, coverId, title, Modifier.size(if (compact) 48.dp else 64.dp)
-            .testTag("music-sheet-cover").clearAndSetSemantics {})
+            .testTag("music-sheet-cover").clearAndSetSemantics {}, artworkId, kind)
         Column(Modifier.weight(1f).padding(start = if (compact) 12.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, Modifier.testTag("music-sheet-title").semantics { heading() },
                 fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
@@ -135,7 +138,7 @@ internal fun TrackInfoSheet(
         }
     }) {
         Row(Modifier.fillMaxWidth().testTag("music-sheet-header"), verticalAlignment = Alignment.CenterVertically) {
-            Cover(vm, track.coverId, track.title, Modifier.size(64.dp)
+            Cover(vm, track, track.title, Modifier.size(64.dp)
                 .testTag("music-sheet-cover").clearAndSetSemantics {})
             Text(track.title, Modifier.weight(1f).padding(start = 14.dp).testTag("music-sheet-title").semantics { heading() },
                 fontFamily = FontFamily.Default, style = MaterialTheme.typography.titleLarge)

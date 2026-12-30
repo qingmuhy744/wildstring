@@ -124,7 +124,7 @@ internal fun QueuePanel(
         onClose = onClose,
         flatRows = flatRows,
         panelColor = panelColor,
-        cover = if (flatRows) ({ row -> Cover(vm, row.trackId, row.title, Modifier.size(40.dp)) }) else null)
+        cover = if (flatRows) ({ row -> Cover(vm, row.trackId, row.title, Modifier.size(40.dp), row.trackId) }) else null)
 }
 
 @Composable

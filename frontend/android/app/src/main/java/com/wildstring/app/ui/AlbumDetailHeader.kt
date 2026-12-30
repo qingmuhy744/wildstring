@@ -90,10 +90,7 @@ internal fun AlbumDetailHeader(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    val cover: @Composable (Modifier) -> Unit = { modifier ->
-        Cover(vm, album?.coverTrackId ?: state.tracks.firstOrNull()?.coverId, title,
-            modifier.testTag("album-artwork").clickable(onClickLabel = info, onClick = open))
-    }
+    val artworkId = album?.id ?: state.albumFilter ?: state.collectionId.orEmpty()
     val details: @Composable () -> Unit = {
         IconButton(open, Modifier.testTag("album-info")) {
             Icon(Icons.Outlined.Info, info, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -101,7 +98,13 @@ internal fun AlbumDetailHeader(
     }
     DetailHeroShell(Modifier.fillMaxWidth().testTag("album-detail")
         .padding(horizontal = if (side) 20.dp else 16.dp, vertical = if (side) 20.dp else 8.dp),
-        verticalArrangement = Arrangement.spacedBy(if (side) 16.dp else 8.dp)) {
+        artworkId = artworkId,
+        verticalArrangement = Arrangement.spacedBy(if (side) 16.dp else 8.dp)) { onArtwork ->
+        val cover: @Composable (Modifier) -> Unit = { modifier ->
+            Cover(vm, album?.coverTrackId ?: state.tracks.firstOrNull()?.coverId, title,
+                modifier.testTag("album-artwork").clickable(onClickLabel = info, onClick = open),
+                artworkId, onArtwork = onArtwork)
+        }
         if (side) {
             cover(Modifier.fillMaxWidth().aspectRatio(1f))
             Column(verticalArrangement = Arrangement.spacedBy(5.dp), content = text)

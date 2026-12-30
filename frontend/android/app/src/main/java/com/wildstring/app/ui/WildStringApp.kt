@@ -12,7 +12,6 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
@@ -74,7 +73,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -103,7 +101,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.gson.JsonObject
-import coil.compose.AsyncImage
 import com.wildstring.app.BuildConfig
 import com.wildstring.app.R
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
@@ -126,8 +123,6 @@ import com.wildstring.app.ui.designsystem.WildStringSpacing
 import com.wildstring.app.ui.designsystem.BrowseShell
 import com.wildstring.app.ui.designsystem.ProfileFootprintCard
 import com.wildstring.app.ui.designsystem.SectionHeader
-import com.wildstring.app.ui.designsystem.ArtworkPlaceholder
-import com.wildstring.app.ui.designsystem.ArtworkKind
 
 private val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Background: Color @Composable get() = MaterialTheme.colorScheme.background
@@ -1018,7 +1013,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         state.tab == "library" && state.collection == null
                                     val pullRefresh = rememberPullToRefreshState()
                                     val viewports = rememberSaveableStateHolder()
-                                    BrowseShell(header = {
+                                    BrowseShell(showGlow = albumDetail == null, header = {
                                         if (selection != null) {
                                             val count = selection.count(state.total)
                                             fun useTracks(accept: suspend (List<Track>) -> Unit) {
@@ -1553,7 +1548,7 @@ private fun AlbumActionsSheet(
         dragHandle = null,
     ) {
         CatalogSheetEscape(onDismiss)
-        MusicSheetHeader(vm, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
+        MusicSheetHeader(vm, album.id, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
             val artist = album.artists.joinToString(" / ")
             Text(listOf(artist, stringResource(R.string.track_count, album.trackCount)).filter(String::isNotBlank).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = Muted,
@@ -1832,40 +1827,6 @@ private fun BoxScope.PlayerQueueOverlay(
     }
 }
 
-private class CoverState(val profile: State<String?>, val revisions: State<Map<String, Long>>)
-private val LocalCovers = staticCompositionLocalOf<CoverState?> { null }
-
-@Composable
-private fun rememberCoverState(vm: MusicViewModel): CoverState {
-    val profile = vm.repository.session.profiles.collectAsStateWithLifecycle()
-    val revisions = vm.repository.cache.coverRevisions.collectAsStateWithLifecycle()
-    return remember(profile, revisions) { CoverState(profile, revisions) }
-}
-
-@Composable
-internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
-    keepPrevious: Boolean = false, kind: ArtworkKind = ArtworkKind.Album) {
-    val covers = LocalCovers.current ?: rememberCoverState(vm)
-    val profile = covers.profile.value
-    val context = LocalContext.current
-    val fallback = ArtworkPlaceholder(kind)
-    val fadeMillis = if (keepPrevious) 0 else WildStringMotion.artworkFadeMillis
-    // Keep the last image only while the next one is loading.
-    var previous by remember(profile) { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
-    AsyncImage(model = id?.let {
-        val url = vm.repository.cover(it)
-        val revision by remember(covers, url) { computedStateOf { covers.revisions.value[url] ?: 0L } }
-        remember(context, profile, url, revision, fadeMillis) {
-            ImageRequest.Builder(context).data(url).memoryCacheKey("$profile:$url:$revision")
-                .crossfade(fadeMillis).build()
-        }
-    }, imageLoader = vm.imageLoader, contentDescription = title,
-        placeholder = if (keepPrevious) previous ?: fallback else fallback, error = fallback, fallback = fallback,
-        onSuccess = { if (keepPrevious) previous = it.painter },
-        onError = { if (keepPrevious) previous = null },
-        contentScale = contentScale, modifier = modifier.clip(WildStringShapes.cover)
-            .then(if (LocalDarkAppearance.current) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, WildStringShapes.cover) else Modifier))
-}
 @Composable
 internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, albumArtist: String? = null, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
     val current = state.current?.id == track.id
@@ -1905,7 +1866,7 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             if (preparing) preparingIndicator() else if (current) PlaybackIndicator(state.playing, state.buffering)
             else Text(track.trackNumber?.toString()?.padStart(2, '0') ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
         } else Box(Modifier.size(size.coverDp.dp).clip(WildStringShapes.cover).testTag("track-cover-$index"), contentAlignment = Alignment.Center) {
-            Cover(vm, track.coverId, track.title, Modifier.fillMaxSize())
+            Cover(vm, track, track.title, Modifier.fillMaxSize())
             if (preparing) preparingIndicator() else if (current) {
                 // Preserve contrast over artwork and the similarly coloured fallback logo.
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .94f)),

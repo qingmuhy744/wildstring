@@ -293,7 +293,7 @@ internal fun PodcastPlayerScreen(
                     ) {
                         Cover(
                             vm,
-                            track.id,
+                            track,
                             track.album ?: track.title,
                             Modifier
                                 .weight(1f, fill = false)

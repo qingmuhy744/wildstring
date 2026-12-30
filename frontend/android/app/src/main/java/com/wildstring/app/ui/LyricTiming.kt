@@ -137,7 +137,7 @@ internal fun LyricTiming(vm: MusicViewModel, track: Track, text: String, dirty: 
                 val complete = count == draft.lines.size
                 if (!compact) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
+                        Cover(vm, track, track.title, Modifier.size(48.dp))
                         Column(Modifier.weight(1f)) {
                             Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(track.artist, style = MaterialTheme.typography.bodyMedium, maxLines = 1,

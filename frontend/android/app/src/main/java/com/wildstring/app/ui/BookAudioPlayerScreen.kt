@@ -34,9 +34,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -57,8 +55,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 import com.wildstring.app.R
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookSummary
@@ -72,45 +68,6 @@ import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.searchFieldColors
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
-import com.wildstring.app.ui.designsystem.ArtworkPlaceholder
-
-@Composable
-internal fun BookCoverThumb(
-    vm: MusicViewModel,
-    book: BookSummary,
-    modifier: Modifier = Modifier,
-    shape: Shape = WildStringShapes.cover,
-    cacheRevision: Int = 0,
-) {
-    val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    @Composable
-    fun paper() = ArtworkPlaceholder(book.title, book.authors.joinToString(" · "))
-
-    Surface(
-        modifier = modifier,
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        if (!book.hasCover) {
-            paper()
-        } else {
-            val url = vm.repository.url("api", "v1", "books", book.id, "cover") + "?rev=$cacheRevision"
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(url)
-                    .memoryCacheKey("${profile.orEmpty()}:${book.id}:cover:$cacheRevision")
-                    .crossfade(WildStringMotion.artworkFadeMillis)
-                    .build(),
-                imageLoader = vm.imageLoader,
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = { paper() },
-                error = { paper() },
-            )
-        }
-    }
-}
 
 @Composable
 internal fun BookAudioPlayerScreen(

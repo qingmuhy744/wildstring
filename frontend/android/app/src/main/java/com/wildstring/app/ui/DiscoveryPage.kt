@@ -137,7 +137,7 @@ internal fun DiscoveryPage(
                                         vm.toggle()
                                     }
                                     openPlayer()
-                                }) { Cover(vm, track.coverId, "", Modifier.size(WildStringSizes.discoveryArt)) }
+                                }) { Cover(vm, track, "", Modifier.size(WildStringSizes.discoveryArt)) }
                         }
                         if (episode != null) item("podcast") {
                             HomeCard("home-resume-podcast", width, episode.title ?: episode.podcastTitle,
@@ -176,7 +176,7 @@ internal fun DiscoveryPage(
                                     onClick = tactile { vm.play(entries.map { it.track }, index); openPlayer() }))
                                 .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Cover(vm, song.coverId, "", Modifier.size(48.dp))
+                                Cover(vm, song, "", Modifier.size(48.dp))
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
                                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
@@ -216,7 +216,7 @@ internal fun DiscoveryPage(
                                 onLongClickLabel = stringResource(R.string.album_actions),
                                 onLongClick = { feedback(TactileKind.DragStart); albumActions(album) },
                             )), album.title, album.artists) {
-                            Cover(vm, album.coverTrackId, "", Modifier.fillMaxWidth().aspectRatio(1f))
+                            Cover(vm, album.coverTrackId, "", Modifier.fillMaxWidth().aspectRatio(1f), album.id)
                         }
                     }
                 }
@@ -228,7 +228,7 @@ internal fun DiscoveryPage(
                     items(home.books, key = { it.id }) { item ->
                         CoverCard(Modifier.width(coverWidth).testTag("discovery-book-${item.id}").clickable { openBook(item, false) },
                             item.title, item.authors) {
-                            BookCoverThumb(vm, item, Modifier.fillMaxWidth().aspectRatio(.7f))
+                            BookCoverThumb(vm, item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
                         }
                     }
                 }
@@ -291,7 +291,7 @@ private fun DailyPreviewHeader(
 
 @Composable
 private fun EpisodeArt(vm: MusicViewModel, episode: HomeEpisode) {
-    LibraryArtwork(vm, "podcast", episode.coverUrl?.takeIf(String::isNotBlank)?.let { vm.repository.podcastArtwork(episode.podcastId) },
+    LibraryArtwork(vm, "podcast", episode.podcastId, episode.coverUrl?.takeIf(String::isNotBlank)?.let { vm.repository.podcastArtwork(episode.podcastId) },
         Modifier.size(WildStringSizes.discoveryArt))
 }
 
@@ -342,7 +342,7 @@ private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String,
             .catalogInput(actions, Modifier.clickable(onClickLabel = stringResource(R.string.play_named, track.title), onClick = play))
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
+            Cover(vm, track, track.title, Modifier.size(48.dp))
             Text(track.title, Modifier.weight(2.4f).padding(start = 16.dp, end = 8.dp),
                 style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             TrackMetadataColumns(vm, track, "discovery-$section", track.id)
@@ -350,7 +350,7 @@ private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String,
     } else {
         ListItem(headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = { Text(listOfNotNull(track.artist, track.album).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingContent = { Cover(vm, track.coverId, track.title, Modifier.size(48.dp)) },
+            leadingContent = { Cover(vm, track, track.title, Modifier.size(48.dp)) },
             trailingContent = { IconButton(play) { Icon(Icons.Default.PlayCircleOutline, stringResource(R.string.play_named, track.title)) } },
             modifier = Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}").catalogInput(actions, Modifier.clickable(onClick = play)).padding(horizontal = 4.dp))
     }

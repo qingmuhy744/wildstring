@@ -119,7 +119,8 @@ internal fun SongActionsSheet(
     ) {
         CatalogSheetEscape { if (submenu != null) submenu = null else onDismiss() }
         BackHandler(submenu != null) { submenu = null }
-        MusicSheetHeader(vm, track.coverId, track.title, stringResource(R.string.track_actions_close), onDismiss,
+        MusicSheetHeader(vm, track.artworkId, track.coverId, track.title, stringResource(R.string.track_actions_close), onDismiss,
+            kind = track.artworkKind,
             favorite = if (phoneLyrics == null) null else {
                 {
                     IconButton(tactile { vm.favorite(track) },
