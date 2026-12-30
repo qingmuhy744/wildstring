@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,14 +13,30 @@ import com.wildstring.app.data.PodcastPublisher
 
 /** A page owns the surfaces opened from it. Popping a detail reveals its exact source,
  * including a player opened on top of settings or the assistant. */
-internal sealed class LibraryPage(val id: Long, query: CatalogQuery) : NavKey {
-    var query by mutableStateOf(query)
-    val layers = NavBackStack<LibraryLayer>(LibraryLayer.Browser)
-    val lyrics = mutableStateOf(false)
-    val queue = mutableStateOf(false)
+// Compose emits $stable on both superclass and subclass, so use a sealed interface (CodeQL alert 471).
+internal sealed interface LibraryPage : NavKey {
+    val id: Long
+    var query: CatalogQuery
+    val layers: NavBackStack<LibraryLayer>
+    val lyrics: MutableState<Boolean>
+    val queue: MutableState<Boolean>
 
-    class Catalog(id: Long, query: CatalogQuery, val libraryFilter: Boolean = false) : LibraryPage(id, query)
-    class Podcasts(id: Long) : LibraryPage(id, CatalogQuery("podcast", "podcast", AppLanguage.string(R.string.nav_podcast))) {
+    class Catalog(
+        override val id: Long,
+        query: CatalogQuery,
+        val libraryFilter: Boolean = false,
+    ) : LibraryPage {
+        override var query by mutableStateOf(query)
+        override val layers = NavBackStack<LibraryLayer>(LibraryLayer.Browser)
+        override val lyrics = mutableStateOf(false)
+        override val queue = mutableStateOf(false)
+    }
+
+    class Podcasts(override val id: Long) : LibraryPage {
+        override var query by mutableStateOf(CatalogQuery("podcast", "podcast", AppLanguage.string(R.string.nav_podcast)))
+        override val layers = NavBackStack<LibraryLayer>(LibraryLayer.Browser)
+        override val lyrics = mutableStateOf(false)
+        override val queue = mutableStateOf(false)
         val panes = NavBackStack<PodcastPane>(PodcastPane.Subscriptions)
         val selectedId get() = (panes.last() as? PodcastPane.Show)?.id
 
@@ -31,7 +48,12 @@ internal sealed class LibraryPage(val id: Long, query: CatalogQuery) : NavKey {
         }
     }
 
-    class Shelf(id: Long) : LibraryPage(id, CatalogQuery("books", "books", AppLanguage.string(R.string.nav_books)))
+    class Shelf(override val id: Long) : LibraryPage {
+        override var query by mutableStateOf(CatalogQuery("books", "books", AppLanguage.string(R.string.nav_books)))
+        override val layers = NavBackStack<LibraryLayer>(LibraryLayer.Browser)
+        override val lyrics = mutableStateOf(false)
+        override val queue = mutableStateOf(false)
+    }
 }
 
 internal sealed interface PodcastPane : NavKey {
