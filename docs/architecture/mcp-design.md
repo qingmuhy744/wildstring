@@ -5,7 +5,7 @@
 ## 1. 适用范围与事实来源
 
 - **现行接口与字段契约**：[Agent 平台与 MCP 契约](../../contracts/agent-platform.md)（工具权限矩阵、草案类型、返回投影与错误语义的唯一文字规范）
-- **书架工具与封面边界**：[电台书架契约](../../contracts/bookshelf.md#ai-书目整理)
+- **书架工具与封面边界**：[书架契约](../../contracts/bookshelf.md#ai-书目整理)
 - **整理授权与撤销边界**：[用户选择整理方式](../product/agent-application-policy.md)
 - **接入、传输、日志与运维**：[Agent、MCP 与通知运行说明](agent-platform.md)
 - **代码事实来源** 以 [Go MCP 入口](../../backend-go/agent_mcp.go)、[音乐工具](../../backend-go/agent_music_tools.go)、[书籍工具](../../backend-go/agent_book_tools.go)与[诊断工具](../../backend-go/agent_diagnostic_tools.go)为准。变更流程见[工作约定](../../AGENTS.md)。

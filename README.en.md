@@ -44,7 +44,7 @@ For a phone or tablet, use a server address that the device can reach. The defau
 
 ## Source plugins
 
-Download WASM v3 packages from [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin/releases). An owner can import and enable them under Server settings → Source plugins. NetEase, Kugou and QQ Music each start at 0.1.0. Package versions are independent of the host ABI and server release.
+Download WASM v3 packages from [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin/releases). An owner can import and enable them under AI & data sources → Music providers. NetEase, Kugou and QQ Music each start at 0.1.0. Package versions are independent of the host ABI and server release.
 
 ## Screenshots
 

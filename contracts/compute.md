@@ -4,7 +4,7 @@
 
 ## 授权与领取
 
-- 实例所有者在「管理中心 → 算力节点」管理令牌。通过 `PUT /podcasts/transcription-workers/{worker_id}/libraries` 提交完整的 `library_ids` 列表。新节点无音乐授权，空列表收回全部。节点声明支持 `lyrics_align` 后，还需此项曲库授权。
+- 实例所有者在「管理中心 → 算力与任务 → 算力节点」管理令牌。通过 `PUT /podcasts/transcription-workers/{worker_id}/libraries` 提交完整的 `library_ids` 列表。新节点无音乐授权，空列表收回全部。节点声明支持 `lyrics_align` 后，还需此项曲库授权。
 - Worker 在 `/podcasts/transcription-jobs` 下使用独立 Bearer 凭据，每次发送 `X-WildString-Worker-Protocol: 1`。领取和提交结果时，节点同时发送 `protocol_version: 1`。请求头缺失、版本不匹配或请求体声明不同版本均返回 426。早期实现即使标注为 V1，未发送协议头也需更新。HTTP 路由的 `v1` 只表示应用 API 路径。令牌仅用于节点协议。
 - `POST /claim` 通过 `capabilities.job_types` 声明支持的任务类型。没有任务返回 204。单次领取返回一个任务、租期和任务音频入口。节点通过 `/{job_id}/progress` 更新阶段、分片和用时，续租期间仍应检查取消。失去租约返回 409。使用 `Idempotency-Key` 重发同一结果可得到幂等确认。
 - 播客的 `transcribe` 和 `voiceprint_only` 使用单集 ID。补声纹时传当前已校订的分组，缺少校订稿才用原稿。补提取不写回文字、时间、人工绑定及审核状态。详见[播客人物](podcast-people.md)。
@@ -50,7 +50,7 @@
 
 ## 节点负载
 
-实例所有者可在「管理中心 → 算力节点」查看。沿用 `GET /podcasts/transcription-workers`。管理页可见时定期刷新，重回页面立即读取。刷新保留展开状态、正在填写的名称和未保存的授权。失权清空列表及刚创建的令牌。只有所有者能指定节点。其他有编辑权限的用户可按曲目授权提交自动调度的歌词任务，任务和批次不返回节点名称及标识。播客单集逐字稿与批量转写预览只用 `transcription_available` 和 `transcription_online` 表示转写服务是否已配置和在线，不返回全服节点数量。
+实例所有者可在「管理中心 → 算力与任务 → 算力节点」查看。沿用 `GET /podcasts/transcription-workers`。管理页可见时定期刷新，重回页面立即读取。刷新保留展开状态、正在填写的名称和未保存的授权。失权清空列表及刚创建的令牌。只有所有者能指定节点。其他有编辑权限的用户可按曲目授权提交自动调度的歌词任务，任务和批次不返回节点名称及标识。播客单集逐字稿与批量转写预览只用 `transcription_available` 和 `transcription_online` 表示转写服务是否已配置和在线，不返回全服节点数量。
 
 - `queue` 分别统计可派发的播客转写、有声书转写、补声纹和歌词任务。暂停、退避、租约过期、已预取单列。未分配的任务只在全局统计一次。读取页面不会触发派发、续租或回收。
 - `workers[].jobs` 只包含有效租约，角色为当前任务、暂挂或预取。分片插入校准时保留原集的进度。离线但租约尚未过期时显示待重新连接。标题来自服务端，不回传任务中的歌词、音频地址或声纹。后台预取的下载与切分心跳保留预取标记，直到节点将该任务标为当前任务或进入推理阶段。
