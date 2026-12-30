@@ -210,9 +210,9 @@ test('说话人长列表滚动不带动背景，过期修改需重新读取', as
     .getByRole('button', { name: '逐字稿', exact: true });
   await trigger.click();
   const outer = page.locator('.episode-dialog-description');
-  const before = await outer.evaluate((el) => el.scrollTop);
   const open = page.getByRole('button', { name: '确认说话人' });
   await open.click();
+  const before = await outer.evaluate((el) => el.scrollTop);
   const dialog = page.getByRole('dialog', { name: '确认说话人' });
   const body = dialog.locator('.scroll-dialog-body');
   await chooseOption(dialog.getByRole('combobox', { name: '操作' }), { label: '拆出部分发言' });

@@ -120,13 +120,11 @@ test('推荐直接续播和阅读，专辑、书籍与助手返回后仍在推�
   await page.getByRole('button', { name: /返回 主页/ }).click();
   await expect(home).toBeVisible();
   await expect(home.getByRole('heading', { name: '最近加入的书籍' })).toBeVisible();
-  await home.locator('.home-additions').scrollIntoViewIfNeeded();
+  const bookButton = home.locator('.home-additions').getByRole('button', { name: /冬日旅行笔记/ });
+  await bookButton.scrollIntoViewIfNeeded();
   const scroll = await page.evaluate(() => window.scrollY);
   expect(scroll).toBeGreaterThan(0);
-  await home
-    .locator('.home-additions')
-    .getByRole('button', { name: /冬日旅行笔记/ })
-    .click();
+  await bookButton.click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await page.getByRole('button', { name: /返回 主页/ }).click();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
