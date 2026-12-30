@@ -116,7 +116,20 @@ android {
     }
     lint { abortOnError = true }
 }
+val recordScreens = providers.gradleProperty("roborazzi.test.record").map { it.toBooleanStrict() }.orElse(false)
 tasks.withType<Test>().configureEach {
+    // A normal JVM run must verify, never silently rewrite the reviewed references.
+    val record = recordScreens.get()
+    systemProperty("roborazzi.test.record", record)
+    systemProperty("roborazzi.test.verify", !record)
+    systemProperty("roborazzi.compare.output.dir", "build/reports/roborazzi")
+    if (record) {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Recording screenshot references") { true }
+    } else {
+        inputs.files(fileTree("src/test/snapshots") { include("*.png") }).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+
     // Resolve the sandbox SDK through Gradle locks and checksum verification, never Robolectric's downloader.
     inputs.files(robolectricSdk)
     systemProperty("robolectric.offline", "true")
@@ -162,6 +175,12 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.test)
+    testImplementation(libs.android.test)
+    testImplementation(libs.espresso)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
     add(robolectricSdk.name, libs.robolectric.sdk)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.test)
