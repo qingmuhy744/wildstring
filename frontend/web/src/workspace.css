@@ -12,7 +12,7 @@
   .library-context > .topbar-context {
     position: absolute;
     top: var(--shell-top-pad);
-    right: var(--library-gutter);
+    right: var(--shell-action-inset);
     height: var(--shell-header-height);
     gap: 0;
     z-index: 50;
