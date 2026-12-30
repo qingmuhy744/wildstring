@@ -45,7 +45,7 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
 @Composable
 internal fun MobileShortcuts(
     discovery: Boolean = false,
-    compactWidth: Boolean = false,
+    totals: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 20.dp,
     open: (String) -> Unit,
@@ -61,7 +61,6 @@ internal fun MobileShortcuts(
     )
     Row(
         modifier
-            .then(if (compactWidth) Modifier.widthIn(max = 720.dp) else Modifier)
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .padding(horizontal = horizontalPadding, vertical = 4.dp)
@@ -78,8 +77,12 @@ internal fun MobileShortcuts(
                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 6.dp),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                    Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    val total = totals[route]
+                    if (total != null) Text(total, textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                    else Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(title, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

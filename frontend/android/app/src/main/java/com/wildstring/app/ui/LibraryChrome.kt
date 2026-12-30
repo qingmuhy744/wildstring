@@ -3,31 +3,40 @@ package com.wildstring.app.ui
 
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.searchFieldColors
+import com.wildstring.app.ui.designsystem.SearchButton
+import com.wildstring.app.ui.designsystem.PageHeader
+import com.wildstring.app.ui.designsystem.SegmentedControl
+import com.wildstring.app.ui.designsystem.ControlStrip
+
+@Composable internal fun ProfileButton(vm: MusicViewModel, open: () -> Unit) {
+    val label = stringResource(R.string.nav_profile)
+    IconButton(open, Modifier.testTag("nav-profile").semantics { contentDescription = label }) {
+        AccountAvatar(vm, Modifier.size(32.dp).clearAndSetSemantics {})
+    }
+}
 
 @Composable internal fun CatalogTopBar(
+    vm: MusicViewModel,
     state: MusicState,
     back: () -> Unit,
     settings: () -> Unit,
-    compact: Boolean = false,
     unread: Int = 0,
     notifications: (() -> Unit)? = null,
     assistant: (() -> Unit)? = null,
@@ -44,12 +53,12 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
-    val actions: @Composable RowScope.() -> Unit = {
+    val search: @Composable RowScope.() -> Unit = {
         openSearch?.let { open ->
-            IconButton(open, Modifier.testTag("music-open-search")) {
-                Icon(Icons.Default.Search, stringResource(R.string.search_music))
-            }
+            SearchButton(stringResource(R.string.search_music), Modifier.testTag("music-open-search"), open)
         }
+    }
+    val actions: @Composable RowScope.() -> Unit = {
         assistant?.let { open ->
             IconButton(open, Modifier.testTag("nav-assistant")) {
                 Icon(Icons.Default.AutoAwesome, stringResource(R.string.nav_assistant))
@@ -58,62 +67,33 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
         notifications?.let { open -> IconButton(open, Modifier.testTag("open-notifications")) {
             BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) { Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications)) }
         } }
-        personal?.let { open ->
-            IconButton(open, Modifier.testTag("nav-mine")) {
-                Icon(Icons.Default.Person, stringResource(R.string.nav_mine))
-            }
-        }
+        personal?.let { ProfileButton(vm, it) }
         if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
     }
     val barColors = TopAppBarDefaults.topAppBarColors(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
     )
-    if (state.canGoBack || compact) TopAppBar(title, navigationIcon = {
-        if (state.canGoBack) IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_previous)) }
+    if (state.canGoBack) TopAppBar(title, navigationIcon = {
+        IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_previous)) }
     }, actions = actions, colors = barColors, windowInsets = WindowInsets(0, 0, 0, 0))
-    else MediumTopAppBar(title, actions = actions, colors = barColors, windowInsets = WindowInsets(0, 0, 0, 0))
+    else PageHeader(catalogTitle(state), Modifier.padding(start = 16.dp, end = 8.dp), search) {
+        Row(content = actions)
+    }
 }
 
-@Composable internal fun LibraryTabs(kind: String, change: (String) -> Unit, openSearch: (() -> Unit)? = null) {
-    val tabs = listOf("albums" to stringResource(R.string.albums), "tracks" to stringResource(R.string.tracks), "artists" to stringResource(R.string.artists))
+@Composable internal fun LibraryTabs(kind: String, change: (String) -> Unit) {
+    val tabs = listOf(
+        "albums" to stringResource(R.string.albums), "artists" to stringResource(R.string.artists),
+        "tracks" to stringResource(R.string.tracks), "playlists" to stringResource(R.string.playlists),
+    )
     val feedback = LocalTactileFeedback.current
-    val tabRow: @Composable (Modifier) -> Unit = { modifier ->
-        CompositionLocalProvider(LocalRippleConfiguration provides null) {
-            PrimaryTabRow(
-                selectedTabIndex = tabs.indexOfFirst { it.first == kind }.coerceAtLeast(0),
-                modifier = modifier,
-                containerColor = if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone)
-                    MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
-            ) {
-                tabs.forEach { (id, label) ->
-                    Tab(
-                        selected = kind == id,
-                        selectedContentColor = MaterialTheme.colorScheme.primary,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        onClick = {
-                            if (kind != id) feedback(TactileKind.Tap)
-                            change(id)
-                        },
-                        text = { Text(label) },
-                        modifier = Modifier.testTag("catalog-$id"),
-                    )
-                }
-            }
-        }
-    }
-    if (openSearch == null) {
-        tabRow(Modifier.fillMaxWidth())
-    } else {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                tabRow(Modifier.weight(1f))
-                IconButton(openSearch, Modifier.padding(end = 8.dp).testTag("music-open-search")) {
-                    Icon(Icons.Default.Search, stringResource(R.string.search_music))
-                }
-            }
-        }
-    }
+    ControlStrip(Modifier.padding(horizontal = 16.dp), mode = {
+        SegmentedControl(tabs, kind, { "catalog-$it" }, { id ->
+            if (kind != id) feedback(TactileKind.Tap)
+            change(id)
+        })
+    })
 }
 
 @Composable internal fun CatalogSearch(query: String, modifier: Modifier = Modifier, horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp, search: (String) -> Unit) {
@@ -142,46 +122,17 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
         }))
 }
 
-@Composable internal fun PersonalHeader(
-    vm: MusicViewModel,
-    openLogins: () -> Unit,
-    state: MusicState,
-    compact: Boolean = false,
-    modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-) {
-    Row(
-        modifier = modifier.padding(contentPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        AccountAvatar(vm, Modifier.size(if (compact) 40.dp else 48.dp))
-        Text(
-            state.account?.username ?: stringResource(R.string.my_music),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-        TextButton(openLogins, Modifier.heightIn(min = 48.dp)) {
-            Icon(Icons.Default.QrCodeScanner, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.login_devices))
-        }
-    }
-}
-
 @Composable internal fun catalogTitle(state: MusicState): String = when {
     state.collection != null -> state.title
     state.kind == "recent" -> stringResource(R.string.recently_played)
     state.title == stringResource(R.string.recently_added_albums) || state.title == stringResource(R.string.lib_chrome_recently_added_albums) || state.title == "\u6700\u8fd1\u52a0\u5165\u7684\u4e13\u8f91" || state.title == "Recently added albums" -> stringResource(R.string.recently_added_albums)
     state.title == stringResource(R.string.recently_added_tracks) || state.title == stringResource(R.string.lib_chrome_recently_added_tracks) || state.title == "\u6700\u8fd1\u6dfb\u52a0\u7684\u6b4c\u66f2" || state.title == "Recently added tracks" -> stringResource(R.string.recently_added_tracks)
     else -> stringResource(when (state.tab) {
-        "mine" -> R.string.nav_mine
-        "podcast" -> R.string.nav_radio
+        "profile" -> R.string.nav_profile
+        "podcast" -> R.string.nav_podcast
         "books" -> R.string.nav_books
         "assistant" -> R.string.nav_assistant
         "library" -> R.string.nav_music
-        else -> R.string.nav_discover
+        else -> R.string.nav_home
     })
 }

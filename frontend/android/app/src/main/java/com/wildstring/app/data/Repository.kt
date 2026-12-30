@@ -32,7 +32,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 
 const val DISCOVERY_CACHE_TTL = 3600_000L
 
-data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.nav_discover),
+data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.nav_home),
     val query: String = "", val offset: Int = 0, val collection: String? = null, val collectionId: String? = null,
     val playlist: Playlist? = null, val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val order: String = "asc",
     val libraryId: String? = null, val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null, val artistLibraryId: String? = null) {

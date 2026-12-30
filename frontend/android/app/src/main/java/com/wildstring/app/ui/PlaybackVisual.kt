@@ -6,16 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.inset
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -52,27 +43,6 @@ internal val LocalSystemMotion = compositionLocalOf<Boolean?> { null }
         onDispose { lifecycle.removeObserver(observer); context.contentResolver.unregisterContentObserver(settings) }
     }
     return foreground && enabled
-}
-
-/** Match the surrounding surface while Coil loads the image or when the album has no art. */
-@Composable
-internal fun rememberMissingArtwork(): Painter {
-    // Coil can retain the error painter across theme changes even when the image URL is unchanged.
-    val surface by rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerHighest)
-    val foreground = MaterialTheme.colorScheme.onSurfaceVariant
-    val tint by rememberUpdatedState(remember(foreground) { ColorFilter.tint(foreground) })
-    val note = rememberVectorPainter(Icons.Default.MusicNote)
-    return remember(note) {
-        object : Painter() {
-            override val intrinsicSize = Size.Unspecified
-            override fun DrawScope.onDraw() {
-                drawRect(surface)
-                inset(size.minDimension * .32f) {
-                    with(note) { draw(size, colorFilter = tint) }
-                }
-            }
-        }
-    }
 }
 
 @Composable

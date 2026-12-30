@@ -1,0 +1,197 @@
+package com.wildstring.app.ui.designsystem
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** Draw over the page's opaque canvas, never blend with a previous navigation entry. */
+@Composable
+private fun Modifier.warmLight(detail: Boolean = false): Modifier {
+    val warm = MaterialTheme.colorScheme.primary
+    return drawWithCache {
+        val radius = if (detail) minOf(size.height / 2, size.width * .25f)
+            else minOf(size.height, size.width, 580.dp.toPx())
+        val strength = if (detail) .08f else .06f
+        val glow = Brush.radialGradient(
+            colors = listOf(warm.copy(alpha = strength), warm.copy(alpha = 0f)),
+            center = if (detail) Offset(radius, radius) else Offset(size.width * .19f, 0f),
+            radius = radius.coerceAtLeast(1f),
+        )
+        onDrawBehind { drawRect(glow) }
+    }
+}
+
+@Composable
+internal fun SearchButton(title: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedIconButton(onClick, modifier, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Icon(Icons.Default.Search, title)
+    }
+}
+
+@Composable
+internal fun PageHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    search: @Composable RowScope.() -> Unit = {},
+    action: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = WildStringSizes.phoneToolbar),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+    ) {
+        Text(title, Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        search()
+        action()
+    }
+}
+
+@Composable
+internal fun SectionHeader(
+    title: String,
+    count: Int?,
+    modifier: Modifier = Modifier,
+    action: @Composable () -> Unit = {},
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+        Text(title, Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (count != null) Text(count.toString(), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        action()
+    }
+}
+
+@Composable
+internal fun <T> SegmentedControl(
+    options: List<Pair<T, String>>,
+    selected: T,
+    tag: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.selectableGroup().clip(WildStringShapes.compact)
+            .background(colors.surfaceContainerHigh).padding(WildStringShapes.segmentInset)
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        options.forEach { (key, text) ->
+            val active = key == selected
+            Box(
+                Modifier.clip(WildStringShapes.segment)
+                    .then(if (active) Modifier.background(colors.surface) else Modifier)
+                    .testTag(tag(key)).selectable(active, role = Role.Tab) { onSelect(key) }
+                    .sizeIn(minWidth = WildStringSizes.touchTarget, minHeight = WildStringSizes.touchTarget)
+                    .padding(horizontal = WildStringSpacing.group),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text, style = MaterialTheme.typography.labelLarge,
+                    color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ControlStrip(
+    modifier: Modifier = Modifier,
+    mode: @Composable () -> Unit,
+    filters: @Composable RowScope.() -> Unit = {},
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+        mode()
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically, content = filters)
+    }
+}
+
+@Composable
+internal fun BrowseShell(
+    header: @Composable () -> Unit,
+    controls: @Composable () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxSize().warmLight()) {
+        header()
+        controls()
+        content()
+    }
+}
+
+@Composable
+internal fun TwoPaneSplitShell(
+    sidebarWidth: Dp?,
+    modifier: Modifier = Modifier,
+    sidebar: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier) {
+        if (sidebarWidth != null) {
+            Box(Modifier.width(sidebarWidth).fillMaxHeight().background(colors.surfaceContainerLow)) { sidebar() }
+        }
+        Box(Modifier.weight(1f).fillMaxHeight().background(colors.surface)) { content() }
+    }
+}
+
+@Composable
+internal fun DetailHeroShell(
+    modifier: Modifier = Modifier,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().warmLight(detail = true).then(modifier), verticalArrangement = verticalArrangement, content = content)
+}
+
+@Composable
+internal fun ProfileFootprintCard(
+    name: String,
+    avatar: @Composable () -> Unit,
+    shortcuts: @Composable () -> Unit,
+) {
+    Surface(shape = WildStringShapes.panel, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(WildStringSpacing.section),
+            verticalArrangement = Arrangement.spacedBy(WildStringSpacing.section)) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.group)) {
+                avatar()
+                Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            shortcuts()
+        }
+    }
+}

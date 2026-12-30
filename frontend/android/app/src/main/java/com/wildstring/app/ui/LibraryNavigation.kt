@@ -19,26 +19,26 @@ internal sealed class LibraryPage(val id: Long, query: CatalogQuery) : NavKey {
     val queue = mutableStateOf(false)
 
     class Catalog(id: Long, query: CatalogQuery, val libraryFilter: Boolean = false) : LibraryPage(id, query)
-    class Radio(id: Long) : LibraryPage(id, CatalogQuery("podcast", "podcast", AppLanguage.string(R.string.vm_title_podcast))) {
-        val panes = NavBackStack<RadioPane>(RadioPane.Subscriptions)
-        val selectedId get() = (panes.last() as? RadioPane.Show)?.id
+    class Podcasts(id: Long) : LibraryPage(id, CatalogQuery("podcast", "podcast", AppLanguage.string(R.string.nav_podcast))) {
+        val panes = NavBackStack<PodcastPane>(PodcastPane.Subscriptions)
+        val selectedId get() = (panes.last() as? PodcastPane.Show)?.id
 
-        fun open(target: RadioPane) {
+        fun open(target: PodcastPane) {
             val origin = panes.indexOfFirst { it.contentKey == target.contentKey }
             if (origin >= 0) panes.subList(origin + 1, panes.size).clear()
-            else if (target is RadioPane.Show && panes.last() is RadioPane.Show) panes[panes.lastIndex] = target
+            else if (target is PodcastPane.Show && panes.last() is PodcastPane.Show) panes[panes.lastIndex] = target
             else panes.add(target)
         }
     }
 
-    class Shelf(id: Long) : LibraryPage(id, CatalogQuery("books", "books", AppLanguage.string(R.string.vm_title_books)))
+    class Shelf(id: Long) : LibraryPage(id, CatalogQuery("books", "books", AppLanguage.string(R.string.nav_books)))
 }
 
-internal sealed interface RadioPane : NavKey {
+internal sealed interface PodcastPane : NavKey {
     val contentKey: String
-    object Subscriptions : RadioPane { override val contentKey = "subscriptions" }
-    data class Show(val id: String) : RadioPane { override val contentKey = "podcast:$id" }
-    data class Publisher(val publisher: PodcastPublisher) : RadioPane {
+    object Subscriptions : PodcastPane { override val contentKey = "subscriptions" }
+    data class Show(val id: String) : PodcastPane { override val contentKey = "podcast:$id" }
+    data class Publisher(val publisher: PodcastPublisher) : PodcastPane {
         override val contentKey = "publisher:${publisher.id}"
     }
 }
@@ -58,14 +58,13 @@ internal sealed interface LibraryLayer : NavKey {
  * the back path from every other root. Each visit has its own saveable entry identity. */
 internal class LibraryNavigation {
     private var nextId = 0L
-    private fun personal() = LibraryPage.Catalog(++nextId, CatalogQuery("mine", "playlists", AppLanguage.string(R.string.vm_title_mine)))
+    private fun personal() = LibraryPage.Catalog(++nextId, CatalogQuery("profile", "profile", AppLanguage.string(R.string.nav_profile)))
 
     private fun roots() = listOf(
         LibraryPage.Catalog(++nextId, CatalogQuery()),
-        LibraryPage.Catalog(++nextId, CatalogQuery("library", "albums", AppLanguage.string(R.string.vm_title_music))),
-        LibraryPage.Radio(++nextId),
+        LibraryPage.Catalog(++nextId, CatalogQuery("library", "albums", AppLanguage.string(R.string.nav_music))),
+        LibraryPage.Podcasts(++nextId),
         LibraryPage.Shelf(++nextId),
-        personal(),
     ).associate { it.query.tab to NavBackStack<LibraryPage>(it) }
 
     var stacks by mutableStateOf(roots())
@@ -74,7 +73,7 @@ internal class LibraryNavigation {
         private set
     val stack get() = stacks.getValue(selected)
     val page get() = stack.last()
-    val radio get() = stacks.getValue("podcast").first() as LibraryPage.Radio
+    val podcastPage get() = stacks.getValue("podcast").first() as LibraryPage.Podcasts
     val layers get() = page.layers
     val screen get() = layers.last { it is LibraryLayer.Screen } as LibraryLayer.Screen
     val depth get() = stack.lastIndex
@@ -98,7 +97,7 @@ internal class LibraryNavigation {
     }
 
     fun openPersonalPage() {
-        if (page.query.tab != "mine") stack.add(personal())
+        if (page.query.tab != "profile") stack.add(personal())
     }
 
     fun openBook() {
@@ -114,7 +113,7 @@ internal class LibraryNavigation {
 
     fun pop() {
         if (layers.size > 1) layers.removeAt(layers.lastIndex)
-        else if (page is LibraryPage.Radio && radio.panes.size > 1) radio.panes.removeAt(radio.panes.lastIndex)
+        else if (page is LibraryPage.Podcasts && podcastPage.panes.size > 1) podcastPage.panes.removeAt(podcastPage.panes.lastIndex)
         else if (depth > 0) stack.removeAt(stack.lastIndex)
         else selected = "search"
     }
@@ -133,9 +132,13 @@ internal class LibraryNavigation {
         // Permission changes invalidate saved catalog entries, including predictive previews.
         val layers = layers.drop(1)
         stacks = roots()
-        selected = query.tab
-        page.query = query.copy(libraryId = null)
-        if (query.libraryId != null) open(query, libraryFilter = true)
+        if (query.tab == "profile") {
+            openPersonalPage()
+        } else {
+            selected = query.tab
+            page.query = query.copy(libraryId = null)
+            if (query.libraryId != null) open(query, libraryFilter = true)
+        }
         this.layers.addAll(layers)
     }
 

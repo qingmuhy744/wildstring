@@ -4,7 +4,6 @@ package com.wildstring.app.ui
 
 import com.wildstring.app.diagnostics.DiagnosticLog
 import com.wildstring.app.ui.designsystem.WildStringMotion
-
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
@@ -124,6 +123,11 @@ import kotlin.math.abs
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.BrowseShell
+import com.wildstring.app.ui.designsystem.ProfileFootprintCard
+import com.wildstring.app.ui.designsystem.SectionHeader
+import com.wildstring.app.ui.designsystem.ArtworkPlaceholder
+import com.wildstring.app.ui.designsystem.ArtworkKind
 
 private val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Background: Color @Composable get() = MaterialTheme.colorScheme.background
@@ -234,7 +238,7 @@ fun WildStringApp(model: MusicViewModel) {
             val page = when {
                 !state.connected -> "connection"
                 state.readingBook -> "reader"
-                state.tab in setOf("search", "library", "podcast", "books", "assistant", "mine") -> state.tab
+                state.tab in setOf("search", "library", "podcast", "books", "assistant", "profile") -> state.tab
                 else -> "other"
             }
             DiagnosticLog.record("page", page)
@@ -512,7 +516,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val libraryLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val selectedPodcastId = (vm.navigation.page as? LibraryPage.Radio)?.selectedId
+    val selectedPodcastId = (vm.navigation.page as? LibraryPage.Podcasts)?.selectedId
     LaunchedEffect(libraryLifecycle, state.serverSelection, selectedPodcastId) {
         libraryLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             // Ask mode needs a dialog; leaving the foreground releases any blocked preparation.
@@ -919,7 +923,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     },
                 ) { padding ->
                     Row(Modifier.fillMaxSize().padding(padding)) {
-                        if (rail && !readingBook) NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
+                        if (rail && !readingBook) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
                             Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(top = 20.dp, bottom = 16.dp).size(36.dp), tint = Color.Unspecified)
                                 RailItems(if (assistant) "assistant" else state.tab, ::selectTab)
@@ -930,10 +934,20 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
+                                    if (hasAI) IconToggleButton(
+                                        checked = assistant, onCheckedChange = { selectTab("assistant") },
+                                        modifier = Modifier.testTag("nav-assistant"),
+                                    ) {
+                                        Icon(Icons.Default.AutoAwesome, stringResource(R.string.nav_assistant))
+                                    }
                                     IconButton({ feature = "notifications" }, Modifier.testTag("open-notifications")) {
                                         BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) {
                                             Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications))
                                         }
+                                    }
+                                    ProfileButton(vm) {
+                                        if (assistant) navigation.pop()
+                                        vm.openPersonalPage()
                                     }
                                     IconButton(::openSettings, Modifier.testTag("rail-settings")) {
                                         Icon(Icons.Default.Settings, stringResource(R.string.settings_title))
@@ -951,46 +965,36 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                             } else {
                                 val catalogHeader: @Composable (MusicState) -> Unit = { state ->
-                                    if (!assistant && !readingBook && (!rail || state.canGoBack) &&
-                                        (state.tab != "podcast" || vm.navigation.radio.panes.size == 1)
+                                    if (!assistant && !readingBook && (!rail || state.canGoBack || state.tab in setOf("search", "library", "podcast")) &&
+                                        (state.tab != "podcast" || vm.navigation.podcastPage.panes.size == 1)
                                     ) {
                                         CatalogTopBar(
+                                            vm = vm,
                                             state = state,
                                             back = vm::back,
                                             settings = ::openSettings,
-                                            compact = true,
                                             unread = unread,
                                             notifications = if (rail) null else ({ feature = "notifications" }),
-                                            openSearch = if (!rail && state.tab == "library" && state.collection == null) ({
-                                                focusSearch = true
-                                                selectTab("search")
-                                                val restored = vm.state.value
-                                                if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
-                                            }) else null,
+                                            openSearch = findMusic.takeIf { state.isMusicRoot },
                                             assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
-                                            personal = if (!rail && state.tab != "mine") vm::openPersonalPage else null,
+                                            personal = if (!rail && state.tab != "profile") vm::openPersonalPage else null,
                                             showSettings = !rail,
                                         )
                                     }
                                 }
-                                LibraryNavDisplay(navigation, motionAllowed, vm::back, radio = {
-                                    Column(Modifier.fillMaxSize()) {
-                                        catalogHeader(state)
+                                LibraryNavDisplay(navigation, motionAllowed, vm::back, podcastPage = {
+                                    BrowseShell(header = { catalogHeader(state) }) {
                                         PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize(),
                                             foreground = it == page && destination == LibraryLayer.Browser)
                                     }
                                 }, shelf = { entry ->
                                     BookshelfScreen(
-                                        shelfTopBar = { catalogHeader(state) },
                                         foreground = entry == page && destination == LibraryLayer.Browser && !queue && feature == null,
-                                        phoneMenu = { onUpload, uploadEnabled ->
+                                        phoneMenu = {
                                             PhoneShelfMenu(
-                                                onUpload = onUpload,
-                                                uploadEnabled = uploadEnabled,
                                                 onAssistant = if (hasAI) ({ selectTab("assistant") }) else null,
                                                 unread = unread,
                                                 onNotifications = { feature = "notifications" },
-                                                onPersonal = vm::openPersonalPage,
                                                 onSettings = ::openSettings,
                                             )
                                         },
@@ -1014,7 +1018,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         state.tab == "library" && state.collection == null
                                     val pullRefresh = rememberPullToRefreshState()
                                     val viewports = rememberSaveableStateHolder()
-                                    Column(Modifier.fillMaxSize()) {
+                                    BrowseShell(header = {
                                         if (selection != null) {
                                             val count = selection.count(state.total)
                                             fun useTracks(accept: suspend (List<Track>) -> Unit) {
@@ -1065,16 +1069,27 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 if (selectionBusy) LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                                             }
                                         } else catalogHeader(state)
-                                        if (!replaceTabs && state.tab == "library" && state.collection == null) LibraryTabs(
-                                            state.kind,
-                                            vm::kind,
-                                            openSearch = if (rail) ({
-                                                focusSearch = true
-                                                selectTab("search")
-                                                val restored = vm.state.value
-                                                if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
-                                            }) else null,
-                                        )
+                                    }, controls = {
+                                        if (!replaceTabs && state.isMusicRoot) LibraryTabs(state.kind, vm::kind)
+                                    }) {
+                                        if (state.kind == "profile") {
+                                            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                                                contentAlignment = Alignment.TopCenter) {
+                                                Box(Modifier.widthIn(max = 720.dp)) {
+                                                    ProfileFootprintCard(
+                                                        state.account?.let { it.displayName?.takeIf(String::isNotBlank) ?: it.username }
+                                                            ?: stringResource(R.string.nav_profile),
+                                                        avatar = { AccountAvatar(vm, Modifier.size(56.dp)) },
+                                                        shortcuts = {
+                                                            ProfileShortcuts(vm) { route ->
+                                                                if (route == "recent") vm.recent() else feature = route
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                            return@BrowseShell
+                                        }
                                         // Keep the editor outside query-keyed pages and discover/result branches.
                                         if (state.tab == "search" && state.collection == null && state.kind != "recent") {
                                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1108,67 +1123,16 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         val header: @Composable () -> Unit = {
                                             Column(Modifier.fillMaxWidth()) {
                                                 if (albumDetail != null && !splitAlbum) AlbumDetailHeader(vm, albumDetail, state, rail, play = playCatalog) { showAlbumInfo = true }
-                                                if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
-                                                    val openShortcut: (String) -> Unit = { route ->
-                                                        if (route == "recent") vm.recent() else feature = route
-                                                    }
-                                                    if (rail) {
-                                                        Column(Modifier.fillMaxWidth()) {
-                                                            Row(
-                                                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                                                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                            ) {
-                                                                PersonalHeader(
-                                                                    vm = vm,
-                                                                    openLogins = { feature = "login-devices" },
-                                                                    state = state,
-                                                                    compact = false,
-                                                                    modifier = Modifier.widthIn(max = 280.dp),
-                                                                    contentPadding = PaddingValues(0.dp),
-                                                                )
-                                                                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                                                                    MobileShortcuts(
-                                                                        modifier = Modifier.widthIn(max = 540.dp),
-                                                                        horizontalPadding = 0.dp,
-                                                                        open = openShortcut,
-                                                                    )
-                                                                }
-                                                            }
-                                                            Row(
-                                                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
-                                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                            ) {
-                                                                Text(stringResource(R.string.my_playlists), style = MaterialTheme.typography.titleMedium)
-                                                                IconButton({ featurePlaylist = null; feature = "playlist" }) { Icon(Icons.Default.Add, stringResource(R.string.playlist_new)) }
-                                                            }
-                                                        }
-                                                    } else {
-                                                        PersonalHeader(
-                                                            vm = vm,
-                                                            openLogins = { feature = "login-devices" },
-                                                            state = state,
-                                                            compact = compact,
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                                        )
-                                                        MobileShortcuts(horizontalPadding = 16.dp, open = openShortcut)
-                                                        Row(
-                                                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                        ) {
-                                                            Text(stringResource(R.string.my_playlists), style = MaterialTheme.typography.titleMedium)
-                                                            IconButton({ featurePlaylist = null; feature = "playlist" }) { Icon(Icons.Default.Add, stringResource(R.string.playlist_new)) }
+                                                if (state.kind == "playlists") {
+                                                    SectionHeader(stringResource(R.string.playlists), state.total.takeIf { state.hasContent },
+                                                        Modifier.heightIn(min = WildStringSizes.touchTarget)) {
+                                                        IconButton({ featurePlaylist = null; feature = "playlist" }) {
+                                                            Icon(Icons.Default.Add, stringResource(R.string.playlist_new))
                                                         }
                                                     }
-                                                }
-                                                if (state.tab == "mine") {
-                                                    when {
-                                                        state.kind == "playlists" -> MissingTracks(vm, null)
-                                                        state.collection == "playlists" -> state.activePlaylist?.let { MissingTracks(vm, it) }
-                                                    }
+                                                    MissingTracks(vm, null)
+                                                } else if (state.collection == "playlists") {
+                                                    state.activePlaylist?.let { MissingTracks(vm, it) }
                                                 }
                                                 if (state.collection == "artists" && state.albumFilter == null) {
                                                     Column(Modifier.fillMaxWidth().padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
@@ -1654,12 +1618,12 @@ private class ContentDestination(
 
 /** Phone and rail share the same destinations, order and localized names. */
 private val contentDestinations = listOf(
-    ContentDestination("search", R.string.nav_discover, Icons.Default.Explore,
-        R.drawable.ic_nav_discover, R.drawable.ic_nav_discover_selected),
+    ContentDestination("search", R.string.nav_home, Icons.Default.Home,
+        R.drawable.ic_nav_home, R.drawable.ic_nav_home_selected),
     ContentDestination("library", R.string.nav_music, Icons.Default.LibraryMusic,
         R.drawable.ic_nav_music, R.drawable.ic_nav_music_selected),
-    ContentDestination("podcast", R.string.nav_radio, Icons.Default.Podcasts,
-        R.drawable.ic_nav_radio, R.drawable.ic_nav_radio_selected),
+    ContentDestination("podcast", R.string.nav_podcast, Icons.Default.Podcasts,
+        R.drawable.ic_nav_podcast, R.drawable.ic_nav_podcast_selected),
     ContentDestination("books", R.string.nav_books, Icons.AutoMirrored.Filled.MenuBook,
         R.drawable.ic_nav_books, R.drawable.ic_nav_books_selected),
 )
@@ -1677,11 +1641,6 @@ private fun RailItems(tab: String, select: (String) -> Unit) {
         )
     }
     contentDestinations.forEach { item(it.id, stringResource(it.label), it.railIcon) }
-    HorizontalDivider(Modifier.width(40.dp).padding(vertical = 12.dp))
-    item("mine", stringResource(R.string.nav_mine), Icons.Default.Person)
-    if (LocalAssistantModels.current.isNotEmpty()) {
-        item("assistant", stringResource(R.string.nav_assistant), Icons.Default.AutoAwesome)
-    }
 }
 
 @Composable
@@ -1885,11 +1844,11 @@ private fun rememberCoverState(vm: MusicViewModel): CoverState {
 
 @Composable
 internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
-    keepPrevious: Boolean = false) {
+    keepPrevious: Boolean = false, kind: ArtworkKind = ArtworkKind.Album) {
     val covers = LocalCovers.current ?: rememberCoverState(vm)
     val profile = covers.profile.value
     val context = LocalContext.current
-    val fallback = rememberMissingArtwork()
+    val fallback = ArtworkPlaceholder(kind)
     val fadeMillis = if (keepPrevious) 0 else WildStringMotion.artworkFadeMillis
     // Keep the last image only while the next one is loading.
     var previous by remember(profile) { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }

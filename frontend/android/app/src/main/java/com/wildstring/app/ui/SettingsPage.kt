@@ -22,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import com.wildstring.app.R
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.wildstring.app.ui.designsystem.TwoPaneSplitShell
 
 /** Reveal the parent at its final position. Only the foreground page travels. */
 @Composable
@@ -82,14 +83,17 @@ internal fun <T> SettingsTransition(
         }) { padding ->
         val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val uncoveredNavigation = (navigationBottom - padding.calculateBottomPadding()).coerceAtLeast(0.dp)
-        Row(Modifier.fillMaxSize().padding(padding).padding(bottom = uncoveredNavigation).then(if (sidebar != null) Modifier.testTag("settings-two-pane") else Modifier)) {
+        TwoPaneSplitShell(if (sidebar != null) 260.dp else null,
+            Modifier.fillMaxSize().padding(padding).padding(bottom = uncoveredNavigation).then(if (sidebar != null) Modifier.testTag("settings-two-pane") else Modifier), sidebar = {
             if (sidebar != null) Column(
-                Modifier.width(260.dp).fillMaxHeight().testTag("settings-categories")
+                Modifier.fillMaxSize().testTag("settings-categories")
                     .verticalScroll(sidebarScrollState, overscrollEffect = null)
                     .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             ) { sidebar() }
+        }) {
             SettingsTransition(section, motion, isDetail = { it != null },
-                modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds()) { displayed ->
+                containerColor = if (sidebar != null) MaterialTheme.colorScheme.surface else surface,
+                modifier = Modifier.fillMaxSize().clipToBounds()) { displayed ->
                 pages.SaveableStateProvider(displayed?.name ?: "home") {
                     Box(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null),

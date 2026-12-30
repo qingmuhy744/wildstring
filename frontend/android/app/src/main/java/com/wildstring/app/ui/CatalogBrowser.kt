@@ -46,6 +46,8 @@ import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.MediaCard
+import com.wildstring.app.ui.designsystem.ArtworkKind
 
 /** The rail and the grid share these so the two columns can never overlap. */
 internal val ALPHABET_RAIL_WIDTH = 28.dp
@@ -101,6 +103,7 @@ internal data class TrackSelection(
     // The keyboard leaves too little height for 28 readable letter targets.
     val indexed = state.total > 5 && groups.isNotEmpty() && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val albumGrid = state.kind == "albums"
+    val mediaGrid = albumGrid || state.kind == "playlists"
     var jumpJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(tabReselections, state.tab, foreground) {
         if (!foreground) return@LaunchedEffect
@@ -142,7 +145,7 @@ internal data class TrackSelection(
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
         val trackColumns = pad && maxWidth >= 760.dp
-        val cardGrid = pad && state.kind in listOf("artists", "playlists")
+        val cardGrid = pad && state.kind == "artists"
         val gutter = alphabetGutter(indexed)
         // On phones the song sort control uses the same trailing edge with or without an index.
         val phoneSongs = !pad && state.isMusicRoot && state.kind == "tracks"
@@ -150,15 +153,14 @@ internal data class TrackSelection(
         var songHeaderHeight by remember { mutableStateOf(CATALOG_TOOLBAR_HEIGHT) }
         // One grid and one absolute item index in every mode retain the viewport on resize.
         LazyVerticalGrid(
-            columns = when { albumGrid -> if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2); cardGrid -> GridCells.Adaptive(260.dp); else -> GridCells.Fixed(1) },
+            columns = when { mediaGrid -> if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2); cardGrid -> GridCells.Adaptive(260.dp); else -> GridCells.Fixed(1) },
             state = grid,
             // Same 1180dp reading width as the Web shell, so ultra-wide windows do not stretch rows apart.
             modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize().padding(end = if (phoneSongs) 0.dp else gutter).testTag(if (albumGrid) "album-grid" else "catalog-list"),
-            horizontalArrangement = Arrangement.spacedBy(if (albumGrid || cardGrid) 16.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(if (albumGrid) 16.dp else if (cardGrid) 8.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (mediaGrid || cardGrid) 16.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(if (mediaGrid) 16.dp else if (cardGrid) 8.dp else 0.dp),
             contentPadding = when {
-                albumGrid -> PaddingValues(start = 16.dp, end = if (indexed) 0.dp else 16.dp, bottom = 16.dp)
-                cardGrid && state.kind == "playlists" -> PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                mediaGrid -> PaddingValues(start = 16.dp, end = if (indexed) 0.dp else 16.dp, bottom = 16.dp)
                 else -> PaddingValues(bottom = 12.dp)
             },
         ) {
@@ -167,7 +169,7 @@ internal data class TrackSelection(
                     songHeaderHeight = with(density) { it.height.toDp() }
                 } else Modifier) {
                     header()
-                    if (trackColumns && !albumGrid && !cardGrid && state.total > 0 && !state.catalogAccessDenied) {
+                    if (trackColumns && !mediaGrid && !cardGrid && state.total > 0 && !state.catalogAccessDenied) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.width(if (state.collection == "albums" || state.albumFilter != null) 30.dp else LocalSongListSize.current.coverDp.dp))
                             Text(stringResource(R.string.sort_track_name), Modifier.weight(2.4f).padding(start = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -184,16 +186,13 @@ internal data class TrackSelection(
                 if (albumGrid) {
                     val album = state.window.albumAt(index)
                     if (album == null) CatalogPlaceholder(vm, state, index, grid = true)
-                    else Column(Modifier.testTag("catalog-item-$index").catalogInput({ albumActions(album) }, Modifier.combinedClickable(
+                    else MediaCard(album.title, album.artists.joinToString(" / "), Modifier.testTag("catalog-item-$index").catalogInput({ albumActions(album) }, Modifier.combinedClickable(
                         onClick = { vm.openAlbum(album) },
                         hapticFeedbackEnabled = false,
                         onLongClickLabel = stringResource(R.string.album_actions),
                         onLongClick = { playlistFeedback(TactileKind.DragStart); albumActions(album) },
                     ))) {
-                        Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxWidth().aspectRatio(1f).testTag("album-cover-$index"))
-                        Text(album.title, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(album.artists.joinToString(" / "), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Cover(vm, album.coverTrackId, album.title, Modifier.fillMaxSize().testTag("album-cover-$index"))
                     }
                 } else {
                     when (state.kind) {
@@ -206,15 +205,20 @@ internal data class TrackSelection(
                         } ?: CatalogPlaceholder(vm, state, index)
                         "playlists" -> state.window.playlistAt(index)?.let { cached ->
                             val playlist = playlistsById[cached.id] ?: cached
-                            ListItem(headlineContent = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(stringResource(R.string.track_count, playlist.trackCount) + if (playlist.kind == "smart") stringResource(R.string.smart_playlist_suffix) else "") },
-                                leadingContent = { Cover(vm, playlist.coverTrackId, playlist.name, Modifier.size(44.dp)) },
-                                modifier = Modifier.testTag("catalog-item-$index").catalogInput({ playlistActions(playlist) }, Modifier.combinedClickable(
+                            val favorite = playlist.kind == "favorites"
+                            val byline = stringResource(R.string.track_count, playlist.trackCount) +
+                                if (playlist.kind == "smart") stringResource(R.string.smart_playlist_suffix) else ""
+                            MediaCard(playlist.name, byline, Modifier.testTag("catalog-item-$index")
+                                .catalogInput({ playlistActions(playlist) }, Modifier.combinedClickable(
                                     onClick = { vm.openPlaylist(playlist) },
                                     hapticFeedbackEnabled = false,
                                     onLongClickLabel = stringResource(R.string.playlist_actions),
-                                    onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) })))
-                        } ?: CatalogPlaceholder(vm, state, index)
+                                    onLongClick = { playlistFeedback(TactileKind.DragStart); playlistActions(playlist) },
+                                ))) {
+                                Cover(vm, playlist.coverTrackId.takeUnless { favorite }, playlist.name, Modifier.fillMaxSize(),
+                                    kind = if (favorite) ArtworkKind.Favorites else ArtworkKind.Playlist)
+                            }
+                        } ?: CatalogPlaceholder(vm, state, index, grid = true)
                         else -> Column(if (phoneSongs) Modifier.padding(end = gutter) else Modifier) {
                             val track = state.window.trackAt(index)
                             if (track == null) {

@@ -73,7 +73,7 @@ data class MusicState(
     val restore: SessionRestore = SessionRestore.Idle,
     val qrLogin: QrLoginDisplay? = null,
     val server: String = "", val serverSelection: String = "", val localHttp: Boolean = false, val error: String? = null,
-    val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.nav_discover),
+    val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.nav_home),
     val query: String = "", val offset: Int = 0, val total: Int = 0, val catalogAccessDenied: Boolean = false,
     val collection: String? = null, val collectionId: String? = null, val activePlaylist: Playlist? = null,
     val tracks: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
@@ -707,7 +707,7 @@ class MusicViewModel @Inject constructor(
     }
 
     internal fun openPersonalPage() {
-        if (query().tab == "mine") return
+        if (query().tab == "profile") return
         navigation.openPersonalPage()
         show(query())
     }
@@ -786,7 +786,7 @@ class MusicViewModel @Inject constructor(
                     collection = null, collectionId = null, playlist = null, albumFilter = null, artistLibraryId = null))
                 mutable.update { it.copy(home = null, tracks = emptyList(), addedTracks = emptyList(), albums = emptyList(), artists = emptyList(),
                     window = CatalogWindow(), playlists = emptyList(), total = 0, hasContent = false, activePlaylist = null,
-                    canGoBack = false, collection = null, collectionId = null,
+                    canGoBack = navigation.depth > 0 && !navigation.filteringLibrary, collection = null, collectionId = null,
                     albumFilter = null, artistLibraryId = null) }
                 load()
             }
@@ -898,7 +898,7 @@ class MusicViewModel @Inject constructor(
     }
     fun openPodcast(id: String) {
         navigate("podcast")
-        navigation.radio.open(RadioPane.Show(id))
+        navigation.podcastPage.open(PodcastPane.Show(id))
     }
     fun openPlayingPodcast() {
         val track = cast.state.value.displayedTrack(mutable.value.current) ?: return
@@ -1078,7 +1078,7 @@ class MusicViewModel @Inject constructor(
     }
     fun search(query: String) {
         show(this.query().withoutMetadataFilters().copy(kind = if (query.isBlank()) "discover" else "tracks", query = query.take(256), offset = 0,
-            title = AppLanguage.string(R.string.nav_discover), collection = null, collectionId = null, playlist = null, albumFilter = null), 300)
+            title = AppLanguage.string(R.string.nav_home), collection = null, collectionId = null, playlist = null, albumFilter = null), 300)
     }
     fun openAlbum(album: Album) = open(if (mutable.value.collection == "artists") query().withoutMetadataFilters().copy(kind = "tracks", albumFilter = album.id, title = album.title, query = "", offset = 0, sort = "title")
         else query().withoutMetadataFilters().copy(kind = "tracks", collection = "albums", collectionId = album.id, title = album.title, query = "", offset = 0, playlist = null, albumFilter = null, sort = "title"))
@@ -1178,7 +1178,7 @@ class MusicViewModel @Inject constructor(
         }
         loadJob = viewModelScope.launch {
             if (!mutable.value.connected) return@launch
-            if (navigation.page !is LibraryPage.Catalog) {
+            if (navigation.page !is LibraryPage.Catalog || request.kind == "profile") {
                 mutable.update {
                     it.copy(
                         tab = request.tab,
@@ -2078,7 +2078,11 @@ class MusicViewModel @Inject constructor(
             if (generation == authGeneration && profile == repository.session.cacheScope()) {
                 invalidateCatalog()
                 mutable.update { it.copy(mutationMessage = AppLanguage.string(R.string.vm_playlist_created)) }
-                if (mutable.value.tab == "mine") load() else navigate("mine")
+                if (mutable.value.kind == "playlists") load() else {
+                    navigation.select("library")
+                    navigation.toRoot()
+                    show(query().copy(kind = "playlists", libraryId = null))
+                }
             }
         }
         catch (e: CancellationException) { throw e }
@@ -2094,7 +2098,7 @@ class MusicViewModel @Inject constructor(
             requireOwner(owner)
         }
         invalidateCatalog(owner)
-        if (mutable.value.tab == "mine") load()
+        if (mutable.value.kind == "playlists" || mutable.value.collection == "playlists") load()
         notify(AppLanguage.string(R.string.vm_added_to_playlist, created.name))
     }
     fun renamePlaylist(playlist: Playlist, name: String) = viewModelScope.launch {
@@ -2181,7 +2185,7 @@ class MusicViewModel @Inject constructor(
             repository.api().addTracks(repository.url("api", "v1", "playlists", playlist.id, "tracks"), AddTracks(playlist.version, listOf(track.id)))
             if (generation == authGeneration && profile == repository.session.cacheScope()) {
                 invalidateCatalog(); mutable.update { it.copy(mutationMessage = AppLanguage.string(R.string.vm_added_to_playlist, playlist.name)) }
-                if (mutable.value.tab == "mine") load()
+                if (mutable.value.kind == "playlists" || mutable.value.collection == "playlists") load()
             }
         }
         catch (e: CancellationException) { throw e }

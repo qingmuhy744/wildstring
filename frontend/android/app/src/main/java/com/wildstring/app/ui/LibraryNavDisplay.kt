@@ -47,15 +47,15 @@ internal fun LibraryNavDisplay(
     navigation: LibraryNavigation,
     motion: Boolean,
     onBack: () -> Unit,
-    radio: @Composable (LibraryPage.Radio) -> Unit,
+    podcastPage: @Composable (LibraryPage.Podcasts) -> Unit,
     shelf: @Composable (LibraryPage.Shelf) -> Unit,
     catalog: @Composable (LibraryPage.Catalog) -> Unit,
 ) {
-    val showRadio by rememberUpdatedState(radio)
+    val showPodcasts by rememberUpdatedState(podcastPage)
     val showShelf by rememberUpdatedState(shelf)
     val showCatalog by rememberUpdatedState(catalog)
     val provider = entryProvider<LibraryPage> {
-        entry<LibraryPage.Radio>(clazzContentKey = { it.id }) { showRadio(it) }
+        entry<LibraryPage.Podcasts>(clazzContentKey = { it.id }) { showPodcasts(it) }
         entry<LibraryPage.Shelf>(clazzContentKey = { it.id }) { showShelf(it) }
         entry<LibraryPage.Catalog>(clazzContentKey = { it.id }) { showCatalog(it) }
     }
@@ -108,7 +108,11 @@ internal fun LibraryScreenDisplay(
             if (path.last().contentKey == "settings") SettingsScene(path, navigation) else null
         }
     }
-    key(assistantOnRail && LibraryLayer.Assistant in navigation.layers) {
+    // A rail shortcut opens without a push. Keep this choice for the whole visit:
+    // resizing an open chat must not mount a second provider for the workspace.
+    val assistantOpen = LibraryLayer.Assistant in navigation.layers
+    val railShortcut = remember(assistantOpen) { assistantOpen && assistantOnRail }
+    key(railShortcut) {
         PageDisplay(entries, motion, navigation.layers.last() is LibraryLayer.Screen, onBack, listOf(settingsStrategy))
     }
 }
@@ -148,11 +152,12 @@ internal fun <T : Any> PageDisplay(
     foreground: Boolean,
     onBack: () -> Unit,
     strategies: List<SceneStrategy<T>> = emptyList(),
+    containerColor: Color = MaterialTheme.colorScheme.background,
 ) {
     val pages = entries.map { entry ->
         NavEntry(navEntry = entry) {
             val colors = MaterialTheme.colorScheme
-            val color = if (entry.contentKey == "settings") colors.surfaceContainerLow else colors.background
+            val color = if (entry.contentKey == "settings") colors.surfaceContainerLow else containerColor
             PageCanvas(containerColor = color) { entry.Content() }
         }
     }

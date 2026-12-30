@@ -54,7 +54,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +72,7 @@ import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.searchFieldColors
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.ArtworkPlaceholder
 
 @Composable
 internal fun BookCoverThumb(
@@ -80,37 +80,19 @@ internal fun BookCoverThumb(
     book: BookSummary,
     modifier: Modifier = Modifier,
     shape: Shape = WildStringShapes.cover,
-    monogramSize: TextUnit = 20.sp,
     cacheRevision: Int = 0,
 ) {
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    val placeholderBg = MaterialTheme.colorScheme.surfaceVariant
-    val monogramColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val monogram = book.title.trim().firstOrNull()?.uppercase() ?: "B"
-
     @Composable
-    fun MonogramBox() {
-        Box(
-            Modifier.fillMaxSize().background(placeholderBg),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                monogram,
-                fontWeight = FontWeight.Medium,
-                fontSize = monogramSize,
-                color = monogramColor,
-            )
-        }
-    }
+    fun paper() = ArtworkPlaceholder(book.title, book.authors.joinToString(" · "))
 
     Surface(
         modifier = modifier,
         shape = shape,
-        color = placeholderBg,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         if (!book.hasCover) {
-            MonogramBox()
+            paper()
         } else {
             val url = vm.repository.url("api", "v1", "books", book.id, "cover") + "?rev=$cacheRevision"
             SubcomposeAsyncImage(
@@ -123,8 +105,8 @@ internal fun BookCoverThumb(
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                loading = { MonogramBox() },
-                error = { MonogramBox() },
+                loading = { paper() },
+                error = { paper() },
             )
         }
     }
@@ -365,7 +347,6 @@ private fun ColumnScope.BookPlayerCover(
         vm = vm,
         book = book,
         modifier = Modifier.playerElement("book-cover").height(coverHeight).aspectRatio(.72f).testTag("book-player-cover"),
-        monogramSize = 42.sp,
     )
     Spacer(Modifier.height(WildStringSizes.coverTitleGap))
     Column(

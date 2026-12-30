@@ -8,25 +8,40 @@ import androidx.compose.ui.graphics.compositeOver
 
 /** Material surfaces and their inverse roles share the same two palettes. */
 internal object WildStringColors {
-    private val dayText = Color(0xFF202020)
-    private val nightText = Color(0xFFF3F3F3)
-    private val daySubtle = Color(0xFFF2F2F1)
-    private val nightSubtle = Color(0xFF292929)
+    private val dayText = Color(0xFF22201D)
+    private val nightText = Color(0xFFF4F1EC)
+    private val daySubtle = Color(0xFFEBE6DE)
+    private val nightSubtle = Color(0xFF272420)
     private val dayAccent = Color(0xFFAF4525)
     private val nightAccent = Color(0xFFF39270)
-    private val nightBackground = Color(0xFF121212)
+    private val nightBackground = Color(0xFF141311)
+
+    val ivory = Color(0xFFFFF5E5)
+    private val papers = listOf(
+        Color(0xFFE8D6B6) to Color(0xFF443126),
+        Color(0xFF3E554D) to ivory,
+        Color(0xFF394D60) to ivory,
+        Color(0xFF794337) to ivory,
+    )
+    fun paper(title: String) = papers[title.hashCode().mod(papers.size)]
+    fun artwork(kind: ArtworkKind) = when (kind) {
+        ArtworkKind.Favorites -> listOf(Color(0xFFF19670), Color(0xFFA53E24))
+        ArtworkKind.Album -> listOf(Color(0xFFD1A47B), Color(0xFF704E3B))
+        ArtworkKind.Playlist -> listOf(Color(0xFF99715D), Color(0xFF563F42))
+        ArtworkKind.Podcast -> listOf(Color(0xFF68796C), Color(0xFF33413D))
+    }
 
     fun success(dark: Boolean) = if (dark) Color(0xFFB2C69A) else Color(0xFF496332)
     fun warning(dark: Boolean) = if (dark) Color(0xFFE5BD7C) else Color(0xFF80591E)
 
     fun materialScheme(dark: Boolean): ColorScheme {
         val base = if (dark) darkColorScheme() else lightColorScheme()
-        val background = if (dark) nightBackground else Color(0xFFFAFAFA)
-        val surface = if (dark) Color(0xFF1D1D1D) else Color.White
+        val background = if (dark) nightBackground else Color(0xFFF8F6F2)
+        val surface = if (dark) Color(0xFF1E1C19) else Color.White
         val subtle = if (dark) nightSubtle else daySubtle
         val text = if (dark) nightText else dayText
-        val muted = if (dark) Color(0xFFB6B6B6) else Color(0xFF656565)
-        val border = if (dark) Color(0xFF373737) else Color(0xFFE5E5E4)
+        val muted = if (dark) Color(0xFFB0A99F) else Color(0xFF655F57)
+        val border = if (dark) Color(0xFF2B2824) else Color(0xFFE4DFD7)
         val accent = if (dark) nightAccent else dayAccent
         val onAccent = if (dark) Color(0xFF271A14) else Color(0xFFFFF9F5)
         val accentContainer = if (dark) Color(0xFF442D24) else Color(0xFFFBE8DE)
@@ -43,9 +58,9 @@ internal object WildStringColors {
             surface = surface, onSurface = text, surfaceTint = Color.Transparent,
             surfaceVariant = subtle, onSurfaceVariant = muted,
             surfaceContainerLowest = if (dark) background else surface,
-            surfaceContainerLow = if (dark) Color(0xFF171717) else background,
+            surfaceContainerLow = if (dark) Color(0xFF191714) else Color(0xFFF1EEE8),
             surfaceContainer = surface,
-            surfaceContainerHigh = if (dark) Color(0xFF222222) else surface,
+            surfaceContainerHigh = subtle,
             surfaceContainerHighest = subtle,
             surfaceBright = if (dark) subtle else surface,
             surfaceDim = if (dark) background else subtle,

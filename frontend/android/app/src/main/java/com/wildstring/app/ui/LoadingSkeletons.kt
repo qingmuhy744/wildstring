@@ -45,9 +45,9 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
     Surface(modifier.fillMaxSize().testTag("catalog-skeleton"), color = MaterialTheme.colorScheme.background) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             val trackColumns = pad && maxWidth >= 760.dp && tab.isNotBlank()
-            val cardGrid = pad && kind in listOf("artists", "playlists") && tab.isNotBlank()
+            val cardGrid = pad && kind == "artists" && tab.isNotBlank()
             when {
-                kind == "albums" -> {
+                kind == "albums" || kind == "playlists" -> {
                     val albumColumns = if (pad) ((minOf(maxWidth, 1180.dp) - 16.dp) / 156.dp).toInt().coerceAtLeast(3) else 2
                     LazyVerticalGrid(
                         columns = if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2),
@@ -63,7 +63,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                             }
                         }
                         items(albumColumns * 3) { index ->
-                            Column(Modifier.testTag("album-skeleton-$index"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.testTag(if (kind == "albums") "album-skeleton-$index" else "catalog-skeleton-card-$index"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(1f))
                                 SkeletonLine(widthFraction = .72f)
                                 SkeletonLine(widthFraction = .45f)
@@ -74,19 +74,11 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                 cardGrid -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(260.dp),
                     modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize(),
-                    contentPadding = if (tab == "mine") PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp) else PaddingValues(bottom = 12.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     userScrollEnabled = false,
                 ) {
-                    if (kind != "artists") item(span = { GridItemSpan(maxLineSpan) }) {
-                        if (tab == "mine") PadPersonalSkeletonHeader()
-                        else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            repeat(5) {
-                                SkeletonBlock(Modifier.width(72.dp).height(WildStringSizes.compactChip), WildStringShapes.row)
-                            }
-                        }
-                    }
                     items(12) { index ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp).testTag("catalog-skeleton-card-$index"),
@@ -157,17 +149,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     userScrollEnabled = false,
                 ) {
-                    if (tab == "mine") item {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                repeat(3) {
-                                    SkeletonBlock(Modifier.weight(1f).height(WildStringSizes.shortcut), WildStringShapes.control)
-                                }
-                            }
-                            SkeletonLine(Modifier.width(110.dp), 1f)
-                        }
-                    } else if (musicRoot && kind == "tracks") item {
+                    if (musicRoot && kind == "tracks") item {
                         MusicToolbarSkeleton()
                     } else if (tab.isNotBlank() && kind != "artists") item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -210,31 +192,6 @@ private fun MusicToolbarSkeleton(modifier: Modifier = Modifier) {
             SkeletonLine(Modifier.width(100.dp))
             Spacer(Modifier.weight(1f))
             SkeletonBlock(Modifier.width(96.dp).height(ButtonDefaults.MinHeight), WildStringShapes.control)
-        }
-    }
-}
-
-@Composable
-private fun PadPersonalSkeletonHeader() {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Column(Modifier.width(336.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                SkeletonBlock(Modifier.size(56.dp), CircleShape)
-                SkeletonLine(Modifier.width(120.dp), 1f)
-            }
-            SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(3) {
-                    SkeletonBlock(Modifier.weight(1f).height(WildStringSizes.shortcut), WildStringShapes.control)
-                }
-            }
-            SkeletonLine(Modifier.width(110.dp), 1f)
         }
     }
 }

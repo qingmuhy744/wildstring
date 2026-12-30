@@ -2,11 +2,8 @@ package com.wildstring.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,17 +18,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.data.BookLibrary
 import com.wildstring.app.data.BookSeriesGroup
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.extractSeriesOptions
-import com.wildstring.app.ui.designsystem.CatalogChip
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.SegmentedControl
+import com.wildstring.app.ui.designsystem.ControlStrip
 
 internal data class ShelfFilters(
     val library: String? = null,
@@ -64,8 +61,6 @@ internal fun ShelfFilterBar(
     series: List<BookSeriesGroup>,
     filters: ShelfFilters,
     onChange: (ShelfFilters) -> Unit,
-    onSearch: () -> Unit,
-    more: @Composable () -> Unit,
 ) {
     val compact = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     var draft by rememberSaveable(libraries) { mutableStateOf<ShelfFilters?>(null) }
@@ -124,27 +119,19 @@ internal fun ShelfFilterBar(
                     }
                 }
             } else {
-                CatalogChip(label, value.grouped, toggle, modifier, trailing = Icons.Default.Check.takeIf { value.grouped })
+                FilterPill(label, value.grouped, toggle, modifier, trailing = Icons.Default.Check.takeIf { value.grouped })
             }
         }
     }
 
+    val mode: @Composable () -> Unit = {
+        SegmentedControl(
+            listOf(false to stringResource(R.string.search_mode_books), true to stringResource(R.string.search_mode_notes)),
+            notes, { if (it) "books-search-mode-notes" else "books-search-mode-books" }, onMode,
+        )
+    }
     if (!compact) {
-        Row(
-            Modifier.fillMaxWidth().testTag("books-filters").horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CatalogChip(
-                stringResource(R.string.search_mode_books), !notes, { onMode(false) },
-                Modifier.testTag("books-search-mode-books"), mode = true,
-            )
-            CatalogChip(
-                stringResource(R.string.search_mode_notes), notes, { onMode(true) },
-                Modifier.testTag("books-search-mode-notes"), mode = true,
-            )
-            options(filters, series, panel = false, onChange)
-        }
+        ControlStrip(Modifier.testTag("books-filters"), mode) { options(filters, series, panel = false, onChange) }
     } else {
         val active = buildList {
             libraries.find { it.id == filters.library }?.let { add(it.name) }
@@ -156,10 +143,9 @@ internal fun ShelfFilterBar(
             }
         }
         PhoneShelfBar(
-            notes, onMode, onSearch, showFilters = !notes || libraries.size > 1 || active.isNotEmpty(),
+            mode, showFilters = !notes || libraries.size > 1 || active.isNotEmpty(),
             active = active, onFilters = { draft = filters },
             clear = { onChange(if (notes) filters.withLibrary(null) else ShelfFilters(grouped = filters.grouped)) },
-            more = more,
         )
     }
 
@@ -185,49 +171,21 @@ internal fun ShelfFilterBar(
 
 @Composable
 private fun PhoneShelfBar(
-    notes: Boolean,
-    onMode: (Boolean) -> Unit,
-    onSearch: () -> Unit,
+    mode: @Composable () -> Unit,
     showFilters: Boolean,
     active: List<String>,
     onFilters: () -> Unit,
     clear: () -> Unit,
-    more: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val filtered = active.isNotEmpty()
     BoxWithConstraints(Modifier.fillMaxWidth().height(WildStringSizes.phoneToolbar).testTag("books-filters").padding(start = 10.dp, end = 6.dp)) {
         // Reserve both tabs and all icon targets before allowing a long library or series name to grow.
         val showClear = filtered && maxWidth >= 300.dp
-        val filterRoom = (maxWidth - 112.dp - if (showClear) 144.dp else 96.dp).coerceIn(WildStringSizes.touchTarget, 108.dp)
+        val filterRoom = (maxWidth - 152.dp - if (showClear) 48.dp else 0.dp).coerceIn(WildStringSizes.touchTarget, 108.dp)
         val iconOnly = filterRoom < 72.dp * LocalDensity.current.fontScale
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (isNotes in listOf(false, true)) {
-                    val selected = notes == isNotes
-                    Box(
-                        Modifier.weight(1f, fill = false).widthIn(min = WildStringSizes.touchTarget).height(WildStringSizes.touchTarget)
-                            .testTag(if (isNotes) "books-search-mode-notes" else "books-search-mode-books")
-                            .selectable(selected, role = Role.Tab) { onMode(isNotes) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(if (isNotes) R.string.search_mode_notes else R.string.search_mode_books),
-                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontSize = 18.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        if (selected) Box(Modifier.align(Alignment.BottomCenter).size(24.dp, 3.dp).background(colors.primary, CircleShape))
-                    }
-                }
-            }
-            IconButton(onSearch, Modifier.testTag("books-open-search")) {
-                Icon(Icons.Default.Search, stringResource(R.string.books_search))
-            }
+            Box(Modifier.weight(1f)) { mode() }
             if (showFilters) {
                 val title = stringResource(R.string.books_filters)
                 val summary = active.joinToString(" · ")
@@ -258,7 +216,6 @@ private fun PhoneShelfBar(
                     Icon(Icons.Default.Close, stringResource(R.string.books_clear_filters), Modifier.size(18.dp))
                 }
             }
-            more()
         }
     }
 }
@@ -291,7 +248,7 @@ private fun <T> ShelfMenu(
                 }
             }
         } else {
-            CatalogChip(selected.second, selected != choices.first(), { expanded = true }, modifier, trailing = Icons.Default.ArrowDropDown)
+            FilterPill(selected.second, selected != choices.first(), { expanded = true }, modifier, trailing = Icons.Default.ArrowDropDown)
         }
         // On a phone the whole row is tappable. Anchor the popup to its
         // trailing edge, not the label at the start of the row.

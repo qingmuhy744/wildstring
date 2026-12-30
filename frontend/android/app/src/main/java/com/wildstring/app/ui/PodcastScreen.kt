@@ -81,6 +81,8 @@ import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.TwoPaneSplitShell
+import com.wildstring.app.ui.designsystem.DetailHeroShell
 
 private fun podcastDescription(raw: String): String =
     HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT)
@@ -110,13 +112,13 @@ fun PodcastChannelPage(
     val loading = browser.owner != owner || !browser.listLoaded || browser.listLoading
     val pageStates = rememberSaveableStateHolder()
     val subscriptions = rememberLazyListState()
-    val radio = vm.navigation.radio
-    val selectedId = radio.selectedId
-    LaunchedEffect(tabReselections, radio, foreground) {
+    val podcastPage = vm.navigation.podcastPage
+    val selectedId = podcastPage.selectedId
+    LaunchedEffect(tabReselections, podcastPage, foreground) {
         if (!foreground) return@LaunchedEffect
         tabReselections.collect { tab ->
             if (tab != "podcast") return@collect
-            if (radio.panes.size > 1) radio.open(RadioPane.Subscriptions)
+            if (podcastPage.panes.size > 1) podcastPage.open(PodcastPane.Subscriptions)
             else subscriptions.requestScrollToItem(0)
         }
     }
@@ -155,62 +157,59 @@ fun PodcastChannelPage(
     Box(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
-            Row(Modifier.fillMaxSize().testTag(if (split) "podcast-two-pane" else "podcast-single-pane")) {
-                val list: @Composable () -> Unit = {
-                    pageStates.SaveableStateProvider("list") {
-                        PodcastListView(
-                            vm = vm,
-                            listState = subscriptions,
-                            podcasts = podcasts.filter { it.followed },
-                            selectedId = selectedId,
-                            onLibrary = { browsing = true },
-                            librariesEmpty = libraries.isEmpty(),
-                            displayed = displayed.isNotEmpty(),
-                            canAdd = targets.isNotEmpty(),
-                            onFollow = vm::togglePodcastFollow,
-                            onAutoDownload = { autoDownloadPodcast = it },
-                            loading = loading || (sharing.data == null && sharing.error == null),
-                            loadError = sharing.error ?: browser.listError.takeIf { browser.owner == owner },
-                            onSelect = { vm.openPodcast(it.id) },
-                            onExplore = { exploring = true },
-                            onRefreshAll = {
-                                vm.refreshSharing()
-                                vm.podcastBrowser.reloadList()
-                                vm.refreshPodcastCloud()
-                            },
-                            queueHeader = {
-                                PodcastUnifiedQueueBanner(
-                                    cloud = cloud,
-                                    currentPending = currentPending,
-                                    playing = playing,
-                                    onOpenQueue = { showQueueSheet = true },
-                                    onPlayAll = {
-                                        if (phone && currentPending != null) vm.toggle() else vm.playPodcastPendingQueue()
-                                    },
-                                    onRetry = vm::retryPodcastQueueSync,
-                                )
-                            },
-                        )
-                    }
+            val list: @Composable () -> Unit = {
+                pageStates.SaveableStateProvider("list") {
+                    PodcastListView(
+                        vm = vm,
+                        listState = subscriptions,
+                        podcasts = podcasts.filter { it.followed },
+                        selectedId = selectedId,
+                        onLibrary = { browsing = true },
+                        librariesEmpty = libraries.isEmpty(),
+                        displayed = displayed.isNotEmpty(),
+                        canAdd = targets.isNotEmpty(),
+                        onFollow = vm::togglePodcastFollow,
+                        onAutoDownload = { autoDownloadPodcast = it },
+                        loading = loading || (sharing.data == null && sharing.error == null),
+                        loadError = sharing.error ?: browser.listError.takeIf { browser.owner == owner },
+                        onSelect = { vm.openPodcast(it.id) },
+                        onExplore = { exploring = true },
+                        onRefreshAll = {
+                            vm.refreshSharing()
+                            vm.podcastBrowser.reloadList()
+                            vm.refreshPodcastCloud()
+                        },
+                        queueHeader = {
+                            PodcastUnifiedQueueBanner(
+                                cloud = cloud,
+                                currentPending = currentPending,
+                                playing = playing,
+                                onOpenQueue = { showQueueSheet = true },
+                                onPlayAll = {
+                                    if (phone && currentPending != null) vm.toggle() else vm.playPodcastPendingQueue()
+                                },
+                                onRetry = vm::retryPodcastQueueSync,
+                            )
+                        },
+                    )
                 }
-                if (split) {
-                    Box(Modifier.width(260.dp).fillMaxHeight()) { list() }
-                    VerticalDivider()
-                }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    val provider = entryProvider<RadioPane> {
-                        entry(RadioPane.Subscriptions, contentKey = RadioPane.Subscriptions.contentKey) {
+            }
+            TwoPaneSplitShell(if (split) 260.dp else null,
+                Modifier.fillMaxSize().testTag(if (split) "podcast-two-pane" else "podcast-single-pane"), sidebar = list) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    val provider = entryProvider<PodcastPane> {
+                        entry(PodcastPane.Subscriptions, contentKey = PodcastPane.Subscriptions.contentKey) {
                             if (!split) list()
                             else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(stringResource(R.string.podcast_select_show), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        entry<RadioPane.Publisher>(clazzContentKey = { it.contentKey }) { entry ->
+                        entry<PodcastPane.Publisher>(clazzContentKey = { it.contentKey }) { entry ->
                             Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                                 PodcastPublisherPage(vm, entry.publisher, onBack = vm::back, onSelect = { vm.openPodcast(it.id) })
                             }
                         }
-                        entry<RadioPane.Show>(clazzContentKey = { it.contentKey }) { (id) ->
+                        entry<PodcastPane.Show>(clazzContentKey = { it.contentKey }) { (id) ->
                             val selectedDetail = browser.details[id].takeIf { browser.owner == owner }
                             val selectedPodcast = selectedDetail?.podcast ?: podcasts.find { it.id == id }
                                 ?: PodcastSummary(id, state.current?.takeIf { it.podcast?.podcastId == id }?.album
@@ -268,17 +267,18 @@ fun PodcastChannelPage(
                                             catch (e: Exception) { vm.notify(friendlyError(e)) }
                                         } },
                                         canEditPublisher = selectedPodcast.canEdit,
-                                        onOpenPublisher = { radio.open(RadioPane.Publisher(it)) },
+                                        onOpenPublisher = { podcastPage.open(PodcastPane.Publisher(it)) },
                                     )
                                 }
                             }
                         }
                     }
                     val entries = rememberDecoratedNavEntries(
-                        entries = radio.panes.map(provider),
+                        entries = podcastPage.panes.map(provider),
                         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
                     )
-                    PageDisplay(entries, LocalWaveformMotion.current && playbackMotionAllowed(), foreground, vm::back)
+                    PageDisplay(entries, LocalWaveformMotion.current && playbackMotionAllowed(), foreground, vm::back,
+                        containerColor = if (split) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
                 }
             }
         }
@@ -1472,7 +1472,7 @@ private fun PodcastDetailView(
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
                 item {
-                    Column(
+                    DetailHeroShell(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
