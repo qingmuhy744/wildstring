@@ -60,7 +60,7 @@
 
 新增布局默认采用 4 的间距步长（Web 用 px，Android 用 dp）。图标与文字、同组操作、不同区块的起始间距分别用 4、8、16，优先沿用所在区域的既有节奏。系统控件内边距、触控区、安全区和光学校正按各自规则处理。字号阶梯见 §4，嵌套圆角见 §7。
 
-列表与分栏优先用间距分组。相邻区块共享背景时，允许一条细分隔线。面板、按钮、封面基础圆角分别为 16、10、8（Web 用 px，Android 用 dp）。主播放键圆形。卡片内避免重复嵌套同级卡片。Web 管理设置卡片内边距为 20px。
+列表与分栏优先用间距分组。相邻区块共享背景时，允许一条细分隔线。面板、按钮、封面基础圆角分别为 16、12、8（Web 用 px，Android 用 dp）。主播放键圆形。卡片内避免重复嵌套同级卡片。Web 管理设置卡片内边距为 20px。
 
 ### 3.2 透明度与合成
 
@@ -114,7 +114,7 @@
     - `工具`: `助手`, `整理`
   - Bottom pinned area: `管理中心` (for managers), `个人设置`, `快捷键 ?` (opens the two-column non-scrolling shortcut help modal with macOS physical key notes where applicable; also linked from Personal Settings → About), compact appearance cycle toggle + `退出 ↗`.
 - **Web 与 PWA 个人设置和管理中心** 从侧栏直接进入上次访问的子页，按当前站点和账号在本机分别记忆。首次进入或子页不可用时，个人设置显示「账号与安全」，管理中心显示「概览」或首个有权访问的分类。通知、书库、曲库及授权回调指定的目标优先。宽度大于 760px 时在左侧切换分类，其他宽度在顶部下拉选择。切换分类或子页时返回入口与分类控件保持原位，浏览器历史只保留本次进入的一条记录，返回一次回到来处。
-- **Web 同行操作**。同一工具栏并排的按钮、选择器和输入框按组统一外框高度和圆角，文字与图标垂直居中。页面主操作采用 44px，紧凑筛选采用 40px。纯图标热区和行内文本链接单独处理。组内同级控件保持一致间距，空间不足按组换行。
+- **Web 同行操作**。同一工具栏并排的按钮、选择器和输入框按组统一外框高度和圆角，文字与图标垂直居中。由 ControlRow 统一尺寸，小、中、大三档的外框高度分别为 32、38、44px，字号为 12、13、14px。页面主操作采用大号，常规筛选采用中号。纯图标热区和行内文本链接单独处理。组内同级控件保持一致间距，空间不足按组换行。
 - **Web 歌曲列表** 的右键菜单与行尾更多操作共用动作、授权和选择范围。鼠标右键、触控板双指点击在命中位置打开，靠近窗口边缘时避让。输入框、选中文字与列表外空白保留浏览器菜单。Ctrl 或 ⌘ 单击切换选中，Shift 单击连续选择。多选操作条浮在底部播放器上方，给末行留出可滚动空间，进入和退出多选均保持曲目位置。歌单的整单操作放在更多菜单。
 - **Main Content Area (`flex: 1`, `background: var(--bg)`)**:
   - Content max-width `1180px` (`860px` for reading-heavy podcast detail panes), `24px` horizontal padding.
@@ -259,8 +259,8 @@
 
 #### 微交互与动效心法（Motion & Interaction Craft）
 
-- 先判断能否被手势打断。可打断用 spring，从当前速度和位置接续。其余入场与退场用 ease-out，退场比入场快约 20%，同屏位移用 ease-in-out。常规动效 150–250ms，以上沿为限。高频操作优先即时反馈，保留已有明确指定的播放器时序。
-- 按钮 `:active` 微按压，不移位或缩小命中区。浮层由触发点附近以 `scale(0.95–0.96)` 配合透明度展开。Web 遵守 §7，减少动态效果时直接到终态。React 进度条局部订阅，歌词仅更新高亮变化行，逐帧值不驱动页面或列表重渲染。
+- 先判断能否被手势打断。可打断用 spring，从当前速度和位置接续。其余入场与退场用 ease-out，同屏位移用 ease-in-out。高频操作优先即时反馈，保留已有明确指定的播放器时序。
+- Web 统一使用主题中的时长和曲线。按钮按压用 100ms ease-out 缩至 0.97，命中区保持不变。锚定菜单和右键菜单以触发点为变换原点，边缘翻转后同步修正原点，时长 160ms。弹窗由 0.96 缩放淡入，时长 240ms。右侧抽屉进出对称，时长 280ms。标签指示器使用可打断的临界阻尼弹簧。工具提示首次悬停等待 320ms，相邻提示直接切换。Web 遵守 §7，减少动态效果时直接到终态。React 进度条局部订阅，歌词仅更新高亮变化行，逐帧值不驱动页面或列表重渲染。
 - Android 使用 Material 3 默认 `MotionScheme`，Spatial 物理弹簧控制几何，Effects 控制透明度等有界属性。同组几何共用进度，弹簧收敛即静止。手机音乐播放器从列表或迷你栏打开时，封面、歌名、操作和不透明底色随整页从底部上推，进场 240ms，退场 200ms。下拉松手后只移动剩余距离，取消从当前位置回弹。底页和迷你栏保持原位，露出时控件已可见。平板音乐保留 `SharedTransitionLayout` 共享封面与标题。各端保持列表位置，关闭动效时直接到位。
 
 
@@ -359,8 +359,8 @@ Acceptance for any change to a transition: record the animated edges per frame a
 
 ## 7. Guardrails for UI Generation (Do's & Don'ts)
 
-- **DO** keep border radii consistent: `16px` for hero panels and Web dialogs (`var(--surface)` body, `var(--modal-backdrop)` + `blur(4px)`, `var(--modal-shadow)`, circular close button, and `--surface-subtle` `12px`-radius grouping sub-cards for multi-section setting/tool dialogs with clear primary / secondary / danger hierarchy), `14px` for cards, `10px–12px` for track/episode rows, `999px` (capsule) for filter chips and primary pill CTAs. When nesting rounded shapes with `gap < 32px`, follow `inner radius = outer radius - gap` (for values `> 2px`) so concentric corners align cleanly.
-- **DO** style native Web form controls consistently: native checkboxes and radios use `accent-color: var(--accent)`; native `<select>` controls use `appearance: none` with `var(--select-chevron)` at `right 12px center` and `padding-right: 36px` (local rules use `background-color` and preserve trailing padding, never clobbering the chevron with `background:` / `padding:` shorthands or `appearance: auto`).
+- **DO** keep border radii consistent: `16px` for hero panels and Web dialogs (`var(--surface)` body, `var(--modal-backdrop)` + `blur(4px)`, `var(--modal-shadow)`, circular close button, and `--surface-subtle` `12px`-radius grouping sub-cards for multi-section setting/tool dialogs with clear primary / secondary / danger hierarchy), `12px` for cards, `8px` for track/episode rows, `999px` (capsule) for filter chips and primary pill CTAs. When nesting rounded shapes with `gap < 32px`, follow `inner radius = outer radius - gap` (for values `> 2px`) so concentric corners align cleanly.
+- Web 选择器、菜单与窗口统一由 `src/ui/` 提供。列表选项支持键盘、焦点回到触发器、当前值和禁用状态。原生复选框与单选框使用 `var(--accent)`。
 - **DO** maintain strict visual and baseline alignment across side-by-side cards, table columns, and action bars; apply `1px–2px` optical centering adjustments for play triangles inside circles and icons beside text.
 - **DO** ship every interactive surface with complete states (`Hover` on pointer devices and visible keyboard `Focus` on both platforms, `Active`, layout-matched `Loading`, actionable `Empty`, and inline `Error` / permission feedback). System and error messages must stay calm and specific ("what failed + what to do next"), without exclamation marks or filler copy.
 - **DO** grey out completed podcast episodes and hide their progress bars so only partially played episodes show progress bars.
