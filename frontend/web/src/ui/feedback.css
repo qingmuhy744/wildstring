@@ -1,0 +1,55 @@
+@layer ws.ui {
+  .ws-tabs {
+    display: inline-flex;
+    max-inline-size: 100%;
+    overflow-x: auto;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    vertical-align: middle;
+  }
+  .ws-tab {
+    flex: none;
+    position: relative;
+    isolation: isolate;
+    padding: 0 14px;
+    min-block-size: var(--control-sm);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    font: 500 var(--text-sm)/1 var(--font-sans);
+    white-space: nowrap;
+  }
+  .ws-tab:is([aria-selected='true'], :enabled:hover) {
+    color: var(--text);
+  }
+  .ws-tab:focus-visible {
+    outline-offset: -2px;
+  }
+  .ws-indicator {
+    position: absolute;
+    inset: 0;
+    background: var(--surface);
+    border-radius: inherit;
+    z-index: -1;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 9%);
+  }
+  .ws-state {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+    align-content: start;
+    color: var(--muted);
+    font: 400 var(--text-sm)/1.55 var(--font-sans);
+    text-wrap: pretty;
+  }
+  .ws-state strong {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .ws-state[data-state='error'] strong {
+    color: var(--danger);
+  }
+}

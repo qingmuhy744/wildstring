@@ -1,0 +1,1587 @@
+{
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/AgentResearch.kt": {
+    "height(240.dp) @ AgentResearch": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/AgentWorkspace.kt": {
+    "RoundedCornerShape(12.dp) @ AgentChat": 1,
+    "RoundedCornerShape(8.dp) @ AgentChat": 1,
+    "RoundedCornerShape(if(compact) 14.dp else 8.dp) @ AgentConnectionChoice": 1,
+    "height(16.dp) @ AgentNotifications": 1,
+    "height(32.dp) @ AgentConnectionChoice": 1,
+    "height(420.dp) @ AgentDrafts": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/Appearance.kt": {
+    "Color(0xFF121212) @ darkColors": 2,
+    "Color(0xFF171717) @ darkColors": 1,
+    "Color(0xFF1D1D1D) @ darkColors": 2,
+    "Color(0xFF202020) @ darkColors": 2,
+    "Color(0xFF202020) @ lightColors": 3,
+    "Color(0xFF222222) @ darkColors": 1,
+    "Color(0xFF271A14) @ darkColors": 2,
+    "Color(0xFF292929) @ darkColors": 3,
+    "Color(0xFF292929) @ lightColors": 1,
+    "Color(0xFF373737) @ darkColors": 1,
+    "Color(0xFF442D24) @ darkColors": 2,
+    "Color(0xFF496332) @ SuccessColor": 1,
+    "Color(0xFF656565) @ lightColors": 2,
+    "Color(0xFF80591E) @ WarnColor": 1,
+    "Color(0xFF858585) @ lightColors": 1,
+    "Color(0xFF888888) @ darkColors": 1,
+    "Color(0xFF8D351A) @ lightColors": 2,
+    "Color(0xFFAF4525) @ darkColors": 1,
+    "Color(0xFFAF4525) @ lightColors": 2,
+    "Color(0xFFB2C69A) @ SuccessColor": 1,
+    "Color(0xFFB6B6B6) @ darkColors": 2,
+    "Color(0xFFE5BD7C) @ WarnColor": 1,
+    "Color(0xFFE5E5E4) @ lightColors": 1,
+    "Color(0xFFF2F2F1) @ darkColors": 1,
+    "Color(0xFFF2F2F1) @ lightColors": 3,
+    "Color(0xFFF39270) @ darkColors": 2,
+    "Color(0xFFF39270) @ lightColors": 1,
+    "Color(0xFFF3F3F3) @ darkColors": 3,
+    "Color(0xFFF3F3F3) @ lightColors": 1,
+    "Color(0xFFFAFAFA) @ lightColors": 2,
+    "Color(0xFFFBE8DE) @ lightColors": 2,
+    "Color(0xFFFFC8AE) @ darkColors": 2,
+    "Color(0xFFFFF9F5) @ lightColors": 2,
+    "RoundedCornerShape(10.dp) @ appShapes": 1,
+    "RoundedCornerShape(12.dp) @ appShapes": 1,
+    "RoundedCornerShape(16.dp) @ appShapes": 1,
+    "RoundedCornerShape(20.dp) @ appShapes": 1,
+    "RoundedCornerShape(8.dp) @ appShapes": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/AssistantStack.kt": {
+    "tween(200,easing=FastOutSlowInEasing) @ AssistantStack": 1,
+    "tween(if(open) 240 else 200,easing=FastOutSlowInEasing) @ AssistantStack": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/BookAudioPlayerScreen.kt": {
+    "RoundedCornerShape(10.dp) @ BookPlayerChapterList": 2,
+    "RoundedCornerShape(12.dp) @ BookPlayerTransport": 1,
+    "RoundedCornerShape(16.dp) @ BookAudioPlayerScreen": 1,
+    "RoundedCornerShape(17.dp) @ BookTabs": 1,
+    "RoundedCornerShape(20.dp) @ BookTabs": 1,
+    "RoundedCornerShape(24.dp) @ BookTabs": 1,
+    "RoundedCornerShape(8.dp) @ BookPlayerCover": 1,
+    "RoundedCornerShape(cornerRadius) @ BookCoverThumb": 1,
+    "height(16.dp) @ BookAudioPlayerScreen": 1,
+    "height(18.dp) @ BookPlayerCover": 1,
+    "height(8.dp) @ BookPlayerTransport": 2,
+    "tween(130) @ BookPlayerTransport": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/BookReaderPanel.kt": {
+    "tween(240,easing=FastOutSlowInEasing) @ readerRevealProgress": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/BookReaderPaper.kt": {
+    "Color(0xFF222424) @ ReaderPaper": 1,
+    "Color(0xFFE2EBE6) @ ReaderPaper": 1,
+    "Color(0xFFF5ECD9) @ ReaderPaper": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/BookshelfScreen.kt": {
+    "Color(0xFF6C8052) @ AnnotationNoteCard": 1,
+    "Color(0xFF8A7F72) @ AnnotationNoteCard": 1,
+    "Color(0xFFBC5438) @ AnnotationNoteCard": 1,
+    "Color(0xFFC1C8AA) @ annotationHighlightColorOrNull": 1,
+    "Color(0xFFC58A1C) @ AnnotationNoteCard": 1,
+    "Color(0xFFD4C8BB) @ annotationHighlightColorOrNull": 1,
+    "Color(0xFFE1AD99) @ annotationHighlightColorOrNull": 1,
+    "Color(0xFFECCB84) @ annotationHighlightColorOrNull": 1,
+    "RoundedCornerShape(10.dp) @ AnnotationNoteCard": 1,
+    "RoundedCornerShape(10.dp) @ BookDetailScreen": 1,
+    "RoundedCornerShape(10.dp) @ BookEditDialog": 4,
+    "RoundedCornerShape(10.dp) @ BookReading": 2,
+    "RoundedCornerShape(10.dp) @ EbookContentsRow": 1,
+    "RoundedCornerShape(12.dp) @ BookshelfScreen": 2,
+    "RoundedCornerShape(14.dp) @ BookshelfGridCard": 1,
+    "RoundedCornerShape(14.dp) @ BookshelfScreen": 1,
+    "RoundedCornerShape(16.dp) @ BookDetailScreen": 2,
+    "RoundedCornerShape(2.dp) @ AnnotationNoteCard": 1,
+    "RoundedCornerShape(24.dp) @ BookEditDialog": 1,
+    "RoundedCornerShape(6.dp) @ BookshelfScreen": 1,
+    "RoundedCornerShape(7.dp) @ BookDetailScreen": 1,
+    "RoundedCornerShape(8.dp) @ BookCompanionAudioBar": 1,
+    "RoundedCornerShape(8.dp) @ BookEditDialog": 1,
+    "RoundedCornerShape(999.dp) @ BookChoicePill": 1,
+    "RoundedCornerShape(999.dp) @ BookDetailScreen": 1,
+    "height(2.dp) @ BookCompanionAudioBar": 1,
+    "height(2.dp) @ BookshelfScreen": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CastNodesSettings.kt": {
+    "RoundedCornerShape(12.dp) @ CastNodeRow": 1,
+    "RoundedCornerShape(12.dp) @ CastNodesDialog": 2,
+    "RoundedCornerShape(20.dp) @ CastNodesDialog": 1,
+    "RoundedCornerShape(8.dp) @ CastNodesDialog": 2
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CastOutputSheet.kt": {
+    "RoundedCornerShape(12.dp) @ CalmStatusBox": 1,
+    "RoundedCornerShape(12.dp) @ CastDeviceList": 2,
+    "RoundedCornerShape(12.dp) @ OutputRowCard": 2,
+    "RoundedCornerShape(16.dp) @ CastOutputSheet": 1,
+    "RoundedCornerShape(topStart=28.dp,topEnd=28.dp) @ CastOutputSheet": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CatalogBrowser.kt": {
+    "RoundedCornerShape(14.dp) @ AlphabetRail": 1,
+    "RoundedCornerShape(4.dp) @ CatalogPlaceholder": 2,
+    "height(12.dp) @ CatalogPlaceholder": 1,
+    "height(9.dp) @ CatalogPlaceholder": 2,
+    "spring(dampingRatio=.9f,stiffness=700f) @ AlphabetRail": 1,
+    "spring(dampingRatio=1f,stiffness=1_600f) @ AlphabetRail": 1,
+    "tween(if(motionAllowed) ALPHABET_RAIL_FADE_MS else 0) @ AlphabetRail": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CatalogGapCard.kt": {
+    "RoundedCornerShape(10.dp) @ CatalogGapCard": 2,
+    "RoundedCornerShape(16.dp) @ CatalogGapCard": 1,
+    "RoundedCornerShape(6.dp) @ CatalogGapCard": 1,
+    "RoundedCornerShape(8.dp) @ CatalogGapCard": 1,
+    "height(10.dp) @ CatalogGapCard": 3,
+    "height(3.dp) @ CatalogGapCard": 1,
+    "height(6.dp) @ CatalogGapCard": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CatalogMotion.kt": {
+    "tween(if(progress.value > 0f) 200 else 160,easing=LinearOutSlowInEasing) @ catalogEntry": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CrashReportsDialog.kt": {
+    "RoundedCornerShape(8.dp) @ CrashReportsDialog": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/CurationDraftPreview.kt": {
+    "height(200.dp) @ CurationDraftPreview": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/DeveloperOptionsDialog.kt": {
+    "height(12.dp) @ DeveloperOptionsDialog": 1,
+    "height(16.dp) @ DeveloperOptionsDialog": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/DiscoveryPage.kt": {
+    "RoundedCornerShape(16.dp) @ HomeCard": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/LibraryChrome.kt": {
+    "RoundedCornerShape(10.dp) @ CatalogSearch": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/LibraryManagementTools.kt": {
+    "RoundedCornerShape(12.dp) @ OnlineMetadataMatcher": 1,
+    "RoundedCornerShape(8.dp) @ LyricsEditorPanel": 1,
+    "height(56.dp) @ EditorLoading": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/LoadingSkeletons.kt": {
+    "RoundedCornerShape(10.dp) @ PodcastExploreResultsSkeleton": 1,
+    "RoundedCornerShape(10.dp) @ SkeletonBlock": 1,
+    "RoundedCornerShape(12.dp) @ PodcastExplorePreviewSkeleton": 1,
+    "RoundedCornerShape(14.dp) @ CatalogSkeleton": 2,
+    "RoundedCornerShape(14.dp) @ PadPersonalSkeletonHeader": 2,
+    "RoundedCornerShape(16.dp) @ DiscoverySkeleton": 1,
+    "RoundedCornerShape(18.dp) @ CatalogSkeleton": 1,
+    "RoundedCornerShape(6.dp) @ CatalogSkeleton": 1,
+    "RoundedCornerShape(7.dp) @ SkeletonLine": 1,
+    "RoundedCornerShape(8.dp) @ CatalogSkeleton": 2,
+    "height(12.dp) @ CatalogSkeleton": 1,
+    "height(14.dp) @ SkeletonLine": 1,
+    "height(32.dp) @ CatalogSkeleton": 2,
+    "height(36.dp) @ CatalogSkeleton": 1,
+    "height(40.dp) @ MusicToolbarSkeleton": 1,
+    "height(54.dp) @ CatalogSkeleton": 1,
+    "height(54.dp) @ DiscoverySkeleton": 1,
+    "height(54.dp) @ PadPersonalSkeletonHeader": 1,
+    "height(56.dp) @ CatalogSkeleton": 1,
+    "height(56.dp) @ DiscoverySkeleton": 3,
+    "height(56.dp) @ PadPersonalSkeletonHeader": 1,
+    "height(64.dp) @ DiscoverySkeleton": 1,
+    "height(80.dp) @ DiscoverySkeleton": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/LyricViewport.kt": {
+    "RoundedCornerShape(12.dp) @ LyricViewport": 1,
+    "tween(480,easing=FastOutSlowInEasing) @ LyricViewport": 2
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/MiniPlayer.kt": {
+    "RoundedCornerShape(26.dp) @ MiniPlayerBar": 1,
+    "RoundedCornerShape(8.dp) @ MiniPlayer": 1,
+    "height(2.dp) @ MiniPlayerProgress": 1,
+    "spring(stiffness=Spring.StiffnessMediumLow) @ MiniPlayer": 1,
+    "tween(150) @ BookMiniPlayer": 1,
+    "tween(150) @ MiniPlayer": 1,
+    "tween(220) @ BookMiniPlayer": 1,
+    "tween(220) @ MiniPlayer": 1,
+    "tween(220,easing=FastOutSlowInEasing) @ BookMiniPlayer": 1,
+    "tween(220,easing=FastOutSlowInEasing) @ MiniPlayer": 1,
+    "tween(240,easing=FastOutSlowInEasing) @ BookMiniPlayer": 1,
+    "tween(240,easing=FastOutSlowInEasing) @ MiniPlaybackButton": 2,
+    "tween(240,easing=FastOutSlowInEasing) @ MiniPlayer": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/MobileFeatures.kt": {
+    "RoundedCornerShape(top,top,bottom,bottom) @ OfflinePanel": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/MusicInfo.kt": {
+    "RoundedCornerShape(20.dp) @ MusicInfoSheet": 1,
+    "height(16.dp) @ MusicInfoSheet": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/MusicSourcePlugins.kt": {
+    "RoundedCornerShape(8.dp) @ OnlineLyricsPanel": 1,
+    "height(24.dp) @ OnlineLyricsPanel": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfContents.kt": {
+    "RoundedCornerShape(10.dp) @ PdfContents": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfGestureSettings.kt": {
+    "height(60.dp) @ PageTurns": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfNotes.kt": {
+    "height(4.dp) @ PdfNotes": 1,
+    "height(8.dp) @ PdfNotes": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfReader.kt": {
+    "height(52.dp) @ PdfReader": 1,
+    "tween(220,easing=FastOutSlowInEasing) @ PdfSyncIndicator": 1,
+    "tween(240,easing=FastOutSlowInEasing) @ PdfSyncIndicator": 1,
+    "tween(450,easing=FastOutSlowInEasing) @ PdfSyncIndicator": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfSticky.kt": {
+    "height(22.dp) @ StickyTools": 1,
+    "height(4.dp) @ StickyEditor": 1,
+    "height(8.dp) @ StickyEditor": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfToolbox.kt": {
+    "RoundedCornerShape(16.dp) @ PdfToolbox": 1,
+    "RoundedCornerShape(28.dp) @ PdfToolbox": 1,
+    "spring(dampingRatio=1f,stiffness=560f,visibilityThreshold=.001f) @ PdfToolbox": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfTrace.kt": {
+    "height(76.dp) @ PenSample": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PdfWritingWindow.kt": {
+    "RoundedCornerShape(20.dp) @ PdfWritingWindow": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PlaybackModeButton.kt": {
+    "RoundedCornerShape(14.dp) @ PlaybackModeButton": 2,
+    "RoundedCornerShape(18.dp) @ PlaybackModeButton": 1,
+    "RoundedCornerShape(2.dp) @ ModePreview": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PlaybackSlider.kt": {
+    "height(48.dp) @ PlaybackSlider": 2
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PlayerTransition.kt": {
+    "spring(dampingRatio=1f,stiffness=2_000f,visibilityThreshold=androidx.compose.ui.geometry.Rect(.5f,.5f,.5f,.5f)) @ playerBounds": 1,
+    "tween(200) @ PlayerOverlay": 2,
+    "tween(240) @ PlayerOverlay": 1,
+    "tween(80,delayMillis=OverlayExitMs) @ PlayerTransitionLayout": 1,
+    "tween(OverlayExitMs) @ PlayerOverlay": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastArticle.kt": {
+    "tween(240) @ PodcastArticleViewport": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastDownloadSettings.kt": {
+    "RoundedCornerShape(10.dp) @ PodcastDownloadQueueDialog": 2,
+    "RoundedCornerShape(10.dp) @ PodcastDownloadSettingsDialog": 2,
+    "RoundedCornerShape(12.dp) @ PodcastDownloadQueueDialog": 8,
+    "RoundedCornerShape(6.dp) @ PodcastDownloadSettingsDialog": 1,
+    "RoundedCornerShape(8.dp) @ PodcastDownloadQueueDialog": 1,
+    "height(22.dp) @ PodcastDownloadSettingsDialog": 1,
+    "height(48.dp) @ PodcastDownloadSettingsDialog": 1,
+    "height(6.dp) @ PodcastDownloadQueueDialog": 2,
+    "height(8.dp) @ PodcastDownloadSettingsDialog": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastExplore.kt": {
+    "RoundedCornerShape(10.dp) @ PodcastExploreDialog": 1,
+    "RoundedCornerShape(12.dp) @ PodcastDirectoryArtwork": 1,
+    "RoundedCornerShape(12.dp) @ PodcastExploreDialog": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastPlayerScreen.kt": {
+    "RoundedCornerShape(12.dp) @ PodcastPlayerControls": 2,
+    "RoundedCornerShape(16.dp) @ PodcastPlayerScreen": 1,
+    "RoundedCornerShape(4.dp) @ PodcastShowName": 1,
+    "height(18.dp) @ PodcastPlayerScreen": 1,
+    "height(6.dp) @ PodcastPlayerScreen": 1,
+    "tween(240,easing=FastOutSlowInEasing) @ PodcastReadingHeader": 1,
+    "tween(ms*2/3,easing=curve) @ PodcastPlayerScreen": 2,
+    "tween(ms,easing=FastOutSlowInEasing) @ PodcastPlayerControls": 3,
+    "tween(ms,easing=curve) @ PodcastPlayerScreen": 1,
+    "tween(ms,ms/4,curve) @ PodcastPlayerScreen": 3
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastPublishers.kt": {
+    "RoundedCornerShape(14.dp) @ PodcastPublisherPage": 1,
+    "RoundedCornerShape(8.dp) @ PodcastByline": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastScreen.kt": {
+    "RoundedCornerShape(10.dp) @ PodcastCardItem": 1,
+    "RoundedCornerShape(10.dp) @ PodcastListView": 1,
+    "RoundedCornerShape(10.dp) @ PodcastUnifiedQueueBanner": 3,
+    "RoundedCornerShape(10.dp) @ PodcastUnifiedQueueSheet": 1,
+    "RoundedCornerShape(12.dp) @ EpisodeRowItem": 1,
+    "RoundedCornerShape(12.dp) @ PodcastChannelPage": 1,
+    "RoundedCornerShape(12.dp) @ PodcastDetailView": 1,
+    "RoundedCornerShape(12.dp) @ PodcastQueuePicker": 1,
+    "RoundedCornerShape(12.dp) @ PodcastStatusCard": 1,
+    "RoundedCornerShape(12.dp) @ PodcastUnifiedQueueBanner": 2,
+    "RoundedCornerShape(12.dp) @ PodcastUnifiedQueueSheet": 3,
+    "RoundedCornerShape(14.dp) @ PodcastCardItem": 1,
+    "RoundedCornerShape(14.dp) @ PodcastListView": 1,
+    "RoundedCornerShape(18.dp) @ PodcastCardItem": 1,
+    "RoundedCornerShape(8.dp) @ EpisodeQueueAction": 1,
+    "RoundedCornerShape(8.dp) @ PodcastQueuePicker": 1,
+    "RoundedCornerShape(8.dp) @ PodcastUnifiedQueueSheet": 3,
+    "height(12.dp) @ PodcastDetailView": 1,
+    "height(14.dp) @ PodcastDetailView": 1,
+    "height(3.dp) @ EpisodeRowItem": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/QueuePanel.kt": {
+    "RoundedCornerShape(12.dp) @ PodcastQueueFullNote": 1,
+    "RoundedCornerShape(12.dp) @ PodcastQueueRows": 2,
+    "RoundedCornerShape(12.dp) @ QueueList": 2,
+    "RoundedCornerShape(8.dp) @ PodcastQueuePanel": 2,
+    "RoundedCornerShape(if(flat) 10.dp else 12.dp) @ QueueChromeRow": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/RecommendationPanels.kt": {
+    "RoundedCornerShape(12.dp) @ DailyPanel": 1,
+    "RoundedCornerShape(12.dp) @ RankingsPanel": 1,
+    "RoundedCornerShape(14.dp) @ DailyCoverMosaic": 1,
+    "RoundedCornerShape(16.dp) @ DailyPanel": 1,
+    "RoundedCornerShape(8.dp) @ DailyPanel": 1,
+    "height(64.dp) @ recommendationPlaceholders": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/SettingsPage.kt": {
+    "tween(duration,easing=LinearOutSlowInEasing) @ SettingsTransition": 4
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/SettingsScreen.kt": {
+    "RoundedCornerShape(2.dp) @ ThemeChoices": 2,
+    "RoundedCornerShape(8.dp) @ AboutBuild": 1,
+    "height(3.dp) @ ThemeChoices": 1,
+    "height(4.dp) @ ThemeChoices": 1,
+    "height(58.dp) @ ThemeChoices": 1,
+    "height(8.dp) @ SettingsScreen": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/ShelfFilters.kt": {
+    "height(48.dp) @ PhoneShelfBar": 2,
+    "height(64.dp) @ PhoneShelfBar": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/ShelfToolbar.kt": {
+    "RoundedCornerShape(10.dp) @ PadShelfSearch": 2,
+    "RoundedCornerShape(12.dp) @ PhoneShelfSearch": 1,
+    "height(48.dp) @ PhoneShelfSearch": 1,
+    "height(56.dp) @ PadShelfSearch": 2,
+    "height(64.dp) @ PhoneShelfSearch": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/SongActionsSheet.kt": {
+    "RoundedCornerShape(10.dp) @ SongShortcut": 1,
+    "RoundedCornerShape(12.dp) @ ActionCell": 1,
+    "RoundedCornerShape(16.dp) @ QuickAction": 1,
+    "RoundedCornerShape(16.dp) @ SongActionsSheet": 1,
+    "height(8.dp) @ SongActionsSheet": 3,
+    "tween(200) @ SongActionPages": 4
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/TrackInfoSheet.kt": {
+    "RoundedCornerShape(10.dp) @ InfoAction": 1,
+    "RoundedCornerShape(12.dp) @ TrackInfoSheet": 1,
+    "RoundedCornerShape(50) @ TrackInfoSheet": 1,
+    "RoundedCornerShape(if(compact) 8.dp else 12.dp) @ MusicSheetHeader": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/WildRefreshIndicator.kt": {
+    "tween(1100,easing=LinearEasing) @ rememberWildStringPhase": 1
+  },
+  "frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt": {
+    "Color(0xFF121212) @ PlayerQueueOverlay": 1,
+    "RoundedCornerShape(10.dp) @ TrackRow": 1,
+    "RoundedCornerShape(12.dp) @ LibraryApp": 1,
+    "RoundedCornerShape(14.dp) @ PlaybackHandoffNotice": 1,
+    "RoundedCornerShape(2.dp) @ PlayerQueueOverlay": 1,
+    "RoundedCornerShape(20.dp) @ PlayerQueueOverlay": 1,
+    "RoundedCornerShape(4.dp) @ PlaybackHeader": 1,
+    "RoundedCornerShape(6.dp) @ PlaybackHeader": 1,
+    "RoundedCornerShape(topStart=28.dp,topEnd=28.dp) @ PlayerQueueOverlay": 1,
+    "height(10.dp) @ PlayerScreen": 1,
+    "height(12.dp) @ LibraryApp": 1,
+    "height(24.dp) @ AlbumActionsSheet": 1,
+    "height(24.dp) @ LibraryApp": 1,
+    "height(32.dp) @ PlaybackHandoffNotice": 1,
+    "height(4.dp) @ PlaybackHeader": 1,
+    "height(48.dp) @ BottomItems": 1,
+    "height(48.dp) @ LibraryApp": 1,
+    "spring(stiffness=Spring.StiffnessMediumLow) @ LibraryApp": 1,
+    "spring(stiffness=Spring.StiffnessMediumLow) @ PlayerQueueOverlay": 1,
+    "tween(130) @ PlaybackTransport": 1,
+    "tween(180) @ LibraryApp": 1,
+    "tween(180,easing=FastOutSlowInEasing) @ PlaybackHandoffNotice": 3,
+    "tween(180,easing=FastOutSlowInEasing) @ PlayerScreen": 1,
+    "tween(220) @ LibraryApp": 1,
+    "tween(220) @ WildStringApp": 1,
+    "tween(220,easing=FastOutSlowInEasing) @ PlaybackHandoffNotice": 3,
+    "tween(240,easing=FastOutSlowInEasing) @ LibraryApp": 2,
+    "tween(240,easing=FastOutSlowInEasing) @ PlayerQueueOverlay": 1
+  },
+  "frontend/web/src/accounts.tsx": {
+    "<select> value={profile} @ AccountDialog": 1,
+    "<select> value={value} @ LanguageControl": 1
+  },
+  "frontend/web/src/agent-settings.tsx": {
+    "<select> value={authMethod} @ OAuthConnections": 1,
+    "<select> value={form.protocol} @ AgentConnections": 1,
+    "<select> value={form.provider} @ AgentConnections": 1,
+    "<select> value={form.reasoning_effort} @ AgentConnections": 1,
+    "<select> value={sendMode} @ AssistantPreferences": 1
+  },
+  "frontend/web/src/agent-workbench.tsx": {
+    "<select> value={scope} @ AgentTasks": 1,
+    "<select> value={selectedConnectionAvailable ? connection:''} @ AgentTasks": 1
+  },
+  "frontend/web/src/album-editor.tsx": {
+    "<dialog> ref={dialog} @ AlbumEditor": 1,
+    "openModalDialog(dialog.current) @ AlbumEditor": 1
+  },
+  "frontend/web/src/application-policy.tsx": {
+    "<select> value={form.mode} @ ApplicationPolicySettings": 1
+  },
+  "frontend/web/src/assistant-book-notes.tsx": {
+    "<dialog> ref={dialog} @ NotePicker": 1,
+    "<select> value={selectedOnly ? '':chapter} @ NotePicker": 1,
+    "openModalDialog(dialog.current) @ NotePicker": 1
+  },
+  "frontend/web/src/assistant-research.tsx": {
+    "<select> value={provider} @ SearchService": 1
+  },
+  "frontend/web/src/assistant.tsx": {
+    "<dialog> ref={dialog} @ ConversationActionDialog": 1,
+    "<select> value={readerMode} @ Assistant": 1,
+    "openModalDialog(dialog.current) @ ConversationActionDialog": 1
+  },
+  "frontend/web/src/book-audio.css": {
+    "border-radius: 10px @ .book-detail-chapter-play": 1,
+    "border-radius: 10px @ .book-detail-chapter-row": 1,
+    "border-radius: 12px @ .book-audio": 1,
+    "border-radius: 12px @ @media (max-width: 760px) .book-mobile-controls-panel": 1,
+    "border-radius: 16px @ .book-chapter-panel:popover-open": 1,
+    "border-radius: 1rem @ .book-chapter-track": 1,
+    "border-radius: 7px @ .book-range-mode button": 1,
+    "border-radius: 8px @ .book-seek-target": 1,
+    "border-radius: 9px @ .book-range-mode": 1,
+    "height: 0.25rem @ .book-chapter-track": 1,
+    "height: 16px @ .book-chapter-symbol>svg": 1,
+    "height: 4px @ .book-ticks": 1
+  },
+  "frontend/web/src/book-batch-dialog.tsx": {
+    "<dialog> ref={dialog} @ BookBatchDialog": 1,
+    "<select> value={tagsMode} @ BookBatchDialog": 1,
+    "openModalDialog(dialog.current) @ BookBatchDialog": 1
+  },
+  "frontend/web/src/book-chapter-list.tsx": {
+    "<dialog> ref={drawer} @ AudioChapterDrawer": 1,
+    "openModalDialog(drawer.current) @ AudioChapterDrawer": 1
+  },
+  "frontend/web/src/book-chapters-editor.css": {
+    "border-radius: 10px @ .book-editor-row,.book-editor-track": 1,
+    "border-radius: 16px @ .book-chapter-dialog": 1,
+    "border-radius: 999px @ .book-chapter-groups button": 1
+  },
+  "frontend/web/src/book-chapters-editor.tsx": {
+    "<dialog> ref={dialog} @ BookChaptersEditor": 1,
+    "openModalDialog(dialog.current) @ BookChaptersEditor": 1
+  },
+  "frontend/web/src/book-curation-batch.tsx": {
+    "<dialog> ref={dialog} @ BookCurationBatchDialog": 1,
+    "<select> value={connectionId} @ BookCurationConnectionField": 1,
+    "openModalDialog(dialog.current) @ BookCurationBatchDialog": 1
+  },
+  "frontend/web/src/book-curation-dialog.tsx": {
+    "<dialog> ref={dialog} @ BookCurationDialog": 1,
+    "<select> value={connection} @ BookCurationDialog": 1,
+    "openModalDialog(dialog.current) @ BookCurationDialog": 1
+  },
+  "frontend/web/src/book-curation.css": {
+    "border-radius: 6px @ .book-curation-advanced-body>label>input,.book-curation-batch-fields>label>select": 1
+  },
+  "frontend/web/src/book-intake.css": {
+    "border-radius: 0.5rem @ .book-intake-confirm select,.book-intake-confirm textarea": 1,
+    "border-radius: 0.5rem @ .book-intake-preview": 1
+  },
+  "frontend/web/src/book-intake.tsx": {
+    "<select> id={`${id}-target`} @ SkippedFileRow": 1,
+    "<select> value={filter} @ BookIntakeQueue": 1
+  },
+  "frontend/web/src/book-libraries-admin.tsx": {
+    "<select> id={`${id}-metadata-mode`} @ BookLibraryManager": 1,
+    "<select> id={`${id}-migrate-mode`} @ BookLibraryManager": 1,
+    "<select> id={`${id}-mode`} @ BookLibraryManager": 1
+  },
+  "frontend/web/src/book-reader.tsx": {
+    "<select> value={font.startsWith('custom:') && !fontsData.items.some((item)=>`custom:${item.id}`===font) ? 'serif':font} @ BookReader": 1,
+    "color: #b6845c @ BookReader": 1,
+    "transition: {duration:0.2,ease:'easeInOut'} @ BookReader": 2
+  },
+  "frontend/web/src/book-session.tsx": {
+    "<select> value={session.rate} @ BookAudio": 1,
+    "<select> value={session.timer} @ BookAudio": 1
+  },
+  "frontend/web/src/book-stage.css": {
+    "border-radius: 16px @ .book-stage-sheet": 1,
+    "border-radius: 8px @ .book-stage-art": 1,
+    "border-radius: 99px @ .book-stage .book-audio-transport-buttons button": 1,
+    "height: 68px @ @media (max-width: 760px) .book-stage .book-stage-art": 1
+  },
+  "frontend/web/src/book-stage.tsx": {
+    "<dialog> ref={dialog} @ BookStage": 1,
+    "<select> value={text.spine_index}": 1,
+    "openModalDialog(dialog.current) @ BookStage": 1
+  },
+  "frontend/web/src/bookshelf.css": {
+    "--ann-accent: #6c8052 @ .book-annotation-card[data-color='sage']": 1,
+    "--ann-accent: #8a7f72 @ .book-annotation-card[data-color='stone']": 1,
+    "--ann-accent: #bc5438 @ .book-annotation-card[data-color='terracotta']": 1,
+    "--ann-accent: #c58a1c @ .book-annotation-card[data-color='amber']": 1,
+    "background: #c1c8aa @ .book-reader-layout .book-reader .book-color-dot[data-color='sage'],.book-reader-layout .book-reader .book-color-dot[data-color='sage']:not(.primary):hover,.book-reader-layout .book-reader mark[data-color='sage']": 1,
+    "background: #d4c8bb @ .book-reader-layout .book-reader .book-color-dot[data-color='stone'],.book-reader-layout .book-reader .book-color-dot[data-color='stone']:not(.primary):hover,.book-reader-layout .book-reader mark[data-color='stone']": 1,
+    "background: #e1ad99 @ .book-reader-layout .book-reader .book-color-dot[data-color='terracotta'],.book-reader-layout .book-reader .book-color-dot[data-color='terracotta']:not(.primary):hover,.book-reader-layout .book-reader mark[data-color='terracotta']": 1,
+    "background: #eccb84 @ .book-reader-layout .book-reader .book-color-dot[data-color='amber'],.book-reader-layout .book-reader .book-color-dot[data-color='amber']:not(.primary):hover,.book-reader-layout .book-reader mark[data-color='amber']": 1,
+    "border-radius: 0 0 12px 12px @ .bookshelf-card-actions": 1,
+    "border-radius: 10px @ .book-annotation-card": 1,
+    "border-radius: 10px @ .book-bookmark-card": 1,
+    "border-radius: 10px @ .book-detail-cover": 1,
+    "border-radius: 10px @ .book-segmented": 1,
+    "border-radius: 10px @ .bookshelf-banner": 1,
+    "border-radius: 12px 12px 0 0 @ .bookshelf-grid button[data-book-id]:has(+ .bookshelf-card-actions)": 1,
+    "border-radius: 12px @ .book-highlight-bar.is-composing": 1,
+    "border-radius: 12px @ .bookshelf-grid button.bookshelf-series-card": 1,
+    "border-radius: 12px @ .bookshelf-grid button[data-book-id]": 1,
+    "border-radius: 12px @ .bookshelf-note-search-card": 1,
+    "border-radius: 12px @ .bookshelf-skeleton-card": 1,
+    "border-radius: 12px @ .reader-quote": 1,
+    "border-radius: 14px @ .book-actions-options": 1,
+    "border-radius: 14px @ .book-chapters-section": 1,
+    "border-radius: 14px @ .book-reader-drawer": 1,
+    "border-radius: 16px @ .book-batch-dialog": 1,
+    "border-radius: 16px @ .book-detail-hero": 1,
+    "border-radius: 16px @ .book-reader-chat": 1,
+    "border-radius: 1rem @ .book-total-progress progress": 1,
+    "border-radius: 1rem @ .book-total-progress progress::-webkit-progress-value": 1,
+    "border-radius: 4px @ .bookshelf-card-check": 1,
+    "border-radius: 6px @ .bookshelf-card-cover": 1,
+    "border-radius: 6px @ .bookshelf-series-stack::before": 1,
+    "border-radius: 7px @ .book-segmented button,:is(.bookshelf,.book-reader-layout .book-reader) .book-segmented button,:root[data-theme='light'] .book-segmented button": 1,
+    "border-radius: 8px @ .book-annotation-editor textarea": 1,
+    "border-radius: 8px @ .book-detail-actions .book-action-link,.book-detail-actions>button,.book-detail-tools>.book-actions-menu>button,.book-detail-tools>button": 1,
+    "border-radius: 8px @ .book-highlight-bar": 1,
+    "border-radius: 8px @ .book-reader-layout .book-reader .book-color-dot": 1,
+    "border-radius: 8px @ .book-reader-layout .book-reader .book-highlight-note-btn": 1,
+    "border-radius: 8px @ .book-reader-layout .book-reader .book-play-pill,.book-reader-layout .book-reader .book-skip-pill": 1,
+    "border-radius: 8px @ .bookshelf-card-actions button": 1,
+    "border-radius: 8px @ .bookshelf-note-kind": 1,
+    "border-radius: 8px @ .bookshelf-resume-btn": 1,
+    "color: #2a2b25 @ .book-reader-layout .book-reader .book-color-dot[data-color],.book-reader-layout .book-reader mark[data-color]": 1,
+    "height: 0.375rem @ .book-total-progress progress": 1,
+    "height: 1.1rem @ .book-highlight-divider": 1,
+    "height: 1.4rem @ .book-reader-layout .book-reader .book-color-dot": 1,
+    "height: 16px @ .book-reader-drawer-close svg": 1,
+    "height: 1rem @ .book-highlight-ask .ui-icon": 1,
+    "height: 2rem @ .book-actions-card>button": 1,
+    "height: 2rem @ .book-reader-layout .book-reader .reader-chat-head .panel-close,.book-reader-layout .book-reader .reader-quote button": 1,
+    "height: 4.5rem @ .bookshelf-card-cover": 1,
+    "height: 6.3rem @ .bookshelf-skeleton-card": 1,
+    "height: 7.5rem @ @media (max-width: 520px) .book-detail-cover": 1,
+    "height: 9.25rem @ .book-detail-cover": 1
+  },
+  "frontend/web/src/bookshelf.tsx": {
+    "<dialog> ref={editorDialog} @ BookEditDialog": 1,
+    "<dialog> ref={readerDialog} @ Bookshelf": 1,
+    "<select> name=\"book\" @ Bookshelf": 1,
+    "<select> value={format} @ Bookshelf": 1,
+    "<select> value={seriesNameFilter} @ Bookshelf": 1,
+    "<select> value={status} @ Bookshelf": 1,
+    "<select> value={uploadTarget?.id ?? ''} @ Bookshelf": 1,
+    "openModalDialog(editorDialog.current) @ BookEditDialog": 1,
+    "showModal() @ Bookshelf": 1
+  },
+  "frontend/web/src/browse.css": {
+    "background: #faf9f4 @ [data-theme='light'] .collection-menu>div": 1,
+    "border-radius: 0 16px 16px 0 @ @container media-detail (min-width: 840px) .album-layout .album-songs,.podcast-detail-view .podcast-episodes-section": 1,
+    "border-radius: 12px @ .collection-menu>div": 1,
+    "border-radius: 14px @ @container media-detail (min-width: 840px) .album-layout .album-detail .album-heading-cover,.podcast-detail-view .podcast-meta-cover": 1,
+    "border-radius: 16px @ .track-selection": 1,
+    "border-radius: 16px @ @container media-detail (min-width: 840px) .album-layout:not([hidden]),.podcast-detail-view": 1,
+    "border-radius: 18px @ .alphabet-rail": 1,
+    "border-radius: 22px @ .alphabet-preview": 1,
+    "border-radius: 4px @ .disc-chip": 1,
+    "border-radius: 5px @ .alphabet-rail button": 1,
+    "border-radius: 8px @ .collection-menu>summary": 1,
+    "border-radius: 8px @ .playlist-choices>:is(button,label)": 1,
+    "border-radius: 8px @ .track-selection button": 1,
+    "height: 18px @ .playlist-choices input[type='checkbox'],.track-list input[type='checkbox']": 1,
+    "height: 1px @ .disc-rule": 1,
+    "height: 38px @ @container media-detail (min-width: 840px) .album-layout .library-toolbar .library-refresh": 1,
+    "height: 44px @ .library-toolbar .library-refresh": 1,
+    "height: 44px @ .track-list[data-list-size] .track-actions .icon-button": 1,
+    "height: 68px @ @media (max-width: 760px) .album-heading-cover": 1,
+    "height: 80px @ .alphabet-preview": 1
+  },
+  "frontend/web/src/cast.css": {
+    "background: #3f241e @ .cast-error-banner": 1,
+    "background: #f5d8ce @ [data-theme='light'] .cast-error-banner": 1,
+    "border-radius: 10px @ .cast-error-banner,.cast-status-banner": 1,
+    "border-radius: 10px @ .cast-node-empty": 1,
+    "border-radius: 10px @ .cast-node-row": 1,
+    "border-radius: 10px @ .cast-output-option": 1,
+    "border-radius: 10px @ .cast-token-reveal": 1,
+    "border-radius: 14px @ .cast-output-popover": 1,
+    "border-radius: 6px @ .cast-node-skeleton .cast-node-actions,.cast-node-skeleton .cast-node-details,.cast-node-skeleton .cast-status-pill": 1,
+    "border-radius: 8px @ .cast-token-reveal code": 1,
+    "border-radius: 999px @ .cast-mute-button": 1,
+    "border-radius: 999px @ .cast-refresh-button": 1,
+    "border-radius: 999px @ .cast-settings-form .primary": 1,
+    "border-radius: 999px @ .cast-status-pill": 1,
+    "color: #7a2815 @ [data-theme='light'] .cast-error-banner": 1,
+    "height: 16px @ .cast-popover-close .ui-icon": 1,
+    "height: 2.5rem @ .cast-node-skeleton .cast-node-actions": 1,
+    "height: 44px @ .cast-popover-close": 1,
+    "height: 7px @ .cast-node-dot": 1,
+    "transition: background-color 140ms ease,border-color 140ms ease @ .cast-output-option": 1,
+    "transition: opacity 180ms var(--ease-out),transform 180ms var(--ease-out) @ @media (prefers-reduced-motion: no-preference) .cast-output-popover": 1
+  },
+  "frontend/web/src/catalog-sort.tsx": {
+    "<select> value={selection.sort} @ CatalogSortControl": 1
+  },
+  "frontend/web/src/command-search.tsx": {
+    "<select> value=\"\" @ CommandSearch": 1
+  },
+  "frontend/web/src/completion.css": {
+    "background: #211e1b @ .recommendation-feedback div": 1,
+    "border-radius: 10px @ .candidate-cover-preview img": 1,
+    "border-radius: 10px @ .recommendation-feedback div": 1,
+    "border-radius: 12px @ .provider-network-test": 1,
+    "border-radius: 12px @ .sleep-popover": 1,
+    "border-radius: 14px @ .playlist-context": 1,
+    "border-radius: 16px @ .device-resume-notice": 1,
+    "border-radius: 6px @ .device-resume-close": 1,
+    "height: 14px @ .device-resume-close .ui-icon": 1,
+    "height: 16px @ .offline-availability summary .ui-icon": 1,
+    "height: 26px @ .device-resume-close": 1,
+    "height: 3px @ .device-resume-progress": 1,
+    "transition: background-color 150ms ease,color 150ms ease @ .device-resume-close": 1
+  },
+  "frontend/web/src/desktop-help.css": {
+    "background: #211e1b @ .desktop-help-bubble": 1,
+    "border-radius: 3px @ @media (min-width: 761px) and (hover: hover) and (pointer: fine) .desktop-help-term:focus-visible": 1,
+    "border-radius: 9px @ .desktop-help-bubble": 1,
+    "box-shadow: #0002 @ .desktop-help-bubble": 1,
+    "color: #e8e3d9 @ .desktop-help-bubble": 1
+  },
+  "frontend/web/src/edit-history.css": {
+    "border-radius: 10px @ .history-list button": 1,
+    "border-radius: 10px @ .history-values": 1
+  },
+  "frontend/web/src/edit-recovery.css": {
+    "border-radius: 14px @ .edit-recovery": 1
+  },
+  "frontend/web/src/folder-picker.tsx": {
+    "<dialog> ref={dialog} @ FolderPicker": 1,
+    "openModalDialog(dialog.current) @ FolderPicker": 1
+  },
+  "frontend/web/src/import-folder-dialog.css": {
+    "border-radius: 10px @ .source-folder-selection": 1,
+    "border-radius: 16px @ .import-folder-dialog": 1,
+    "border-radius: 7px @ .import-folder-dialog input,.import-folder-dialog select": 1,
+    "height: 220px @ @media (max-width: 700px) .import-folder-list": 1,
+    "height: 28px @ .source-folder-selection>svg": 1,
+    "height: 30px @ .import-folder-summary>svg": 1,
+    "height: 330px @ .import-folder-list": 1
+  },
+  "frontend/web/src/import-folder-dialog.tsx": {
+    "<dialog> ref={dialog} @ ImportFolderDialog": 1,
+    "<select> value={sourceId} @ ImportFolderDialog": 1,
+    "openModalDialog(dialog.current) @ ImportFolderDialog": 1
+  },
+  "frontend/web/src/library-storage.tsx": {
+    "<select> id={`${id}-mode`} @ LibraryStorage": 1
+  },
+  "frontend/web/src/library.tsx": {
+    "<select> value={artistRole} @ Library": 1,
+    "<select> value={organizing ? 'drafts':view} @ Library": 1,
+    "<select> value={space?.id ?? ''} @ Library": 1
+  },
+  "frontend/web/src/listening-rankings.tsx": {
+    "<select> value={metric} @ ListeningRankings": 1,
+    "<select> value={period} @ ListeningRankings": 1
+  },
+  "frontend/web/src/lyric-preferences.tsx": {
+    "<select> value={value.size} @ LyricPreferenceControls": 1
+  },
+  "frontend/web/src/lyric-scans.tsx": {
+    "<dialog> ref={dialog} @ LyricScanDialog": 1,
+    "<select> value={defaults.default_profile} @ LyricScans": 1,
+    "<select> value={goal} @ LyricScans": 1,
+    "<select> value={mode} @ LyricScans": 1,
+    "<select> value={preference} @ LyricScans": 1,
+    "<select> value={rateProfile} @ LyricScans": 1,
+    "openModalDialog(dialog.current) @ LyricScanDialog": 1
+  },
+  "frontend/web/src/lyrics-alignment.tsx": {
+    "<select> value={mode} @ LyricsAlignment": 1,
+    "<select> value={worker} @ LyricsAlignment": 1
+  },
+  "frontend/web/src/main.tsx": {
+    "color: #883733 @ Login": 1,
+    "color: #e47752 @ Login": 1,
+    "color: #e67d5c @ Login": 1,
+    "color: #e85733 @ Login": 1,
+    "color: #feaa73 @ Login": 1,
+    "color: #ffe3bd @ Login": 1
+  },
+  "frontend/web/src/management-scope.tsx": {
+    "<select> value={selected?.id ?? ''} @ ManagementRange": 1
+  },
+  "frontend/web/src/mcp-onboarding.tsx": {
+    "<select> value={client} @ McpOnboarding": 1
+  },
+  "frontend/web/src/metadata-editor.css": {
+    "border-radius: 10px @ .song-views": 1,
+    "border-radius: 3px @ .song-toolbar nav button[aria-pressed='true']::after": 1,
+    "border-radius: 7px @ .song-views button": 1,
+    "border-radius: 8px @ .metadata-editor .song-field :is(input,textarea)": 1,
+    "border-radius: 8px @ .song-loading .song-field": 1,
+    "height: 15px @ .song-original .ui-icon": 1,
+    "height: 16px @ .song-hint .ui-icon,.song-views .ui-icon": 1,
+    "height: 18px @ .song-section summary .ui-icon,.song-tools .ui-icon": 1,
+    "height: 28px @ .song-original button": 1,
+    "height: 32px @ .song-tools>button": 1,
+    "height: 32px @ .song-views button": 1,
+    "height: 3px @ .song-toolbar nav button[aria-pressed='true']::after": 1,
+    "height: 40px @ @media (max-height: 760px) .metadata-editor .song-toolbar nav button": 1,
+    "height: 42px @ @media (max-width: 700px) .song-toolbar nav button": 1,
+    "height: 44px @ .song-loading .song-field": 1,
+    "height: 44px @ @media (max-height: 760px) .metadata-editor .song-identity .cover": 1,
+    "height: 48px @ .song-toolbar nav button": 1,
+    "height: 52px @ .song-identity .cover": 1,
+    "height: 752px @ .metadata-editor[data-editing='true']": 1
+  },
+  "frontend/web/src/metadata-editor.tsx": {
+    "<dialog> ref={confirmDialog} @ MetadataEditor": 1,
+    "<dialog> ref={dialog} @ MetadataEditor": 1,
+    "openModalDialog(confirmDialog.current) @ MetadataEditor": 1,
+    "openModalDialog(dialog.current) @ MetadataEditor": 1
+  },
+  "frontend/web/src/metadata-refresh.tsx": {
+    "<dialog> ref={dialog} @ MetadataRefreshDialog": 1,
+    "<select> value={mode} @ MetadataRefreshDialog": 1,
+    "openModalDialog(dialog.current) @ MetadataRefreshDialog": 1
+  },
+  "frontend/web/src/metadata-review-covers.tsx": {
+    "<dialog> ref={dialog} @ FullCover": 1,
+    "openModalDialog(dialog.current) @ FullCover": 1
+  },
+  "frontend/web/src/metadata-review-lyrics.tsx": {
+    "<select> value={index} @ ReviewLyrics": 1
+  },
+  "frontend/web/src/metadata-review.css": {
+    "border-radius: 10px @ .review-layout aside li button,.review-song-list>div": 1,
+    "border-radius: 12px @ .review-actions .review-toast": 1,
+    "border-radius: 12px @ .review-lyric-body": 1,
+    "border-radius: 16px @ .metadata-review-dialog,.review-full-cover": 1,
+    "border-radius: 4px @ .review-cover-zoom": 1,
+    "border-radius: 6px @ .review-badges>*,.review-conflict,.review-fill": 1,
+    "border-radius: 8px @ .review-cover-frame": 1,
+    "border-radius: 8px @ .review-layout input[type='search'],.review-layout select": 1,
+    "border-radius: 8px @ .review-placeholders .skeleton-track": 1,
+    "height: 16px @ .review-layout input:is([type='checkbox'],[type='radio'])": 1,
+    "height: 16px @ .review-toast button svg": 1,
+    "height: 28px @ .review-cover-zoom": 1,
+    "height: 32px @ .metadata-review .review-more": 1
+  },
+  "frontend/web/src/metadata-review.tsx": {
+    "<dialog> ref={dialog} @ MetadataReviewDialog": 1,
+    "<select> value={source.id} @ MetadataReviewDialog": 1,
+    "openModalDialog(dialog.current) @ MetadataReviewDialog": 1
+  },
+  "frontend/web/src/metadata-tasks.css": {
+    "background: #fff @ .metadata-task-more>button": 1,
+    "border-radius: 8px @ .metadata-task-more>summary": 1
+  },
+  "frontend/web/src/modal-dialog.ts": {
+    "showModal() @ openModalDialog": 1
+  },
+  "frontend/web/src/model-connection.tsx": {
+    "<select> value={value} @ ModelConnectionChoice": 1
+  },
+  "frontend/web/src/music-libraries.css": {
+    "border-radius: 0.5rem @ .music-library-manager input:not([type='checkbox']),.music-library-manager select,.music-library-manager textarea": 1,
+    "border-radius: 0.6rem @ .library-migration-status": 1,
+    "border-radius: 0.6rem @ .library-storage fieldset": 1,
+    "border-radius: 10px @ .account-form .music-library-options,.music-library-options": 1,
+    "border-radius: 10px @ .management-scope select": 1,
+    "border-radius: 10px @ .scope-breakdown button": 1,
+    "border-radius: 10px @ .server-folder-picker .folder-create-form": 1,
+    "border-radius: 12px @ .library-management-card .library-card-open": 1,
+    "border-radius: 14px @ .library-management-card": 1,
+    "border-radius: 14px @ .library-overview": 1,
+    "border-radius: 14px @ fieldset.watch-folders": 1,
+    "border-radius: 16px @ .server-folder-picker": 1,
+    "border-radius: 6px @ .folder-picker-list>button": 1,
+    "border-radius: 8px @ .library-management-card .row-menu-trigger": 1,
+    "border-radius: 8px @ .server-folder-picker input": 1,
+    "height: 14px @ .scope-link svg": 1,
+    "height: 16px @ .folder-path-entry svg,.folder-picker-list>button>svg": 1,
+    "height: 18px @ .account-form .music-library-grant-option input[type='checkbox'],.music-library-grant-option input[type='checkbox']": 1,
+    "height: 18px @ .scope-breakdown svg": 1,
+    "height: 44px @ .folder-create-actions button,.folder-path-entry button,.folder-path-entry input,.folder-picker-actions button": 1
+  },
+  "frontend/web/src/music-libraries.tsx": {
+    "<select> id={`${id}-mode`} @ MusicLibraryManager": 1
+  },
+  "frontend/web/src/music-uploader.tsx": {
+    "<select> value={target?.id ?? ''} @ MusicUploader": 1
+  },
+  "frontend/web/src/now-playing.tsx": {
+    "<dialog> ref={artworkDialog} @ NowPlaying": 1,
+    "openModalDialog(artworkDialog.current) @ NowPlaying": 1,
+    "transition: {duration:0.14,ease:[0.23,1,0.32,1]} @ NowPlaying": 1,
+    "transition: {duration:0.18,ease:[0.23,1,0.32,1]} @ NowPlaying": 1,
+    "transition: {duration:0} @ NowPlaying": 2
+  },
+  "frontend/web/src/offline-panel.tsx": {
+    "<select> value={bitrate} @ OfflineSettings": 1
+  },
+  "frontend/web/src/organize-intake.tsx": {
+    "<select> value={book.id} @ OrganizeIntake": 1
+  },
+  "frontend/web/src/overlay-motion.ts": {
+    "transition: {duration:0} @ useOverlayMotion": 2,
+    "transition: {type:'spring',stiffness:650,damping:48,opacity:{duration:0.2,ease:'easeOut'},} @ useOverlayMotion": 1,
+    "transition: {type:'spring',stiffness:980,damping:60,opacity:{duration:0.16,ease:'easeOut'},} @ useOverlayMotion": 1
+  },
+  "frontend/web/src/pdf-reader.css": {
+    "border-radius: 16px @ .pdf-contents:popover-open": 1,
+    "border-radius: 8px @ .pdf-contents .pdf-entries button": 1,
+    "border-radius: 8px @ .pdf-search-results button": 1
+  },
+  "frontend/web/src/pdf-reader.tsx": {
+    "<select> value={page} @ PdfReader": 1
+  },
+  "frontend/web/src/playback-gain.tsx": {
+    "<dialog> ref={dialog} @ GainControls": 1,
+    "<select> value={record.settings.mode} @ GainControls": 1,
+    "openModalDialog(dialog.current) @ GainControls": 1
+  },
+  "frontend/web/src/playback-glyph.css": {
+    "height: 24px @ .fullscreen-controls .glyph-spinner": 1,
+    "height: 24px @ .playback-glyph": 1,
+    "height: 25px @ .fullscreen-controls .playback-glyph": 1,
+    "transition: opacity 240ms cubic-bezier(0.4,0,0.2,1),transform 240ms cubic-bezier(0.4,0,0.2,1) @ .playback-glyph svg": 1
+  },
+  "frontend/web/src/playback-indicator.css": {
+    "border-radius: 2px @ .playback-indicator>span": 1,
+    "border-radius: 3px @ .music-discovery .discovery-track.is-current::before,.track-list .track-row.current::before": 1,
+    "border-radius: 8px @ .music-discovery .discovery-track.is-current,.track-list .track-row.current": 1,
+    "height: 10px @ .playback-indicator[data-state='playing']>span:nth-child(1)": 1,
+    "height: 12px @ .playback-indicator[data-state='playing']>span:nth-child(3)": 1,
+    "height: 14px @ .playback-indicator[data-state='playing']>span:nth-child(2)": 1,
+    "height: 18px @ .playback-indicator": 1,
+    "height: 6px @ .playback-indicator>span": 1
+  },
+  "frontend/web/src/playback-sync.tsx": {
+    "<select> value={mode} @ SyncModeControl": 1,
+    "<select> value={podcastMode} @ SyncModeControl": 1
+  },
+  "frontend/web/src/player.tsx": {
+    "<select> value={player.playbackRate} @ PlaybackRateControl": 1,
+    "<select> value={player.quality} @ QualityControl": 1,
+    "<select> value={player.sleep==='track' ? 'track':player.sleep===null ? '':'active'} @ SleepControl": 1,
+    "<select> value={session.rate} @ BookPlaybackRate": 1,
+    "<select> value={session.timer} @ BookSleepTime": 1
+  },
+  "frontend/web/src/playlist-editor.tsx": {
+    "<dialog> ref={dialog} @ PlaylistEditor": 1,
+    "<select> value={kind} @ PlaylistEditor": 1,
+    "<select> value={match} @ PlaylistEditor": 1,
+    "<select> value={order} @ PlaylistEditor": 1,
+    "<select> value={row.field} @ PlaylistEditor": 1,
+    "<select> value={row.operator} @ PlaylistEditor": 1,
+    "<select> value={row.value} @ PlaylistEditor": 1,
+    "<select> value={sort} @ PlaylistEditor": 1,
+    "openModalDialog(dialog.current) @ PlaylistEditor": 1
+  },
+  "frontend/web/src/podcast-download-settings.tsx": {
+    "<dialog> ref={dialog} @ PodcastDownloadDialog": 1,
+    "openModalDialog(dialog.current) @ PodcastDownloadDialog": 1
+  },
+  "frontend/web/src/podcast-episode-dialog.css": {
+    "border-radius: 12px @ .episode-dialog-cover": 1,
+    "border-radius: 16px @ .podcast-episode-dialog": 1,
+    "border-radius: 6px @ .episode-dialog-availability": 1,
+    "border-radius: 8px @ .episode-dialog-footer :is(button,a)": 1,
+    "border-radius: 999px @ .episode-dialog-description .transcript-toolbar .primary": 1,
+    "border-radius: 999px @ .episode-dialog-footer .primary": 1,
+    "border-radius: 9px @ @media (max-width: 700px) .episode-dialog-cover": 1,
+    "height: 16px @ .episode-dialog-footer .ui-icon": 1,
+    "height: 28px @ .episode-dialog-cover .ui-icon": 1,
+    "height: 48px @ @media (max-width: 700px) .episode-dialog-cover": 1,
+    "height: 64px @ .episode-dialog-cover": 1
+  },
+  "frontend/web/src/podcast-episode-dialog.tsx": {
+    "<dialog> ref={dialog} @ PodcastEpisodeDialog": 1,
+    "openModalDialog(dialog.current) @ PodcastEpisodeDialog": 1
+  },
+  "frontend/web/src/podcast-inbox.tsx": {
+    "<select> value={normalizedValue} @ ActionSelect": 1
+  },
+  "frontend/web/src/podcast-libraries.tsx": {
+    "<select> value={selected} @ PodcastLibraryPicker": 1
+  },
+  "frontend/web/src/podcast-opml.tsx": {
+    "<dialog> ref={dialog} @ PodcastOpmlImportDialog": 1,
+    "openModalDialog(dialog.current) @ PodcastOpmlImportDialog": 1
+  },
+  "frontend/web/src/podcast-people.css": {
+    "border-radius: 12px @ .people-dialog .people-summary": 1,
+    "border-radius: 16px @ dialog.people-dialog": 1,
+    "border-radius: 999px @ .people-dialog .primary": 1,
+    "border-radius: 999px @ .show-people-filters button": 1
+  },
+  "frontend/web/src/podcast-people.tsx": {
+    "<dialog> ref={dialog} @ PeopleDialog": 1,
+    "<select> value={action} @ SpeakerEditor": 1,
+    "<select> value={person} @ SpeakerEditor": 1,
+    "<select> value={speaker.speaker_id} @ PeopleDialog": 1,
+    "<select> value={target} @ SpeakerEditor": 1,
+    "openModalDialog(dialog.current) @ PeopleDialog": 1
+  },
+  "frontend/web/src/podcast-player.css": {
+    "border-radius: 2px @ .episode-notes-byline .stage-show-link": 1,
+    "border-radius: 4px @ .programme-reorder button,.programme-sync button": 1,
+    "border-radius: 4px @ .programme-settings select": 1,
+    "border-radius: 6px @ .article-return,.episode-notes-body [aria-current='time']": 1,
+    "border-radius: 6px @ .episode-transcript .transcript-lines li": 1,
+    "border-radius: 6px @ .programme-list li": 1,
+    "border-radius: 8px @ .episode-transcript .notes-timeline .time-only button": 1,
+    "border-radius: 999px @ .article-return": 1,
+    "border-radius: 999px @ @media (forced-colors: none) .fullscreen-player[data-player-kind='podcast'] .timeline input[type='range']:enabled": 1,
+    "border-radius: 9px @ .fullscreen-player[data-player-kind='podcast'] .fullscreen-options .playback-rate-control :is(select,.cast-fixed-rate)": 1,
+    "height: 12px @ .programme-unplayed input": 1,
+    "height: 14px @ @media (forced-colors: none) .fullscreen-player[data-player-kind='podcast'] .timeline input:enabled::-webkit-slider-thumb": 1,
+    "height: 22px @ .podcast-transport .transport-track-button svg": 1,
+    "height: 28px @ .fullscreen-player[data-player-kind='podcast'] .programme-remove": 1,
+    "height: 31px @ .podcast-skip-glyph": 1,
+    "height: 31px @ .podcast-skip-glyph svg,.transport-buttons .podcast-skip .podcast-skip-glyph svg": 1,
+    "height: 36px @ .fullscreen-player[data-player-kind='podcast'] .fullscreen-options>.favorite-button": 1,
+    "transition: transform 160ms ease @ .podcast-transport>.icon-button,.podcast-transport>.play-button": 1
+  },
+  "frontend/web/src/podcast-progress-dialog.tsx": {
+    "<dialog> ref={dialog} @ ProgressPrompt": 1,
+    "openModalDialog(dialog.current) @ ProgressPrompt": 1
+  },
+  "frontend/web/src/podcast-publishers.tsx": {
+    "<dialog> ref={dialog} @ PublisherEditor": 1,
+    "<select> id={choiceId} @ PublisherEditor": 1,
+    "openModalDialog(dialog.current) @ PublisherEditor": 1
+  },
+  "frontend/web/src/podcast-resources.tsx": {
+    "<dialog> ref={dialog} @ PodcastCleanupCandidatesDialog": 1,
+    "openModalDialog(dialog.current) @ PodcastCleanupCandidatesDialog": 1
+  },
+  "frontend/web/src/podcast-search-settings.tsx": {
+    "<select> value={adding} @ PodcastSearchSettings": 1
+  },
+  "frontend/web/src/podcast-search.css": {
+    "border-radius: 10px @ .podcast-duplicate": 1,
+    "border-radius: 10px @ .podcast-search-artwork": 1,
+    "border-radius: 10px @ .podcast-search-filters select,.podcast-search-filters>button": 1,
+    "border-radius: 10px @ .podcast-search-form input": 1,
+    "border-radius: 12px @ .podcast-search-card": 1,
+    "border-radius: 16px @ .podcast-search-preview": 1,
+    "border-radius: 5px @ .podcast-search-explicit,.podcast-search-state": 1,
+    "border-radius: 999px @ .podcast-duplicate-badge": 1,
+    "height: 64px @ .podcast-search-artwork": 1,
+    "height: 96px @ .podcast-search-preview-head .podcast-search-artwork": 1
+  },
+  "frontend/web/src/podcast-search.tsx": {
+    "<select> value={region} @ PodcastSearchPage": 1
+  },
+  "frontend/web/src/podcast-show-people.tsx": {
+    "<dialog> ref={dialog} @ ShowPeople": 1,
+    "openModalDialog(dialog.current) @ ShowPeople": 1
+  },
+  "frontend/web/src/podcast-stage.tsx": {
+    "<select> value={!auto ? 'off':preference.order} @ Upcoming": 1
+  },
+  "frontend/web/src/podcast-transcript-batch.tsx": {
+    "<dialog> ref={dialog} @ BatchConfirmation": 1,
+    "openModalDialog(dialog.current) @ BatchConfirmation": 1
+  },
+  "frontend/web/src/podcast-transcript.tsx": {
+    "<select> value={speaker} @ PodcastTranscript": 1
+  },
+  "frontend/web/src/podcasts.css": {
+    "accent-color: #c9875f @ .podcast-inbox-select,.podcast-inbox-select-all input": 1,
+    "background: #211e1b @ .podcast-inbox-bulk-actions button": 1,
+    "background: #34302a @ .podcast-inbox-bulk-actions button:hover:not(:disabled)": 1,
+    "background: #34302a @ .podcast-inbox-item.selected": 1,
+    "border-bottom: #39332c @ .queue-continuation-item": 1,
+    "border-color: #c9875f @ .podcast-inbox-item.selected": 1,
+    "border-radius: 0.4rem @ .podcast-resource-manager input[type='number']": 1,
+    "border-radius: 0.5rem @ .podcast-resource-manager button": 1,
+    "border-radius: 0.6rem @ .podcast-resource-manager form fieldset": 1,
+    "border-radius: 10px @ .download-error": 1,
+    "border-radius: 10px @ .podcast-cleanup-preview-box": 1,
+    "border-radius: 10px @ .podcast-download-content .queue-task-card": 1,
+    "border-radius: 10px @ .podcast-inbox-conflict,.podcast-inbox-rules-error": 1,
+    "border-radius: 10px @ .podcast-inbox-tabs": 1,
+    "border-radius: 10px @ .podcasts-page.podcast-publisher-page .podcast-card-cover": 1,
+    "border-radius: 12px @ .batch-monitor": 1,
+    "border-radius: 12px @ .download-views": 1,
+    "border-radius: 12px @ .episode-batch": 1,
+    "border-radius: 12px @ .podcast-card": 1,
+    "border-radius: 12px @ .podcast-catalog-tabs": 1,
+    "border-radius: 12px @ .podcast-cleanup-candidate-item": 1,
+    "border-radius: 12px @ .podcast-cleanup-empty-state": 1,
+    "border-radius: 12px @ .podcast-episode-row": 1,
+    "border-radius: 12px @ .podcast-meta-cover": 1,
+    "border-radius: 12px @ .storage-overview": 1,
+    "border-radius: 12px @ .storage-policy-group": 1,
+    "border-radius: 16px @ .episode-confirm": 1,
+    "border-radius: 16px @ .podcast-cleanup-dialog": 1,
+    "border-radius: 16px @ .podcast-meta-card": 1,
+    "border-radius: 16px @ .podcasts-page .podcast-publisher-editor": 1,
+    "border-radius: 16px @ .podcasts-page .podcast-storage-modal": 1,
+    "border-radius: 16px @ .podcasts-page .podcasts-modal": 1,
+    "border-radius: 4px @ .ep-status-tag": 1,
+    "border-radius: 4px @ .podcast-card-menu-btn": 1,
+    "border-radius: 4px @ .queue-retry-single-btn": 1,
+    "border-radius: 4px @ .storage-copy-btn": 1,
+    "border-radius: 6px @ .ep-download-btn": 1,
+    "border-radius: 6px @ .podcast-checkbox-label": 1,
+    "border-radius: 6px @ .podcast-clean-btn": 1,
+    "border-radius: 6px @ .podcast-context-item": 1,
+    "border-radius: 6px @ .podcast-download-content .queue-task-status": 1,
+    "border-radius: 6px @ .podcast-inbox-bulk-actions button": 1,
+    "border-radius: 6px @ .podcast-inbox-reorder button": 1,
+    "border-radius: 6px @ .podcast-radio-label": 1,
+    "border-radius: 6px @ .podcast-refresh-btn": 1,
+    "border-radius: 6px @ .podcast-search-input": 1,
+    "border-radius: 6px @ .podcast-select": 1,
+    "border-radius: 6px @ .podcast-sort-control": 1,
+    "border-radius: 6px @ .podcast-toolbar-btn": 1,
+    "border-radius: 6px @ .podcasts-page .podcast-card-action": 1,
+    "border-radius: 6px @ .queue-continuation-header select": 1,
+    "border-radius: 6px @ .queue-task-status": 1,
+    "border-radius: 7px @ .podcast-inbox-tab": 1,
+    "border-radius: 8px @ .candidate-pill": 1,
+    "border-radius: 8px @ .download-views button": 1,
+    "border-radius: 8px @ .ep-download-badge": 1,
+    "border-radius: 8px @ .modal-cancel-btn": 1,
+    "border-radius: 8px @ .modal-error-message": 1,
+    "border-radius: 8px @ .modal-field input": 1,
+    "border-radius: 8px @ .modal-submit-btn": 1,
+    "border-radius: 8px @ .podcast-back-btn": 1,
+    "border-radius: 8px @ .podcast-badge-count": 1,
+    "border-radius: 8px @ .podcast-card-unplayed": 1,
+    "border-radius: 8px @ .podcast-catalog-tabs>button": 1,
+    "border-radius: 8px @ .podcast-cleanup-dialog-actions .btn-danger": 1,
+    "border-radius: 8px @ .podcast-cleanup-dialog-actions .btn-secondary": 1,
+    "border-radius: 8px @ .podcast-cleanup-dialog-badge": 1,
+    "border-radius: 8px @ .podcast-download-content :is(.queue-clear-btn,.queue-retry-single-btn,.download-error button)": 1,
+    "border-radius: 8px @ .podcast-follow-menu [role='menuitemradio'],.podcast-rule-heading": 1,
+    "border-radius: 8px @ .podcast-inbox-item": 1,
+    "border-radius: 8px @ .podcast-inbox-skeleton": 1,
+    "border-radius: 8px @ .podcast-meta-actions>button": 1,
+    "border-radius: 8px @ .podcast-publisher-form input,.podcast-publisher-form select": 1,
+    "border-radius: 8px @ .podcasts-action-btn": 1,
+    "border-radius: 8px @ .podcasts-badge": 1,
+    "border-radius: 8px @ .queue-progress-bar-bg": 1,
+    "border-radius: 8px @ .queue-progress-bar-fill": 1,
+    "border-radius: 8px @ .queue-task-card": 1,
+    "border-radius: 8px @ .storage-location code": 1,
+    "border-radius: 8px @ .storage-retry-options select": 1,
+    "border-radius: 9px @ .storage-choice": 1,
+    "border-top: #443e37 @ .queue-podcast-continuation": 1,
+    "border: #3a352f @ .podcast-inbox-bulk-actions button": 1,
+    "box-shadow: #0001 @ .podcast-catalog-tabs>button>span": 1,
+    "color: #a09aa0 @ .podcast-inbox-bulk-actions .podcast-inbox-bulk-clear": 1,
+    "color: #a09aa0 @ .podcast-inbox-bulk-count": 1,
+    "color: #a09aa0 @ .podcast-inbox-select-all": 1,
+    "color: #b24238 @ .podcast-settings-error": 1,
+    "color: #b24238 @ .podcast-storage-modal .podcast-clean-btn": 1,
+    "color: #e8e3d9 @ .podcast-inbox-bulk-actions button": 1,
+    "height: 16px @ .episode-filters .ui-icon": 1,
+    "height: 16px @ .podcast-inbox-select,.podcast-inbox-select-all input": 1,
+    "height: 16px @ .podcast-meta-actions .ui-icon": 1,
+    "height: 16px @ .storage-choice input,.storage-slow-option input": 1,
+    "height: 16px @ .storage-location summary svg": 1,
+    "height: 18px @ .episode-batch input[type='checkbox'],.episode-select-row input[type='checkbox']": 1,
+    "height: 18px @ .episode-play-btn .ui-icon": 1,
+    "height: 28px @ .podcast-card-menu-btn": 1,
+    "height: 28px @ .podcast-download-content .queue-empty-state>.ui-icon": 1,
+    "height: 36px @ .episode-play-btn": 1,
+    "height: 36px @ .episode-row-actions>button": 1,
+    "height: 36px @ .podcast-meta-cover .ui-icon": 1,
+    "height: 44px @ .podcast-episode-row .row-menu-trigger": 1,
+    "height: 44px @ .podcast-meta-actions .row-menu-trigger": 1,
+    "height: 44px @ @media (max-width: 640px) .episode-row-actions>button": 1,
+    "height: 48px @ .podcast-inbox-skeleton": 1,
+    "height: 6px @ .batch-overview progress": 1,
+    "height: 6px @ .queue-progress-bar-bg": 1,
+    "height: 80px @ .podcasts-page.podcast-publisher-page .podcast-card-cover": 1,
+    "height: 92px @ .podcast-meta-cover": 1
+  },
+  "frontend/web/src/podcasts.tsx": {
+    "<dialog> ref={playbackDialog} @ PodcastsPage": 1,
+    "<dialog> ref={settingsDialog} @ PodcastsPage": 1,
+    "<select> value={maxRetries} @ PodcastsPage": 1,
+    "<select> value={retryBackoffBase} @ PodcastsPage": 1,
+    "<select> value={sortField} @ PodcastsPage": 1,
+    "color: #9ca3af @ PodcastsPage": 1,
+    "openModalDialog(dialog) @ PodcastsPage": 1,
+    "openModalDialog(playbackDialog.current) @ PodcastsPage": 1,
+    "transition: {duration:0.2,ease:'easeInOut'} @ PodcastsPage": 1
+  },
+  "frontend/web/src/providers.tsx": {
+    "<select> value={config.proxy_mode} @ ProviderSettings": 1
+  },
+  "frontend/web/src/queue-panel.tsx": {
+    "<select> value={!auto ? 'off':preference.order} @ QueuePanel": 1
+  },
+  "frontend/web/src/reader-fonts.tsx": {
+    "<dialog> ref={dialog} @ ReaderFontsDialog": 1,
+    "openModalDialog(dialog.current) @ ReaderFontsDialog": 1
+  },
+  "frontend/web/src/recommendation-dialogs.tsx": {
+    "<dialog> ref={dialog} @ RecommendationLyricsDialog": 1,
+    "<dialog> ref={dialog} @ RecommendationPlaylistDialog": 1,
+    "<select> value={target} @ RecommendationPlaylistDialog": 1,
+    "openModalDialog(dialog.current) @ RecommendationLyricsDialog": 1,
+    "openModalDialog(dialog.current) @ RecommendationPlaylistDialog": 1
+  },
+  "frontend/web/src/recommendation-preferences.tsx": {
+    "<select> value={value.external_refresh_days} @ RecommendationPreferencesForm": 1
+  },
+  "frontend/web/src/recommendations.css": {
+    "border-radius: 10px @ .daily-hero-actions .primary": 1,
+    "border-radius: 10px @ .external-placeholder": 1,
+    "border-radius: 10px @ .music-discovery .discovery-track": 1,
+    "border-radius: 12px @ .daily-mosaic": 1,
+    "border-radius: 12px @ .recommendation-provenance": 1,
+    "border-radius: 14px @ .daily-selection": 1,
+    "border-radius: 14px @ .home-loading": 1,
+    "border-radius: 14px @ .home-section .home-row": 1,
+    "border-radius: 16px @ .external-intro": 1,
+    "border-radius: 16px @ .external-suggestion": 1,
+    "border-radius: 16px @ .music-discovery .ai-discover": 1,
+    "border-radius: 16px @ .recommendation-dialog": 1,
+    "border-radius: 6px @ .daily-mosaic .cover": 1,
+    "border-radius: 6px @ .home-row .home-book-cover": 1,
+    "border-radius: 6px @ .home-section .home-row .cover": 1,
+    "border-radius: 7px @ .candidate-track .cover,.daily-track .cover": 1,
+    "border-radius: 8px @ .home-book-cover,.home-grid .cover": 1,
+    "height: 14px @ .daily-hero-actions .primary .ui-icon": 1,
+    "height: 16px @ .candidate-controls .ui-icon": 1,
+    "height: 16px @ .candidate-name .ui-icon": 1,
+    "height: 18px @ .daily-track-number input": 1,
+    "height: 18px @ .music-discovery .ai-discover>summary>.ui-icon": 1,
+    "height: 18px @ .music-discovery .discovery-heading .toolbar-actions .icon": 1,
+    "height: 19px @ .daily-icon-action .ui-icon": 1,
+    "height: 1px @ @media (max-width: 600px) .discovery-sections .preferences-toggle span": 1,
+    "height: 24px @ .external-placeholder .icon": 1,
+    "height: 36px @ .candidate-track .icon-button": 1,
+    "height: 36px @ .external-intro>.icon": 1,
+    "height: 40px @ @container (max-width: 600px) .music-discovery .candidate-track .cover": 1,
+    "height: 40px @ @media (max-width: 600px) .daily-track .cover": 1,
+    "height: 42px @ .daily-icon-action": 1,
+    "height: 44px @ .candidate-track .cover,.daily-track .cover": 1,
+    "height: 44px @ .external-placeholder": 1,
+    "height: 52px @ .home-section .home-row .cover": 1,
+    "height: 64px @ .daily-mosaic": 1
+  },
+  "frontend/web/src/remote-storage.css": {
+    "height: 12px @ .drive-server-grid meter": 1
+  },
+  "frontend/web/src/remote-storage.tsx": {
+    "<select> id={`${id}-account`} @ DriveFields": 1,
+    "<select> id={`${id}-scope`} @ DriveAccounts": 1,
+    "<select> id={id + '-where'} @ DriveServerStorage": 1,
+    "<select> id={id} @ StorageBackendField": 1
+  },
+  "frontend/web/src/server-settings.tsx": {
+    "<select> value={policy} @ ServerSettings": 1
+  },
+  "frontend/web/src/settings-layout.tsx": {
+    "<select> value={category.id} @ SettingsLayout": 1
+  },
+  "frontend/web/src/settings.css": {
+    "background: #262523 @ .theme-sample": 1,
+    "background: #262523 @ .theme-sample.sample-dark": 1,
+    "background: #f3f2f0 @ .theme-sample": 1,
+    "background: #f3f2f0 @ .theme-sample.sample-light": 1,
+    "background: #fbe7dd @ .theme-sample::before": 1,
+    "border-radius: 10px @ .desktop-install img": 1,
+    "border-radius: 10px @ @media (max-width: 760px) .settings-category-picker": 1,
+    "border-radius: 10px @ @media (min-width: 761px) .settings-category-nav button": 1,
+    "border-radius: 12px @ .podcast-programmes-admin .podcast-admin-programme-row": 1,
+    "border-radius: 14px @ .settings-content .completion-page": 1,
+    "border-radius: 14px @ .theme-previews label": 1,
+    "border-radius: 16% @ .theme-sample::before": 1,
+    "border-radius: 16px @ .personal-settings .settings-content>.management-card": 1,
+    "border-radius: 16px @ .personal-settings .settings-tabs": 1,
+    "border-radius: 16px @ @media (min-width: 761px) .settings-category-nav": 1,
+    "border-radius: 6px @ .personal-settings .avatar-editor input::file-selector-button": 1,
+    "border-radius: 6px @ .theme-sample": 1,
+    "border-radius: 7px @ .settings-content select": 1,
+    "border-radius: 8px @ .theme-sample>span": 1,
+    "border-radius: 8px @ .theme-sample>span::after": 1,
+    "color: #353432 @ .theme-sample.sample-light": 1,
+    "color: #eceae8 @ .theme-sample": 1,
+    "height: 15px @ .theme-previews input": 1,
+    "height: 17px @ .settings-content input[type='checkbox']": 1,
+    "height: 18px @ .desktop-action svg": 1,
+    "height: 18px @ .settings-category-nav svg": 1,
+    "height: 4px @ .theme-sample>span::after": 1,
+    "height: 5px @ .theme-sample>span": 1
+  },
+  "frontend/web/src/sharing-access.tsx": {
+    "<select> value={member.role} @ Members": 1,
+    "<select> value={value} @ InitialMember": 1
+  },
+  "frontend/web/src/sharing-submissions.tsx": {
+    "<select> value={filter} @ SharingSubmissions": 1
+  },
+  "frontend/web/src/sharing.css": {
+    "border-radius: 10px @ .bookshelf-heading .book-upload-target,.sharing-line select,.sharing-stack :is(input:not([type='checkbox']),textarea)": 1,
+    "border-radius: 8px @ .space-artwork": 1,
+    "height: 16px @ .storage-confirm input": 1,
+    "height: 18px @ .space-switch input": 1
+  },
+  "frontend/web/src/sharing.tsx": {
+    "<dialog> ref={dialog} @ SharingDialog": 1,
+    "openModalDialog(dialog.current) @ SharingDialog": 1
+  },
+  "frontend/web/src/shortcuts.css": {
+    "border-radius: 10px @ .command-result": 1,
+    "border-radius: 10px @ .command-search header input": 1,
+    "border-radius: 16px @ .desktop-dialog": 1,
+    "border-radius: 6px @ .shortcut-help kbd": 1,
+    "transition: opacity 150ms var(--ease-out) @ @media (prefers-reduced-motion: no-preference) .desktop-dialog:not(.command-search)[open]": 1
+  },
+  "frontend/web/src/shortcuts.tsx": {
+    "<dialog> ref={ref} @ DesktopDialog": 1,
+    "openModalDialog(ref.current) @ DesktopDialog": 1
+  },
+  "frontend/web/src/sidebar-preferences.css": {
+    "height: 1rem @ .sidebar-settings input[type='checkbox']": 1,
+    "height: 36px @ .sidebar-groups .icon-button": 1
+  },
+  "frontend/web/src/source-plugins.css": {
+    "border-radius: 10px @ .plugin-dropzone": 1,
+    "border-radius: 12px @ .plugin-import": 1,
+    "border-radius: 12px @ .source-plugin-card": 1,
+    "border-radius: 20px @ .plugin-state": 1,
+    "border-radius: 4px @ .candidate-lyric-row": 1,
+    "border-radius: 6px @ .lyric-candidate-badge": 1,
+    "border-radius: 7px @ .plugin-export": 1,
+    "border-radius: 8px @ .candidate-lyric-list": 1,
+    "border-radius: 8px @ .source-plugins .plugin-feedback": 1,
+    "height: 16px @ .plugin-export .ui-icon": 1,
+    "height: 16px @ .plugin-maintenance summary .ui-icon": 1,
+    "height: 1px @ .plugin-sr-only": 1,
+    "height: 26px @ .plugin-zip-icon .ui-icon": 1,
+    "height: 4px @ .online-lyrics .query-progress": 1,
+    "height: 8px @ .audition-dot": 1
+  },
+  "frontend/web/src/style.css": {
+    "--horizon: #9e5450 @ [data-theme='dark'] .sign-in-landscape": 1,
+    "--horizon: #f4af83 @ .sign-in-landscape": 1,
+    "--ridge: #391e26 @ [data-theme='dark'] .sign-in-landscape": 1,
+    "--ridge: #692c2a @ .sign-in-landscape": 1,
+    "background: #11100f @ .artwork-preview": 1,
+    "background: #11100f @ .artwork-preview::backdrop": 1,
+    "background: #211e1b @ .playing-art": 1,
+    "background: #241e24 @ [data-theme='dark'] .sign-in-landscape": 1,
+    "background: #493229 @ .player-error": 1,
+    "background: #633533 @ [data-theme='dark'] .sign-in-landscape": 1,
+    "background: #b90000 @ .dialog-close:enabled:active::before": 1,
+    "background: #d96b43 @ .format-badge": 1,
+    "background: #e38c5c @ [data-theme='dark'] .sign-in-landscape": 1,
+    "background: #f58d86 @ @media (hover: none),(pointer: coarse) .dialog-close::before": 1,
+    "background: #fc6f65 @ @media (hover: none),(pointer: coarse) .dialog-close::before": 1,
+    "background: #ff5f57 @ .dialog-close::before": 1,
+    "background: #ff5f57 @ .dialog-close:enabled:active::before": 1,
+    "background: #ffbd93 @ .sign-in-landscape": 1,
+    "background: #ffddbc @ .sign-in-landscape": 1,
+    "background: #ffefe1 @ .sign-in-landscape": 1,
+    "background: #ffffff05 @ .lyric-editor-player": 1,
+    "border-radius: 100% @ .local-dot": 1,
+    "border-radius: 10px @ .account-form input,.account-form select,.account-form textarea": 1,
+    "border-radius: 10px @ .album-cover-dropzone .default-artwork-jacket": 1,
+    "border-radius: 10px @ .folder-metadata-list button": 1,
+    "border-radius: 10px @ .folder-metadata-toolbar input": 1,
+    "border-radius: 10px @ .fullscreen-options .playback-rate-control select": 1,
+    "border-radius: 10px @ .fullscreen-options .quality-control select": 1,
+    "border-radius: 10px @ .lyric-edit-preview li": 1,
+    "border-radius: 10px @ .nav-button": 1,
+    "border-radius: 10px @ .notification-corner-count": 1,
+    "border-radius: 10px @ .order-editor li": 1,
+    "border-radius: 10px @ .path-display-box": 1,
+    "border-radius: 10px @ .player .playing-art": 1,
+    "border-radius: 10px @ .reorganize-btn": 1,
+    "border-radius: 10px @ .track-popover": 1,
+    "border-radius: 10px @ button": 1,
+    "border-radius: 10px @ input": 1,
+    "border-radius: 12px @ .album-card": 1,
+    "border-radius: 12px @ .album-card .cover": 1,
+    "border-radius: 12px @ .album-card-main": 1,
+    "border-radius: 12px @ .album-cover-dropzone": 1,
+    "border-radius: 12px @ .file-info-meta-grid": 1,
+    "border-radius: 12px @ .folder-metadata-editor": 1,
+    "border-radius: 12px @ .lyric-cue": 1,
+    "border-radius: 12px @ .lyric-scan-candidates": 1,
+    "border-radius: 12px @ .metadata-refresh-dialog fieldset.settings-section-card": 1,
+    "border-radius: 12px @ .playlist-art,.playlist-card .cover": 1,
+    "border-radius: 12px @ .search": 1,
+    "border-radius: 12px @ .settings-section-card": 1,
+    "border-radius: 12px @ .suggestion-card": 1,
+    "border-radius: 12px @ .upload-dropzone": 1,
+    "border-radius: 14px @ .file-info-desync-box": 1,
+    "border-radius: 14px @ .lyric-scan-confirm": 1,
+    "border-radius: 16px @ .fullscreen-queue-popover": 1,
+    "border-radius: 16px @ .login-card": 1,
+    "border-radius: 16px @ .management-card": 1,
+    "border-radius: 16px @ .metadata-refresh-dialog": 1,
+    "border-radius: 16px @ .playlist-editor": 1,
+    "border-radius: 16px @ .podcast-progress-dialog": 1,
+    "border-radius: 16px @ .sign-in-panel": 1,
+    "border-radius: 16px @ .track-file-info-dialog": 1,
+    "border-radius: 20px @ .lyric-scan-counts span": 1,
+    "border-radius: 2px @ .now-playing .now-playing-link": 1,
+    "border-radius: 2px @ .track-title": 1,
+    "border-radius: 3px @ .format": 1,
+    "border-radius: 3px @ .progress-track": 1,
+    "border-radius: 3px @ .score-badge": 1,
+    "border-radius: 3px @ .source-badge": 1,
+    "border-radius: 4px @ .album-link": 1,
+    "border-radius: 4px @ .lyric-line": 1,
+    "border-radius: 4px @ .matcher-card-art": 1,
+    "border-radius: 4px @ .quality-passthrough-hint": 1,
+    "border-radius: 4px @ .sidebar-navigation::-webkit-scrollbar-thumb": 1,
+    "border-radius: 5px @ .player-options .lyrics-toggle": 1,
+    "border-radius: 6px @ .album-tracks-table-wrap": 1,
+    "border-radius: 6px @ .default-artwork-hint": 1,
+    "border-radius: 6px @ .format-badge": 1,
+    "border-radius: 6px @ .job-status": 1,
+    "border-radius: 6px @ .library-settings-form input,.manage-search input": 1,
+    "border-radius: 6px @ .lyric-timing-workspace:focus-visible": 1,
+    "border-radius: 6px @ .matcher-card": 1,
+    "border-radius: 6px @ .matcher-card-action .fill-button": 1,
+    "border-radius: 6px @ .matcher-empty,.matcher-loading": 1,
+    "border-radius: 6px @ .matcher-search-bar .primary-button": 1,
+    "border-radius: 6px @ .matcher-source-chips button": 1,
+    "border-radius: 6px @ .metadata-field input,.metadata-field textarea": 1,
+    "border-radius: 6px @ .metadata-fill-notice": 1,
+    "border-radius: 6px @ .overrides-form input": 1,
+    "border-radius: 6px @ .playing-art": 1,
+    "border-radius: 6px @ .playing-art .cover,.playing-art .playing-art-placeholder": 1,
+    "border-radius: 6px @ .rule-row>.icon-button": 1,
+    "border-radius: 6px @ .seek-preview": 1,
+    "border-radius: 6px @ .text-copy-button": 1,
+    "border-radius: 6px @ .theme-control select": 1,
+    "border-radius: 6px @ .view-switch": 1,
+    "border-radius: 6px @ select,textarea": 1,
+    "border-radius: 7px @ .fullscreen-panel-switches button": 1,
+    "border-radius: 7px @ .lyric-timing-lines li": 1,
+    "border-radius: 8px @ .access-warning": 1,
+    "border-radius: 8px @ .action-message": 1,
+    "border-radius: 8px @ .advanced-fields-box": 1,
+    "border-radius: 8px @ .album-warning-banner": 1,
+    "border-radius: 8px @ .artwork-preview-download": 1,
+    "border-radius: 8px @ .cover": 1,
+    "border-radius: 8px @ .episode-artwork,.playback-visual": 1,
+    "border-radius: 8px @ .lyric-editor-player": 1,
+    "border-radius: 8px @ .online-metadata-matcher": 1,
+    "border-radius: 8px @ .overrides-form": 1,
+    "border-radius: 8px @ .player .player-options :is(.quality-control,.playback-rate-control) select,.player .player-options>:is(button:not(.icon-button),.lyrics-toggle)": 1,
+    "border-radius: 8px @ .provider-priority li": 1,
+    "border-radius: 8px @ .sign-in-qr img": 1,
+    "border-radius: 8px @ .skeleton-block": 1,
+    "border-radius: 8px @ .smart-builder": 1,
+    "border-radius: 8px @ .source-preview": 1,
+    "border-radius: 8px @ .track-row": 1,
+    "border-radius: 999px @ @media (forced-colors: none) :is(.player,.fullscreen-controls) :is(.timeline,.volume) input[type='range']:enabled": 1,
+    "border-radius: 999px @ [data-insert]::after": 1,
+    "border-radius: 9px @ @media (max-width: 760px) .playback-visual": 1,
+    "color: #8f8e7e @ .playing-art-placeholder": 1,
+    "color: #a64027 @ [data-theme='light'] .danger-text": 1,
+    "color: #b90000 @ .dialog-close>svg": 1,
+    "color: #f4c6a8 @ .player-error": 1,
+    "height: 120px @ .album-detail .album-heading-cover": 1,
+    "height: 12px @ .album-link>.album-chevron": 1,
+    "height: 12px @ .dialog-close::before,.dialog-close>svg": 1,
+    "height: 14px @ .expand-art svg": 1,
+    "height: 14px @ .management-checkbox input": 1,
+    "height: 14px @ .track-popover button>.menu-chevron": 1,
+    "height: 14px @ @media (forced-colors: none) :is(.player,.fullscreen-controls) :is(.timeline,.volume) input:enabled::-webkit-slider-thumb": 1,
+    "height: 16px @ .album-link>.ui-icon": 1,
+    "height: 16px @ .check-label input": 1,
+    "height: 16px @ .order-editor input": 1,
+    "height: 16px @ .queue-panel li>.icon-button:not(.reorder-grip) svg": 1,
+    "height: 16px @ .sidecar-checkbox-label input": 1,
+    "height: 17px @ .nav-button .nav-icon svg": 1,
+    "height: 17px @ .transport-buttons .playback-mode .ui-icon": 1,
+    "height: 18px @ .account-dialog input[type='checkbox']": 1,
+    "height: 18px @ .dropzone-buttons .ui-icon": 1,
+    "height: 18px @ .favorite-button svg": 1,
+    "height: 18px @ .fullscreen-panel-switches svg": 1,
+    "height: 18px @ .lyric-scans input[type='checkbox']": 1,
+    "height: 18px @ @media (forced-colors: none) :is(.player,.fullscreen-controls) :is(.timeline,.volume) input[type='range']:enabled": 1,
+    "height: 19px @ .volume-mute svg": 1,
+    "height: 1px @ .sr-only": 1,
+    "height: 20px @ .account-entry .user-avatar": 1,
+    "height: 20px @ .expand-art": 1,
+    "height: 20px @ .fullscreen-controls .transport-buttons .playback-mode .ui-icon": 1,
+    "height: 20px @ .nav-button .nav-icon": 1,
+    "height: 20px @ .panel-close .ui-icon": 1,
+    "height: 20px @ .transport-buttons .icon-button svg": 1,
+    "height: 20px @ .ui-icon": 1,
+    "height: 20px @ @media (max-width: 760px) .fullscreen-metadata>.favorite-button svg": 1,
+    "height: 22px @ .matcher-art-fallback svg": 1,
+    "height: 22px @ .provider-priority svg": 1,
+    "height: 23px @ .fullscreen-metadata>.favorite-button svg": 1,
+    "height: 24px @ .collapse-player svg": 1,
+    "height: 24px @ .lyric-seek-preview svg": 1,
+    "height: 24px @ .playing-art-placeholder svg": 1,
+    "height: 25px @ .fullscreen-controls .transport-buttons .icon-button svg": 1,
+    "height: 28px @ .reorder-grip.icon-button": 1,
+    "height: 28px @ .volume input[type='range']": 1,
+    "height: 32px @ .album-card-action": 1,
+    "height: 32px @ .dialog-title-bar>.dialog-close": 1,
+    "height: 32px @ .volume .volume-mute": 1,
+    "height: 34px @ .matcher-input-group input": 1,
+    "height: 34px @ .matcher-search-bar .primary-button": 1,
+    "height: 34px @ .rule-row>.icon-button": 1,
+    "height: 36px @ .fullscreen-panel-switches button": 1,
+    "height: 36px @ .rule-row input,.rule-row select": 1,
+    "height: 36px @ .theme-toggle-compact": 1,
+    "height: 36px @ @media (max-width: 760px) .playing-art .cover": 1,
+    "height: 36px @ @media (max-width: 760px) .record": 1,
+    "height: 38px @ .play-button": 1,
+    "height: 38px @ .rule-sort input,.rule-sort select": 1,
+    "height: 3px @ [data-insert]::after": 1,
+    "height: 40px @ .dialog-title-bar": 1,
+    "height: 40px @ .track-actions .icon-button": 1,
+    "height: 40px @ .user-avatar": 1,
+    "height: 40px @ @media (max-width: 760px) .cover": 1,
+    "height: 42px @ .notification-entry": 1,
+    "height: 44px @ .artwork-preview-close": 1,
+    "height: 44px @ .cover": 1,
+    "height: 44px @ .lyric-seek-preview button": 1,
+    "height: 44px @ .mark": 1,
+    "height: 44px @ .matcher-card-art": 1,
+    "height: 44px @ .panel-close": 1,
+    "height: 44px @ .provider-priority button": 1,
+    "height: 44px @ .queue-panel li>.icon-button:not(.reorder-grip)": 1,
+    "height: 44px @ .queue-reorder .icon-button": 1,
+    "height: 44px @ .track-header": 1,
+    "height: 44px @ @media (hover: none),(pointer: coarse) .dialog-title-bar>.dialog-close": 1,
+    "height: 48px @ .album-cover-placeholder .placeholder-icon": 1,
+    "height: 48px @ .playing-art": 1,
+    "height: 48px @ .playing-art .cover,.playing-art .playing-art-placeholder": 1,
+    "height: 4px @ input[type='range']": 1,
+    "height: 54px @ .fullscreen-controls .play-button": 1,
+    "height: 58px @ .skeleton-track": 1,
+    "height: 5px @ .local-dot": 1,
+    "height: 6px @ .progress-track": 1,
+    "height: 72px @ .avatar-preview .user-avatar": 1,
+    "height: 72px @ @media (max-width: 760px) .album-heading-cover": 1,
+    "height: 80px @ @media (max-width: 760px) .album-detail .album-heading-cover": 1,
+    "height: 90px @ .album-heading-cover": 1,
+    "mask-image: #000 @ .artwork-backdrop": 1,
+    "mask-image: #000 @ .lyric-scroll": 2,
+    "transition: opacity 0.15s @ .sidebar-bottom .logout-link": 1,
+    "transition: opacity 0.2s @ .cover-hover-overlay": 1,
+    "transition: opacity 150ms ease @ .player-meta-link": 1,
+    "transition: opacity 150ms var(--ease-out) @ @media (prefers-reduced-motion: no-preference) dialog.scroll-dialog:not(.command-search)[open]": 1,
+    "transition: opacity 150ms var(--ease-out),transform 150ms var(--ease-out) @ .album-card-action": 1,
+    "transition: transform 180ms var(--ease-out) @ .favorite-button svg": 1
+  },
+  "frontend/web/src/system-diagnostics.tsx": {
+    "<select> value={configured.level} @ SystemDiagnostics": 1,
+    "<select> value={debugModule} @ SystemDiagnostics": 1,
+    "<select> value={level} @ SystemDiagnostics": 1
+  },
+  "frontend/web/src/telegram-settings.tsx": {
+    "<select> value={prefs.min_severity} @ TelegramSettings": 1,
+    "<select> value={proxy} @ TelegramSettings": 1
+  },
+  "frontend/web/src/theme.tsx": {
+    "<select> value={theme} @ ThemeControl": 1,
+    "color: #121212 @ apply": 1,
+    "color: #fafafa @ apply": 1
+  },
+  "frontend/web/src/track-file-info-dialog.tsx": {
+    "<dialog> ref={dialogRef} @ TrackFileInfoDialog": 1,
+    "openModalDialog(dialogRef.current) @ TrackFileInfoDialog": 1
+  },
+  "frontend/web/src/track-info-dialog.tsx": {
+    "<dialog> ref={dialog} @ TrackInfoDialog": 1,
+    "openModalDialog(dialog.current) @ TrackInfoDialog": 1
+  },
+  "frontend/web/src/track-list-size.tsx": {
+    "<select> value={size} @ TrackListSizeControl": 1
+  },
+  "frontend/web/src/transcription-mode.tsx": {
+    "<select> value={value} @ TranscriptionMode": 1
+  },
+  "frontend/web/src/worker-load.css": {
+    "border-radius: 12px @ .worker-stats": 1,
+    "border-radius: 8px @ .worker-monitor .worker-toggle": 1,
+    "border-radius: 999px @ .worker-meter": 1,
+    "border-radius: 999px @ .worker-online": 1,
+    "height: 18px @ .worker-monitor .worker-toggle .ui-icon": 1,
+    "height: 4px @ .worker-meter": 1
+  },
+  "frontend/web/src/workspace.css": {
+    "border-radius: 10px @ .assistant-markdown pre": 1,
+    "border-radius: 10px @ .library .bookshelf-filter-bar :is(button,input[type='search'],select)": 1,
+    "border-radius: 10px @ .library .library-toolbar .catalog-sort-control :is(button,select),.library .library-toolbar .toolbar-actions>:is(button,select):not(.icon-button),.library :is(.bookshelf-heading,.podcasts-header .podcasts-actions,.organize-toolbar,.cast-settings-form) :is(button,select,input[type='text'])": 1,
+    "border-radius: 10px @ .notification-confirm,.workspace-confirm": 1,
+    "border-radius: 10px @ .notification-popover-tabs": 1,
+    "border-radius: 10px @ .oauth-endpoint-row": 1,
+    "border-radius: 10px @ .workspace-code": 1,
+    "border-radius: 10px @ .workspace-session-entry": 1,
+    "border-radius: 12px @ .application-policy fieldset": 1,
+    "border-radius: 12px @ .batch-draft-preview details": 1,
+    "border-radius: 12px @ .cover-draft-images img": 1,
+    "border-radius: 12px @ .gain-dialog .gain-section-card": 1,
+    "border-radius: 12px @ .oauth-meta": 1,
+    "border-radius: 12px @ .oauth-scope-fieldset": 1,
+    "border-radius: 12px @ .oauth-section": 1,
+    "border-radius: 12px @ .track-info-heading .cover": 1,
+    "border-radius: 12px @ .workspace-notice": 1,
+    "border-radius: 12px @ .workspace-secret": 1,
+    "border-radius: 12px @ dialog.book-note-picker .scroll-dialog-body>label": 1,
+    "border-radius: 14px @ .reply-draft": 1,
+    "border-radius: 14px @ .row-action-menu": 1,
+    "border-radius: 14px @ @media (max-width: 600px) .notification-popover": 1,
+    "border-radius: 14px @ @media (max-width: 600px) .workspace-card": 1,
+    "border-radius: 16px @ .notification-popover": 1,
+    "border-radius: 16px @ .oauth-consent-card": 1,
+    "border-radius: 16px @ .track-info-dialog": 1,
+    "border-radius: 16px @ .workspace-card": 1,
+    "border-radius: 20px @ .prompt-pill": 1,
+    "border-radius: 6px @ .assistant-step-thought": 1,
+    "border-radius: 7px @ .login-card .oauth-host,.oauth-host": 1,
+    "border-radius: 7px @ .notification-popover-tabs button,:root[data-theme='light'] .notification-popover-tabs button": 1,
+    "border-radius: 8px @ .assistant-research :is(input:not([type='checkbox']),select,textarea),.workspace-card :is(input:not([type='checkbox']):not([type='range']),select,textarea),.workspace-form :is(input:not([type='checkbox']),select,textarea)": 1,
+    "border-radius: 8px @ .assistant-steps-toggle": 1,
+    "border-radius: 8px @ .gain-dialog .desktop-help-term.gain-stats-pill,.gain-dialog .desktop-help-term.gain-stats-pill[data-help]": 1,
+    "border-radius: 8px @ .oauth-return-link": 1,
+    "border-radius: 8px @ .row-action-menu [role='menuitem']": 1,
+    "border-radius: 8px @ .workspace-card label>textarea,.workspace-form textarea": 1,
+    "border-radius: 999px @ .companion-actions .companion-chip": 1,
+    "border-radius: 999px @ .model-budget-chip": 1,
+    "border-radius: 999px @ .oauth-source-tag": 1,
+    "border-radius: 999px @ .track-info-chip": 1,
+    "border-radius: 999px @ .workspace-badge": 1,
+    "color: #9da981 @ .workspace-badge.state-applied,.workspace-badge.state-ok,.workspace-badge.state-sent,.workspace-badge.state-succeeded": 1,
+    "height: 14px @ .track-info-chip .ui-icon": 1,
+    "height: 16px @ .inspection-group-toggle svg": 1,
+    "height: 16px @ .notification-popover-close svg": 1,
+    "height: 16px @ .reply-track svg": 1,
+    "height: 1rem @ .book-note-picker input[type='checkbox']": 1,
+    "height: 2.75rem @ .book-note-filters>*": 1,
+    "height: 20px @ .assistant-workspace .assistant-history-toggle .ui-icon": 1,
+    "height: 220px @ .cover-draft-images img": 1,
+    "height: 30px @ .notification-popover-close": 1,
+    "height: 36px @ .row-menu-trigger": 1,
+    "height: 40px @ .assistant-page .workspace-actions :is(.workspace-refresh,.row-menu-trigger)": 1,
+    "height: 64px @ .track-info-heading .cover": 1,
+    "height: 7px @ .notification-dot": 1,
+    "transition-duration: 160ms @ @media (prefers-reduced-motion: no-preference) .row-action-menu[data-ending-style]": 1,
+    "transition: transform 150ms var(--ease-out) @ .prompt-pill": 1,
+    "transition: transform 200ms ease-out,opacity 200ms ease-out @ @media (prefers-reduced-motion: no-preference) .row-action-menu": 1
+  }
+}

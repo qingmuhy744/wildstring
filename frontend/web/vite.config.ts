@@ -1,8 +1,10 @@
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { join } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export default defineConfig(({ command, mode }) => {
@@ -19,6 +21,25 @@ export default defineConfig(({ command, mode }) => {
     define: { __WILDSTRING_BUILD__: JSON.stringify(build) },
     plugins: [
       react(),
+      {
+        name: 'wildstring-page-styles',
+        enforce: 'pre',
+        transform(css, id) {
+          // Lazy screens join the same layer regardless of the order in which they load.
+          if (/\/src\/[^/]+\.css$/.test(id))
+            return `@layer ws.pages {
+${css}
+}`;
+        },
+        writeBundle(options) {
+          if (mode === 'test' && options.dir) {
+            const kit = join(options.dir, '__ui-kit');
+            mkdirSync(kit, { recursive: true });
+            copyFileSync(join(options.dir, 'index.html'), join(kit, 'index.html'));
+          }
+        },
+      },
+      tailwindcss(),
       {
         name: 'wildstring-offline-shell',
         generateBundle(_options, bundle) {

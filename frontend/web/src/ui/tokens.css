@@ -1,0 +1,161 @@
+@layer ws.theme, ws.pages, ws.ui, ws.utilities;
+@import 'tailwindcss/utilities.css' layer(ws.utilities) source(none);
+@source './gallery.tsx';
+
+@theme static {
+  --font-display: var(--font-sans);
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', Inter,
+    system-ui, sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 100ms;
+  --dur-pop: 160ms;
+  --dur-modal: 240ms;
+  --dur-drawer: 280ms;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --switch-thumb-size: 18px;
+  --switch-track-size: 36px;
+  --icon-size: 16px;
+  --control-sm: 32px;
+  --control-md: 38px;
+  --control-lg: 44px;
+  --text-micro: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 24px;
+  --text-2xl: 28px;
+  --spacing: 4px;
+  --z-menu: 80;
+  --z-tooltip: 100;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-container: var(--accent-container);
+  --color-on-accent-container: var(--on-accent-container);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+}
+
+@layer ws.theme {
+  :root,
+  .book-reader.book-reader-dark {
+    color: var(--text);
+    background: var(--bg);
+    --bg: #121212;
+    color-scheme: dark;
+    --accent: #f39270;
+    --accent-text: var(--accent);
+    --accent-container: #442d24;
+    --on-accent-container: #ffc8ae;
+    --muted: #b6b6b6;
+    --faint: var(--muted);
+    --border: #373737;
+    --text: #f3f3f3;
+    --surface: #1d1d1d;
+    --surface-subtle: #292929;
+    --surface-code: #191919;
+    --surface-input: var(--surface);
+    --bg-hover: #313131;
+    --tag-bg: var(--surface-subtle);
+    --nav-active: var(--surface-subtle);
+    --row-active: var(--surface-subtle);
+    --accent-rgb: 243 146 112;
+    --accent-tint: rgb(var(--accent-rgb) / 14%);
+    --olive: var(--muted);
+    --border-strong: #555;
+    --accent-hover: #ffa287;
+    --on-accent: #271a14;
+    --success: #b2c69a;
+    --warning: #e5bd7c;
+    --danger: #f2a392;
+    --danger-container: #3f241e;
+    --on-danger-container: #f2a392;
+    --modal-backdrop: rgb(13 12 11 / 60%);
+    --modal-shadow: 0 18px 44px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 28%);
+  }
+  :root[data-theme='light'],
+  .book-reader:not(.book-reader-dark) {
+    color-scheme: light;
+    color: var(--text);
+    --bg: #fafafa;
+    background: var(--bg);
+    --muted: #656565;
+    --faint: var(--muted);
+    --border: #e5e5e4;
+    --accent: #af4525;
+    --accent-text: var(--accent);
+    --accent-container: #fbe8de;
+    --on-accent-container: #8d351a;
+    --text: #202020;
+    --surface: #fff;
+    --surface-subtle: #f2f2f1;
+    --surface-code: var(--surface-subtle);
+    --surface-input: var(--surface);
+    --bg-hover: #ededeb;
+    --tag-bg: var(--surface-subtle);
+    --nav-active: #ebebea;
+    --row-active: var(--surface-subtle);
+    --accent-rgb: 175 69 37;
+    --accent-tint: rgb(var(--accent-rgb) / 14%);
+    --olive: var(--muted);
+    --border-strong: #ccc;
+    --accent-hover: #94391e;
+    --on-accent: #fff9f5;
+    --success: #496332;
+    --warning: #80591e;
+    --danger: #a64027;
+    --danger-container: #f5d8ce;
+    --on-danger-container: #7a2815;
+    --modal-backdrop: rgb(24 22 20 / 34%);
+    --modal-shadow: 0 12px 32px rgb(24 22 20 / 14%), 0 2px 6px rgb(24 22 20 / 8%);
+  }
+
+  :root,
+  .book-reader {
+    /* Shared semantic aliases for settings, workspaces and podcast panels. */
+    --text-color: var(--text);
+    --fg: var(--text);
+    --card-bg: var(--surface);
+    --card: var(--surface);
+    --panel: var(--surface);
+    --border-color: var(--border);
+    --border-subtle: var(--border);
+    --glass: color-mix(in srgb, var(--surface) 82%, transparent);
+    --float-shadow:
+      0 6px 28px rgb(0 0 0 / 10%), 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --dur-press: 0ms;
+      --dur-pop: 0ms;
+      --dur-modal: 0ms;
+      --dur-drawer: 0ms;
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after,
+    ::backdrop {
+      transition: none !important;
+      animation: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

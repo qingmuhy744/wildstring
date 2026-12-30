@@ -166,6 +166,9 @@ jobs:
         run: bash scripts/install_playwright_chromium.sh
       - name: Compile browser test server before the readiness timeout
         run: go -C backend-go test -c -o "$RUNNER_TEMP/browser-server"
+      - name: Check UI primitives in Chromium
+        if: matrix.shard == 2
+        run: make test-ui
       - name: Run Web E2E shard
         env:
           WILDSTRING_WEB_TEST_BINARY: ${{ runner.temp }}/browser-server

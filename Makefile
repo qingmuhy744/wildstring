@@ -229,7 +229,18 @@ upload-music: ## Upload a local folder or file via CLI (e.g. make upload-music T
 hooks-check: ## Check tracked and new project files
 	$(RUN) python scripts/run_pre_commit.py
 
-check: go-check hooks-check ## Run pre-commit, including Ruff, security and Web checks
+.PHONY: ui-tokens test-ui audit-ui
+ui-tokens: ## Check Web and Android UI token budgets
+	$(RUN) python scripts/check_ui_tokens.py
+	$(RUN) pytest -q -c scripts/pyproject.toml scripts/tests/test_check_ui_tokens.py
+
+test-ui: ## Check the test-only UI kit without changing the production build
+	cd frontend/web && npm exec -- vite build --mode test --outDir ../../artifacts/ui-build --emptyOutDir && npm exec -- playwright test --config=playwright.ui.ts
+
+audit-ui: build-web ## Check representative desktop screens on a synthetic library
+	cd frontend/web && WILDSTRING_TEST_PODCAST=1 npm exec -- playwright test --config=playwright.audit.ts --project=desktop
+
+check: go-check hooks-check ui-tokens ## Run pre-commit, including Ruff, security and Web checks
 
 CODEQL_LANGS ?=
 
@@ -334,7 +345,7 @@ shots: ## Capture screenshots through scripts/agent_shot.sh
 dependency-audit: ## Audit complete Web and provider npm lockfiles, including build dependencies
 	$(PYTHON) scripts/audit_web_dependencies.py
 
-ci: check dependency-audit test test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
+ci: check dependency-audit test test-ui test-web test-podcast-web test-publisher-web test-libraries-web test-large-web test-browse-web test-catalog-web test-transcoding-web test-gdrive-web ## Run checks, backend tests, Web build and browser tests (install Chromium first)
 	$(UV) lock --check --project scripts
 
 health: ## Check the local Go API

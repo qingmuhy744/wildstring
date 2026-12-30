@@ -468,3 +468,87 @@ export async function newTestShelf(page: Page) {
   expect(response.status()).toBe(201);
   return (await response.json()).id as string;
 }
+
+/** Compare only sibling controls in the same physical row. Wrapped groups can start a new line. */
+export async function assertLayoutInvariants(page: Page) {
+  const issues = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const errors = new Set<string>();
+    const rect = (node: Element) => node.getBoundingClientRect();
+    const visible = (query: string) =>
+      [...document.querySelectorAll<HTMLElement>(query)].filter(
+        (el) => !!el.offsetWidth && !!el.offsetHeight,
+      );
+    const label = (el: HTMLElement) =>
+      el.getAttribute('aria-label') || el.innerText.slice(0, 32) || el.className;
+    const rows = visible('[data-control-row]');
+    const controls = visible('[data-control]');
+    const popups = visible('[role=menu],[role=listbox],[role=tooltip]');
+    if (document.documentElement.scrollWidth > innerWidth) errors.add('页面横向溢出');
+    for (const row of rows) {
+      const group = controls.filter((c) => c.closest('[data-control-row]') === row);
+      for (const [index, c] of group.entries()) {
+        const box = rect(c);
+        const prev = group[index - 1];
+        if (!prev) continue;
+        const last = rect(prev);
+        if (box.top >= last.bottom || box.bottom <= last.top) continue;
+        const pair = label(prev) + ' / ' + label(c);
+        if (Math.abs(last.height - box.height) > 1) errors.add(pair + ' 高度不一致');
+        if (Math.abs(last.top + last.height / 2 - box.top - box.height / 2) > 1)
+          errors.add(pair + ' 中线不一致');
+        if (getComputedStyle(c).fontSize !== getComputedStyle(prev).fontSize)
+          errors.add(pair + ' 字号不一致');
+        if (Math.min(last.right, box.right) - Math.max(last.left, box.left) > 1)
+          errors.add(pair + ' 相互遮挡');
+      }
+    }
+    for (const b of visible('button[data-control], [data-control-row] button, .ws-tab')) {
+      const text = b.querySelector('.ws-button-label') ?? b;
+      const range = document.createRange();
+      const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        if (!walker.currentNode.textContent?.trim()) continue;
+        range.selectNodeContents(walker.currentNode);
+        const fragments = Array.from(range.getClientRects());
+        if (fragments.some((r) => r.top >= fragments[0].bottom))
+          errors.add(label(b) + ' 文字意外换行');
+      }
+    }
+    for (const menu of popups) {
+      const r = rect(menu);
+      if (Math.min(r.left, r.top, innerWidth - r.right, innerHeight - r.bottom) < -1)
+        errors.add(label(menu) + ' 菜单越界');
+      const trigger =
+        menu.id &&
+        document.querySelector(
+          '[aria-controls="' +
+            CSS.escape(menu.id) +
+            '"],[aria-describedby~="' +
+            CSS.escape(menu.id) +
+            '"]',
+        );
+      if (trigger) {
+        const a = rect(trigger);
+        if (Math.max(a.left - r.right, r.left - a.right, a.top - r.bottom, r.top - a.bottom) > 12)
+          errors.add(label(menu) + ' 远离触发点');
+      }
+    }
+    const watch = [...controls, ...popups, ...visible('.ws-indicator,dialog[open]')];
+    const positions = () =>
+      watch.flatMap((n) => {
+        const b = rect(n);
+        return [b.left, b.top, b.right, b.bottom];
+      });
+    const atRest = positions();
+    for (let i = 0; i < 5; i++) {
+      await new Promise(requestAnimationFrame);
+      positions().forEach((v, j) => {
+        if (Math.abs(v - atRest[j]) > 0.5)
+          errors.add(label(watch[Math.floor(j / 4)]) + ' 落位后仍有位移');
+      });
+    }
+    return [...errors];
+  });
+  expect(issues).toEqual([]);
+}
