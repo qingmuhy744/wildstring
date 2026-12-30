@@ -16,7 +16,7 @@ export default defineConfig({
     // Existing specs assert the Chinese UI; i18n.spec.ts covers English.
     locale: 'zh-CN',
     screenshot: 'only-on-failure',
-    trace: 'off',
+    trace: process.env.CI ? 'retain-on-failure' : 'off',
   },
   projects: [
     {

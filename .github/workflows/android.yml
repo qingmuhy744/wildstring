@@ -6,6 +6,8 @@ on:
     paths:
       - "frontend/android/**"
       - "backend-go/**"
+      - "!backend-go/**/*_test.go"
+      - "!backend-go/**/*.md"
       - "scripts/install_audio_deps.sh"
       - "scripts/ci_synthetic_api.sh"
       - "scripts/serve_web_tests.py"
@@ -97,7 +99,7 @@ jobs:
           if [ "$EVENT" = "pull_request" ]; then
             python3 scripts/ci_changed_areas.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
           else
-            echo "android=true" >> "$GITHUB_OUTPUT"
+            python3 scripts/ci_changed_areas.py --all >> "$GITHUB_OUTPUT"
           fi
       - name: Skip the Android build
         if: steps.areas.outputs.android != 'true'
@@ -153,9 +155,20 @@ jobs:
       - name: Keep untrusted builds validation-only
         if: steps.areas.outputs.android == 'true' && steps.dev-signing.outputs.configured != 'true'
         run: echo "Fork and Dependabot builds run checks without publishing an installable Dev APK."
-      - name: Check, test and package APK
-        if: steps.areas.outputs.android == 'true'
+      - name: Check, test and package the PR debug APK
+        if: steps.areas.outputs.android == 'true' && steps.areas.outputs.android_full != 'true'
+        run: scripts/retry_on_429.sh make android-pr-ci
+      - name: Check debug and R8 release builds
+        if: steps.areas.outputs.android_full == 'true'
         run: scripts/retry_on_429.sh make android-ci
+      - name: Upload Roborazzi pixel differences
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-roborazzi-diffs
+          path: frontend/android/app/build/outputs/roborazzi/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Build and stage instrumented test APKs
         if: ${{ env.RUN_EMULATOR == 'true' }}
         run: |

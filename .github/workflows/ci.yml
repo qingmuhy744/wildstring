@@ -24,11 +24,12 @@ jobs:
     outputs:
       backend: ${{ steps.areas.outputs.backend }}
       web: ${{ steps.areas.outputs.web }}
+      visual: ${{ steps.areas.outputs.visual }}
       container: ${{ steps.areas.outputs.container }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - id: areas
         env:
@@ -39,7 +40,7 @@ jobs:
           if [ "$EVENT" = "pull_request" ]; then
             python3 scripts/ci_changed_areas.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
           else
-            printf 'backend=true\nweb=true\ncontainer=true\n' >> "$GITHUB_OUTPUT"
+            python3 scripts/ci_changed_areas.py --all >> "$GITHUB_OUTPUT"
           fi
 
   quality:
@@ -91,28 +92,18 @@ jobs:
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: "scripts/uv.lock"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: needs.changes.outputs.backend == 'true'
-        with:
-          go-version-file: backend-go/go.mod
-          cache-dependency-path: backend-go/go.sum
       - name: Test development and release tools
         if: needs.changes.outputs.backend == 'true'
         run: |
           uv sync --frozen --project scripts
-          scripts/install_audio_deps.sh
           make test-tools
 
-  web_shard:
-    name: Web E2E Shard (${{ matrix.shard }})
+  web_build:
+    name: Build Web and browser test server
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.visual == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,59 +117,69 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/web/package-lock.json
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.1"
-          python-version: "3.12"
-          enable-cache: true
-          cache-dependency-glob: "scripts/uv.lock"
-      - name: Sync tool and Web dependencies
+      - name: Build the production Web app and synthetic API once
         run: |
-          python3 scripts/setup.py
-          uv sync --frozen --project scripts
           npm --prefix frontend/web ci
-      - name: Read OS and Playwright versions
-        id: meta
-        run: |
-          os_ver=$(. /etc/os-release && printf '%s' "${VERSION_ID:-unknown}")
-          pw_ver=$(node -p "require('./frontend/web/package-lock.json').packages['node_modules/@playwright/test'].version")
-          echo "os_version=$os_ver" >> "$GITHUB_OUTPUT"
-          echo "pw_version=$pw_ver" >> "$GITHUB_OUTPUT"
-      - name: Cache apt packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          make build-web
+          mkdir -p artifacts
+          go -C backend-go test -c -o "$GITHUB_WORKSPACE/artifacts/browser-server"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ~/.cache/apt-archives
-          key: apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-${{ hashFiles('scripts/install_audio_deps.sh') }}
-          restore-keys: |
-            apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-
-            apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-
-      - name: Install audio and PDF tools
-        run: scripts/install_audio_deps.sh
-      - name: Cache Playwright browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          name: web-test-build
+          path: |
+            frontend/web/dist/
+            artifacts/browser-server
+          if-no-files-found: error
+          retention-days: 1
+
+  visual:
+    name: Web Visual Checks
+    needs: web_build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}
-          restore-keys: |
-            playwright-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-
-            playwright-${{ runner.os }}-
-      - name: Install Playwright Chromium and dependencies
-        run: bash scripts/install_playwright_chromium.sh
-      - name: Compile browser test server before the readiness timeout
-        run: go -C backend-go test -c -o "$RUNNER_TEMP/browser-server"
-      - name: Check UI primitives in Chromium
-        if: matrix.shard == 2
-        run: make test-ui
+          persist-credentials: false
+      - uses: ./.github/actions/setup-web-tests
+      - name: Check UI primitives and audit desktop layouts, themes and narrow sign-in
+        run: make -k test-ui audit-ui SKIP_WEB_BUILD=1
+      - name: Upload UI and screen captures
+        id: screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-visual-ui
+          path: |
+            artifacts/ui-verification/
+            artifacts/screens-verification/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Link UI and screen captures in the job summary
+        if: always() && steps.screenshots.outputs.artifact-url != ''
+        env:
+          ARTIFACT_URL: ${{ steps.screenshots.outputs.artifact-url }}
+        run: echo "[Download UI kit and screen captures]($ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+  web_shard:
+    name: Web E2E Shard (${{ matrix.shard }})
+    needs: [changes, web_build]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-web-tests
       - name: Run Web E2E shard
         env:
-          WILDSTRING_WEB_TEST_BINARY: ${{ runner.temp }}/browser-server
           WEB_SHARD: ${{ matrix.shard }}
         run: python3 scripts/run_web_ci_shard.py --shard "$WEB_SHARD"
-      - name: Audit desktop layouts, themes and narrow sign-in
-        if: matrix.shard == 4
-        env:
-          WILDSTRING_WEB_TEST_BINARY: ${{ runner.temp }}/browser-server
-        run: make audit-ui SKIP_WEB_BUILD=1
       - name: Upload shard visual evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -194,7 +195,7 @@ jobs:
 
   web:
     name: Web E2E Tests
-    needs: [changes, web_shard]
+    needs: [changes, web_build, visual, web_shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -204,14 +205,14 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
         run: test "$CHANGES_RESULT" = "success"
       - name: Web suite not needed for this change
-        if: needs.changes.outputs.web != 'true'
+        if: needs.changes.outputs.visual != 'true'
         run: echo "No Web, backend, script or shared-input changes; the browser suites are skipped."
       - name: Download shard visual evidence
         if: always() && needs.changes.outputs.web == 'true'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: browser-visual-shard-*
+          pattern: browser-visual-*
           path: artifacts
           merge-multiple: true
       - name: Upload browser visual evidence
@@ -241,13 +242,17 @@ jobs:
             echo
             echo "Download: \`gh run download ${RUN_ID} -n browser-visual-evidence -D <empty-dir>\`"
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Require all Web E2E shards to pass
-        if: always() && needs.changes.outputs.web == 'true'
+      - name: Require the shared build and selected browser checks to pass
+        if: always() && needs.changes.outputs.visual == 'true'
         env:
+          BUILD_RESULT: ${{ needs.web_build.result }}
+          VISUAL_RESULT: ${{ needs.visual.result }}
           SHARD_RESULT: ${{ needs.web_shard.result }}
+          RUN_SHARDS: ${{ needs.changes.outputs.web }}
         run: |
-          echo "web_shard result: $SHARD_RESULT"
-          test "$SHARD_RESULT" = "success"
+          test "$BUILD_RESULT" = success
+          test "$VISUAL_RESULT" = success
+          if [ "$RUN_SHARDS" = true ]; then test "$SHARD_RESULT" = success; fi
 
   container:
     name: Container Smoke & Test
@@ -258,8 +263,6 @@ jobs:
       WILDSTRING_GO_IMAGE: wildstring-go:ci
       WILDSTRING_GO_PG_PASSWORD: isolated-ci-postgres
       WILDSTRING_ADMIN_PASSWORD: isolated-ci-admin
-      WILDSTRING_APP_VERSION: ci
-      WILDSTRING_COMMIT_SHA: ${{ github.sha }}
     steps:
       - name: Container checks not needed for this change
         if: needs.changes.outputs.container != 'true'
@@ -268,14 +271,11 @@ jobs:
         if: needs.changes.outputs.container == 'true'
         with:
           persist-credentials: false
-      - name: Build, start and smoke-check the container
+      - name: Build and smoke-check the CI image
         if: needs.changes.outputs.container == 'true'
-        run: |
-          make docker-up docker-smoke
-          curl -fsS http://127.0.0.1:18791/api/v1/auth/status \
-            | jq -e '.configured and .version == "ci" and .build.commit_sha == env.GITHUB_SHA'
+        uses: ./.github/actions/ci-container
       - name: Test Go with PostgreSQL and packaged media tools
-        if: needs.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.container == 'true' && github.event_name != 'pull_request'
         run: make docker-test
       - if: failure() && needs.changes.outputs.container == 'true'
         run: make docker-logs LOG_ARGS='--tail=200'
@@ -284,15 +284,18 @@ jobs:
 
   quality_gate:
     name: Code Quality & Packaging
-    needs: [quality, changes]
+    needs: [quality, changes, visual]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify static checks and packaging
+      - name: Verify static checks, packaging and applicable visual checks
         env:
           QUALITY_RESULT: ${{ needs.quality.result }}
           CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_VISUAL: ${{ needs.changes.outputs.visual }}
+          VISUAL_RESULT: ${{ needs.visual.result }}
         run: |
           test "$QUALITY_RESULT" = success
           test "$CHANGES_RESULT" = success
+          if [ "$RUN_VISUAL" = true ]; then test "$VISUAL_RESULT" = success; fi

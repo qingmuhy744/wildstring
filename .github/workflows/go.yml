@@ -72,14 +72,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and start Go with a fresh PostgreSQL database
-        run: |
-          docker build -f deploy/Dockerfile.go -t "$WILDSTRING_GO_IMAGE" \
-            --build-arg WILDSTRING_APP_VERSION=ci --build-arg WILDSTRING_COMMIT_SHA="$GITHUB_SHA" .
-          docker compose -f deploy/compose.go.yaml up -d --wait --wait-timeout 90
-          curl -fsS http://127.0.0.1:18791/health/ready
-          curl -fsS http://127.0.0.1:18791/ -o /dev/null
-          curl -fsS http://127.0.0.1:18791/api/v1/auth/status \
-            | jq -e '.configured and .version == "ci" and .build.commit_sha == env.GITHUB_SHA'
+      - uses: ./.github/actions/ci-container
+      - run: make docker-test
+      - if: failure()
+        run: make docker-logs LOG_ARGS='--tail=200'
       - if: always()
-        run: docker compose -f deploy/compose.go.yaml down
+        run: make docker-down

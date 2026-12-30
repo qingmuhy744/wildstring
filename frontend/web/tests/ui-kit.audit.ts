@@ -153,13 +153,17 @@ for (const reduced of [false, true]) {
       const anchor = btn.getBoundingClientRect();
       let drift = 0;
       const sample = async () => {
-        const start = performance.now();
-        do {
-          await new Promise(requestAnimationFrame);
+        // A busy runner may only deliver one frame near the end of the budget.
+        // Measure three actual frames after the deadline, including with motion disabled.
+        const deadline = performance.now() + (reduced ? 120 : 480);
+        let afterDeadline = 0;
+        while (afterDeadline < 3) {
+          const frame = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+          if (frame >= deadline) afterDeadline++;
           const box = btn.getBoundingClientRect();
           drift = Math.max(drift, Math.abs(box.left - anchor.left), Math.abs(box.top - anchor.top));
           values.push(document.querySelector('dialog')?.getBoundingClientRect().x ?? innerWidth);
-        } while (performance.now() - start < (reduced ? 120 : 480));
+        }
       };
       (btn as HTMLElement).click();
       await sample();
@@ -168,6 +172,10 @@ for (const reduced of [false, true]) {
       await sample();
       return { edges: [enter, values], drift, right: innerWidth };
     }, reduced);
+    await info.attach('drawer-frames', {
+      body: JSON.stringify(frames),
+      contentType: 'application/json',
+    });
     expect(frames.drift).toBeLessThan(0.5);
     expect(frames.edges[0].at(-1)).toBeLessThan(frames.right);
     expect(frames.edges[1].at(-1)).toBe(frames.right);
@@ -194,9 +202,5 @@ for (const reduced of [false, true]) {
       )
       .toBeLessThan(0.25);
     await assertLayoutInvariants(page);
-    await info.attach('drawer-frames', {
-      body: JSON.stringify(frames),
-      contentType: 'application/json',
-    });
   });
 }

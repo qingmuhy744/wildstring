@@ -55,10 +55,10 @@ def test_single_web_file_selects_feature_spec(path, spec, monkeypatch):
 
 def test_web_modules_and_mappings_have_existing_specs(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    from test_affected import WEB_COMPONENT_TO_SPECS, WEB_TESTS_DIR, resolve_affected_tests
+    from test_affected import PAGE_SPECS, WEB_TESTS_DIR, resolve_affected_tests
 
     specs = {p.name for p in WEB_TESTS_DIR.glob("*.spec.ts")}
-    assert {spec for values in WEB_COMPONENT_TO_SPECS.values() for spec in values} <= specs
+    assert {f"{spec}.spec.ts" for values in PAGE_SPECS.values() for spec in values.split()} <= specs
     modules = (ROOT / "frontend/web/src").glob("*.ts*")
     missing = [
         path.name
@@ -68,3 +68,29 @@ def test_web_modules_and_mappings_have_existing_specs(monkeypatch):
         and not resolve_affected_tests([path.relative_to(ROOT).as_posix()], {})[1]
     ]
     assert not missing, f"Web modules without an affected spec: {missing}"
+
+
+def test_import_graph_crosses_reexports_and_cycles_without_selecting_unrelated_tests(
+    monkeypatch, tmp_path
+):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    import test_affected as affected
+
+    web = tmp_path / "frontend/web"
+    (web / "src/ui").mkdir(parents=True)
+    (web / "tests").mkdir()
+    for name, source in {
+        "src/ui/leaf.tsx": "import '../barrel'",
+        "src/barrel.ts": "export {Button} from './ui/leaf'",
+        "src/isolated.tsx": "const page = import('./barrel')",
+        "tests/entry.spec.ts": "import '../src/isolated'",
+        "tests/other.spec.ts": "import 'external'",
+    }.items():
+        (web / name).write_text(source)
+    monkeypatch.setattr(affected, "ROOT", tmp_path)
+    monkeypatch.setattr(affected, "WEB_TESTS_DIR", web / "tests")
+    leaf = ["frontend/web/src/ui/leaf.tsx"]
+    assert affected.resolve_affected_tests(leaf, {}) == ([], ["entry.spec.ts"])
+    for files in (leaf, ["frontend/web/src/style.css"]):
+        assert affected.visual_targets(files) == ["test-ui", "audit-ui"]
+    assert affected.visual_targets(["frontend/web/src/isolated.tsx"]) == []

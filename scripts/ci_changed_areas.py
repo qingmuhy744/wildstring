@@ -5,16 +5,23 @@ Filtering out an entire workflow can leave a required check pending. Workflows t
 required checks start for every PR and decide which suites to run after inspecting the diff.
 Unknown inputs run the backend, Web and Android checks until classified here.
 
-Usage: ci_changed_areas.py BASE HEAD     # prints one boolean per validation area
+Usage: ci_changed_areas.py BASE HEAD | --all
 """
 
 from __future__ import annotations
 
+import json
 import subprocess  # nosec B404
 import sys
 
+from run_codeql_local import BUILD_MODES
+
 # Changes that can never affect backend or Web behaviour.
 INERT = (
+    "paseo.json",
+    ".github/dependabot.yml",
+    ".gitignore",
+    ".editorconfig",
     "frontend/android/",
     "docs/",
     "contracts/",
@@ -41,6 +48,7 @@ BACKEND = (
     "deploy/",
     "Makefile",
     ".python-version",
+    ".github/actions/ci-container/",
     ".github/workflows/ci.yml",
     ".pre-commit-config.yaml",
 )
@@ -53,6 +61,7 @@ WEB = (
     "tests/",
     "Makefile",
     ".nvmrc",
+    ".github/actions/setup-web-tests/",
     ".github/workflows/ci.yml",
 )
 
@@ -73,62 +82,104 @@ ANDROID = (
     ".github/workflows/release.yml",
 )
 
+ANDROID_RELEASE_INPUTS = {
+    "proguard-rules.pro",
+    "build.gradle.kts",
+    "libs.versions.toml",
+    "gradle.properties",
+}
+UI_TOKEN_FILES = {"scripts/ui_tokens_baseline.json", "scripts/check_ui_tokens.py"}
+PR_AREAS = ("backend", "web", "visual", "android", "container")
+AREAS = (*PR_AREAS, "android_full")
+
 
 def changed_files(base: str, head: str) -> list[str]:
     result = subprocess.run(  # nosec B603 B607
-        ["git", "diff", "--no-renames", "--name-only", f"{base}...{head}"],
+        ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}"],
         check=True,
         capture_output=True,
         text=True,
     )
-    return [line for line in result.stdout.splitlines() if line]
+    return [path for path in result.stdout.split("\0") if path]
 
 
-def touches(files: list[str], prefixes: tuple[str, ...]) -> bool:
+def select_areas(files: list[str]) -> set[str]:
+    selected = set()
     for name in files:
+        if name in UI_TOKEN_FILES:
+            selected.update(("backend", "visual"))
+            continue
+        if name.startswith("backend-go/") and name.endswith(("_test.go", ".md")):
+            selected.update(("backend", "container"))
+            continue
+        # Android sources and workflows are inert for the other areas.
+        if name.startswith(ANDROID):
+            selected.add("android")
+            if (
+                name.startswith("frontend/android/")
+                and name.rsplit("/", 1)[-1] in ANDROID_RELEASE_INPUTS
+            ):
+                selected.add("android_full")
         if name.startswith(INERT):
             continue
-        if name.startswith(prefixes):
-            return True
-        # Not inert and not claimed by this area: only top-level files and directories this
-        # script does not know are treated as touching the area.
         if not name.startswith(BACKEND + WEB):
-            return True
-    return False
+            selected.update(PR_AREAS)
+            continue
+        if name.startswith(BACKEND):
+            selected.update(("backend", "container"))
+        if name.startswith(WEB):
+            selected.update(("web", "visual"))
+        if name.startswith("frontend/web/"):
+            selected.add("container")
+    return selected
 
 
-def touches_android(files: list[str]) -> bool:
-    # `frontend/android/` is inert for the other areas, so Android checks its own inputs first.
+def codeql_languages(files: list[str]) -> set[str]:
+    """Use the languages of changed sources, independent of cross-platform test fixtures."""
+    languages = set()
     for name in files:
-        if name.startswith(ANDROID):
-            return True
-        if not name.startswith(INERT + BACKEND + WEB):
-            return True
-    return False
+        if name.startswith(".github/codeql/") or name == ".github/workflows/codeql.yml":
+            return set(BUILD_MODES)
+        if name.startswith((".github/workflows/", ".github/actions/")):
+            languages.add("actions")
+        if name.endswith(
+            (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
+        ) or name.endswith(("/package.json", "/package-lock.json", "/tsconfig.json")):
+            languages.add("javascript-typescript")
+        if name.endswith((".py", ".pyi", "/pyproject.toml", "/uv.lock")):
+            languages.add("python")
+        if name.startswith("backend-go/") and name.endswith((".go", "/go.mod", "/go.sum")):
+            languages.add("go")
+        if name.startswith("frontend/android/") and name.endswith(
+            (".kt", ".kts", ".java", ".toml", ".properties", ".gradle", ".xml")
+        ):
+            languages.add("java-kotlin")
+    return languages
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    selected = set(AREAS)
+    languages = set(BUILD_MODES)
+    if len(argv) == 3:
+        try:
+            files = changed_files(argv[1], argv[2])
+        except subprocess.CalledProcessError as error:
+            print(f"git diff failed ({error.returncode}); running everything", file=sys.stderr)
+        else:
+            selected = select_areas(files)
+            languages = codeql_languages(files)
+            print(f"{len(files)} changed files", file=sys.stderr)
+    elif argv[1:] != ["--all"]:
         print(__doc__, file=sys.stderr)
         return 2
-    try:
-        files = changed_files(argv[1], argv[2])
-    except subprocess.CalledProcessError as error:
-        # An unreadable diff must never hide tests.
-        print(f"git diff failed ({error.returncode}); running everything", file=sys.stderr)
-        for area in ("backend", "web", "android", "container"):
-            print(f"{area}=true")
-        return 0
-    backend = touches(files, BACKEND)
-    selected = {
-        "backend": backend,
-        "web": touches(files, WEB),
-        "android": touches_android(files),
-        "container": backend or any(name.startswith("frontend/web/") for name in files),
-    }
-    for area, needed in selected.items():
-        print(f"{area}={str(needed).lower()}")
-    print(f"{len(files)} changed files", file=sys.stderr)
+    for area in AREAS:
+        print(f"{area}={str(area in selected).lower()}")
+    matrix = [
+        {"language": name, "build-mode": mode}
+        for name, mode in BUILD_MODES.items()
+        if name in languages
+    ]
+    print("codeql=" + json.dumps(matrix, separators=(",", ":")))
     return 0
 
 

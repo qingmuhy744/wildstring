@@ -2,15 +2,15 @@
 
 ## CI
 
-`.github/workflows/ci.yml` 在 main 提交、PR、手动触发和 Release 复用调用时执行：锁定依赖、hooks、Python/Web 测试、Web 构建与锁文件检查。容器任务执行 `make docker-up docker-smoke docker-test`，检查 API、Web、FFmpeg、非 root、只读音乐及后端测试，最后停止容器并保留数据卷。
+[主工作流](../.github/workflows/ci.yml) 在 main 提交、PR、手动触发和 Release 复用时执行。工具测试独立运行。Web 生产包和合成测试服务各构建一次，供五个 Playwright 分片和独立视觉检查下载。视觉作业执行 `make test-ui audit-ui`，在任务摘要中提供 `browser-visual-ui` 的浅深主题与几何检查截图。
 
-PR 根据变更路径选择检查。Web 构建输入变更时执行镜像构建与容器冒烟，后端或部署输入变更时补跑容器内的后端测试。主分支必检项 `Code Quality & Packaging` 汇总静态检查与打包准备。维护规则时应使用汇总作业名，完整工作流的路径过滤会让必检项缺失。
+PR 根据[改动路径](../scripts/ci_changed_areas.py)选择检查。容器作业复用发布的 Buildx 缓存，加载本地镜像后执行 `make docker-start docker-smoke`。main 和 Release 另跑 `make docker-test`。CodeQL 在 PR 中按语言选择，main 和每周定时覆盖全部五种语言。`Code Quality & Packaging` 汇总静态检查和适用的视觉检查。维护必检项时使用汇总作业名，避免过滤工作流后缺失结果。
 
-[Go PostgreSQL](../.github/workflows/go.yml) 在相关 PR、main 提交和 Release 中运行 `make go-check` 和带竞态检测的 `make go-test`，使用独立 PostgreSQL 和 Python 夹具检查 SQLite 迁移。容器任务用空卷启动 Go 和 PostgreSQL，检查就绪状态、Web 与构建信息。见 [Go 验收入口](../backend-go/README.md#验收入口)。
+[Go PostgreSQL](../.github/workflows/go.yml) 在相关 PR、main 提交和 Release 中运行带竞态检测的 `make go-test`，使用独立 PostgreSQL 和 Python 夹具检查 SQLite 迁移。容器任务用空卷启动 Go 和 PostgreSQL，检查就绪状态、Web 与构建信息。见 [Go 验收入口](../backend-go/README.md#验收入口)。
 
 `make dependency-audit` 审计完整 Web npm 依赖，范围与例外有效期见[审计脚本](../scripts/audit_web_dependencies.py)。数据源插件的构建、测试和 ZIP 分发由[独立仓库](https://github.com/qingmuhy744/wildstring-plugin)负责。
 
-`.github/workflows/android.yml` 的日常 PR / main 检查包含 Android Lint、JVM 测试、debug 与 R8 release 构建，以及设备测试源码编译。上传的 `wildstring-android-debug` 是「撒野 Dev」调试包，使用独立固定签名，可与正式版共存，同签名 Dev 包之间可覆盖安装；正式安装包从 Releases 下载。Fork / Dependabot 的无密钥构建继续检查，但不上传可安装的 Dev 附件。
+[Android 工作流](../.github/workflows/android.yml) 在普通 PR 执行 `make android-pr-ci`，包含 Debug 构建和 Lint、JVM 单测、Roborazzi 图像比较和设备测试编译。差异图以 `android-roborazzi-diffs` 上传。main、Release 和修改混淆或 Gradle 构建输入的 PR 执行 `make android-ci`，增加 R8 和 Release Lint。上传的 `wildstring-android-debug` 是「撒野 Dev」调试包，使用独立固定签名，可与正式版共存，同签名 Dev 包之间可覆盖安装；正式安装包从 Releases 下载。Fork / Dependabot 的无密钥构建继续检查，但不上传可安装的 Dev 附件。
 
 完整设备回归日常在本地 Pixel 上执行，命令见 [Android 构建说明](../frontend/android/README.md)。每周定时基准、手动触发 **Android APK**（`run_emulator=true`）和符合范围的 **Release** 都可并行运行完整模拟器回归。Release 对比上一版已发布标签，覆盖 Android 代码、后端运行代码与依赖，以及设备测试夹具。设备测试使用一次性合成曲库 API，通过 `realBackend` 验证登录、认证音频串流、播放、歌词与手机和平板布局。
 

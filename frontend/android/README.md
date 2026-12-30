@@ -32,13 +32,13 @@ Kotlin / Compose / Media3 原生客户端，Android 8.0（API 26）起可安装�
 
 ## JVM 视觉回归
 
-`make android-screens` 用 Robolectric 和 Roborazzi 比对[基准图](app/src/test/snapshots/)。`make android-test` 和 `make android-ci` 默认执行同样的校验。覆盖推荐、音乐、书架、书籍详情、播客、播放器和「我的」，每屏分别检查手机、平板和两种主题。合成数据在本地生成，播放进度固定，无需模拟器。
+`make android-screenshots` 用 Robolectric 和 Roborazzi 比对[基准图](app/src/test/snapshots/)。`make android-test` 和 `make android-ci` 默认执行同样的校验。覆盖推荐、音乐、书架、书籍详情、播客、播放器和「我的」，每屏分别检查手机、平板和两种主题。合成数据在本地生成，播放进度固定，无需模拟器。
 
-如有差异，先查看 `frontend/android/app/build/reports/roborazzi/` 下的实际图和对照图。确认设计变更后，用 `make android-record-screens` 生成新图，逐张审阅 Git 差异，再用 `make android-screens` 复核。滚动、预测返回和逐帧位置仍由设备用例验证。
+如有差异，先查看 `frontend/android/app/build/outputs/roborazzi/` 下的实际图和对照图。确认设计变更后，用 `make android-screenshots-record` 生成新图，逐张审阅 Git 差异，再用 `make android-screenshots` 复核。滚动、预测返回和逐帧位置仍由设备用例验证。
 
 ## 构建
 
-日常 PR / main 的 Android CI 编译 Debug、Release 和设备测试源码，运行单元测试与 Lint，上传可与正式版共存的 `撒野 Dev`（`com.wildstring.app.dev`）Debug APK。完整模拟器回归平时在本地 Pixel 上执行，也支持在 GitHub Actions 手动按 `test_classes` 或全量 4 分片并行触发 **Android APK**（`run_emulator=true`）；打标签发版时由 **Release** 工作流按距上一版本标签的改动自动决定是否执行并行设备回归，并始终在模拟器安装验证正式签名 R8 APK。日常跳过模拟器的构建不代替设备验收。
+普通 PR 使用 `make android-pr-ci` 检查 Debug、JVM、Roborazzi、设备测试编译和 Lint。构建配置变更、main 和发版使用 `make android-ci` 加跑 R8 和 Release Lint。有签名权限时上传可与正式版共存的 `撒野 Dev`（`com.wildstring.app.dev`）Debug APK。完整模拟器回归平时在本地 Pixel 上执行，也支持在 GitHub Actions 手动按 `test_classes` 或全量 4 分片并行触发 **Android APK**（`run_emulator=true`）；打标签发版时由 **Release** 工作流按距上一版本标签的改动自动决定是否执行并行设备回归，并始终在模拟器安装验证正式签名 R8 APK。日常跳过模拟器的构建不代替设备验收。
 
 可下载的 CI Dev 包使用独立固定签名，后续可覆盖升级。首次替换旧临时签名 Dev 包通常需卸载旧 Dev 一次，其本机数据会随卸载清除。Fork / Dependabot 构建没有 Dev 密钥时只做验证，不上传可安装 Dev 包。本地构建如需与 CI 同签名，设置 `ANDROID_DEV_KEYSTORE_PATH` 为备份密钥的绝对路径；密钥、指纹校验与备份约定见[CI/CD 与发布](../../docs/releasing.md)。
 
@@ -139,7 +139,7 @@ ColorOS 或其他系统媒体进度异常时，可在「设置 → 播放 → �
 
 ### 发现、每日推荐与库外音乐
 
-每日推荐、找歌和助手使用服务器授权的模型连接，默认选择本地找歌。AI 调用计入账号每日限额和连接的全服预算，每日 00:00 UTC 重置。发现与推荐模型请求使用不自动重试的客户端，预算不足或连接失败时展示实际降级，保留本地结果。
+每日推荐、找歌和助手使用服务器授权的模型连接，默认选择本地找歌。AI 调用计入账号每日限额和连接的全服预算，按服务器家庭时区的零点重置。所有者可在「账号与服务器 → 服务端管理 → 模型联网方式」按连接设置强制直连，其他连接跟随全局代理。发现与推荐模型请求使用不自动重试的客户端，预算不足或连接失败时展示实际降级，保留本地结果。
 
 「每日推荐 → 推荐设置」按账号保存数量、连接和来源：我常听、大家常听、本地探索、很久没听，以及可选 Last.fm 相似／公共榜单／公共标签（最多三个标签）。主列表显示曲目依据与真实来源状态。「收听排行」支持本人／所有用户汇总、时间范围和播放次数／收听时长，直接播放本库曲目；不展示其他用户账号。
 

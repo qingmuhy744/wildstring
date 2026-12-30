@@ -1,0 +1,59 @@
+name: Set up Web tests
+description: Restore the shared browser build and install the Playwright test environment
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: web-test-build
+    - name: Enable the precompiled test server
+      shell: bash
+      run: |
+        chmod +x artifacts/browser-server
+        echo "WILDSTRING_WEB_TEST_BINARY=$GITHUB_WORKSPACE/artifacts/browser-server" >> "$GITHUB_ENV"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+        cache-dependency-path: frontend/web/package-lock.json
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.1"
+        python-version: "3.12"
+        enable-cache: true
+        cache-dependency-glob: "scripts/uv.lock"
+    - name: Sync tool and Web dependencies
+      shell: bash
+      run: |
+        uv sync --frozen --project scripts
+        npm --prefix frontend/web ci
+    - name: Read OS and Playwright versions
+      id: meta
+      shell: bash
+      run: |
+        os_ver=$(. /etc/os-release && printf '%s' "${VERSION_ID:-unknown}")
+        pw_ver=$(node -p "require('./frontend/web/package-lock.json').packages['node_modules/@playwright/test'].version")
+        echo "os_version=$os_ver" >> "$GITHUB_OUTPUT"
+        echo "pw_version=$pw_ver" >> "$GITHUB_OUTPUT"
+    - name: Cache apt packages
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/apt-archives
+        key: apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-${{ hashFiles('scripts/install_audio_deps.sh') }}
+        restore-keys: |
+          apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}-
+          apt-web-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-
+    - name: Install audio and PDF tools
+      shell: bash
+      run: scripts/install_audio_deps.sh
+    - name: Cache Playwright browser
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-${{ steps.meta.outputs.pw_version }}
+        restore-keys: |
+          playwright-${{ runner.os }}-${{ steps.meta.outputs.os_version }}-
+          playwright-${{ runner.os }}-
+    - name: Install Playwright Chromium and dependencies
+      shell: bash
+      run: bash scripts/install_playwright_chromium.sh
