@@ -52,12 +52,16 @@ class CatalogMotionTest {
                 val target = navigation.page
                 val moving = if (next != null) target else source
                 val edge = mutableListOf<Float>()
+                val destination = mutableListOf<Float>()
                 val rail = mutableListOf(x("rail"))
                 val button = mutableListOf(x("transport"))
-                repeat(40) {
+                repeat(40) { frame ->
                     clock.advanceTimeByFrame()
                     compose.onAllNodesWithTag("cover-${moving.id}").fetchSemanticsNodes()
                         .singleOrNull()?.let { edge += it.positionInRoot.x }
+                    // A popped child leaves composition at the edge of the viewport.
+                    // The final five frames belong to the visible destination.
+                    if (frame >= 35) destination += x("cover-${target.id}")
                     rail += x("rail")
                     button += x("transport")
                 }
@@ -65,7 +69,7 @@ class CatalogMotionTest {
                 assertTrue("Expected directed movement: $edge", travel > MotionAssertions.MIN_TRAVEL_PX)
                 val issues = MotionAssertions.continuousCurve("content", edge) +
                     MotionAssertions.staysPut("rail", rail, 0f) + MotionAssertions.staysPut("play button", button, 0f) +
-                    MotionAssertions.staysPut("settled", edge.takeLast(5))
+                    MotionAssertions.staysPut("settled destination", destination, 0f)
                 assertTrue("$edge $issues", issues.isEmpty())
                 assertEquals(start, x("cover-${target.id}"), 0f)
                 compose.onNodeWithTag("cover-${source.id}").assertDoesNotExist()
