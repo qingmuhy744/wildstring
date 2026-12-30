@@ -151,3 +151,16 @@ def test_navigation_may_only_hold_an_outgoing_scene_in_shared_motion():
     )
     shared = "fun enter() = slideInHorizontally() togetherWith ExitTransition.KeepUntilTransitionsFinished"
     assert not list(scan(f"{UI}/designsystem/WildStringMotion.kt", shared))
+
+
+def test_builtin_favorites_use_vector_artwork(tmp_path):
+    web = tmp_path / CHECK["WEB"] / "art.tsx"
+    android = tmp_path / CHECK["ANDROID"] / "res/values/strings.xml"
+    for path in (web, android):
+        path.parent.mkdir(parents=True)
+    web.write_text('<ArtworkPlaceholder kind="favorite" />\n<span>♥</span>')
+    android.write_text('<string name="likes">❤️ 我喜欢</string>')
+    assert [(file, line) for file, line, _ in CHECK["artwork_findings"](tmp_path)] == [
+        (web.relative_to(tmp_path).as_posix(), 2),
+        (android.relative_to(tmp_path).as_posix(), 1),
+    ]

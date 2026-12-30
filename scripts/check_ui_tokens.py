@@ -81,7 +81,22 @@ def web_findings(source: Path) -> list[tuple[str, int, str]]:
     return json.loads(output.stdout)
 
 
+def artwork_findings(root: Path):
+    # Owned labels and artwork use vectors. User-supplied titles are never rewritten.
+    for directory, suffixes in (
+        (WEB, {".tsx", ".ts", ".css", ".json"}),
+        (ANDROID, {".kt", ".xml"}),
+    ):
+        for file in sorted((root / directory).rglob("*")):
+            if file.suffix not in suffixes or file.name.endswith((".spec.ts", ".test.ts")):
+                continue
+            for line, value in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"[♥❤]|\\u(?:2665|2764)", value):
+                    yield file.relative_to(root).as_posix(), line, "Use vector heart artwork"
+
+
 def scan(root: Path):
+    yield from artwork_findings(root)
     for name, line, rule in web_findings(root / WEB):
         yield (WEB / name).as_posix(), line, rule
     source = root / ANDROID
