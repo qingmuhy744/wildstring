@@ -9,9 +9,10 @@ import (
 )
 
 type catalogTestPage struct {
-	Items []object
-	Total int
-	More  bool `json:"has_more"`
+	Resume object `json:"resume_book"`
+	Items  []object
+	Total  int
+	More   bool `json:"has_more"`
 }
 
 func readCatalogPage(t *testing.T, s *server, handler actorHandler, path string, calls int64) catalogTestPage {
@@ -146,7 +147,8 @@ func TestBookPagesWithMixedProgress(t *testing.T) {
 		t.Fatal(series)
 	}
 	grouped := readCatalogPage(t, s, s.books, "/books?group_by_series=true&limit=1", 3)
-	if grouped.Total != 3 || !grouped.More || len(grouped.Items) != 1 || grouped.Items[0]["book_count"] != float64(2) ||
+	if grouped.Resume["id"] != "a" || grouped.Resume["resume_kind"] != "listening" ||
+		grouped.Total != 3 || !grouped.More || len(grouped.Items) != 1 || grouped.Items[0]["book_count"] != float64(2) ||
 		!slices.Equal(grouped.Items[0]["sample_titles"].([]any), []any{"Beta", "Alpha"}) {
 		t.Fatal(grouped)
 	}

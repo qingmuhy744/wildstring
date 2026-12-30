@@ -101,9 +101,18 @@ interface SeriesSummary {
 type ShelfEntry = SeriesSummary | Book;
 
 interface BooksResponse<T = Book> {
+  resume_book?: Book;
   items: T[];
   total?: number;
   has_more?: boolean;
+}
+
+function latestResume(current: Book | undefined, book: Book) {
+  if (!book.resume_kind) return current;
+  const time = (item: Book) =>
+    (item.resume_kind === 'reading' ? item.reading_progress : item.listening_progress)
+      ?.updated_at ?? 0;
+  return !current?.resume_kind || time(book) > time(current) ? book : current;
 }
 
 const BOOKS_PAGE_SIZE = 100;
@@ -384,7 +393,8 @@ export function Bookshelf({
   const { t, i18n } = useTranslation();
   const libraryId = initialLibraryId;
   const [uploadId, setUploadId] = useState('');
-  const [libraries, setLibraries] = useState<BookLibrary[]>([]);
+  const [loadedLibraries, setLibraries] = useState<BookLibrary[]>();
+  const libraries = loadedLibraries ?? [];
   const [books, setBooks] = useState<ShelfEntry[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -720,10 +730,10 @@ export function Bookshelf({
     0,
   );
 
-  function buildBooksQuery(offset: number, grouped = groupBySeries) {
+  function buildBooksQuery(offset: number) {
     const params = new URLSearchParams({ limit: String(BOOKS_PAGE_SIZE) });
     if (seriesNameFilter) params.set('series_name', seriesNameFilter);
-    if (grouped) params.set('group_by_series', 'true');
+    if (groupBySeries) params.set('group_by_series', 'true');
     if (offset > 0) params.set('offset', String(offset));
     if (libraryId) params.set('library_id', libraryId);
     const trimmed = debouncedFilter.trim();
@@ -806,29 +816,12 @@ export function Bookshelf({
     setLoading(true);
     setLoadingMore(false);
     setError('');
-    setGroupedResume(undefined);
     void fetchShelf(0, request.signal)
       .then((nextBooks) => {
+        if (request.signal.aborted) return;
         setBooks(nextBooks.items);
         setSeriesTotal(nextBooks.total ?? nextBooks.items.length);
-        if (
-          groupBySeries &&
-          !debouncedFilter.trim() &&
-          format === 'all' &&
-          status === 'all' &&
-          nextBooks.items.some(
-            (item) => 'entry_kind' in item && item.progress_status === 'in_progress',
-          )
-        ) {
-          void api<BooksResponse>(buildBooksQuery(0, false), { signal: request.signal })
-            .then((page) => {
-              if (!request.signal.aborted)
-                setGroupedResume(page.items.find((book) => book.resume_kind));
-            })
-            .catch(() => {
-              /* Continue to show the available shelf entries. */
-            });
-        }
+        setGroupedResume(nextBooks.resume_book);
         setHasMore(nextBooks.has_more ?? nextBooks.items.length === BOOKS_PAGE_SIZE);
       })
       .catch((cause: Error) => {
@@ -894,6 +887,11 @@ export function Bookshelf({
     setError('');
     try {
       const next = await fetchShelf(books.length, request.signal);
+      if (request.signal.aborted) return;
+      if (next.resume_book) {
+        const book = next.resume_book;
+        setGroupedResume((current) => latestResume(current, book));
+      }
       setBooks((prev) => {
         const current = prev || [];
         const key = (item: ShelfEntry) =>
@@ -1604,17 +1602,17 @@ export function Bookshelf({
 
   const resume =
     !debouncedFilter.trim() && format === 'all' && status === 'all'
-      ? [...visible, ...(groupedResume ? [groupedResume] : [])].reduce<Book | undefined>(
-          (latest, book) => {
-            if (!book.resume_kind) return latest;
-            const time = (item: Book) =>
-              (item.resume_kind === 'reading' ? item.reading_progress : item.listening_progress)
-                ?.updated_at ?? 0;
-            return !latest || time(book) > time(latest) ? book : latest;
-          },
-          undefined,
+      ? visible.reduce<Book | undefined>(
+          latestResume,
+          groupedResume?.resume_kind ? groupedResume : undefined,
         )
       : undefined;
+
+  const resumeLabel =
+    resume &&
+    t(resume.resume_kind === 'reading' ? 'bookshelf.resumeReading' : 'bookshelf.resumeListening', {
+      title: resume.title,
+    });
 
   const isPdf = selected?.ebook_summary?.format === 'pdf';
   const showAudioChapters = Boolean(
@@ -1890,22 +1888,20 @@ export function Bookshelf({
     <section className="workspace-page bookshelf" ref={shelfRef}>
       {!selected && (
         <header className="workspace-heading bookshelf-heading">
-          <h1>{seriesNameFilter || t('bookshelf.title')}</h1>
-          <div className="bookshelf-heading-actions">
-            {(Boolean(books?.length) || selecting) && (
+          <div className="bookshelf-title">
+            <h1>{seriesNameFilter || t('bookshelf.title')}</h1>
+            {!loading && !selecting && resume && (
               <button
                 type="button"
-                className="bookshelf-batch-toggle"
-                disabled={pending}
-                onClick={() => {
-                  setSelecting(!selecting);
-                  clearBookSelection();
-                  setOpenActions(null);
-                }}
+                className="primary bookshelf-resume-btn"
+                title={resumeLabel}
+                onClick={() => resumeBook(resume, resume.resume_kind!)}
               >
-                {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
+                {resumeLabel}
               </button>
             )}
+          </div>
+          <div className="bookshelf-heading-actions" aria-busy={loading || !loadedLibraries}>
             {!selecting && uploadTargets.length > 0 && (
               <>
                 <select
@@ -1992,6 +1988,20 @@ export function Bookshelf({
                 </button>
               </>
             )}
+            {(Boolean(books?.length) || selecting) && (
+              <button
+                type="button"
+                className="bookshelf-batch-toggle"
+                disabled={pending}
+                onClick={() => {
+                  setSelecting(!selecting);
+                  clearBookSelection();
+                  setOpenActions(null);
+                }}
+              >
+                {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
+              </button>
+            )}
           </div>
         </header>
       )}
@@ -2029,7 +2039,7 @@ export function Bookshelf({
           </span>
         </p>
       )}
-      {!selected && !loading && !uploadTargets.length && (
+      {!selected && loadedLibraries && !uploadTargets.length && (
         <p id="book-upload-unavailable" className="bookshelf-banner bookshelf-banner-notice">
           {t('sharing.noTargets')}
         </p>
@@ -2781,26 +2791,6 @@ export function Bookshelf({
         </div>
       ) : (
         <>
-          {!loading && !selecting && resume && (
-            <button
-              type="button"
-              className="primary bookshelf-resume-btn"
-              title={t(
-                resume.resume_kind === 'reading'
-                  ? 'bookshelf.resumeReading'
-                  : 'bookshelf.resumeListening',
-                { title: resume.title },
-              )}
-              onClick={() => resumeBook(resume, resume.resume_kind!)}
-            >
-              {t(
-                resume.resume_kind === 'reading'
-                  ? 'bookshelf.resumeReading'
-                  : 'bookshelf.resumeListening',
-                { title: resume.title },
-              )}
-            </button>
-          )}
           {seriesNameFilter && (
             <div className="bookshelf-series-heading">
               <button type="button" onClick={() => openSeries('')}>
@@ -2813,7 +2803,8 @@ export function Bookshelf({
               )}
             </div>
           )}
-          {books?.length ||
+          {loading ||
+          books?.length ||
           filter ||
           debouncedFilter ||
           seriesNameFilter ||
@@ -2882,6 +2873,7 @@ export function Bookshelf({
                 <option value="finished">{t('bookshelf.finished')}</option>
               </select>
               <select
+                className="bookshelf-series-filter"
                 aria-label={t('bookshelf.allSeries')}
                 value={seriesNameFilter}
                 disabled={pending || (!seriesOptions && !seriesNameFilter)}

@@ -147,16 +147,39 @@ test('书架默认折叠系列，可展开、返回、筛选和平铺', async ({
   test.setTimeout(65000);
   await login(page);
   const libraryId = await createLibrary(page, '系列样本书库');
-  await upload(page, libraryId, titles[2], 2);
+  const last = await upload(page, libraryId, titles[2], 2);
   await upload(page, libraryId, titles[0], null);
   await upload(page, libraryId, titles[1], 1);
   await upload(page, libraryId, '远方车站');
+  const saved = await page.request.put(`/api/v1/books/${last}/reading-progress`, {
+    headers,
+    data: {
+      spine_index: 0,
+      block_index: 0,
+      char_offset: 2,
+      session_id: 'series-resume-fixture',
+      device_id: 'fixture',
+      base_version: 0,
+      sequence: 1,
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const flatRequests: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/v1/books' && !url.searchParams.has('group_by_series'))
+      flatRequests.push(url.search);
+  });
   await section(page, '书架');
   await openBookLibrary(page, libraryId);
   const card = page.getByRole('button', { name: `${series} · 共 3 册`, exact: true });
   await expect(card).toBeVisible();
   await expect(card.locator('img')).toHaveCount(0);
   await expect(page.getByRole('button', { name: new RegExp(titles[0]) })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: `继续阅读《${titles[2]}》`, exact: true }),
+  ).toBeVisible();
+  expect(flatRequests).toEqual([]);
   await capture(page, 'series-shelf');
 
   await card.click();
