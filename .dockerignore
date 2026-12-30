@@ -23,3 +23,15 @@ backend-go/*_test.go
 .DS_Store
 
 benchmarks
+frontend/android
+frontend/web/playwright*.ts
+frontend/web/scripts
+scripts
+**/coverage
+**/blob-report
+**/audit-results
+**/screens-verification
+**/ui-verification
+backend-go/testdata
+.github
+.agents

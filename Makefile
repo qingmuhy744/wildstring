@@ -5,6 +5,7 @@ UV ?= uv
 PYTHON ?= python3
 COMPOSE ?= docker compose
 PROJECT ?= wildstring-go-dev
+DOCKER_BUILD_FLAGS ?=
 GO_DEV_IMAGE ?= wildstring-go:dev
 GO_API_PORT ?= 18791
 SKIP_WEB_BUILD ?= 0
@@ -362,16 +363,20 @@ docker-config: env ## Validate resolved Compose configuration
 	$(DOCKER) config --quiet
 
 docker-build: env ## Build backend image with the React Web UI
-	docker build -f deploy/Dockerfile.go -t "$${WILDSTRING_GO_IMAGE:-$(GO_DEV_IMAGE)}" --build-arg WILDSTRING_APP_VERSION --build-arg WILDSTRING_COMMIT_SHA .
+	docker build $(DOCKER_BUILD_FLAGS) -f deploy/Dockerfile.go -t "$${WILDSTRING_GO_IMAGE:-$(GO_DEV_IMAGE)}" --build-arg WILDSTRING_APP_VERSION --build-arg WILDSTRING_COMMIT_SHA .
 
 docker-delta: ## Compare compressed layers (IMAGE=repository PREVIOUS=tag CURRENT=tag-or-digest)
 	@$(PYTHON) scripts/docker_delta.py "$(IMAGE)" "$(PREVIOUS)" "$(CURRENT)"
 
 docker-up: docker-build ## Build and start the local Go API and PostgreSQL
+	$(MAKE) docker-start
+
+.PHONY: docker-start
+docker-start: env ## Start the prebuilt local image with PostgreSQL
 	WILDSTRING_GO_IMAGE="$${WILDSTRING_GO_IMAGE:-$(GO_DEV_IMAGE)}" $(DOCKER) up -d --no-build --wait --wait-timeout 90
 
 docker-test: env ## Run the Go integration tests with isolated PostgreSQL and FFmpeg
-	docker build -f deploy/Dockerfile.tests -t wildstring-go-tests:dev .
+	docker build $(DOCKER_BUILD_FLAGS) -f deploy/Dockerfile.tests -t wildstring-go-tests:dev .
 	$(DOCKER) -f deploy/compose.tests.yaml run --rm tests
 
 docker-pull: env ## Pull and run WILDSTRING_GO_IMAGE configured in .env
