@@ -2,6 +2,9 @@ package com.wildstring.app
 
 import com.google.gson.Gson
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.artworkId
+import com.wildstring.app.ui.artworkKind
+import com.wildstring.app.ui.designsystem.ArtworkKind
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -18,6 +21,9 @@ class PodcastPresentationTest {
         val restored = gson.fromJson(gson.toJson(episode().toTrack(show)), Track::class.java)
         assertTrue(restored.isPodcast)
         assertEquals("episode-1", restored.podcastEpisodeId)
+        assertEquals(ArtworkKind.Podcast, restored.artworkKind)
+        assertEquals(show.id, restored.artworkId)
+        assertEquals("episode-1", restored.copy(podcast = null).artworkId)
         assertEquals("show-1", restored.podcast?.podcastId)
         assertEquals("https://example.com/cover.jpg", restored.podcast?.coverUrl)
         assertEquals(85_000L, restored.podcast?.resumePositionMs)

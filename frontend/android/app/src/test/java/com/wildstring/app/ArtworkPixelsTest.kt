@@ -9,6 +9,8 @@ class ArtworkPixelsTest {
         val blue = 0xFF1450D2.toInt()
         val tint = ArtworkPixels.tint(IntArray(64) { if (it < 48) blue else 0xFFFFFFFF.toInt() })
         assertEquals(blue, tint)
+        assertEquals(0xFFFFFFFF.toInt(), ArtworkPixels.dominant(listOf(blue, -1, -1, -1)))
+        assertNull(ArtworkPixels.dominant(emptyList()))
     }
     @Test fun blurSoftensEdgesWithoutMutatingTheSource() {
         val input = IntArray(256) { if (it % 16 < 8) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
