@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +24,7 @@ import com.wildstring.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 @Composable
 internal fun PodcastByline(podcast: PodcastSummary, onOpen: (PodcastPublisher) -> Unit) {
@@ -43,7 +43,7 @@ internal fun PodcastByline(podcast: PodcastSummary, onOpen: (PodcastPublisher) -
     if (publisher != null) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(WildStringShapes.inlineLink)
                 .clickable(onClickLabel = stringResource(R.string.pod_pub_browse)) { onOpen(publisher) }
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -97,7 +97,7 @@ internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublishe
         if (!loading && error == null && shows.isEmpty()) Text(stringResource(R.string.pod_pub_no_shows), Modifier.padding(20.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(shows, key = { it.id }) { podcast ->
-                Surface(Modifier.fillMaxWidth().clickable { onSelect(podcast) }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Surface(Modifier.fillMaxWidth().clickable { onSelect(podcast) }, shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     ListItem(headlineContent = { Text(podcast.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text(stringResource(R.string.pod_pub_episode_count, podcast.totalEpisodes, podcast.unplayedEpisodes)) },
                         leadingContent = { Icon(Icons.Default.Podcasts, null) },

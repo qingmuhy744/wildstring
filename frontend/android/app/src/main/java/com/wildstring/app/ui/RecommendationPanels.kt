@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -54,6 +53,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import com.wildstring.app.ui.designsystem.SkeletonBlock
+import com.wildstring.app.ui.designsystem.SkeletonLine
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 internal val recommendationSourceLabels = linkedMapOf("personal" to R.string.recommendation_source_personal, "community" to R.string.recommendation_source_community,
     "discovery" to R.string.recommendation_source_discovery, "revisit" to R.string.recommendation_source_revisit,
@@ -204,7 +207,7 @@ internal fun recommendationIssue(code: String): String = when {
                     }
                 }
             }
-            Surface(Modifier.fillMaxWidth().padding(bottom = 12.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Surface(Modifier.fillMaxWidth().padding(bottom = 12.dp), shape = WildStringShapes.panel, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         DailyCoverMosaic(vm, entries.take(4).map { it.track })
@@ -240,8 +243,8 @@ internal fun recommendationIssue(code: String): String = when {
             val track = item.track
             val active = current.current?.id == track.id
             val chosen = track.id in selectedIds
-            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("daily-track-${track.id}")
-                .clip(RoundedCornerShape(12.dp))
+            Row(Modifier.fillMaxWidth().heightIn(min = WildStringSizes.trackRow).testTag("daily-track-${track.id}")
+                .clip(WildStringShapes.row)
                 .background(when { chosen -> MaterialTheme.colorScheme.secondaryContainer; active -> MaterialTheme.colorScheme.primary.copy(alpha = .08f); else -> Color.Transparent })
                 .semantics { selected = if (selecting) chosen else active }
                 .combinedClickable(onClick = { if (selecting) selectTrack(track.id) else vm.play(entries.map { it.track }, index) },
@@ -253,7 +256,7 @@ internal fun recommendationIssue(code: String): String = when {
                     else if (active) PlaybackIndicator(current.playing, current.buffering)
                     else Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Cover(vm, track.coverId, track.title, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
                 val reason = localizeRecommendationReason(item.reason)
                 Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
@@ -334,7 +337,7 @@ private fun RecommendationList(
 
 private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
     items(6) {
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().height(WildStringSizes.trackRow).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SkeletonLine(Modifier.width(28.dp))
             SkeletonBlock(Modifier.size(48.dp))
@@ -359,7 +362,7 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
 
 /** A 2×2 grid of the first covers gives each day's batch its own face; fewer songs show one cover. */
 @Composable private fun DailyCoverMosaic(vm: MusicViewModel, tracks: List<Track>) {
-    Surface(Modifier.size(76.dp), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+    Surface(Modifier.size(76.dp), shape = WildStringShapes.cover, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
         if (tracks.size < 4) tracks.firstOrNull()?.let { Cover(vm, it.coverId, it.title, Modifier.fillMaxSize()) }
         else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             tracks.chunked(2).forEach { row ->
@@ -577,8 +580,8 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                 else -> stringResource(R.string.statistics_hours_minutes, minutes / 60, minutes % 60)
             }
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("ranking-track-${track.id}")
-                    .clip(RoundedCornerShape(12.dp))
+                Modifier.fillMaxWidth().heightIn(min = WildStringSizes.trackRow).testTag("ranking-track-${track.id}")
+                    .clip(WildStringShapes.row)
                     .background(if (active) colors.primary.copy(alpha = .08f) else Color.Transparent)
                     .semantics { selected = active }
                     .clickable(onClickLabel = stringResource(R.string.play_named, track.title), onClick = tactile { vm.play(entries.map { it.track }, index) })

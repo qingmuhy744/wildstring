@@ -2,13 +2,12 @@ package com.wildstring.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -36,9 +35,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import kotlin.math.roundToInt
-
-internal val penColors = listOf(0x292824, 0x2455AB, 0x19734A, 0xBE372B, 0x834B9F,
-    0xFFB400, 0xF47421, 0x33C697, 0x4BBDF4, 0xFD70A6)
+import com.wildstring.app.ui.designsystem.ReaderColors
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.PdfColors.penColors
 
 @Composable
 internal fun PdfToolbox(
@@ -79,7 +78,7 @@ internal fun PdfToolbox(
         val room = if (above) y else freeY - y
         val target = if (expanded) 1f else 0f
         val progress = if (LocalWaveformMotion.current && playbackMotionAllowed()) {
-            animateFloatAsState(target, spring(dampingRatio = 1f, stiffness = 560f, visibilityThreshold = .001f),
+            animateFloatAsState(target, WildStringMotion.foldingRail,
                 label = "pdf-tools").value
         } else target
         val extra = (room.coerceAtMost(desired) * progress).roundToInt()
@@ -87,7 +86,7 @@ internal fun PdfToolbox(
         Surface(
             modifier = Modifier.offset { IntOffset(x, if (above) y - extra else y) }
                 .width(rail).height(barHeight).testTag("pdf-tools"),
-            shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh,
+            shape = WildStringShapes.pill, color = scheme.surfaceContainerHigh,
             shadowElevation = 3.dp,
         ) {
             Box(Modifier.padding(4.dp)) {
@@ -189,7 +188,7 @@ internal fun PdfToolbox(
             val panelX = with(density) { if (pens.x < .5f) x + 64.dp.roundToPx() else x - panel.roundToPx() - 8.dp.roundToPx() }
             Surface(Modifier.offset { IntOffset(panelX.coerceIn(0, (width - panel.roundToPx()).coerceAtLeast(0)), 0) }
                 .align(Alignment.CenterStart).padding(top = topInset).width(panel).testTag("pdf-options"),
-                shape = RoundedCornerShape(16.dp), color = scheme.surfaceContainerHigh, shadowElevation = 4.dp) {
+                shape = WildStringShapes.panel, color = scheme.surfaceContainerHigh, shadowElevation = 4.dp) {
                 key(pens.library, pens.selected, pens.tool) { PdfOptions(pens) }
             }
         }
@@ -211,7 +210,7 @@ internal fun EraserIcon(name: String) {
 @Composable
 internal fun PenIcon(brush: PdfBrush, name: String) {
     val ink = LocalContentColor.current
-    val color = Color(0xff000000.toInt() or brush.color)
+    val color = ReaderColors.opaqueRgb(brush.color)
     val outline = MaterialTheme.colorScheme.outline
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Canvas(Modifier.size(28.dp).semantics { contentDescription = name }) {
@@ -428,7 +427,7 @@ private fun PdfOptions(pens: PdfPens) {
                 Canvas(Modifier.size(48.dp).clip(CircleShape).testTag("pdf-color-$i")
                     .selectable(selected, role = Role.RadioButton) { pens.configure(brush.copy(color = penColors[i])) }
                     .semantics { contentDescription = name }) {
-                    drawCircle(Color(0xff000000.toInt() or penColors[i]), 12.dp.toPx())
+                    drawCircle(ReaderColors.opaqueRgb(penColors[i]), 12.dp.toPx())
                     drawCircle(ink.copy(alpha = .42f), 12.dp.toPx(), style = Stroke(1.dp.toPx()))
                     if (selected) drawCircle(ink, 16.dp.toPx(), style = Stroke(2.dp.toPx()))
                 }

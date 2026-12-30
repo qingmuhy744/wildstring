@@ -3,8 +3,7 @@ package com.wildstring.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
@@ -37,20 +36,21 @@ internal fun <T> SettingsTransition(
 ) {
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val distance = with(LocalDensity.current) { 20.dp.roundToPx() } * direction
+    val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     AnimatedContent(target, modifier = modifier, transitionSpec = {
         val opening = isDetail(targetState)
-        val duration = if (opening) 200 else 160
         val transform = when {
             !motion -> EnterTransition.None togetherWith ExitTransition.None
             opening -> {
                 val slide = if (isDetail(initialState)) EnterTransition.None
-                    else slideInHorizontally(tween(duration, easing = LinearOutSlowInEasing)) { distance }
-                (fadeIn(tween(duration, easing = LinearOutSlowInEasing)) + slide) togetherWith
+                    else slideInHorizontally(slideSpec) { distance }
+                (fadeIn(fadeSpec) + slide) togetherWith
                     ExitTransition.KeepUntilTransitionsFinished
             }
             else -> EnterTransition.None togetherWith
-                (fadeOut(tween(duration, easing = LinearOutSlowInEasing)) +
-                    slideOutHorizontally(tween(duration, easing = LinearOutSlowInEasing)) { distance })
+                (fadeOut(fadeSpec) +
+                    slideOutHorizontally(slideSpec) { distance })
         }
         transform.targetContentZIndex = if (opening) 1f else -1f
         transform.using(null)
@@ -65,6 +65,7 @@ internal fun <T> SettingsTransition(
     bottomBar: @Composable () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     backEnabled: Boolean = true,
+    handleSystemBack: Boolean = true,
     section: SettingsSection? = null,
     motion: Boolean = false,
     sidebarScrollState: ScrollState = rememberScrollState(),
@@ -72,7 +73,7 @@ internal fun <T> SettingsTransition(
     title: String = stringResource(R.string.settings_title),
     content: @Composable ColumnScope.(SettingsSection?) -> Unit,
 ) {
-    BackHandler(enabled = backEnabled, onBack = back)
+    BackHandler(enabled = backEnabled && handleSystemBack, onBack = back)
     val pages = rememberSaveableStateHolder()
     val surface = MaterialTheme.colorScheme.surfaceContainerLow
     Scaffold(modifier = Modifier.fillMaxSize().testTag("settings-page"),

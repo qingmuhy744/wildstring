@@ -4,25 +4,16 @@ import com.wildstring.app.R
 import com.wildstring.app.data.Track
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
+import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
+import com.wildstring.app.ui.designsystem.WildStringMotion.trackChange
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Cast
@@ -53,6 +44,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.StateFlow
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 internal val CatalogRailWidth = 80.dp
 
@@ -98,16 +91,16 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
         if (currentQueueIndex >= 0) history.index = currentQueueIndex
         history.direction = slideDirection
     }
-    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    // Keep the shared artwork in the same slot when the covered catalog stops animating.
+    val motionAllowed = LocalPlayerTransition.current != null || LocalWaveformMotion.current && playbackMotionAllowed()
     var rawDragX by remember { mutableFloatStateOf(0f) }
     var draggingX by remember { mutableStateOf(false) }
     val targetDragX = if (draggingX) rawDragX * 0.35f else 0f
     val animatedDragX = animateFloatAsState(
         targetValue = targetDragX,
-        animationSpec = if (!motionAllowed || draggingX) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (!motionAllowed || draggingX) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "mini-player-drag-x",
     )
-    val dragX = if (motionAllowed) animatedDragX.value else targetDragX
     val previousTrack = tactile {
         history.direction = -1
         vm.previous()
@@ -136,7 +129,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
         metadata = { coverGap ->
             val trackModifier = Modifier.fillMaxWidth().testTag("mini-player-open")
                 .drawWithContent {
-                    withTransform({ translate(left = dragX) }) {
+                    withTransform({ translate(left = if (motionAllowed) animatedDragX.value else targetDragX) }) {
                         this@drawWithContent.drawContent()
                     }
                 }
@@ -168,7 +161,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                     } else {
                         Surface(
                             modifier = cover,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = WildStringShapes.cover,
                             color = colors.surfaceContainerHighest,
                             border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
@@ -199,11 +192,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                 AnimatedContent(
                     targetState = track,
                     modifier = trackModifier,
-                    transitionSpec = {
-                        val dir = slideDirection
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { fullWidth -> dir * (fullWidth / 4) })
-                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { fullWidth -> -dir * (fullWidth / 4) })
-                    },
+                    transitionSpec = { trackChange(slideDirection) },
                     contentKey = { it?.id },
                     label = "mini-player-track",
                 ) { trackContent(it) }
@@ -292,7 +281,7 @@ private fun MiniPlayerBar(
     Surface(
         modifier = if (pad) modifier else modifier.then(bottomInset).padding(horizontal = 10.dp),
         color = if (pad) colors.surfaceContainer else colors.surfaceContainerHigh,
-        shape = if (pad) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(26.dp),
+        shape = if (pad) androidx.compose.ui.graphics.RectangleShape else WildStringShapes.pill,
         shadowElevation = if (pad) 0.dp else 3.dp,
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -344,7 +333,7 @@ private fun MiniPlayerProgress(
     val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val colors = MaterialTheme.colorScheme
     if (fraction > 0f) {
-        Box(modifier.fillMaxWidth().height(2.dp).background(colors.outlineVariant)) {
+        Box(modifier.fillMaxWidth().height(WildStringSizes.miniProgress).background(colors.outlineVariant)) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary.copy(alpha = 0.9f)))
         }
     } else if (!includeBottomInset) {
@@ -405,14 +394,10 @@ internal fun MiniPlaybackButton(
             if (!motionAllowed) {
                 glyph(playing)
             } else {
-                val fade = tween<Float>(240, easing = FastOutSlowInEasing)
                 AnimatedContent(
                     targetState = playing,
                     contentAlignment = Alignment.Center,
-                    transitionSpec = {
-                        (fadeIn(fade) + scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = .88f))
-                            .togetherWith(fadeOut(fade)).using(null)
-                    },
+                    transitionSpec = { glyphChange() },
                     label = "mini-playback-icon",
                 ) { glyph(it) }
             }
@@ -455,7 +440,7 @@ internal fun BookMiniPlayer(
     val selectNext = tactile(vm.bookPlayback::nextChapter)
     val waiting = bookState.loading || (bookState.casting && castState.waitingForDirectStart)
     val canSeek = bookState.activeChapter != null && !waiting && bookState.canSeek
-    val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
+    val motionAllowed = LocalPlayerTransition.current != null || LocalWaveformMotion.current && playbackMotionAllowed()
     val chapterHistory = remember(book.id) { QueueHistory(bookState.index) }
     val previousIndex = chapterHistory.index
     val chapterSlideDirection = if (bookState.index >= 0 && previousIndex >= 0 && bookState.index != previousIndex) {
@@ -498,8 +483,8 @@ internal fun BookMiniPlayer(
                     BookCoverThumb(
                         vm = vm,
                         book = book,
-                        modifier = Modifier.size(width = 32.dp, height = 44.dp),
-                        cornerRadius = 6.dp,
+                        modifier = Modifier.playerElement("book-cover").testTag("book-mini-player-cover").size(width = 32.dp, height = 44.dp),
+                        shape = WildStringShapes.smallCover,
                         monogramSize = 16.sp,
                     )
                     Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
@@ -527,11 +512,7 @@ internal fun BookMiniPlayer(
                 AnimatedContent(
                     targetState = bookState.index to chapterTitle,
                     modifier = metadataModifier,
-                    transitionSpec = {
-                        val dir = chapterSlideDirection
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { fullWidth -> dir * (fullWidth / 4) })
-                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { fullWidth -> -dir * (fullWidth / 4) })
-                    },
+                    transitionSpec = { trackChange(chapterSlideDirection) },
                     contentKey = { (idx, title) -> "${book.id}:$idx:$title" },
                     label = "book-mini-player-chapter",
                 ) { (_, displayTitle) -> metadataContent(displayTitle) }

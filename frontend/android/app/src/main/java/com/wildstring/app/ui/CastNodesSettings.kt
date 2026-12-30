@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +55,7 @@ import com.wildstring.app.data.CreateCastNodeResponse
 import com.wildstring.app.data.friendlyError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 @OptIn(ExperimentalLayoutApi::class)
 internal fun castPairCommand(server: String, token: String, name: String): String {
@@ -139,7 +139,7 @@ internal fun CastNodesDialog(
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = WildStringShapes.floatingPanel,
                         color = colors.surfaceContainer,
                     ) {
                         Column(
@@ -192,7 +192,7 @@ internal fun CastNodesDialog(
 
                         revealed?.let { item ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = WildStringShapes.card,
                                 color = colors.surfaceContainer,
                                 border = BorderStroke(1.dp, colors.outlineVariant),
                                 modifier = Modifier.fillMaxWidth().testTag("cast-token-reveal"),
@@ -216,7 +216,7 @@ internal fun CastNodesDialog(
                                         }
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = WildStringShapes.row,
                                         color = colors.surfaceContainerLowest,
                                         border = BorderStroke(1.dp, colors.outlineVariant),
                                         modifier = Modifier.fillMaxWidth(),
@@ -230,7 +230,7 @@ internal fun CastNodesDialog(
                                         }
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = WildStringShapes.row,
                                         color = colors.surfaceContainerLowest,
                                         border = BorderStroke(1.dp, colors.outlineVariant),
                                         modifier = Modifier.fillMaxWidth(),
@@ -272,7 +272,7 @@ internal fun CastNodesDialog(
 
                         error?.let { errText ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = WildStringShapes.card,
                                 color = colors.errorContainer,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -360,7 +360,7 @@ private fun CastNodeRow(
         if (node.protocols.isNotEmpty()) append(" · ${node.protocols.joinToString("/")}")
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = WildStringShapes.card,
         color = colors.surfaceContainer,
         border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = Modifier.fillMaxWidth().testTag("cast-node-row-${node.name}"),

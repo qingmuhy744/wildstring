@@ -11,6 +11,7 @@ import androidx.core.content.edit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import com.wildstring.app.ui.designsystem.PdfColors
 
 internal enum class PageTurn { Both, Tap, Swipe }
 
@@ -60,14 +61,14 @@ internal data class PdfGestures(
 internal enum class MarkerMode { Hold, Auto, Free }
 
 internal enum class Nib(val label: Int, val rgb: Int, val thickness: Float) {
-    Ballpoint(R.string.pdf_ballpoint, 0x2455AB, 2.5f),
-    Fountain(R.string.pdf_fountain, 0x292824, 4f),
-    Fineliner(R.string.pdf_fineliner, 0xBE372B, 1.5f),
-    Marker(R.string.pdf_marker, 0xFFB400, 16f),
-    Pencil(R.string.pdf_pencil, 0x292824, 1.5f),
-    Brush(R.string.pdf_brush, 0x292824, 6f),
-    Paint(R.string.pdf_paint, 0x19734A, 10f),
-    Dashed(R.string.pdf_dashed, 0xBE372B, 2.5f),
+    Ballpoint(R.string.pdf_ballpoint, PdfColors.blueInk, 2.5f),
+    Fountain(R.string.pdf_fountain, PdfColors.blackInk, 4f),
+    Fineliner(R.string.pdf_fineliner, PdfColors.redInk, 1.5f),
+    Marker(R.string.pdf_marker, PdfColors.highlighter, 16f),
+    Pencil(R.string.pdf_pencil, PdfColors.blackInk, 1.5f),
+    Brush(R.string.pdf_brush, PdfColors.blackInk, 6f),
+    Paint(R.string.pdf_paint, PdfColors.greenInk, 10f),
+    Dashed(R.string.pdf_dashed, PdfColors.redInk, 2.5f),
 }
 
 internal data class PdfBrush(

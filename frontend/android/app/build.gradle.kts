@@ -142,6 +142,8 @@ dependencies {
     implementation(libs.compose.material)
     implementation(libs.compose.icons)
     implementation(libs.activity.compose)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
     implementation(libs.lifecycle.compose)
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.media3.player)

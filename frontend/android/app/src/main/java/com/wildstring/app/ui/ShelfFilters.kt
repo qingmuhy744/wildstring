@@ -1,6 +1,5 @@
 package com.wildstring.app.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -32,6 +30,8 @@ import com.wildstring.app.data.BookLibrary
 import com.wildstring.app.data.BookSeriesGroup
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.extractSeriesOptions
+import com.wildstring.app.ui.designsystem.CatalogChip
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 internal data class ShelfFilters(
     val library: String? = null,
@@ -196,10 +196,10 @@ private fun PhoneShelfBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val filtered = active.isNotEmpty()
-    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).testTag("books-filters").padding(start = 10.dp, end = 6.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(WildStringSizes.phoneToolbar).testTag("books-filters").padding(start = 10.dp, end = 6.dp)) {
         // Reserve both tabs and all icon targets before allowing a long library or series name to grow.
         val showClear = filtered && maxWidth >= 300.dp
-        val filterRoom = (maxWidth - 112.dp - if (showClear) 144.dp else 96.dp).coerceIn(48.dp, 108.dp)
+        val filterRoom = (maxWidth - 112.dp - if (showClear) 144.dp else 96.dp).coerceIn(WildStringSizes.touchTarget, 108.dp)
         val iconOnly = filterRoom < 72.dp * LocalDensity.current.fontScale
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -209,7 +209,7 @@ private fun PhoneShelfBar(
                 for (isNotes in listOf(false, true)) {
                     val selected = notes == isNotes
                     Box(
-                        Modifier.weight(1f, fill = false).widthIn(min = 48.dp).height(48.dp)
+                        Modifier.weight(1f, fill = false).widthIn(min = WildStringSizes.touchTarget).height(WildStringSizes.touchTarget)
                             .testTag(if (isNotes) "books-search-mode-notes" else "books-search-mode-books")
                             .selectable(selected, role = Role.Tab) { onMode(isNotes) },
                         contentAlignment = Alignment.Center,
@@ -232,13 +232,13 @@ private fun PhoneShelfBar(
                 val title = stringResource(R.string.books_filters)
                 val summary = active.joinToString(" · ")
                 Box(
-                    Modifier.widthIn(min = 48.dp, max = filterRoom).height(48.dp).testTag("books-open-filters")
+                    Modifier.widthIn(min = WildStringSizes.touchTarget, max = filterRoom).height(WildStringSizes.touchTarget).testTag("books-open-filters")
                         .clip(CircleShape).clickable(role = Role.Button, onClick = onFilters)
                         .semantics { contentDescription = if (filtered) "$title · $summary" else title },
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(
-                        Modifier.heightIn(min = 36.dp)
+                        Modifier.heightIn(min = WildStringSizes.filterChip)
                             .then(if (filtered) Modifier.background(colors.primaryContainer, CircleShape) else Modifier)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -308,40 +308,6 @@ private fun <T> ShelfMenu(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun CatalogChip(
-    label: String,
-    active: Boolean,
-    click: () -> Unit,
-    modifier: Modifier,
-    mode: Boolean = false,
-    trailing: ImageVector? = null,
-    trailingDescription: String? = null,
-) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        onClick = click,
-        modifier = modifier.widthIn(min = 48.dp, max = 200.dp).semantics {
-            if (mode) role = Role.Tab
-            selected = active
-        },
-        shape = CircleShape,
-        color = if (!active) colors.surfaceContainerLow else if (mode) colors.onSurface else colors.primaryContainer,
-        contentColor = if (!active) colors.onSurface else if (mode) colors.surface else colors.onPrimaryContainer,
-        border = if (active) null else BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        Row(
-            Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        ) {
-            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (trailing != null) Icon(trailing, trailingDescription, Modifier.size(16.dp))
         }
     }
 }

@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -35,6 +34,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable
 internal fun copyMusicText(text: String, @StringRes label: Int): () -> Unit {
@@ -97,7 +98,7 @@ internal fun MusicInfoSheet(
             if (!pin) footer?.invoke(this)
         }
         if (pin) Column(Modifier.padding(horizontal = 16.dp), content = footer)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(WildStringSpacing.section))
     }
     if (sidePanel) {
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -109,7 +110,7 @@ internal fun MusicInfoSheet(
                     modifier = Modifier.safeDrawingPadding().padding(end = 24.dp, top = 16.dp, bottom = 16.dp)
                         .width(400.dp).fillMaxHeight().then(sheet),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = WildStringShapes.floatingPanel,
                 ) { Column(content = body) }
             }
         }

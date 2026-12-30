@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -39,6 +38,7 @@ import com.wildstring.app.data.BookManifest
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
 import kotlinx.coroutines.CancellationException
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 @Composable
 internal fun PdfContents(
@@ -110,7 +110,7 @@ internal fun PdfContents(
                         Column {
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(WildStringShapes.row)
                                     .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                                     .semantics { selected = active }
                                     .clickable { select(chapter.index) }

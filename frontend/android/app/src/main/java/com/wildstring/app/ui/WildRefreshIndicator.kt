@@ -2,6 +2,7 @@ package com.wildstring.app.ui
 
 import com.wildstring.app.R
 import androidx.compose.animation.core.*
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -28,20 +29,20 @@ import kotlin.math.sin
     val pull = state.distanceFraction.coerceIn(0f, 1f)
     if (!refreshing && pull <= 0f) return
     val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
-    val phase = if (refreshing && motionAllowed) rememberWildStringPhase().value else 0f
+    val phase = if (refreshing && motionAllowed) rememberWildStringPhase() else null
     Surface(modifier.padding(top = topPadding).size(48.dp).graphicsLayer {
         alpha = if (refreshing) 1f else pull
         scaleX = .75f + .25f * pull; scaleY = scaleX
     }.testTag("wildstring-refresh").semantics { contentDescription = if (refreshing) resources.getString(R.string.refreshing) else resources.getString(R.string.release_to_refresh) },
         shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        WildStrings(Modifier.fillMaxSize().padding(10.dp)) { if (refreshing) phase else pull * 3 }
+        WildStrings(Modifier.fillMaxSize().padding(10.dp)) { if (refreshing) phase?.value ?: 0f else pull * 3 }
     }
 }
 
 @Composable internal fun rememberWildStringPhase(): State<Float> {
     val transition = rememberInfiniteTransition(label = "wildstring-refresh")
     return transition.animateFloat(0f, (Math.PI * 2).toFloat(),
-        infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "string-phase")
+        infiniteRepeatable(WildStringMotion.refreshCycle), label = "string-phase")
 }
 
 @Composable internal fun WildStrings(modifier: Modifier = Modifier, phase: () -> Float) {

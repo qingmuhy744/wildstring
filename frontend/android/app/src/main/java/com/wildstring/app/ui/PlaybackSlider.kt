@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.data.formatTime
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 /**
  * Seek bar per DESIGN.md §5.3: 5px `--border` inactive track, `--accent` @ 28% buffered range,
@@ -96,7 +97,7 @@ import com.wildstring.app.data.formatTime
                 onValueChange(valueAt(change.position.x, size.width.toFloat()))
             }
         }
-    Box(modifier.height(48.dp).fillMaxWidth().semantics {
+    Box(modifier.height(WildStringSizes.touchTarget).fillMaxWidth().semantics {
         contentDescription = label
         stateDescription = time
         progressBarRangeInfo = ProgressBarRangeInfo(currentValue, valueRange)
@@ -113,7 +114,7 @@ import com.wildstring.app.data.formatTime
             disabled()
         }
     }.then(gestureModifier)) {
-        Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+        Canvas(Modifier.matchParentSize()) {
             val trackHeight = 5.dp.toPx()
             val thumbRadius = 7.dp.toPx()
             val midY = size.height / 2f

@@ -1,8 +1,7 @@
 package com.wildstring.app.ui
 
 import android.os.SystemClock
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
@@ -60,6 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private val LyricLine.sourceText: String
     get() = text.ifBlank { words.orEmpty().joinToString("") { it.text }.ifBlank { "♪" } }
@@ -293,7 +292,7 @@ internal class LyricTimeline(lyrics: Lyrics) {
                 if (item0 != null) {
                     val distance = item0.offset + topRestScrollPx
                     if (abs(distance) > .5f) {
-                        list.animateScrollBy(distance, tween(480, easing = FastOutSlowInEasing))
+                        list.animateScrollBy(distance, WildStringMotion.lyricFollow)
                     }
                 } else {
                     list.animateScrollToItem(targetIndex, targetOffset)
@@ -313,7 +312,7 @@ internal class LyricTimeline(lyrics: Lyrics) {
             if (item != null) {
                 val distance = item.offset + item.size / 2f - center
                 if (abs(distance) > .5f)
-                    list.animateScrollBy(distance, tween(480, easing = FastOutSlowInEasing))
+                    list.animateScrollBy(distance, WildStringMotion.lyricFollow)
             } else {
                 // One animation, with the destination height measured before scrolling.
                 list.animateScrollToItem(index, (measuredHeight(index) / 2f - center).roundToInt())
@@ -373,7 +372,7 @@ internal class LyricTimeline(lyrics: Lyrics) {
                 val highlighted = active == index
                 val target = line.timeMs?.takeIf { browsing && candidate == index }
                 val preview = if (target != null) Modifier.background(
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f), RoundedCornerShape(12.dp),
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f), WildStringShapes.row,
                 ) else Modifier
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lyric-row-$index")
                     .semantics { selected = highlighted }.then(preview), contentAlignment = Alignment.Center) {

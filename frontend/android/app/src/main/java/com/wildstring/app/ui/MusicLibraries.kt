@@ -32,6 +32,8 @@ import coil.request.ImageRequest
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.CatalogChip
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private val sections = linkedMapOf("music" to R.string.nav_music, "book" to R.string.nav_books, "podcast" to R.string.nav_radio)
 
@@ -50,7 +52,7 @@ internal fun LibraryArtwork(vm: MusicViewModel, kind: String, url: String?, modi
         "book" -> Icons.Default.Book
         else -> Icons.Default.Podcasts
     }
-    Box(modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    Box(modifier.clip(WildStringShapes.cover).background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center) {
         Icon(icon, stringResource(sections.getValue(kind)), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         if (url != null) {

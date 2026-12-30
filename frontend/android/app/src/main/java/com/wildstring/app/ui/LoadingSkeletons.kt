@@ -1,6 +1,5 @@
 package com.wildstring.app.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -8,28 +7,20 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-
-/** Static, low-motion placeholders. They keep the final layout stable without a shimmer animation. */
-@Composable
-internal fun SkeletonBlock(modifier: Modifier, shape: Shape = RoundedCornerShape(10.dp)) {
-    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.outlineVariant))
-}
-
-@Composable
-internal fun SkeletonLine(modifier: Modifier = Modifier, widthFraction: Float = 1f) {
-    SkeletonBlock(modifier.fillMaxWidth(widthFraction).height(14.dp), RoundedCornerShape(7.dp))
-}
+import com.wildstring.app.ui.designsystem.SkeletonBlock
+import com.wildstring.app.ui.designsystem.SkeletonLine
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable
 internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: String = "", musicRoot: Boolean = false) {
@@ -76,7 +67,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                         if (tab == "mine") PadPersonalSkeletonHeader()
                         else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             repeat(5) {
-                                SkeletonBlock(Modifier.width(72.dp).height(32.dp), RoundedCornerShape(8.dp))
+                                SkeletonBlock(Modifier.width(72.dp).height(WildStringSizes.compactChip), WildStringShapes.row)
                             }
                         }
                     }
@@ -103,11 +94,11 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     item {
                         if (musicRoot && kind == "tracks") MusicToolbarSkeleton(Modifier.padding(horizontal = 16.dp))
                         else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SkeletonBlock(Modifier.width(96.dp).height(36.dp), RoundedCornerShape(18.dp))
+                            SkeletonBlock(Modifier.size(96.dp, WildStringSizes.filterChip), WildStringShapes.pill)
                             Spacer(Modifier.width(10.dp))
                             SkeletonLine(Modifier.width(68.dp))
                             Spacer(Modifier.weight(1f))
-                            SkeletonBlock(Modifier.width(88.dp).height(32.dp), RoundedCornerShape(8.dp))
+                            SkeletonBlock(Modifier.width(88.dp).height(WildStringSizes.compactChip), WildStringShapes.row)
                         }
                     }
                     item {
@@ -136,7 +127,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                                 SkeletonLine(widthFraction = .65f)
                             }
                             Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) {
-                                SkeletonBlock(Modifier.width(38.dp).height(12.dp), RoundedCornerShape(6.dp))
+                                SkeletonLine(Modifier.width(38.dp))
                             }
                             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 SkeletonBlock(Modifier.size(20.dp), CircleShape)
@@ -152,10 +143,10 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                 ) {
                     if (tab == "mine") item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SkeletonBlock(Modifier.fillMaxWidth().height(56.dp), RoundedCornerShape(14.dp))
+                            SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 repeat(3) {
-                                    SkeletonBlock(Modifier.weight(1f).height(54.dp), RoundedCornerShape(14.dp))
+                                    SkeletonBlock(Modifier.weight(1f).height(WildStringSizes.shortcut), WildStringShapes.control)
                                 }
                             }
                             SkeletonLine(Modifier.width(110.dp), 1f)
@@ -202,7 +193,7 @@ private fun MusicToolbarSkeleton(modifier: Modifier = Modifier) {
         } else {
             SkeletonLine(Modifier.width(100.dp))
             Spacer(Modifier.weight(1f))
-            SkeletonBlock(Modifier.width(96.dp).height(40.dp), MaterialTheme.shapes.small)
+            SkeletonBlock(Modifier.width(96.dp).height(ButtonDefaults.MinHeight), WildStringShapes.control)
         }
     }
 }
@@ -219,12 +210,12 @@ private fun PadPersonalSkeletonHeader() {
                 SkeletonBlock(Modifier.size(56.dp), CircleShape)
                 SkeletonLine(Modifier.width(120.dp), 1f)
             }
-            SkeletonBlock(Modifier.fillMaxWidth().height(56.dp), RoundedCornerShape(14.dp))
+            SkeletonBlock(Modifier.fillMaxWidth().height(WildStringSizes.formControl), WildStringShapes.control)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 repeat(3) {
-                    SkeletonBlock(Modifier.weight(1f).height(54.dp), RoundedCornerShape(14.dp))
+                    SkeletonBlock(Modifier.weight(1f).height(WildStringSizes.shortcut), WildStringShapes.control)
                 }
             }
             SkeletonLine(Modifier.width(110.dp), 1f)
@@ -234,19 +225,21 @@ private fun PadPersonalSkeletonHeader() {
 
 @Composable
 internal fun DiscoverySkeleton(cardWidth: Dp, coverWidth: Dp, columns: Boolean) {
+    val headingHeight = WildStringSizes.touchTarget + WildStringSpacing.related
+    val cardHeight = WildStringSizes.discoveryArt + WildStringSpacing.related * 2
     Surface(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-skeleton"), color = MaterialTheme.colorScheme.background) {
         LazyColumn(userScrollEnabled = false) {
             item {
-                Box(Modifier.padding(horizontal = 20.dp).height(56.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.padding(horizontal = 20.dp).height(headingHeight), contentAlignment = Alignment.CenterStart) {
                     SkeletonLine(Modifier.width(96.dp))
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     userScrollEnabled = false) {
-                    items(3) { SkeletonBlock(Modifier.width(cardWidth).height(80.dp), RoundedCornerShape(16.dp)) }
+                    items(3) { SkeletonBlock(Modifier.size(cardWidth, cardHeight), WildStringShapes.panel) }
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(56.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(headingHeight),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     SkeletonLine(Modifier.width(96.dp))
                     SkeletonLine(Modifier.width(120.dp))
@@ -255,7 +248,7 @@ internal fun DiscoverySkeleton(cardWidth: Dp, coverWidth: Dp, columns: Boolean) 
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     repeat(3) { index ->
                         Row(Modifier.weight(1f)
-                            .height(64.dp).testTag("discovery-skeleton-track-$index"),
+                            .height(WildStringSizes.trackRow).testTag("discovery-skeleton-track-$index"),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             SkeletonBlock(Modifier.size(48.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -268,12 +261,12 @@ internal fun DiscoverySkeleton(cardWidth: Dp, coverWidth: Dp, columns: Boolean) 
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(3) { index ->
-                        SkeletonBlock(Modifier.weight(1f).height(54.dp).testTag("discovery-skeleton-shortcut-$index"))
+                        SkeletonBlock(Modifier.weight(1f).height(WildStringSizes.shortcut).testTag("discovery-skeleton-shortcut-$index"), WildStringShapes.control)
                     }
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(56.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(headingHeight),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     SkeletonLine(Modifier.width(140.dp))
                     SkeletonLine(Modifier.width(56.dp))
@@ -308,11 +301,11 @@ internal fun LyricsSkeleton(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun AgentSkeleton(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().testTag("agent-skeleton"), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 840.dp).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun AgentSkeleton(cardCount: Int = 4) {
+    Box(Modifier.fillMaxWidth().testTag("agent-skeleton"), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SkeletonLine(Modifier.width(160.dp), .55f)
-            repeat(4) {
+            repeat(cardCount) {
                 Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         SkeletonLine(widthFraction = .32f); SkeletonLine(widthFraction = .88f); SkeletonLine(widthFraction = .64f)
@@ -328,7 +321,7 @@ internal fun PodcastExploreResultsSkeleton(modifier: Modifier = Modifier, count:
     Column(modifier.fillMaxWidth().testTag("podcast-explore-results-skeleton"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(count) {
             Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SkeletonBlock(Modifier.size(56.dp), RoundedCornerShape(10.dp))
+                SkeletonBlock(Modifier.size(56.dp))
                 Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     SkeletonLine(widthFraction = .72f)
                     SkeletonLine(widthFraction = .45f)
@@ -342,7 +335,7 @@ internal fun PodcastExploreResultsSkeleton(modifier: Modifier = Modifier, count:
 internal fun PodcastExplorePreviewSkeleton(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().testTag("podcast-explore-preview-skeleton"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            SkeletonBlock(Modifier.size(92.dp), RoundedCornerShape(12.dp))
+            SkeletonBlock(Modifier.size(92.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SkeletonLine(widthFraction = .7f)
                 SkeletonLine(widthFraction = .42f)

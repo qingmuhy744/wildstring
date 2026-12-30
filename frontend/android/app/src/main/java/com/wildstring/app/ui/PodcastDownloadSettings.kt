@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -39,6 +38,11 @@ import com.wildstring.app.data.jsonBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.SkeletonBlock
+import com.wildstring.app.ui.designsystem.SkeletonLine
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,13 +72,13 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 Text(podcast.title, style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(WildStringSpacing.related))
                 val current = value
                 if (current == null && error == null) Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                     SkeletonLine(widthFraction = .35f)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SkeletonBlock(Modifier.weight(1f).height(22.dp), RoundedCornerShape(6.dp))
-                        SkeletonBlock(Modifier.width(96.dp).height(48.dp), RoundedCornerShape(10.dp))
+                        SkeletonLine(Modifier.weight(1f))
+                        SkeletonBlock(Modifier.width(96.dp).height(WildStringSizes.touchTarget), WildStringShapes.control)
                     }
                     SkeletonLine(widthFraction = .42f)
                     SkeletonLine(widthFraction = .8f)
@@ -96,7 +100,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                             OutlinedButton(
                                 onClick = { policyMenu = true },
                                 enabled = !busy && current.active,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = WildStringShapes.control,
                                 contentPadding = PaddingValues(start = 14.dp, end = 8.dp),
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-auto-download-policy"),
                             ) {
@@ -287,7 +291,7 @@ fun PodcastDownloadQueueDialog(
 
                 notice?.let { msg ->
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = WildStringShapes.card,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -302,7 +306,7 @@ fun PodcastDownloadQueueDialog(
 
                 error?.let { msg ->
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = WildStringShapes.card,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -330,9 +334,9 @@ fun PodcastDownloadQueueDialog(
                 ) {
                     if (info == null && error == null) {
                         items(4) {
-                            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    SkeletonBlock(Modifier.size(44.dp), RoundedCornerShape(8.dp))
+                                    SkeletonBlock(Modifier.size(44.dp))
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         SkeletonLine(widthFraction = .8f)
@@ -347,7 +351,7 @@ fun PodcastDownloadQueueDialog(
                         if (downloading.isEmpty() && queued.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -376,7 +380,7 @@ fun PodcastDownloadQueueDialog(
                             items(downloading, key = { "dl:${it.episodeId}" }) { task ->
                                 val pct = task.progressPct?.coerceIn(0.0, 100.0)?.toInt()
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -413,10 +417,10 @@ fun PodcastDownloadQueueDialog(
                                         if (pct != null) {
                                             LinearProgressIndicator(
                                                 progress = { pct / 100f },
-                                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                                                modifier = Modifier.fillMaxWidth().height(WildStringSizes.taskProgress),
                                             )
                                         } else {
-                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(WildStringSizes.taskProgress))
                                         }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -438,7 +442,7 @@ fun PodcastDownloadQueueDialog(
                             }
                             itemsIndexed(queued, key = { _, item -> "q:${item.episodeId}" }) { idx, task ->
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -476,7 +480,7 @@ fun PodcastDownloadQueueDialog(
                         if (failed.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -541,7 +545,7 @@ fun PodcastDownloadQueueDialog(
                             }
                             items(failed, key = { "fail:${it.episodeId}" }) { task ->
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -597,7 +601,7 @@ fun PodcastDownloadQueueDialog(
                         if (completed.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -650,7 +654,7 @@ fun PodcastDownloadQueueDialog(
                             }
                             items(completed, key = { "done:${it.episodeId}" }) { task ->
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {

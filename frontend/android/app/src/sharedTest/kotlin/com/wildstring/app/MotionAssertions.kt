@@ -53,6 +53,15 @@ object MotionAssertions {
         return listOf("The $name drifted by up to %.1f px".format(gap.max() - gap.min()))
     }
 
+    /** A resizing cover has unequal edge travel. Compare the two edges at the same progress. */
+    fun resizeTogether(name: String, top: List<Float>, bottom: List<Float>, tolerancePx: Float = 2f): List<String> {
+        val travel = top.last() - top.first()
+        if (abs(travel) < MIN_TRAVEL_PX) return staysPut(name, top, tolerancePx)
+        val ratio = (bottom.last() - bottom.first()) / travel
+        val drift = top.indices.maxOf { abs(bottom[it] - bottom.first() - (top[it] - top.first()) * ratio) }
+        return if (drift <= tolerancePx) emptyList() else listOf("The $name edges drifted by %.1f px".format(drift))
+    }
+
     /** An edge that must not move at all, for example the top of a panel that hangs from a fixed header. */
     fun staysPut(name: String, edge: List<Float>, tolerancePx: Float = 2f): List<String> =
         if (edge.isEmpty() || edge.max() - edge.min() <= tolerancePx) emptyList()

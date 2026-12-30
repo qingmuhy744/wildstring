@@ -15,6 +15,8 @@ import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 
+private val CoverPreviewHeight = 200.dp
+
 @Composable internal fun CurationDraftPreview(vm: MusicViewModel, draft: JsonObject, onPreviewReady: (Boolean) -> Unit) {
     val before = draft.getAsJsonObject("before") ?: JsonObject()
     val payload = draft.getAsJsonObject("payload") ?: JsonObject()
@@ -26,7 +28,8 @@ import com.wildstring.app.data.*
         AsyncImage(model = ImageRequest.Builder(LocalContext.current)
             .data(vm.repository.url("api", "v1", "agent", "drafts", draft.text("id"), "cover-preview"))
             .memoryCacheKey("$profile:cover-draft:${draft.text("id")}:${draft.number("version")}").build(),
-            imageLoader = vm.imageLoader, contentDescription = stringResource(R.string.curation_draft_cover_desc), onSuccess = { failed = false; onPreviewReady(true) }, onError = { failed = true; onPreviewReady(false) }, modifier = Modifier.fillMaxWidth().height(200.dp))
+            imageLoader = vm.imageLoader, contentDescription = stringResource(R.string.curation_draft_cover_desc), onSuccess = { failed = false; onPreviewReady(true) }, onError = { failed = true; onPreviewReady(false) },
+            modifier = Modifier.fillMaxWidth().height(CoverPreviewHeight))
         if (failed) Text(stringResource(R.string.curation_draft_cover_load_error), color = MaterialTheme.colorScheme.error)
         Text(stringResource(R.string.curation_draft_cover_notice), style = MaterialTheme.typography.bodySmall)
     } else {

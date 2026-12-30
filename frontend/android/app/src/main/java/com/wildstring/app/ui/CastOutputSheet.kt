@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -54,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,6 +72,7 @@ import com.wildstring.app.data.CastDevice
 import com.wildstring.app.data.CastNode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 internal val CastDevicePillMinHeight = 48.dp
 
@@ -130,7 +129,7 @@ internal fun CastOutputSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.24f))
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.24f))
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } }
                 .safeDrawingPadding(),
         ) {
@@ -141,7 +140,7 @@ internal fun CastOutputSheet(
                     .width(380.dp)
                     .testTag("cast-output-panel")
                     .pointerInput(Unit) { detectTapGestures {} },
-                shape = RoundedCornerShape(16.dp),
+                shape = WildStringShapes.panel,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -161,7 +160,7 @@ internal fun CastOutputSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = WildStringShapes.bottomSheet,
             modifier = Modifier.testTag("cast-output-sheet"),
         ) {
             CastOutputContent(
@@ -247,7 +246,7 @@ private fun CastDeviceList(
         }
         if (bannerText != null) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = WildStringShapes.card,
                 color = colors.errorContainer,
                 border = BorderStroke(1.dp, colors.outlineVariant),
                 modifier = Modifier.fillMaxWidth().testTag("cast-error-banner"),
@@ -324,7 +323,7 @@ private fun CastDeviceList(
                 !castState.wifiConnected -> CalmStatusBox(stringResource(R.string.cast_wifi_required))
                 castState.discoveringLocal && castState.directDevices.isEmpty() -> {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = WildStringShapes.card,
                         color = colors.surfaceContainer,
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
@@ -459,13 +458,13 @@ private fun OutputRowCard(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = WildStringShapes.card,
         color = if (selected) colors.secondaryContainer else colors.surfaceContainer,
         border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(WildStringShapes.card)
             .testTag(tag)
             .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = tactile(onClick)),
@@ -515,7 +514,7 @@ private fun OutputRowCard(
 private fun CalmStatusBox(text: String) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = WildStringShapes.card,
         color = colors.surfaceContainer,
         border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = Modifier.fillMaxWidth(),

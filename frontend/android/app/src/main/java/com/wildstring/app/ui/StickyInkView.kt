@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import com.wildstring.app.data.PdfStroke
 import kotlin.math.hypot
+import com.wildstring.app.ui.designsystem.PdfColors
 
 /** Normalized center and magnification survive a switch between the dialog and the reading pane. */
 internal class StickyViewport {
@@ -51,7 +52,7 @@ internal class StickyInkView(
     private var pen = PdfBrush.create(Nib.Ballpoint)
     private var eraser = false
     private val paper = RectF()
-    private val pagePaint = Paint().apply { color = 0xfffaf9f6.toInt() }
+    private val pagePaint = Paint().apply { color = PdfColors.notePaper }
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = resources.displayMetrics.density

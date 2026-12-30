@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -33,6 +32,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -74,6 +76,11 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import com.wildstring.app.ui.designsystem.SkeletonBlock
+import com.wildstring.app.ui.designsystem.SkeletonLine
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 private fun podcastDescription(raw: String): String =
     HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT)
@@ -87,6 +94,7 @@ fun PodcastChannelPage(
     vm: MusicViewModel,
     tabReselections: Flow<String>,
     modifier: Modifier = Modifier,
+    foreground: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -102,35 +110,16 @@ fun PodcastChannelPage(
     val loading = browser.owner != owner || !browser.listLoaded || browser.listLoading
     val pageStates = rememberSaveableStateHolder()
     val subscriptions = rememberLazyListState()
-    var selectedPublisherId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedPublisherName by rememberSaveable { mutableStateOf("") }
-    var publisherOriginPodcastId by rememberSaveable { mutableStateOf<String?>(null) }
-    val selectedPublisher = selectedPublisherId?.let { PodcastPublisher(it, selectedPublisherName) }
-    val selectedId = state.podcastId
-    LaunchedEffect(tabReselections) {
+    val radio = vm.navigation.radio
+    val selectedId = radio.selectedId
+    LaunchedEffect(tabReselections, radio, foreground) {
+        if (!foreground) return@LaunchedEffect
         tabReselections.collect { tab ->
-            val current = vm.state.value
-            if (tab != "podcast" || current.tab != tab) return@collect
-            if (current.podcastId != null || selectedPublisherId != null) {
-                selectedPublisherId = null
-                publisherOriginPodcastId = null
-                if (current.podcastId != null) vm.back()
-            } else subscriptions.requestScrollToItem(0)
+            if (tab != "podcast") return@collect
+            if (radio.panes.size > 1) radio.open(RadioPane.Subscriptions)
+            else subscriptions.requestScrollToItem(0)
         }
     }
-    val closePublisher = {
-        val originId = publisherOriginPodcastId
-        selectedPublisherId = null
-        publisherOriginPodcastId = null
-        if (originId != null) vm.openPodcast(originId)
-    }
-    val selectedDetail = selectedId?.let(browser.details::get).takeIf { browser.owner == owner }
-    val selectedPodcast = selectedId?.let { id ->
-        selectedDetail?.podcast ?: podcasts.find { it.id == id }
-        ?: PodcastSummary(id, state.current?.takeIf { it.podcast?.podcastId == id }?.album ?: stringResource(R.string.pod_scr_episodes_fallback), feedUrl = "")
-    }
-    val detailLoading = browser.owner != owner || (selectedId != null &&
-        (selectedId !in browser.loadedDetails || selectedId in browser.loadingDetails))
     var exploring by remember(owner) { mutableStateOf(false) }
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
@@ -149,7 +138,6 @@ fun PodcastChannelPage(
     val currentPending = currentEpisode?.takeIf { it in queuedEpisodes && vm.followsPodcastQueue }
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
     LaunchedEffect(owner) { vm.refreshSharing() }
-    BackHandler(enabled = selectedId == null && selectedPublisher != null) { closePublisher() }
 
     LaunchedEffect(owner, browser.listLoaded) { vm.podcastBrowser.ensureList() }
     LaunchedEffect(owner) {
@@ -168,50 +156,67 @@ fun PodcastChannelPage(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
             Row(Modifier.fillMaxSize().testTag(if (split) "podcast-two-pane" else "podcast-single-pane")) {
-                if (split || (selectedPodcast == null && selectedPublisher == null)) {
-                    Box(if (split) Modifier.width(260.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
-                        pageStates.SaveableStateProvider("list") {
-                            PodcastListView(
-                                vm = vm,
-                                listState = subscriptions,
-                                podcasts = podcasts.filter { it.followed },
-                                selectedId = selectedId,
-                                onLibrary = { browsing = true },
-                                librariesEmpty = libraries.isEmpty(),
-                                displayed = displayed.isNotEmpty(),
-                                canAdd = targets.isNotEmpty(),
-                                onFollow = vm::togglePodcastFollow,
-                                onAutoDownload = { autoDownloadPodcast = it },
-                                loading = loading || (sharing.data == null && sharing.error == null),
-                                loadError = sharing.error ?: browser.listError.takeIf { browser.owner == owner },
-                                onSelect = { vm.openPodcast(it.id) },
-                                onExplore = { exploring = true },
-                                onRefreshAll = {
-                                    vm.refreshSharing()
-                                    vm.podcastBrowser.reloadList()
-                                    vm.refreshPodcastCloud()
-                                },
-                                queueHeader = {
-                                    PodcastUnifiedQueueBanner(
-                                        cloud = cloud,
-                                        currentPending = currentPending,
-                                        playing = playing,
-                                        onOpenQueue = { showQueueSheet = true },
-                                        onPlayAll = {
-                                            if (phone && currentPending != null) vm.toggle() else vm.playPodcastPendingQueue()
-                                        },
-                                        onRetry = vm::retryPodcastQueueSync,
-                                    )
-                                },
-                            )
-                        }
+                val list: @Composable () -> Unit = {
+                    pageStates.SaveableStateProvider("list") {
+                        PodcastListView(
+                            vm = vm,
+                            listState = subscriptions,
+                            podcasts = podcasts.filter { it.followed },
+                            selectedId = selectedId,
+                            onLibrary = { browsing = true },
+                            librariesEmpty = libraries.isEmpty(),
+                            displayed = displayed.isNotEmpty(),
+                            canAdd = targets.isNotEmpty(),
+                            onFollow = vm::togglePodcastFollow,
+                            onAutoDownload = { autoDownloadPodcast = it },
+                            loading = loading || (sharing.data == null && sharing.error == null),
+                            loadError = sharing.error ?: browser.listError.takeIf { browser.owner == owner },
+                            onSelect = { vm.openPodcast(it.id) },
+                            onExplore = { exploring = true },
+                            onRefreshAll = {
+                                vm.refreshSharing()
+                                vm.podcastBrowser.reloadList()
+                                vm.refreshPodcastCloud()
+                            },
+                            queueHeader = {
+                                PodcastUnifiedQueueBanner(
+                                    cloud = cloud,
+                                    currentPending = currentPending,
+                                    playing = playing,
+                                    onOpenQueue = { showQueueSheet = true },
+                                    onPlayAll = {
+                                        if (phone && currentPending != null) vm.toggle() else vm.playPodcastPendingQueue()
+                                    },
+                                    onRetry = vm::retryPodcastQueueSync,
+                                )
+                            },
+                        )
                     }
                 }
-                if (split) VerticalDivider()
-                if (split || selectedPodcast != null || selectedPublisher != null) {
-                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                        Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-                            if (selectedPodcast != null) {
+                if (split) {
+                    Box(Modifier.width(260.dp).fillMaxHeight()) { list() }
+                    VerticalDivider()
+                }
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    val provider = entryProvider<RadioPane> {
+                        entry(RadioPane.Subscriptions, contentKey = RadioPane.Subscriptions.contentKey) {
+                            if (!split) list()
+                            else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(stringResource(R.string.podcast_select_show), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        entry<RadioPane.Publisher>(clazzContentKey = { it.contentKey }) { entry ->
+                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                                PodcastPublisherPage(vm, entry.publisher, onBack = vm::back, onSelect = { vm.openPodcast(it.id) })
+                            }
+                        }
+                        entry<RadioPane.Show>(clazzContentKey = { it.contentKey }) { (id) ->
+                            val selectedDetail = browser.details[id].takeIf { browser.owner == owner }
+                            val selectedPodcast = selectedDetail?.podcast ?: podcasts.find { it.id == id }
+                                ?: PodcastSummary(id, state.current?.takeIf { it.podcast?.podcastId == id }?.album
+                                    ?: stringResource(R.string.pod_scr_episodes_fallback), feedUrl = "")
+                            val detailLoading = browser.owner != owner || id !in browser.loadedDetails || id in browser.loadingDetails
+                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                                 pageStates.SaveableStateProvider("detail:${selectedPodcast.id}") {
                                     PodcastDetailView(
                                         vm = vm,
@@ -263,34 +268,17 @@ fun PodcastChannelPage(
                                             catch (e: Exception) { vm.notify(friendlyError(e)) }
                                         } },
                                         canEditPublisher = selectedPodcast.canEdit,
-                                        onOpenPublisher = {
-                                            publisherOriginPodcastId = selectedPodcast.id
-                                            selectedPublisherId = it.id
-                                            selectedPublisherName = it.name
-                                            vm.back()
-                                        },
+                                        onOpenPublisher = { radio.open(RadioPane.Publisher(it)) },
                                     )
-                                }
-                            } else if (selectedPublisher != null) {
-                                PodcastPublisherPage(
-                                    vm = vm,
-                                    publisher = selectedPublisher,
-                                    onBack = closePublisher,
-                                    onSelect = {
-                                        if (it.id == publisherOriginPodcastId) {
-                                            selectedPublisherId = null
-                                            publisherOriginPodcastId = null
-                                        }
-                                        vm.openPodcast(it.id)
-                                    },
-                                )
-                            } else {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(stringResource(R.string.podcast_select_show), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
+                    val entries = rememberDecoratedNavEntries(
+                        entries = radio.panes.map(provider),
+                        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                    )
+                    PageDisplay(entries, LocalWaveformMotion.current && playbackMotionAllowed(), foreground, vm::back)
                 }
             }
         }
@@ -340,7 +328,7 @@ fun PodcastChannelPage(
                     .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
                     .widthIn(max = 360.dp)
                     .testTag("podcast-page-notice"),
-                shape = RoundedCornerShape(12.dp),
+                shape = WildStringShapes.card,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -375,11 +363,11 @@ private fun PodcastUnifiedQueueBanner(
             PodcastStatusCard(message, onRetry, stringResource(R.string.podcast_sync_retry), tag = "podcast-sync-error")
         }
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = WildStringShapes.card,
             color = if (phone) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(WildStringShapes.card)
                 .clickable(onClickLabel = stringResource(R.string.pod_scr_open_queue), onClick = onOpenQueue)
                 .testTag("podcast-queue-banner"),
         ) {
@@ -446,7 +434,7 @@ private fun PodcastUnifiedQueueBanner(
                         )
                         if (pendingCount > 0) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = WildStringShapes.compact,
                                 color = MaterialTheme.colorScheme.primaryContainer,
                             ) {
                                 Text(
@@ -473,7 +461,7 @@ private fun PodcastUnifiedQueueBanner(
                     FilledTonalButton(
                         onClick = onPlayAll,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = WildStringShapes.control,
                         modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-banner-play-all")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -484,7 +472,7 @@ private fun PodcastUnifiedQueueBanner(
                     OutlinedButton(
                         onClick = onOpenQueue,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = WildStringShapes.control,
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(stringResource(R.string.pod_scr_manage_btn), fontSize = 12.sp)
@@ -581,7 +569,7 @@ private fun PodcastUnifiedQueueSheet(
         val playAllButton: @Composable () -> Unit = {
             FilledTonalButton(
                 onClick = onPlayAll,
-                shape = RoundedCornerShape(10.dp),
+                shape = WildStringShapes.control,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-play-all-pending"),
             ) {
@@ -657,7 +645,7 @@ private fun PodcastUnifiedQueueSheet(
                             onChoose = { chosenShowId = it }, onBrowse = onBrowse,
                         )
                     } else Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = WildStringShapes.card,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -685,7 +673,7 @@ private fun PodcastUnifiedQueueSheet(
                 if (sortedShows.isEmpty()) {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = WildStringShapes.card,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -717,7 +705,7 @@ private fun PodcastUnifiedQueueSheet(
                         }
                         val isActiveRule = currentAction != "ignore"
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = WildStringShapes.card,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -730,7 +718,7 @@ private fun PodcastUnifiedQueueSheet(
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(WildStringShapes.cover)
                                         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -760,7 +748,7 @@ private fun PodcastUnifiedQueueSheet(
                                     if (isActiveRule) {
                                         FilledTonalButton(
                                             onClick = { menuOpen = true },
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = WildStringShapes.control,
                                             contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
                                             modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
                                         ) {
@@ -770,7 +758,7 @@ private fun PodcastUnifiedQueueSheet(
                                     } else {
                                         OutlinedButton(
                                             onClick = { menuOpen = true },
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = WildStringShapes.control,
                                             contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
                                             modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
                                         ) {
@@ -826,7 +814,7 @@ private fun PodcastUnifiedQueueSheet(
             } else if (widePad) {
                 Box(
                     Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f))
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
                         .pointerInput(Unit) { detectTapGestures { onDismiss() } },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -957,14 +945,14 @@ private fun PodcastQueuePicker(
         var expanded by remember { mutableStateOf(false) }
         Box {
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                modifier = Modifier.fillMaxWidth().clip(WildStringShapes.control)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .then(if (shows.size > 1) Modifier.clickable { expanded = true } else Modifier)
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (show != null) PodcastArtworkImage(vm, show, Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+                if (show != null) PodcastArtworkImage(vm, show, Modifier.size(40.dp).clip(WildStringShapes.cover))
                 Text(show?.title ?: stringResource(R.string.podcast_select_show), Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (shows.size > 1) Icon(Icons.Default.ArrowDropDown, null)
@@ -1017,7 +1005,7 @@ private fun PodcastQueuePicker(
 
 @Composable
 private fun PodcastStatusCard(message: String, onAction: () -> Unit, action: String, tag: String) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().testTag(tag)) {
+    Surface(shape = WildStringShapes.card, color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().testTag(tag)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
             TextButton(onAction) { Text(action) }
@@ -1169,9 +1157,9 @@ private fun PodcastListView(
                 item { queueHeader() }
                 if (phone) item { followsHeader() }
                 if (podcasts.isEmpty() && loading) items(4) {
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Surface(shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SkeletonBlock(Modifier.size(44.dp), RoundedCornerShape(10.dp))
+                            SkeletonBlock(Modifier.size(44.dp))
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SkeletonLine(widthFraction = .7f)
@@ -1223,7 +1211,7 @@ private fun PodcastCardItem(
     var showMenu by remember { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = WildStringShapes.card,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         modifier = modifier.testTag("podcast-show-${podcast.id}").semantics { this.selected = selected }.clickable(onClick = onClick),
     ) {
@@ -1234,7 +1222,7 @@ private fun PodcastCardItem(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(WildStringShapes.cover)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1290,7 +1278,7 @@ private fun PodcastCardItem(
             if (!podcast.followed) {
                 FilledTonalButton(
                     onClick = onFollow,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = WildStringShapes.pill,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
@@ -1494,7 +1482,7 @@ private fun PodcastDetailView(
                             Box(
                                 modifier = Modifier
                                     .size(92.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(WildStringShapes.cover)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1538,7 +1526,7 @@ private fun PodcastDetailView(
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(WildStringSpacing.group))
 
                         // Header actions: primary continue/latest pill paired on one row with the follow/rule pill.
                         val playable = detail?.episodes.orEmpty().map { episode ->
@@ -1637,7 +1625,7 @@ private fun PodcastDetailView(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(WildStringSpacing.group))
 
                     Row(
                         modifier = Modifier
@@ -1759,7 +1747,7 @@ private fun EpisodeQueueAction(
     FilledTonalButton(
         onClick = tactile(onClick),
         enabled = !isActive,
-        shape = RoundedCornerShape(8.dp),
+        shape = WildStringShapes.control,
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = if (isQueued) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
             contentColor = if (isQueued) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1895,7 +1883,7 @@ internal fun EpisodeRowItem(
             .testTag("podcast-episode-${episode.id}")
             .combinedClickable(onClick = { details = true }, onLongClick = { showMenu = true }, onLongClickLabel = stringResource(R.string.pod_scr_episode_actions))
             .padding(horizontal = 16.dp, vertical = 2.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = WildStringShapes.row,
         color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
     ) {
         Column(
@@ -2015,7 +2003,7 @@ internal fun EpisodeRowItem(
             if (episode.positionSeconds > 0 && !episode.completed && episode.durationSeconds > 0) {
                 LinearProgressIndicator(
                     progress = { (episode.positionSeconds.toFloat() / episode.durationSeconds).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(start = 54.dp, top = 8.dp).height(3.dp).testTag("podcast-episode-progress-${episode.id}"),
+                    modifier = Modifier.fillMaxWidth().padding(start = 54.dp, top = 8.dp).height(WildStringSizes.episodeProgress).testTag("podcast-episode-progress-${episode.id}"),
                     color = MaterialTheme.colorScheme.tertiary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     gapSize = 0.dp,

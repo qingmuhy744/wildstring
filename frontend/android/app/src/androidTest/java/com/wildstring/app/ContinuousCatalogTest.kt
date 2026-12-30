@@ -112,8 +112,9 @@ class ContinuousCatalogTest {
     private fun connect(server: MockWebServer): MusicViewModel {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val address = server.url("/").toString()
-        val connection = compose.runOnIdle { vm.settings.quality(0); vm.settings.appearance("light"); vm.settings.songListSize(SongListSize.MEDIUM); vm.connect(address, "listener", "test-password-original", true) }
+        val connection = compose.runOnIdle { vm.settings.quality(0); vm.settings.songListSize(SongListSize.MEDIUM); vm.connect(address, "listener", "test-password-original", true) }
         compose.waitUntil(15_000) { connection.isCompleted && vm.state.value.account?.id == "browse-user" && vm.state.value.server == address && !vm.state.value.loading }
+        compose.runOnIdle { vm.settings.appearance("light") }
         compose.runOnIdle { listOf("tracks", "albums", "artist-tracks", "artist-albums", "album-tracks", "recent").forEach { context -> vm.settings.catalogSort(vm.repository.session.cacheScope(), context, defaultCatalogSort(context)) } }
         return vm
     }
@@ -650,7 +651,7 @@ class ContinuousCatalogTest {
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 compose.onNodeWithTag("album-info-sheet").assertDoesNotExist()
                 assertEquals("album-v", vm.state.value.collectionId)
-                val depth = vm.state.value.navigationDepth
+                val depth = vm.navigation.depth
                 compose.onNodeWithTag("track-action-0").performClick()
                 compose.onNodeWithText(uiString(R.string.track_info)).performScrollTo().performClick()
                 compose.onNodeWithTag("header-album").performScrollTo().performClick()
@@ -658,7 +659,7 @@ class ContinuousCatalogTest {
                 compose.onNodeWithContentDescription(uiString(R.string.back)).performClick()
                 compose.onNodeWithTag("music-sheet-title").assertTextEquals(albumSongs.first().title)
                 compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
-                assertEquals(depth, vm.state.value.navigationDepth)
+                assertEquals(depth, vm.navigation.depth)
                 val beforeRefresh = requests.count { it.startsWith("/api/v1/albums/album-v/tracks?") }
                 compose.onNodeWithTag("catalog-list").performTouchInput { swipeDown(startY = 40f, endY = 650f, durationMillis = 600) }
                 compose.waitUntil(10_000) { requests.count { it.startsWith("/api/v1/albums/album-v/tracks?") } > beforeRefresh && !vm.state.value.loading }
@@ -671,7 +672,7 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("player-album").assertIsDisplayed()
                 val queue = vm.state.value.queue.map { it.entryId }
                 compose.onNodeWithTag("player-album").performClick()
-                compose.waitUntil(10_000) { vm.state.value.navigationDepth == 2 && !vm.state.value.loading }
+                compose.waitUntil(10_000) { vm.navigation.depth == 2 && !vm.state.value.loading }
                 player.assertDoesNotExist()
                 compose.runOnIdle { vm.openArtist(Artist("artist-0", "艺人", 257, null)) }
                 compose.waitUntil(10_000) { vm.state.value.collection == "artists" && !vm.state.value.loading }

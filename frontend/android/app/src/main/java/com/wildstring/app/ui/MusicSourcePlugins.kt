@@ -6,7 +6,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +18,7 @@ import com.google.gson.JsonObject
 import com.wildstring.app.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private data class CandidateQualitySummary(
     val label: String,
@@ -178,7 +178,7 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                     if (q.wordTimed) LyricBadgePill(stringResource(R.string.src_plugin_word_coverage, q.wordCoveragePct))
                     if (q.bilingual) LyricBadgePill(stringResource(R.string.src_plugin_trans_coverage, q.translationCoveragePct))
                 }
-                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = WildStringShapes.row, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!isCurrentTrack) {
@@ -193,7 +193,7 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                                 value = position.toFloat().coerceIn(0f, track.durationMs.toFloat()),
                                 onValueChange = { vm.seek(it.toLong()) },
                                 valueRange = 0f..track.durationMs.toFloat(),
-                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }

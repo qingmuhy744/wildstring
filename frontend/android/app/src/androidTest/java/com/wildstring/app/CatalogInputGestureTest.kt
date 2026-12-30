@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.wildstring.app.data.BrowseGroup
-import com.wildstring.app.ui.ALPHABET_RAIL_FADE_MS
 import com.wildstring.app.ui.ALPHABET_RAIL_IDLE_DELAY_MS
 import com.wildstring.app.ui.AlphabetRail
 import com.wildstring.app.ui.CatalogSearch
@@ -337,7 +336,7 @@ class CatalogInputGestureTest {
         }
         assertTrue("The rail must fade after ${ALPHABET_RAIL_IDLE_DELAY_MS}ms of no interaction", frame < 300)
         compose.onNodeWithTag("alphabet-rail").performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(ALPHABET_RAIL_FADE_MS.toLong())
+        compose.mainClock.advanceTimeByFrame()
         assertEquals(uiString(R.string.alphabet_rail_active), state())
         compose.onNodeWithTag("alphabet-rail").performTouchInput { up() }
     }

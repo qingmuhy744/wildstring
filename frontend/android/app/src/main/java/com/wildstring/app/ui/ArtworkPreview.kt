@@ -20,7 +20,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -98,11 +97,11 @@ import kotlinx.coroutines.withContext
                     catch (error: Exception) { pending = null; message = friendlyError(error) }
                     finally { busy = false }
                 } }, enabled = !busy && pending == null) {
-                    Icon(Icons.Default.Download, stringResource(R.string.art_prev_download), tint = Color.White)
+                    Icon(Icons.Default.Download, stringResource(R.string.art_prev_download), tint = darkColors.onBackground)
                 }
-                IconButton(onClose) { Icon(Icons.Default.Close, stringResource(R.string.art_prev_close), tint = Color.White) }
+                IconButton(onClose) { Icon(Icons.Default.Close, stringResource(R.string.art_prev_close), tint = darkColors.onBackground) }
             }
-            message?.let { Text(it, Modifier.align(Alignment.BottomCenter).padding(20.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium) }
+            message?.let { Text(it, Modifier.align(Alignment.BottomCenter).padding(20.dp), color = darkColors.onBackground, style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,6 +39,8 @@ import com.google.gson.JsonParser
 import com.wildstring.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 @Composable
 internal fun MobileShortcuts(
@@ -70,8 +71,8 @@ internal fun MobileShortcuts(
         entries.forEach { (route, title, icon) ->
             OutlinedButton(
                 onClick = { open(route) },
-                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 54.dp),
-                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = WildStringSizes.shortcut),
+                shape = WildStringShapes.control,
                 border = null,
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface),
                 contentPadding = PaddingValues(vertical = 6.dp, horizontal = 6.dp),
@@ -397,10 +398,8 @@ private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, 
             }
         }
         itemsIndexed(entries, key = { _, entry -> "track-${entry.track.id}" }) { index, item ->
-            val top = if (index == 0) 14.dp else 0.dp
-            val bottom = if (index == entries.lastIndex) 14.dp else 0.dp
             Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("offline-track-${item.track.id}"),
-                shape = RoundedCornerShape(top, top, bottom, bottom), color = panel) {
+                shape = WildStringShapes.groupedRow(first = index == 0, last = index == entries.lastIndex), color = panel) {
                 Column(Modifier.padding(start = 16.dp, end = 8.dp)) {
                     if (index > 0) HorizontalDivider()
                     Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -21,7 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -41,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal data class NotePage(
     val page: Int,
@@ -247,10 +247,10 @@ private fun PdfNotes(
                 if (all.isEmpty() || WindowInsets.ime.getBottom(LocalDensity.current) > 0) return@Column
                 HorizontalDivider()
                 if (thisBookRunning) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(WildStringSpacing.related))
                     val progress = if (bookTask.total > 0) bookTask.processed.toFloat() / bookTask.total else 0f
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(WildStringSpacing.inline))
                     Text(
                         stringResource(R.string.ink_progress, bookTask.processed, bookTask.total),
                         style = MaterialTheme.typography.bodySmall,
@@ -373,7 +373,7 @@ private fun NoteRow(
         ) {
             val image = preview
             if (image != null) Image(image.asImageBitmap(), null, Modifier.fillMaxSize().testTag("pdf-note-image-${note.page}"))
-            else Icon(Icons.Default.EditNote, null, tint = Color.DarkGray)
+            else Icon(Icons.Default.EditNote, null, tint = lightColors.onSurfaceVariant)
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

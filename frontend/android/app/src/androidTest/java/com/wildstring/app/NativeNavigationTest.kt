@@ -282,9 +282,11 @@ class NativeNavigationTest {
                 compose.onNodeWithText("布局测试专辑 17").assertIsDisplayed()
                 repeat(3) { musicTab.performClick() }
                 compose.onNodeWithText("布局测试专辑 01").assertIsDisplayed()
-                capture("native-phone-library-reselected-light.png")
-                compose.runOnIdle { vm.settings.appearance("dark") }
-                capture("native-phone-library-reselected-dark.png")
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
+                    capture("native-phone-library-reselected-$theme.png")
+                }
                 compose.runOnIdle { vm.settings.appearance("light") }
 
                 compose.onNodeWithTag("album-grid").performScrollToIndex(16)
@@ -321,7 +323,7 @@ class NativeNavigationTest {
                 capture("native-tablet-library.png")
                 compose.onNodeWithTag("nav-search").performClick()
                 compose.waitUntil(15_000) { vm.state.value.kind == "discover" && !vm.state.value.loading }
-                assertEquals(0, vm.state.value.navigationDepth)
+                assertEquals(0, vm.navigation.depth)
                 compose.onNodeWithTag("nav-search").performClick()
                 compose.onNodeWithTag("discovery-albums").assertIsDisplayed()
                 capture("native-tablet-discovery-reselected-light.png")
@@ -442,6 +444,9 @@ class NativeNavigationTest {
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
                 compose.onNodeWithTag("mini-player").assertIsDisplayed()
+                val about = compose.onNodeWithTag("setting-category-about").performScrollTo().assertIsDisplayed()
+                val playerTop = compose.onNodeWithTag("mini-player").getUnclippedBoundsInRoot().top
+                assertTrue("Settings must scroll clear of the player", about.getUnclippedBoundsInRoot().bottom <= playerTop)
                 capture("reference-phone-settings-player.png")
                 compose.onNodeWithTag("setting-category-storage").performScrollTo().performClick()
                 compose.onNodeWithTag("setting-audio-cache").performScrollTo().assertIsDisplayed()

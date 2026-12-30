@@ -9,13 +9,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
+import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -63,6 +60,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
+
+private val PdfToolbarHeight = 52.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -237,7 +236,7 @@ internal fun PdfReader(
             controller.systemBarsBehavior = previous
         }
     }
-    BackHandler {
+    BackHandler(enabled = foreground) {
         when {
             placing -> {
                 DiagnosticLog.record("pdf.back", "system_sticky")
@@ -311,7 +310,7 @@ internal fun PdfReader(
                                 },
                                 previousScreen = { if (page > 0) move(page - 1, true) },
                                 discard = { drafts.discard(book.id, document.sha256, page) },
-                                chromeTopInset = if (chromeVisible) 52.dp else 0.dp,
+                                chromeTopInset = if (chromeVisible) PdfToolbarHeight else 0.dp,
                                 closing = closing,
                                 keysEnabled = keysEnabled,
                             ) { delta ->
@@ -320,7 +319,7 @@ internal fun PdfReader(
                             }
                         }
                     }
-                    if (pad && ask == null && !placing && !split) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) 52.dp else 0.dp) { picked -> convertStrokes = picked }
+                    if (pad && ask == null && !placing && !split) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) PdfToolbarHeight else 0.dp) { picked -> convertStrokes = picked }
                 }
 
                 // Overlay top bar preserves exact PDF coordinates and ink positions during chrome toggle.
@@ -331,7 +330,7 @@ internal fun PdfReader(
                     ) {
                         Column {
                             Row(
-                                Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
+                                Modifier.fillMaxWidth().height(PdfToolbarHeight).padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) tools@{
                                 if (placing) {
@@ -728,8 +727,8 @@ internal fun PdfSyncIndicator(
         targetValue = targetTint,
         animationSpec = when {
             !motionAllowed -> snap()
-            visual == PdfSyncVisual.Idle -> tween(450, easing = FastOutSlowInEasing)
-            else -> tween(220, easing = FastOutSlowInEasing)
+            visual == PdfSyncVisual.Idle -> MaterialTheme.motionScheme.slowEffectsSpec()
+            else -> MaterialTheme.motionScheme.defaultEffectsSpec()
         },
         label = "pdf-sync-tint",
     )
@@ -773,11 +772,7 @@ internal fun PdfSyncIndicator(
                 targetState = glyph,
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
-                transitionSpec = {
-                    val spec = tween<Float>(240, easing = FastOutSlowInEasing)
-                    (fadeIn(spec) + scaleIn(spec, initialScale = .88f))
-                        .togetherWith(fadeOut(spec)).using(null)
-                },
+                transitionSpec = { glyphChange() },
                 label = "pdf-sync-glyph",
             ) { drawGlyph(it) }
         }

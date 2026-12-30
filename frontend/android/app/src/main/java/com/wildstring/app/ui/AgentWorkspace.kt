@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,6 +58,9 @@ import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
     listOf(before.text("album_title"), before.getAsJsonArray("artists")?.joinToString(" / ") { it.asString }.orEmpty(),
@@ -282,7 +284,7 @@ internal fun SimpleNotificationsSheet(
             }
         }
         if (valid && state.supported == true && visible.isEmpty() && state.error == null) item { AgentEmpty(when (filter) { "unread" -> stringResource(R.string.agent_ws_empty_notifications_unread); "read" -> stringResource(R.string.agent_ws_empty_notifications_read); else -> stringResource(R.string.agent_ws_empty_notifications_all) }) }
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(WildStringSpacing.section)) }
     }
     confirmRevert?.let { target ->
         DraftRevertConfirmDialog(
@@ -330,7 +332,7 @@ internal fun SimpleNotificationsSheet(
             Text(stringResource(R.string.agent_ws_drafts_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             ActionStatus(action)
         }
-        if (action.busy && drafts.isEmpty()) item { AgentSkeleton(Modifier.height(420.dp)) }
+        if (action.busy && drafts.isEmpty()) item { AgentSkeleton() }
         if (!action.busy && visible.isEmpty() && action.message == null) item { AgentEmpty(when (filter) { "pending" -> stringResource(R.string.agent_ws_empty_drafts_pending); "history" -> stringResource(R.string.agent_ws_empty_drafts_history); else -> stringResource(R.string.agent_ws_empty_drafts_all) }) }
         items(visible, key = { it.text("id") }) { draft ->
             val kindLabel = draftKindLabel(draft.text("kind"))
@@ -1331,7 +1333,7 @@ internal fun catalogGapArtist(content: String): String? {
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = WildStringShapes.row,
                                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                 ) {
                                                     Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1356,7 +1358,7 @@ internal fun catalogGapArtist(content: String): String? {
                                                     SuggestionChip(
                                                         onClick = { fillPrompt(prompt) }, enabled = !action.busy && input.text.isEmpty(),
                                                         label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
-                                                        shape = RoundedCornerShape(12.dp),
+                                                        shape = WildStringShapes.pill,
                                                         colors = SuggestionChipDefaults.suggestionChipColors(
                                                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                                         ),
@@ -1493,12 +1495,13 @@ internal fun catalogGapArtist(content: String): String? {
                 )
             } else if (!allowLocal && connections.size == 1) {
                 Surface(
-                    shape = RoundedCornerShape(if (compact) 14.dp else 8.dp),
+                    shape = if (compact) WildStringShapes.pill else WildStringShapes.row,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    modifier = if (compact) Modifier.fillMaxWidth().height(32.dp) else Modifier.padding(vertical = 4.dp),
+                    modifier = if (compact) Modifier.fillMaxWidth() else Modifier.padding(vertical = 4.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 0.dp else 6.dp).then(if (compact) Modifier.fillMaxHeight() else Modifier),
+                        modifier = Modifier.heightIn(min = if (compact) WildStringSizes.compactChip else 0.dp)
+                            .padding(horizontal = 10.dp, vertical = if (compact) 0.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {

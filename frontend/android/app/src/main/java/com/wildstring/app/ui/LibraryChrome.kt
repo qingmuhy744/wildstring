@@ -5,8 +5,6 @@ import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -22,6 +20,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.searchFieldColors
 
 @Composable internal fun CatalogTopBar(
     state: MusicState,
@@ -127,13 +127,13 @@ import androidx.compose.ui.unit.dp
         input = value
         if (value.composition == null && value.text != query) search(value.text)
     }, modifier = modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 4.dp).testTag("catalog-search"),
-        placeholder = { Text(stringResource(R.string.search_music)) }, singleLine = true, shape = RoundedCornerShape(10.dp),
+        placeholder = { Text(stringResource(R.string.search_music)) }, singleLine = true, shape = WildStringShapes.control,
         leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = {
             if (input.text.isNotEmpty()) IconButton({ input = TextFieldValue(""); search("") }) { Icon(Icons.Default.Close, stringResource(R.string.clear_search)) }
-        }, colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
-            focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant),
+        }, colors = searchFieldColors(
+            container = MaterialTheme.colorScheme.surfaceVariant,
+            focusedContainer = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
             input = input.copy(composition = null)

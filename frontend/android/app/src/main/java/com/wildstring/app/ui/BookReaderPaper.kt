@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import com.wildstring.app.R
 import kotlin.math.roundToInt
+import com.wildstring.app.ui.designsystem.ReaderColors
 
 // Keep colour outside ReaderTypography so changing paper never invalidates pagination.
 internal data class ReaderPaper(val color: Color, val custom: Boolean = false) {
@@ -52,16 +53,15 @@ internal data class ReaderPaper(val color: Color, val custom: Boolean = false) {
 
     companion object {
         private val white = lightColors.background
-        private val night = Color(0xFF222424)
         val presets = mapOf(
             R.string.reader_paper_white to white,
-            R.string.reader_paper_warm to Color(0xFFF5ECD9),
-            R.string.reader_paper_sage to Color(0xFFE2EBE6),
-            R.string.reader_paper_night to night,
+            R.string.reader_paper_warm to ReaderColors.warm,
+            R.string.reader_paper_sage to ReaderColors.sage,
+            R.string.reader_paper_night to ReaderColors.night,
         )
 
         fun load(prefs: SharedPreferences, dark: Boolean): ReaderPaper {
-            val color = Color(if (dark) prefs.getInt("paper_dark", night.toArgb()) else prefs.getInt("paper_light", white.toArgb()))
+            val color = Color(if (dark) prefs.getInt("paper_dark", ReaderColors.night.toArgb()) else prefs.getInt("paper_light", white.toArgb()))
             return ReaderPaper(color, custom = color !in presets.values)
         }
     }
@@ -71,7 +71,7 @@ internal data class ReaderPaper(val color: Color, val custom: Boolean = false) {
 @Composable
 internal fun ReaderPaperPicker(paper: ReaderPaper, prefs: SharedPreferences, change: (ReaderPaper) -> Unit) {
     var sample by remember(paper) {
-        mutableStateOf(if (paper.custom) paper.color else Color(prefs.getInt("paper_custom", 0xFFEDE4D9.toInt())))
+        mutableStateOf(if (paper.custom) paper.color else Color(prefs.getInt("paper_custom", ReaderColors.customPaperDefault.toArgb())))
     }
     val colors = MaterialTheme.colorScheme
     FlowRow(

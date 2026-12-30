@@ -6,7 +6,6 @@ import com.wildstring.app.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
@@ -21,6 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 data class CatalogGapUiData(
     val artist: String,
@@ -57,11 +58,11 @@ fun CatalogGapCard(
     var selectedTab by remember(data) { mutableIntStateOf(if (data.missing.isNotEmpty()) 1 else 0) }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = WildStringShapes.panel,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (data.totalTarget == 0) {
                 Text(stringResource(R.string.gap_card_title, data.artist))
                 Text(stringResource(R.string.gap_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -72,7 +73,7 @@ fun CatalogGapCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = stringResource(R.string.gap_card_title, data.artist),
@@ -80,7 +81,6 @@ fun CatalogGapCard(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = stringResource(R.string.gap_card_subtitle),
                         style = MaterialTheme.typography.bodySmall,
@@ -88,7 +88,7 @@ fun CatalogGapCard(
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = WildStringShapes.row,
                     color = if (data.coveragePercent == 100) SuccessColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
@@ -101,17 +101,13 @@ fun CatalogGapCard(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
             // Progress bar
             LinearProgressIndicator(
                 progress = { data.coveragePercent / 100f },
-                modifier = Modifier.fillMaxWidth().height(6.dp),
+                modifier = Modifier.fillMaxWidth().height(WildStringSizes.taskProgress),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             )
-
-            Spacer(Modifier.height(10.dp))
 
             // Toggle Tabs: Missing vs Collected
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -127,8 +123,6 @@ fun CatalogGapCard(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
-
             // List
             if (selectedTab == 1) {
                 if (data.missing.isEmpty()) {
@@ -137,7 +131,7 @@ fun CatalogGapCard(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         data.missing.forEach { item ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = WildStringShapes.card,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -155,7 +149,7 @@ fun CatalogGapCard(
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = WildStringShapes.badge,
                                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
                                     ) {
                                         Text(
@@ -177,7 +171,7 @@ fun CatalogGapCard(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         data.matched.forEach { item ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = WildStringShapes.card,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth().clickable { onPlayTrack(item.trackId) },
                             ) {

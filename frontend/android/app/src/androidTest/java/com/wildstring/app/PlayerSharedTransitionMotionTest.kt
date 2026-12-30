@@ -111,6 +111,69 @@ class PlayerSharedTransitionMotionTest {
         }
     }
 
+    @Test fun spokenAudioCoverTravelsAndSettlesAndReducedMotionSnaps() {
+        val visible = MutableTransitionState(false)
+        val drag = mutableFloatStateOf(0f)
+        var motion by mutableStateOf(true)
+        compose.setContent {
+            Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("stage")) {
+                PlayerTransitionLayout(visible.targetState, motion, drag, music = false) { base ->
+                    Box(base.fillMaxSize().padding(start = 12.dp, top = 285.dp)) {
+                        Box(Modifier.playerElement("cover").size(44.dp).background(Color.Red))
+                    }
+                    PlayerOverlay(visible, motion) {
+                        Box(Modifier.fillMaxSize().background(Color.Black).padding(start = 12.dp, top = 20.dp)) {
+                            Box(Modifier.playerElement("cover").size(180.dp).background(Color.Red))
+                        }
+                    }
+                }
+            }
+        }
+        val clock = compose.mainClock
+        val stage = compose.onNodeWithTag("stage")
+        compose.waitForIdle()
+        clock.autoAdvance = false
+        try {
+            var previous: android.graphics.Bitmap? = null
+            val changed = mutableListOf<Int>()
+            fun frame(): Pair<Float, Float> {
+                clock.advanceTimeByFrame()
+                val image = stage.captureToImage().asAndroidBitmap()
+                changed += if (previous?.sameAs(image) == true) 0 else 1
+                previous = image
+                val column = IntArray(image.height)
+                image.getPixels(column, 0, 1, image.width / 10, 0, 1, image.height)
+                val top = column.indexOfFirst { android.graphics.Color.red(it) > 100 }
+                val bottom = column.indexOfLast { android.graphics.Color.red(it) > 100 }
+                assertTrue("Cover disappeared", top >= 0)
+                return top.toFloat() to bottom.toFloat()
+            }
+            fun travel(open: Boolean, start: Pair<Float, Float>): Pair<Float, Float> {
+                visible.targetState = open
+                val frames = listOf(start) + List(26) { frame() }
+                for ((name, edge) in listOf("top" to frames.map { it.first }, "bottom" to frames.map { it.second })) {
+                    assertTrue("$name never moved: $edge", edge.max() - edge.min() > MotionAssertions.MIN_TRAVEL_PX)
+                    val issues = MotionAssertions.continuousCurve(name, edge) +
+                        MotionAssertions.landsAndStays(name, frames.indices.map { it * 16 }, edge, changed.takeLast(frames.size))
+                    assertTrue("$issues $edge", issues.isEmpty())
+                }
+                val issues = MotionAssertions.resizeTogether("cover", frames.map { it.first }, frames.map { it.second })
+                assertTrue("$issues $frames", issues.isEmpty())
+                return frames.last()
+            }
+            val mini = frame()
+            val full = travel(true, mini)
+            assertEquals(mini, travel(false, full))
+            motion = false
+            visible.targetState = true
+            assertEquals(full, frame())
+            visible.targetState = false
+            assertEquals(mini, frame())
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+
     @Test fun bothEdgesTravelAndSettleAndReducedMotionSnaps() {
         var expanded by mutableStateOf(false)
         val drag = mutableFloatStateOf(0f)

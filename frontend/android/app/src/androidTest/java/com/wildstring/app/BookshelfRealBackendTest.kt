@@ -48,6 +48,12 @@ import org.junit.Test
 class BookshelfRealBackendTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun waitForTheme(theme: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
+        // System UI renders the status icons separately from the app surface.
+        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 5_000)
+    }
+
     private fun capture(name: String, frameReady: (Bitmap) -> Boolean = { true }) {
         compose.waitForIdle()
         val run = InstrumentationRegistry.getInstrumentation()
@@ -196,7 +202,7 @@ class BookshelfRealBackendTest {
         compose.onNodeWithText("Chapter 2 — The Door").assertIsDisplayed()
         capture("book-detail-light.png")
         compose.runOnIdle { vm.settings.appearance("dark") }
-        compose.waitForIdle()
+        waitForTheme("dark")
         capture("book-detail-dark.png")
         compose.runOnIdle { vm.settings.appearance("light") }
         compose.waitForIdle()
@@ -465,7 +471,7 @@ class BookshelfRealBackendTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("book-card-resume-$bookId").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-resume-cta").assertDoesNotExist()
         compose.runOnIdle { vm.settings.appearance("light") }
-        compose.waitForIdle()
+        waitForTheme("light")
         capture("bookshelf-in-progress-light.png")
         compose.onAllNodes(book).onFirst().performClick()
         compose.onNodeWithTag("book-progress-actions").apply { if (!isDisplayed()) performScrollTo() }.performClick()
@@ -1389,6 +1395,7 @@ class BookshelfRealBackendTest {
             compose.onNode(listContents and hasText(uiString(R.string.books_locate_chapter))).performClick()
             capture("book-grouped-player-light.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
+            waitForTheme("dark")
             capture("book-grouped-player-dark.png") { frame ->
                 // Wait for the sheet itself, not just the underlying player, to draw its dark surface.
                 android.graphics.Color.red(frame.getPixel(frame.width * 3 / 4, frame.height / 2)) < 96

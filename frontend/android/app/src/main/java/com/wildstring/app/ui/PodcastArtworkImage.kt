@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.wildstring.app.data.PodcastSummary
+import com.wildstring.app.ui.designsystem.WildStringMotion
 
 @Composable
 internal fun PodcastArtworkImage(vm: MusicViewModel, podcast: PodcastSummary, modifier: Modifier) {
@@ -32,7 +33,7 @@ internal fun PodcastArtworkImage(vm: MusicViewModel, podcast: PodcastSummary, mo
             model = ImageRequest.Builder(LocalContext.current)
                 .data(artwork)
                 .memoryCacheKey("$profile:podcast:${podcast.id}:${podcast.coverUrl}")
-                .crossfade(true).build(),
+                .crossfade(WildStringMotion.artworkFadeMillis).build(),
             imageLoader = vm.imageLoader,
             contentDescription = podcast.title,
             contentScale = ContentScale.Crop,

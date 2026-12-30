@@ -4,7 +4,7 @@ package com.wildstring.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,6 +34,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,18 +69,21 @@ import com.wildstring.app.data.filterAudioChapters
 import com.wildstring.app.data.audioTimeRemaining
 import com.wildstring.app.data.BookTimeline
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.searchFieldColors
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable
 internal fun BookCoverThumb(
     vm: MusicViewModel,
     book: BookSummary,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 8.dp,
+    shape: Shape = WildStringShapes.cover,
     monogramSize: TextUnit = 20.sp,
     cacheRevision: Int = 0,
 ) {
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    val shape = RoundedCornerShape(cornerRadius)
     val placeholderBg = MaterialTheme.colorScheme.surfaceVariant
     val monogramColor = MaterialTheme.colorScheme.onSurfaceVariant
     val monogram = book.title.trim().firstOrNull()?.uppercase() ?: "B"
@@ -114,7 +117,7 @@ internal fun BookCoverThumb(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(url)
                     .memoryCacheKey("${profile.orEmpty()}:${book.id}:cover:$cacheRevision")
-                    .crossfade(160)
+                    .crossfade(WildStringMotion.artworkFadeMillis)
                     .build(),
                 imageLoader = vm.imageLoader,
                 contentDescription = book.title,
@@ -256,7 +259,7 @@ internal fun BookAudioPlayerScreen(
             if (wide) Box(Modifier.weight(1.25f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Surface(
                     Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("book-player-chapters-pane"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = WildStringShapes.panel,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -292,7 +295,7 @@ internal fun BookAudioPlayerScreen(
                 BookPlayerChapters(vm, bookState, chapterSearch, Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     onChaptersSheetChange(false)
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(WildStringSpacing.section))
             }
         }
     }
@@ -361,16 +364,16 @@ private fun ColumnScope.BookPlayerCover(
     BookCoverThumb(
         vm = vm,
         book = book,
-        modifier = Modifier.height(coverHeight).aspectRatio(.72f).testTag("book-player-cover"),
+        modifier = Modifier.playerElement("book-cover").height(coverHeight).aspectRatio(.72f).testTag("book-player-cover"),
         monogramSize = 42.sp,
     )
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(WildStringSizes.coverTitleGap))
     Column(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(WildStringShapes.row)
             .clickable(onClick = tactile { onOpenBook(book.id) })
             .testTag("book-player-open-detail"),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(WildStringSizes.titleCreditGap, Alignment.CenterVertically),
     ) {
         Text(
             book.title,
@@ -410,14 +413,14 @@ private fun ColumnScope.BookPlayerTransport(
     } else false
 
     BookSeekSection(vm, bookState)
-    if (!compact) Spacer(Modifier.height(8.dp))
+    if (!compact) Spacer(Modifier.height(WildStringSpacing.related))
     BookPlayerActions(
         bookState = bookState,
         onSpeed = vm.bookPlayback::setSpeed,
         onSeriesAutoplay = vm.bookPlayback::setSeriesAutoplay,
         onOpenChapters = onOpenChapters,
     )
-    if (!compact) Spacer(Modifier.height(8.dp))
+    if (!compact) Spacer(Modifier.height(WildStringSpacing.related))
 
     val playbackState = stringResource(when {
         bookState.loading || bookState.buffering || waitingForSpeaker -> R.string.playback_buffering
@@ -479,7 +482,7 @@ private fun ColumnScope.BookPlayerTransport(
                 if (!motionAllowed) {
                     playPauseIcon(bookState.playing)
                 } else {
-                    Crossfade(bookState.playing, animationSpec = tween(130), label = "book-play-pause", content = playPauseIcon)
+                    Crossfade(bookState.playing, animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(), label = "book-play-pause", content = playPauseIcon)
                 }
             }
         }
@@ -509,7 +512,7 @@ private fun ColumnScope.BookPlayerTransport(
                 .fillMaxWidth()
                 .padding(top = 10.dp)
                 .testTag("book-audio-sync-conflict"),
-            shape = RoundedCornerShape(12.dp),
+            shape = WildStringShapes.card,
             color = MaterialTheme.colorScheme.errorContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
         ) {
@@ -757,16 +760,16 @@ internal fun BookTabs(labels: List<String>, tab: Int, onSelect: (Int) -> Unit, m
             }
         }
         Spacer(Modifier.matchParentSize().padding(vertical = 4.dp)
-            .background(colors.onSurface.copy(alpha = .08f), RoundedCornerShape(20.dp)))
+            .background(colors.onSurface.copy(alpha = .08f), WildStringShapes.pill))
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min).selectableGroup()) {
             labels.forEachIndexed { i, label ->
                 val active = tab == i
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp))
+                    Modifier.weight(1f).fillMaxHeight().clip(WildStringShapes.pill)
                         .selectable(active, role = Role.Tab) { onSelect(i) }
                         .testTag("book-tab-$i")
                         .padding(horizontal = 3.dp, vertical = 7.dp)
-                        .background(if (active) highlight else Color.Transparent, RoundedCornerShape(17.dp))
+                        .background(if (active) highlight else Color.Transparent, WildStringShapes.pill)
                         .padding(horizontal = 3.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -877,13 +880,8 @@ internal fun BookPlayerChapterList(
                         }
                     }
                 } else null,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                ),
+                shape = WildStringShapes.control,
+                colors = searchFieldColors(border = MaterialTheme.colorScheme.outlineVariant),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 onKeyboardAction = { focus.clearFocus() },
                 modifier = Modifier.fillMaxWidth().focusRequester(requester),
@@ -965,7 +963,7 @@ internal fun BookPlayerChapterList(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(WildStringShapes.row)
                         .background(if (current) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
                         .semantics { selected = current }
                         .clickable(onClick = tactile(TactileKind.Select) {

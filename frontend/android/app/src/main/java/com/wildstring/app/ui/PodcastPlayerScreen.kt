@@ -4,18 +4,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandIn
-import androidx.compose.animation.shrinkOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -25,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
@@ -60,8 +53,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +62,10 @@ import com.wildstring.app.data.PodcastEpisode
 import kotlin.math.roundToInt
 import com.wildstring.app.data.friendlyError
 import kotlinx.coroutines.CancellationException
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringMotion
+import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 private enum class PodcastPage { Cover, Notes, Transcript }
 
@@ -220,7 +215,7 @@ internal fun PodcastPlayerScreen(
                             .fillMaxHeight()
                             .then(if (wide) Modifier.widthIn(max = 760.dp).fillMaxWidth() else Modifier.fillMaxWidth())
                             .testTag("podcast-article-surface"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = WildStringShapes.panel,
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
                         Column(Modifier.fillMaxSize()) {
@@ -302,14 +297,15 @@ internal fun PodcastPlayerScreen(
                             track.album ?: track.title,
                             Modifier
                                 .weight(1f, fill = false)
+                                .playerElement("cover")
                                 .aspectRatio(1f)
-                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clip(WildStringShapes.cover)
                                 .combinedClickable(
                                     onClick = tactile { page = PodcastPage.Notes },
                                     onLongClick = { preview = true },
                                 ),
                         )
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(WildStringSizes.coverTitleGap))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f)) {
@@ -321,7 +317,7 @@ internal fun PodcastPlayerScreen(
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(WildStringSizes.titleCreditGap))
                                 val showName = track.album?.takeIf { it.isNotBlank() }
                                 val authorName = track.artist.takeIf { it.isNotBlank() && it != track.album }
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -364,25 +360,22 @@ internal fun PodcastPlayerScreen(
                 }
             }
             val content: @Composable (Modifier) -> Unit = { modifier ->
-                val ms = if (motionAllowed) 240 else 0
-                // Same duration and curve as the control bar so both areas settle together.
-                val curve = FastOutSlowInEasing
                 // Both panes fill one fixed slot, so its edges are decided by the layout alone. The
                 // control bar animates its own height; a container that also animated its size
                 // trailed that change and dragged the reading surface up and down.
                 Box(modifier.testTag("podcast-view-slot")) {
                     PodcastSwitchPane(
-                        visible = !article,
+                        motion = motionAllowed, visible = !article,
                         zIndex = if (article) 0f else 1f,
-                        enter = fadeIn(tween(ms, ms / 4, curve)) + scaleIn(tween(ms, ms / 4, curve), initialScale = .96f),
-                        exit = fadeOut(tween(ms * 2 / 3, easing = curve)) + scaleOut(tween(ms, easing = curve), targetScale = .98f),
+                        enter = fadeIn(WildStringMotion.readingPaneEnter) + scaleIn(WildStringMotion.readingPaneEnter, initialScale = .96f),
+                        exit = fadeOut(WildStringMotion.stage) + scaleOut(WildStringMotion.stage, targetScale = .98f),
                         content = coverPane,
                     )
                     PodcastSwitchPane(
-                        visible = article,
+                        motion = motionAllowed, visible = article,
                         zIndex = if (article) 1f else 0f,
-                        enter = fadeIn(tween(ms, ms / 4, curve)),
-                        exit = fadeOut(tween(ms * 2 / 3, easing = curve)),
+                        enter = fadeIn(WildStringMotion.readingPaneEnter),
+                        exit = fadeOut(WildStringMotion.stage),
                         content = articlePane,
                     )
                 }
@@ -422,13 +415,15 @@ internal fun PodcastPlayerScreen(
 /** One layer of the Cover/Article switch; the incoming layer is drawn above the outgoing one. */
 @Composable
 private fun PodcastSwitchPane(
+    motion: Boolean,
     visible: Boolean,
     zIndex: Float,
     enter: EnterTransition,
     exit: ExitTransition,
     content: @Composable () -> Unit,
 ) {
-    AnimatedVisibility(visible, Modifier.zIndex(zIndex), enter, exit) { content() }
+    if (motion) AnimatedVisibility(visible, Modifier.zIndex(zIndex), enter, exit) { content() }
+    else if (visible) content()
 }
 
 private class PresenceData(val presence: Float) : androidx.compose.ui.layout.ParentDataModifier {
@@ -440,13 +435,14 @@ private class PresenceData(val presence: Float) : androidx.compose.ui.layout.Par
  * width, the gap in front of it and its opacity all follow the same value, and its content is
  * clipped to the width it currently occupies.
  */
-private fun Modifier.presence(value: Float): Modifier {
+private fun Modifier.presence(value: Float, shrinkHeight: Boolean = false): Modifier {
     val shown = value.coerceIn(0f, 1f)
     return this
         .layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
             val width = (placeable.width * shown).roundToInt()
-            layout(width, placeable.height) { placeable.placeRelative((width - placeable.width) / 2, 0) }
+            val height = if (shrinkHeight) (placeable.height * shown).roundToInt() else placeable.height
+            layout(width, height) { placeable.placeRelative((width - placeable.width) / 2, (height - placeable.height) / 2) }
         }
         .clipToBounds()
         .alpha(shown)
@@ -499,7 +495,7 @@ private fun PodcastShowName(
         modifier = modifier
             .then(
                 if (open != null && name.isNotBlank()) Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(WildStringShapes.inlineLink)
                     .clickable(role = Role.Button, onClickLabel = label, onClick = open)
                     .padding(vertical = 2.dp)
                 else Modifier
@@ -573,7 +569,7 @@ private fun PodcastReadingHeader(
         Box(Modifier.background(colors.onSurface.copy(alpha = .07f), CircleShape).padding(horizontal = 4.dp)) {
             val target = if (transcript) 1f else 0f
             val position = if (motionAllowed) animateFloatAsState(
-                target, tween(240, easing = FastOutSlowInEasing), label = "podcast-reading-tab",
+                target, WildStringMotion.stage, label = "podcast-reading-tab",
             ) else null
             // Only the inset highlight moves. The row owns both touch targets and sizes to its longest label.
             Spacer(
@@ -738,10 +734,6 @@ private fun PodcastPlayerControls(
         state.playing -> R.string.playback_playing
         else -> R.string.playback_paused
     })
-    val ms = if (motionAllowed) 240 else 0
-    val fade = tween<Float>(ms, easing = FastOutSlowInEasing)
-    val dpSpec = tween<Dp>(ms, easing = FastOutSlowInEasing)
-    val sizeSpec = tween<IntSize>(ms, easing = FastOutSlowInEasing)
     var moreMenu by remember { mutableStateOf(false) }
     val podcastId = state.current?.podcast?.podcastId
     var gainDialog by remember(podcastId, state.serverSelection) { mutableStateOf(false) }
@@ -811,24 +803,23 @@ private fun PodcastPlayerControls(
         confirmButton = { TextButton(tactile { gainDialog = false }) { Text(stringResource(R.string.done)) } },
         dismissButton = { TextButton(tactile { vm.settings.podcastGainDb(podcastId, 0) }, enabled = gainDb != 0) { Text(stringResource(R.string.gain_panel_reset)) } },
     )
-    val sideIcon by animateDpAsState(if (compact) 24.dp else 28.dp, dpSpec, label = "podcast-side-icon")
-    val skipArrow by animateDpAsState(if (compact) 16.dp else 18.dp, dpSpec, label = "podcast-skip-icon")
-    val playButton by animateDpAsState(if (compact) 48.dp else 64.dp, dpSpec, label = "podcast-play-size")
-    val playIcon by animateDpAsState(if (compact) 26.dp else 34.dp, dpSpec, label = "podcast-play-icon")
-    val rowGap by animateDpAsState(if (compact) 0.dp else 8.dp, dpSpec, label = "podcast-row-gap")
-    val sideShown by animateFloatAsState(if (compact) 0f else 1f, fade, label = "podcast-side-controls")
-    val moreShown by animateFloatAsState(if (compact) 1f else 0f, fade, label = "podcast-more-control")
+    // One value drives both control rows. In reduced motion, the final geometry is
+    // measured immediately, with no outgoing row retained for a disposal frame.
+    val target = if (compact) 0f else 1f
+    val sideShown = if (motionAllowed) {
+        animateFloatAsState(target, WildStringMotion.stage, label = "podcast-controls").value
+    } else target
+    val moreShown = 1f - sideShown
+    val sideIcon = 24.dp + 4.dp * sideShown
+    val skipArrow = 16.dp + 2.dp * sideShown
+    val playButton = 48.dp + 16.dp * sideShown
+    val playIcon = 26.dp + 8.dp * sideShown
+    val rowGap = 8.dp * sideShown
     run {
         Column(modifier.fillMaxWidth().testTag(if (compact) "podcast-controls-compact" else "podcast-controls-full")) {
             PodcastSeekSection(vm, duration, cast.activeState?.positionMs, cast.isCasting) {
-                // Size both axes with the same curve as everything else in the control area: the
-                // 48dp "more" button would otherwise keep this row tall until the exit finishes
-                // and then drop it in one frame, taking the reading surface with it.
-                AnimatedVisibility(
-                    !compact,
-                    enter = fadeIn(fade) + expandIn(sizeSpec, Alignment.Center) { IntSize(0, 0) },
-                    exit = fadeOut(fade) + shrinkOut(sizeSpec, Alignment.Center) { IntSize(0, 0) },
-                ) { Row(
+                if (sideShown > 0f) Row(
+                    modifier = Modifier.presence(sideShown, shrinkHeight = true),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -871,7 +862,7 @@ private fun PodcastPlayerControls(
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.pod_player_queue_label))
                     }
                     moreButton()
-                } }
+                }
             }
             PresenceRow(Modifier.fillMaxWidth().padding(top = rowGap)) {
                 // Items that come and go carry a 0..1 presence on the shared 240ms curve, and the row
@@ -925,10 +916,7 @@ private fun PodcastPlayerControls(
                             targetState = iconState,
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
-                            transitionSpec = {
-                                (fadeIn(fade) + scaleIn(fade, initialScale = .88f))
-                                    .togetherWith(fadeOut(fade)).using(null)
-                            },
+                            transitionSpec = { glyphChange() },
                             label = "podcast-transport-icon",
                         ) { glyph(it) }
                     }
@@ -953,7 +941,7 @@ private fun PodcastPlayerControls(
                 }
             }
             if (progressConflict || progressMessage != null) {
-                Surface(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("podcast-progress-notice"), shape = RoundedCornerShape(12.dp),
+                Surface(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("podcast-progress-notice"), shape = WildStringShapes.card,
                     color = MaterialTheme.colorScheme.surfaceVariant) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (progressConflict) stringResource(R.string.pod_prog_conflict_resolution_notice) else progressMessage.orEmpty(),
@@ -965,7 +953,7 @@ private fun PodcastPlayerControls(
             state.playbackError?.let { message ->
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = WildStringShapes.card,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
                 ) {
                     Row(

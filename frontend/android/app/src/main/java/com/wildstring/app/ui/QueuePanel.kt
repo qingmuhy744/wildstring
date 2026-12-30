@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -75,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
 
 internal class QueuePlayback(val playing: Boolean, val waiting: Boolean, val toggle: () -> Unit)
 
@@ -212,7 +212,7 @@ internal fun PodcastQueuePanel(
                     )
                     cloud.autoPreview.forEach { item ->
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = WildStringShapes.row,
                             color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         ) {
@@ -225,7 +225,7 @@ internal fun PodcastQueuePanel(
                                 FilledTonalButton(
                                     onClick = { feedback(TactileKind.Tap); vm.addPodcastEpisodeToQueue(item.episode, item.summary, next = false) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = WildStringShapes.control,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) { Text(stringResource(R.string.q_panel_add_to_queue), style = MaterialTheme.typography.labelMedium) }
                             }
@@ -382,14 +382,14 @@ internal fun PodcastQueueRows(
                         .graphicsLayer {
                             translationY = if (active) drag.top - (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.episodeId }?.offset ?: 0) else 0f
                             shadowElevation = if (active) elevation else 0f
-                            shape = RoundedCornerShape(12.dp)
+                            shape = WildStringShapes.row
                             clip = false
                         },
                     enableDismissFromStartToEnd = false,
                     enableDismissFromEndToStart = canSwipe,
                     gesturesEnabled = canSwipe,
                     backgroundContent = {
-                        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                        Box(Modifier.fillMaxSize().clip(WildStringShapes.row).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
                             Text(stringResource(R.string.queue_remove), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
@@ -669,7 +669,7 @@ internal fun QueueList(
                     .graphicsLayer {
                         translationY = if (active) drag.top - (list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.entryId }?.offset ?: 0) else 0f
                         shadowElevation = if (active) elevation else 0f
-                        shape = RoundedCornerShape(12.dp)
+                        shape = WildStringShapes.row
                         clip = false
                     }
                 val body = @Composable {
@@ -730,7 +730,7 @@ internal fun QueueList(
                         onDismiss = onDismiss,
                         backgroundContent = {
                             Box(
-                                Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
+                                Modifier.fillMaxSize().clip(WildStringShapes.row)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                     .padding(horizontal = 20.dp),
                                 contentAlignment = Alignment.CenterEnd,
@@ -798,7 +798,7 @@ private fun QueueChromeRow(
     Column {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(if (flat) 10.dp else 12.dp))
+            .clip(WildStringShapes.row)
             .background(rowFill)
             .semantics { selected = current }
             .testTag(rowTag),
@@ -890,7 +890,7 @@ private fun QueueChromeRow(
 @Composable
 internal fun PodcastQueueFullNote(modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = WildStringShapes.card,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth().testTag("podcast-queue-full"),
     ) {

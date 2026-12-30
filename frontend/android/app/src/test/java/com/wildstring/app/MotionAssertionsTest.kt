@@ -55,6 +55,14 @@ class MotionAssertionsTest {
         assertTrue(MotionAssertions.movesTogether("panel", trailing.first, trailing.second).isNotEmpty())
     }
 
+    @Test fun aResizingCoverCannotLagOnOneEdge() {
+        val top = ease(748f, -695f)
+        val bottom = ease(864f, -340f)
+        assertTrue(MotionAssertions.resizeTogether("cover", top, bottom).isEmpty())
+        val lagging = listOf(bottom.first()) + bottom.dropLast(2) + bottom.last()
+        assertTrue(MotionAssertions.resizeTogether("cover", top, lagging).isNotEmpty())
+    }
+
     @Test fun anEdgeThatShouldStayPutIsHeldToIt() {
         assertEquals(emptyList<String>(), MotionAssertions.staysPut("top edge", List(10) { 215f }))
         assertTrue(MotionAssertions.staysPut("top edge", listOf(215f, 219f, 232f, 222f, 215f)).isNotEmpty())

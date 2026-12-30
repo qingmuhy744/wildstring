@@ -5,13 +5,12 @@ package com.wildstring.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -37,6 +36,8 @@ import com.wildstring.app.R
 import com.wildstring.app.data.Playlist
 import com.wildstring.app.data.Track
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal data class SongActionTarget(val track: Track, val fromPlayer: Boolean, val phoneLyrics: Boolean? = null)
 
@@ -182,12 +183,12 @@ internal fun SongActionsSheet(
                 QuickAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, motion) { queue(true) }
                 QuickAction(likeLabel, likeIcon, motion, selected = loved, enabled = track.id !in state.pendingFavorites) { vm.favorite(track) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(WildStringSpacing.related))
             SongGridRow {
                 QuickAction(stringResource(R.string.queue_add), Icons.AutoMirrored.Filled.QueueMusic, motion) { queue(false) }
                 QuickAction(stringResource(download.label), download.icon, motion, tag = save, enabled = download.enabled) { vm.download(listOf(track)) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(WildStringSpacing.related))
             SongGridRow {
                 ActionCell(stringResource(R.string.open_album), Icons.Default.Album, navigate = true, onClick = onAlbum)
                 if (artists.isNotEmpty()) {
@@ -223,8 +224,8 @@ internal fun SongActionsSheet(
                 }
             }
             if (canEdit) {
-                Spacer(Modifier.height(8.dp))
-                SongGridRow(Modifier.background(colors.surfaceContainerHighest, RoundedCornerShape(16.dp))) {
+                Spacer(Modifier.height(WildStringSpacing.related))
+                SongGridRow(Modifier.background(colors.surfaceContainerHighest, WildStringShapes.panel)) {
                     ActionCell(stringResource(R.string.track_edit), Icons.Default.Edit) { onFeature("metadata") }
                     ActionCell(stringResource(R.string.lyrics_edit_timing), Icons.Default.Lyrics) { onFeature("lyrics") }
                 }
@@ -254,7 +255,7 @@ private fun RowScope.SongShortcut(
     label: Int, icon: ImageVector, tag: String = stringResource(label), enabled: Boolean = true, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)).testTag("song-action-$tag")
+    Column(Modifier.weight(1f).fillMaxHeight().clip(WildStringShapes.control).testTag("song-action-$tag")
         .clickable(enabled = enabled, role = Role.Button, onClick = tactile(onClick)).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val tint = if (enabled) colors.onSurface else colors.onSurfaceVariant
@@ -283,13 +284,13 @@ internal fun RowScope.QuickAction(
     val colors = MaterialTheme.colorScheme
     // Animate the full unit interval so spring settling never rounds away part of the small scale change.
     val depth = if (motion) animateFloatAsState(if (pressed) 1f else 0f,
-        MaterialTheme.motionScheme.fastSpatialSpec(), label = "key-press").value else 0f
+        MaterialTheme.motionScheme.fastSpatialSpec(), label = "key-press") else null
     val fill = if (pressed) lerp(colors.surfaceContainerHighest, colors.onSurface, .08f) else colors.surfaceContainerHighest
     Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 56.dp).testTag("song-action-$tag")
         .semantics { if (selected != null) this.selected = selected }
         .clickable(interactions, indication = null, enabled = enabled, role = Role.Button, onClick = tactile(onClick))) {
-        Row(Modifier.fillMaxSize().graphicsLayer { scaleX = 1f - .03f * depth; scaleY = scaleX }
-            .testTag("song-key-$tag").background(fill, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        Row(Modifier.fillMaxSize().graphicsLayer { scaleX = 1f - .03f * (depth?.value ?: 0f); scaleY = scaleX }
+            .testTag("song-key-$tag").background(fill, WildStringShapes.panel).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, null, Modifier.size(22.dp), tint = if (selected == true) colors.primary else colors.onSurface)
             Text(label, style = MaterialTheme.typography.titleSmall)
@@ -302,7 +303,7 @@ private fun RowScope.ActionCell(
     label: String, icon: ImageVector, navigate: Boolean = false, tag: String = label, compact: Boolean = false, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+    val modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(WildStringShapes.control)
         .testTag("song-action-$tag").clickable(role = Role.Button, onClick = tactile(onClick))
     if (compact) {
         Column(modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -348,10 +349,12 @@ internal fun SongActionPages(
         }
     }
     if (motion) {
+        val slideSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+        val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         AnimatedContent(submenu, transitionSpec = {
             val direction = if (targetState != null) 1 else -1
-            ((slideInHorizontally(tween(200)) { direction * it / 6 } + fadeIn(tween(200))) togetherWith
-                (slideOutHorizontally(tween(200)) { -direction * it / 6 } + fadeOut(tween(200)))).using(null)
+            ((slideInHorizontally(slideSpec) { direction * it / 6 } + fadeIn(fadeSpec)) togetherWith
+                (slideOutHorizontally(slideSpec) { -direction * it / 6 } + fadeOut(fadeSpec))).using(null)
         }, label = "song-submenu") { page(it) }
     } else page(submenu)
 }

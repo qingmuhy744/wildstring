@@ -300,24 +300,30 @@ class PodcastTabTransitionTest {
         assertTrue(problems.joinToString("\n") + "\n" + table(frames), problems.isEmpty())
     }
 
-    @Test fun switchingWithAnimationsOffLandsImmediately() = withPlayer(animations = false) {
+    private fun assertImmediateSwitch() {
         compose.onNodeWithTag("podcast-cover-tab").performClick()
         compose.onNodeWithTag("podcast-controls-full").assertIsDisplayed()
         compose.waitForIdle()
-        val frames = switchTo("podcast-article-tab", 12)
-        val final = frames.last()
-        val intermediate = frames.drop(3).filter { abs(it.bottom - final.bottom) > 1f || abs(it.top - final.top) > 1f }
-        assertTrue("With animations off the layout must land at once\n" + table(frames), intermediate.isEmpty())
+        for (tab in listOf("podcast-article-tab", "podcast-cover-tab")) {
+            val frames = switchTo(tab, 12)
+            assertEquals("Missing a frame\n" + table(frames), 12, frames.size)
+            val issues = buildList {
+                addAll(MotionAssertions.staysPut("top", frames.map { it.top }, 0f))
+                addAll(MotionAssertions.staysPut("bottom", frames.map { it.bottom }, 0f))
+                addAll(MotionAssertions.staysPut("controls", frames.map { it.controlsTop }, 0f))
+                steadyButtons.forEachIndexed { index, name ->
+                    addAll(MotionAssertions.staysPut(name, frames.map { it.buttonsLeft[index] }, 0f))
+                }
+            }
+            assertTrue("$issues\n" + table(frames), issues.isEmpty())
+            compose.onNodeWithTag(tab).assertIsSelected()
+        }
     }
 
+    @Test fun switchingWithAnimationsOffLandsImmediately() = withPlayer(animations = false) { assertImmediateSwitch() }
+
     @Test fun switchingWithSystemReducedMotionLandsImmediately() = withPlayer(animations = true, systemScale = "0.0") {
-        compose.onNodeWithTag("podcast-cover-tab").performClick()
-        compose.onNodeWithTag("podcast-controls-full").assertIsDisplayed()
-        compose.waitForIdle()
-        val frames = switchTo("podcast-article-tab", 12)
-        val final = frames.last()
-        val intermediate = frames.drop(3).filter { abs(it.bottom - final.bottom) > 1f || abs(it.top - final.top) > 1f }
-        assertTrue("With system reduced motion the layout must land at once\n" + table(frames), intermediate.isEmpty())
+        assertImmediateSwitch()
     }
 
     private fun capture(name: String) {
