@@ -331,6 +331,8 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - Unified results view displaying interactive Track cards, Album grid cards (`148px` cover + `10px` card frame), and Artist horizontal cards (`48×48` circular avatar + album/track counts + chevron).
 
 ### 6.5 AI Music Assistant (`音乐助手`)
+- Web 独立助手页与页面共用背景，加载和就绪时均保留可访问的页面名称，省去大标题和工作区外框。宽窗用一条细竖线分隔历史与消息。最近对话、新对话、模型、更多操作、刷新和通知在同一行居中对齐。窄窗可以收起历史，首次在 640px 及以下打开时默认收起。
+- 消息保留左侧标记、简短署名和时间。独立助手的输入区用柔和底色和轻阴影区分正文与常驻播放器，聚焦时显示轮廓。输入区圆角 22px，内边距 8px，发送按钮按嵌套圆角规则处理。阅读器内的对话沿用阅读面板布局。
 - Conversational interface grounded in real library track IDs.
 - Supports model connection selector, natural-language queries ("找几首适合雨天夜晚听的器乐"), inline playable track cards with one-click `播放全部` or `保存为歌单`, and graceful degradation when AI connections are offline.
 
