@@ -132,7 +132,7 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
             .message("Fixture").body(gson.toJson(data).toResponseBody("application/json".toMediaType())).build()
     }.build()
 
-    fun createViewModel(activity: ComponentActivity): MusicViewModel {
+    fun createViewModel(activity: ComponentActivity, images: ImageLoader = images(activity.application)): MusicViewModel {
         val context = activity.application
         AppLanguage.install(context)
         shadowOf(context).declareComponentUnbindable(ComponentName(context, PlaybackService::class.java))
@@ -146,7 +146,6 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
         val database = Room.inMemoryDatabaseBuilder(context, QueueDatabase::class.java).build()
         val downloads = OfflineDownloads(context, session, client)
         val repo = Repository(context, session, client, database, cache, settings, downloads)
-        val images = images(context)
         // A paused UI never reads audio. Avoid opening Media3's separate on-disk cache and database.
         val audioCache = Shadow.newInstanceOf(AudioCache::class.java)
         val factory = viewModelFactory {
