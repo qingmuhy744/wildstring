@@ -1013,7 +1013,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
                                         }) else null,
                                         assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
-                                        personal = if (!rail) ({ selectTab("mine") }) else null,
+                                        personal = if (!rail && state.tab != "mine") vm::openPersonalPage else null,
                                         showSettings = !rail,
                                     )
                                 }
@@ -1094,7 +1094,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 onAssistant = if (hasAI) ({ selectTab("assistant") }) else null,
                                                 unread = unread,
                                                 onNotifications = { feature = "notifications" },
-                                                onPersonal = { selectTab("mine") },
+                                                onPersonal = vm::openPersonalPage,
                                                 onSettings = { settings = true },
                                             )
                                         },

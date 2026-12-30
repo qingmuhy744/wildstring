@@ -696,9 +696,24 @@ class MusicViewModel @Inject constructor(
         }
     }
 
+    /** The phone avatar opens a detail page over the current destination. */
+    internal fun openPersonalPage() {
+        val origin = query()
+        if (origin.tab == "mine") return
+        tabs[origin.tab] = origin
+        history["mine"] = ArrayDeque(listOf(origin))
+        show(tabHome("mine"))
+    }
+
     fun navigate(tab: String) {
         if (tab == mutable.value.tab) return
         val current = mutable.value
+        if (current.tab == "mine" && history["mine"]?.firstOrNull()?.tab?.let { it != "mine" } == true) {
+            // Explicit bottom navigation leaves the phone's personal stack.
+            history.remove("mine")
+            show(tabs[tab] ?: tabHome(tab))
+            return
+        }
         tabs[current.tab] = if (current.selectedLibraryId == null) query() else {
             (history.remove(current.tab)?.firstOrNull() ?: query()).copy(libraryId = null)
         }

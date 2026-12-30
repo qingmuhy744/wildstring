@@ -211,6 +211,10 @@ class NativeNavigationTest {
                         path.endsWith("/recommendations/daily") -> json("""{"items":[]}""")
                         path.endsWith("/albums") -> json("""{"items":[$albums],"total":20,"limit":50,"offset":0}""")
                         path.endsWith("/artists") -> json("""{"items":[{"id":"artist","name":"测试艺人","track_count":1}],"total":1,"limit":50,"offset":0}""")
+                        path.endsWith("/agent/access") -> json("""{"enabled":true}""")
+                        path.endsWith("/agent/connections") -> json("""{"items":[{"id":"local","name":"合成连接","model":"example","enabled":true}]}""")
+                        path.endsWith("/missing-tracks") || path.startsWith("/api/v1/agent/") ->
+                            json("""{"items":[],"total":0,"unread_count":0}""")
                         path.endsWith("/playlists") -> json("""{"items":[{"id":"playlist","name":"布局测试歌单","kind":"manual","track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") -> if (url.queryParameter("played_only") == "true" && !history.get()) json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                             else json("""{"items":[$track],"total":1,"limit":50,"offset":0}""")
@@ -334,6 +338,12 @@ class NativeNavigationTest {
                 capture("native-phone-settings-after-tablet.png")
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("album-grid").performScrollToIndex(16)
+                val previous = vm.state.value.contentKey
+                compose.onNodeWithTag("nav-mine").performClick()
+                compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+                compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
+                compose.waitUntil(15_000) { vm.state.value.contentKey == previous && !vm.state.value.loading }
+                compose.onNodeWithText("布局测试专辑 17").assertIsDisplayed()
                 compose.onNodeWithTag("nav-search").performClick()
                 compose.onNodeWithTag("catalog-search").performTextInput("测试")
                 compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
@@ -346,10 +356,23 @@ class NativeNavigationTest {
                 } }
                 InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 5_000)
                 compose.onNodeWithTag("nav-mine").performClick()
-                compose.onNodeWithTag("nav-mine").assertIsSelected()
+                compose.onNodeWithTag("nav-mine").assertDoesNotExist()
+                compose.onNodeWithContentDescription(uiString(R.string.back_previous)).assertIsDisplayed()
+                compose.onNodeWithTag("open-notifications").assertIsDisplayed()
+                compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
                 compose.waitUntil(15_000) { vm.state.value.playlists.isNotEmpty() }
                 compose.onNodeWithText("布局测试歌单").assertIsDisplayed()
                 capture("native-phone-mine.png")
+                compose.onNodeWithTag("nav-assistant").performClick()
+                compose.onNodeWithTag("assistant-back").performClick()
+                compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
+                compose.onNodeWithTag("open-notifications").performClick()
+                compose.onNodeWithTag("agent-notifications").assertIsDisplayed()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
+                compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
+                compose.onNodeWithTag("settings-back").performClick()
+                compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.recently_played)).performClick()
                 compose.waitUntil(15_000) { vm.state.value.kind == "recent" && !vm.state.value.loading }
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
