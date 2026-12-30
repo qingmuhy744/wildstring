@@ -252,7 +252,7 @@ Web 与 Android 在同章内支持跨段选字。Android 在当前页或滚动�
 
 `GET /api/v1/books/series` 接受与书目列表相同的过滤与分页参数。匹配范围内所有非空系列均返回摘要，包括只有一册的系列。系列按最近阅读或收听时间降序（无进度排在最后），再按系列名的大小写折叠值升序。摘要包含 `book_count`、载体、作者、演播者、进度、`latest_progress_at`、前三册的 `sample_titles`、`has_cover` 和 `cover_book_id`。样本与封面选择按全集在前、卷号升序、标题和 ID 排列。无封面时 `has_cover=false`、`cover_book_id=null`。
 
-`GET /api/v1/books` 默认平铺。传入 `group_by_series=true` 且未指定 `series_name` 时，在分页前将同名（忽略大小写）且匹配至少两册的系列合并为 `entry_kind="series"` 摘要，其余条目为 `{"entry_kind":"book","book":{...}}`。此时 `total` 和 `has_more` 基于合并结果。指定 `series_name` 时返回平铺成员，按无卷号、卷号升序、`sort_title`、ID 排列。
+`GET /api/v1/books` 默认平铺。传入 `group_by_series=true` 且未指定 `series_name` 时，在分页前将同名（忽略大小写）且匹配至少两册的系列合并为 `entry_kind="series"` 摘要，其余条目为 `{"entry_kind":"book","book":{...}}`。此时 `total` 和 `has_more` 基于合并结果。若本页折叠的系列中有进行中的书，响应顶层的 `resume_book` 返回其中最近的书目摘要，按尚未完成的阅读或收听时间比较。Web 将其与可见单本一同选出续读或续听入口，无需再查平铺列表。指定 `series_name` 时返回平铺成员，按无卷号、卷号升序、`sort_title`、ID 排列。
 
 本地扫描可穿透单目录外壳。自动分卷识别要求同一来源、同一父目录及清理后同名的至少两个不同卷号。匹配系列名的全集 TXT 可以作为无卷号成员。扫描响应新增 `affected_book_ids`（本次受影响书目 ID 去重排序）和 `ai_candidate_count`（以这些书为种子筛查，最多 30 条）。本次无变化时计数为 0。疑点来自标题噪音、署名缺失、未归入已有系列的候选、待确认文件和同目录互补载体。筛查全程在本地执行，不调用模型。
 

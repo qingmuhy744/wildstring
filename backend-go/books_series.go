@@ -38,7 +38,9 @@ func sortBookItems(items []object, series bool) {
 		return a["id"].(string) < b["id"].(string)
 	})
 }
-func groupBookSeries(items []object, only bool) []object {
+func groupBookSeries(items []object, only bool) ([]object, object) {
+	var resume object
+	var resumeAt float64
 	groups := map[string][]object{}
 	for _, item := range items {
 		name, _ := item["series_name"].(string)
@@ -86,6 +88,16 @@ func groupBookSeries(items []object, only bool) []object {
 			}
 			if v["progress_status"] == "in_progress" {
 				status = "in_progress"
+				// Only the active medium counts. A later finished read must not
+				// move an older listening position ahead of another book.
+				if !only {
+					kind := v["resume_kind"].(string)
+					progress := v[kind+"_progress"].(object)
+					updated, _ := progress["updated_at"].(float64)
+					if resume == nil || updated > resumeAt {
+						resume, resumeAt = v, updated
+					}
+				}
 			} else if v["progress_status"] == "finished" && status == "unread" {
 				status = "finished"
 			}
@@ -131,5 +143,5 @@ func groupBookSeries(items []object, only bool) []object {
 			return normalize(out[i]["series_name"].(string)) < normalize(out[j]["series_name"].(string))
 		})
 	}
-	return out
+	return out, resume
 }

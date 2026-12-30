@@ -500,6 +500,7 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			ids = append(ids, key.id)
 		}
 	}
+	var resume object
 	items := []object{}
 	if len(ids) > 0 {
 		rows, err := s.db.Query(r.Context(), bookSummarySelect+`
@@ -516,10 +517,14 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			return err
 		}
 		if group {
-			items = groupBookSeries(items, onlySeries)
+			items, resume = groupBookSeries(items, onlySeries)
 		}
 	}
-	writeJSON(w, 200, object{"items": items, "total": count, "has_more": count-offset > limit})
+	page := object{"items": items, "total": count, "has_more": count-offset > limit}
+	if resume != nil {
+		page["resume_book"] = resume
+	}
+	writeJSON(w, 200, page)
 	return nil
 }
 
