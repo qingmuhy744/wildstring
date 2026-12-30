@@ -733,8 +733,11 @@ internal fun BookshelfScreen(
                 val density = LocalDensity.current
                 val titleSize = with(density) { typography.titleMedium.fontSize.toDp() }
                 val cardMinWidth = (if (phone) 136.dp else 156.dp) + (titleSize - 16.dp).coerceAtLeast(0.dp) * 5
+                val measurer = rememberTextMeasurer()
                 val summaryHeight = with(density) {
-                    typography.titleSmall.lineHeight.toDp() * 2 + typography.bodySmall.lineHeight.toDp() * 3 + 24.dp
+                    val titleHeight = measurer.measure("书\n书", style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)).size.height.toDp()
+                    val bodyHeight = measurer.measure("书", style = typography.bodySmall).size.height.toDp()
+                    titleHeight + bodyHeight * 3 + 24.dp
                 }
                 if (searchNotesMode) {
                     val library = filters.library

@@ -96,6 +96,11 @@ internal fun AlbumDetailHeader(
             Icon(Icons.Outlined.Info, info, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    val quickActions: @Composable (Boolean) -> Unit = { compact ->
+        if (onAsk != null && album != null) {
+            AssistantQuickActions(vm, title, albumActions(album, state.canEditMusic(album.libraryId)), onAsk, compact = compact)
+        }
+    }
     DetailHeroShell(Modifier.fillMaxWidth().testTag("album-detail")
         .padding(horizontal = if (side) 20.dp else 16.dp, vertical = if (side) 20.dp else 8.dp),
         artworkId = artworkId,
@@ -116,6 +121,7 @@ internal fun AlbumDetailHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 cover(Modifier.size(if (pad) 120.dp else 88.dp))
                 Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp), content = text)
+                quickActions(true)
                 details()
             }
         }
@@ -126,9 +132,7 @@ internal fun AlbumDetailHeader(
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 overflow = TextOverflow.Ellipsis)
         }
-        if (onAsk != null && album != null) {
-            AssistantQuickActions(vm, title, albumActions(album, state.canEditMusic(album.libraryId)), onAsk)
-        }
+        if (side) quickActions(false)
     }
 }
 
