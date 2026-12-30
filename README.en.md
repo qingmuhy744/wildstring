@@ -19,7 +19,7 @@
 
 ## Quick start
 
-**Upgrading to [v0.11.2](docs/releases/v0.11.2.md)?** There is no new database migration from v0.11.1. If you use an older version, review [the v0.11.1 upgrade notes](docs/releases/v0.11.1.md) first. Check podcast visibility and save any personal model and search settings you need.
+**Upgrading to [v0.11.2](docs/releases/v0.11.2.md)?** The metadata review API has changed. Back up PostgreSQL, configuration and media, update Go and the Web client together, then reload open tabs. If you use v0.11.0 or earlier, review [the v0.11.1 upgrade notes](docs/releases/v0.11.1.md) first. Check podcast visibility and save any personal model and search settings you need.
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
@@ -73,7 +73,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.11.2](docs/releases/v0.11.2.md)** · The Web assistant keeps the message box steady as history loads. Podcast menus open without shifting the page, and you can retry failed cover images from the card. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.11.2](docs/releases/v0.11.2.md)** · Compare metadata and covers from multiple sources on one page and undo applied or ignored suggestions. The Web assistant keeps the message box steady as history loads. Podcast menus open without shifting the page, and you can retry failed cover images from the card. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
