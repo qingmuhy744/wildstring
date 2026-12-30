@@ -100,6 +100,23 @@ make local-env-reset YES=1         # 仅清空隔离实例的 data_dir 并按配
 - **默认不消耗外部 API 额度**：`apply`、`up` 与默认 `verify` 只写入配置并完成本地音乐／书库导入扫描；仅当显式传入 `LIVE=1` 时才会向配置的 AI、搜索或插件发起外网探活请求。
 - 如果本地配置了 `[source_plugins]`，请从 [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin) 获取与服务端匹配的 ZIP，放入 `plugins_dir` 或指定单独的包路径。应用仓库不再构建插件。
 
+### 更新隔离体验服和 Dev 包
+
+[部署脚本](../scripts/trial_deploy.py) 适用于已运行的独立 Compose 项目，目录内需有 `compose.yaml`、含单行 `WILDSTRING_GO_IMAGE=` 的私有 `.env` 和已运行的 `api`、`postgres` 服务。下载目录应与私有备份隔离。先预演核对版本，再执行更新。
+
+```sh
+export WILDSTRING_TRIAL_DIR='<体验项目目录>'
+export WILDSTRING_DOWNLOADS_DIR='<APK 下载目录>'
+export WILDSTRING_TRIAL_SERVER_URL='https://<体验服务地址>'
+export WILDSTRING_TRIAL_DOWNLOADS_URL='https://<下载服务地址>'
+make trial-deploy TRIAL_ARGS='--dry-run'
+make trial-deploy
+```
+
+上述变量也可用 `TRIAL_ARGS` 中的 `--trial-dir`、`--downloads-dir`、`--server-url`、`--downloads-url` 覆盖。两个地址可选，提供时分别检查就绪状态与提交身份、下载响应与字节数。默认构建号取 Git 提交数、已指定服务的当前构建号和下载目录最新包号的最大值加一。单独执行 `--skip-server` 或 `--skip-apk` 时可省略跳过的目录，用 `--build-number <编号>` 补齐同一批次。
+
+默认使用本机调试签名，可用 `--dev-keystore <文件>` 指定。证书须匹配最新 Dev 包，首次部署可用 `--expected-cert-sha256 <指纹>` 固定基线。包名、版本和证书验证通过后，脚本在体验目录创建私有 `backup-trial-<编号>-<时间>`，保存配置、镜像 ID 和数据库转储。只切换 API，启动或服务核验失败时恢复配置和旧镜像，数据库与媒体卷原地保留。下载核验在原子发布后执行，失败时先检查下载服务。
+
 ## Android 本地与远程设备调试
 
 ### 1. 本机一键模拟器
