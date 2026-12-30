@@ -79,7 +79,7 @@ async function expectEmptyPlayerControls(page: Page, isMobile: boolean, info: Te
   const play = player.locator('.play-button');
   const mode = player.locator('.playback-mode');
   await expect(play).toBeDisabled();
-  await expect(play).toHaveCSS('opacity', '0.35');
+  await expect(play).toHaveCSS('opacity', '0.48');
   await expect(mode.locator('.ui-icon')).toHaveCSS('width', '17px');
   await expect(player.locator('.transport-track-button svg').first()).toHaveCSS('width', '20px');
 
