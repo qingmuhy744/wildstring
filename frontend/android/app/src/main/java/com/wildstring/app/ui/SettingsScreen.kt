@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -33,6 +34,7 @@ import com.wildstring.app.data.ReaderFont
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -533,6 +535,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         ) { crashReports = true }
                         AboutBuild(
                             title = stringResource(R.string.about_client),
+                            showLogo = true,
                             version = "${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}" + if (BuildConfig.BUILD_DIRTY) " dirty" else "",
                             commitTime = BuildConfig.COMMIT_TIME,
                             sha = BuildConfig.GIT_SHA,
@@ -572,12 +575,17 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     if (password) PasswordDialog(vm) { password = false }
 }
 
-@Composable private fun AboutBuild(title: String, version: String, commitTime: String, sha: String, copy: (String) -> Unit) {
+@Composable private fun AboutBuild(title: String, version: String, commitTime: String, sha: String, copy: (String) -> Unit, showLogo: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-        Text(version, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = colors.onSurface)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (showLogo) Image(painterResource(R.drawable.ic_wildstring), null, Modifier.size(40.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                Text(version, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = colors.onSurface)
+            }
+        }
         if (commitTime.isNotBlank()) {
             val label = stringResource(R.string.about_commit_time, "")
             Text(

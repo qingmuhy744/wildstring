@@ -188,8 +188,10 @@ a {
 }
 .mark {
   display: block;
+  flex: none;
   width: 40px;
-  height: calc(var(--spacing) * 11);
+  height: auto;
+  aspect-ratio: 1;
 }
 .eyebrow {
   font-size: var(--text-micro);
