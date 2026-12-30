@@ -4933,6 +4933,8 @@
     "closePlaybackSettings": "关闭播放缓存设置",
     "closeStorageDialog": "关闭下载与存储",
     "contextDownloadAll": "立即下载全部单集到库",
+    "retryCover": "重新加载封面",
+    "retryCoverFailed": "《{{title}}》的封面仍无法加载，请稍后重试。",
     "contextRefresh": "立即从源端检查更新",
     "contextServerSettings": "服务器下载与存储设置…",
     "copyFailed": "复制失败，请长按或选中路径复制。",

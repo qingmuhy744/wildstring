@@ -131,25 +131,13 @@
   border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 180ms var(--ease-out);
   display: flex;
   flex-direction: column;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .podcast-card:hover {
-    transform: translateY(-3px);
-    box-shadow: var(--modal-shadow);
     border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .podcast-card {
-    transition: none;
-  }
-  .podcast-card:hover {
-    transform: none;
   }
 }
 
@@ -164,6 +152,8 @@
 }
 
 .podcast-card-cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;

@@ -4933,6 +4933,8 @@
     "closePlaybackSettings": "Close playback cache settings",
     "closeStorageDialog": "Close download & storage",
     "contextDownloadAll": "Download all episodes to library",
+    "retryCover": "Reload cover",
+    "retryCoverFailed": "The cover for “{{title}}” is still unavailable. Try again later.",
     "contextRefresh": "Check source for updates now",
     "contextServerSettings": "Server download & storage settings…",
     "copyFailed": "Copy failed. Long-press or select the path to copy.",

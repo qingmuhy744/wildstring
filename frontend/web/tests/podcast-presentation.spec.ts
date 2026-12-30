@@ -1,24 +1,97 @@
 import { expect, test, type Page } from '@playwright/test';
+import { resolve } from 'node:path';
 import { audio, login, podcastCatalog } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Use make test-podcast-web.');
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
-test('节目封面失效时保留图标和节目入口', async ({ page }) => {
+test('节目封面失效时保留图标和节目入口，可从菜单原位重试', async ({ page }) => {
+  await page.setViewportSize({ width: 935, height: 746 });
   await login(page);
+  const cover = '/api/v1/podcasts/missing/cover';
   await page.route('**/api/v1/podcasts?followed=true', async (route) => {
     const response = await route.fetch();
     const shows = await response.json();
-    for (const show of shows) show.cover_url = '/api/v1/podcasts/missing/cover';
+    for (const show of shows) if (show.id === 'radio-test') show.cover_url = cover;
     await route.fulfill({ response, json: shows });
   });
-  await page.route('**/api/v1/podcasts/missing/cover', (route) => route.fulfill({ status: 502 }));
-  const failed = page.waitForResponse((r) => r.url().endsWith('/missing/cover'));
+  let attempts = 0;
+  await page.route(
+    (url) => url.pathname === cover,
+    (route) => {
+      if (++attempts <= 2) return route.fulfill({ status: 502 });
+      return route.fulfill({
+        path: resolve(import.meta.dirname, '../../../tests/fixtures/audio/cover.png'),
+      });
+    },
+  );
+  const failed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === cover && r.status() === 502,
+  );
   await podcastCatalog(page);
   await failed;
   const card = page.locator('.podcast-card').filter({ hasText: '午后广播测试' });
-  await expect(card.locator('.podcast-card-cover > .ui-icon')).toBeVisible();
+  const icon = card.locator('.podcast-card-cover > .ui-icon');
+  await expect(icon).toBeVisible();
+  const trigger = card.locator('.podcast-card-menu-btn');
+  const retry = async () => {
+    const before = await page.evaluate(() => scrollY);
+    await trigger.click();
+    const menu = page.locator('.podcast-context-menu');
+    await expect(menu).toBeVisible();
+    const player = await page.locator('.player').boundingBox();
+    expect(
+      await menu.evaluate((popup) => popup.getBoundingClientRect().bottom),
+    ).toBeLessThanOrEqual(player!.y);
+    await menu.getByRole('menuitem', { name: '重新加载封面' }).click();
+    await expect(trigger).toBeFocused();
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+  };
+  await retry();
+  await expect(page.getByText(/午后广播测试.*封面仍无法加载/)).toBeVisible();
+  await retry();
+  const image = card.locator('.podcast-card-cover img');
+  await expect(image).toBeVisible();
+  await expect(image).not.toHaveJSProperty('naturalWidth', 0);
+  await expect(icon).toBeHidden();
+  expect(attempts).toBe(3);
   await card.click();
   await expect(page.locator('.podcast-meta-info h1')).toHaveText('午后广播测试');
+});
+
+test('有滚动条时开关节目菜单保持网格边缘和滚动位置', async ({ page }) => {
+  await login(page);
+  await page.route('**/api/v1/podcasts?followed=true', async (route) => {
+    const response = await route.fetch();
+    const [show] = await response.json();
+    const shows = Array.from({ length: 24 }, (_, i) => ({
+      ...show,
+      id: `radio-${i}`,
+      title: `测试节目 ${i}`,
+      cover_url: '',
+    }));
+    await route.fulfill({ response, json: shows });
+  });
+  await podcastCatalog(page);
+  const trigger = page.locator('.podcast-card-menu-btn').nth(12);
+  await trigger.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+  expect(
+    await page.evaluate(() => innerWidth - document.documentElement.clientWidth),
+  ).toBeGreaterThan(0);
+  const measure = () =>
+    page.locator('.podcasts-grid').evaluate((grid) => {
+      const { left, right } = grid.getBoundingClientRect();
+      return { left, right, scrollY };
+    });
+  const before = await measure();
+  expect(before.scrollY).toBeGreaterThan(0);
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: '测试节目 12的节目操作' });
+  await expect(menu).toBeVisible();
+  expect(await measure()).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  expect(await measure()).toEqual(before);
 });
 
 async function show(page: Page) {
