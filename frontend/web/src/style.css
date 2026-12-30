@@ -1,68 +1,18 @@
 :root {
   --sidebar-width: 232px;
   --player-min-height: 92px;
-  --font-display: var(--font-sans);
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', Inter,
-    system-ui, sans-serif;
-  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, monospace;
   font-family: var(--font-sans);
+  scrollbar-gutter: stable;
   scroll-padding-block-start: 8px;
   scroll-padding-block-end: calc(var(--player-bar-height, 0px) + 8px);
   font-synthesis: none;
-}
-:root,
-.book-reader.book-reader-dark {
-  color: var(--text);
-  background: var(--bg);
-  --bg: #121212;
-  color-scheme: dark;
-  --accent: #f39270;
-  --accent-text: var(--accent);
-  --accent-container: #442d24;
-  --on-accent-container: #ffc8ae;
-  --muted: #b6b6b6;
-  --faint: var(--muted);
-  --border: #373737;
-  --text: #f3f3f3;
-  --surface: #1d1d1d;
-  --surface-subtle: #292929;
-  --surface-code: #191919;
-  --surface-input: var(--surface);
-  --bg-hover: #313131;
-  --tag-bg: var(--surface-subtle);
-  --nav-active: var(--surface-subtle);
-  --row-active: var(--surface-subtle);
-  --accent-rgb: 243 146 112;
-  --accent-tint: rgb(var(--accent-rgb) / 14%);
-  --olive: var(--muted);
-  --border-strong: #555;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --accent-hover: #ffa287;
-  --on-accent: #271a14;
-  --success: #b2c69a;
-  --warning: #e5bd7c;
-  --danger: #f2a392;
-  --danger-container: #3f241e;
-  --on-danger-container: #f2a392;
-  --modal-backdrop: rgb(13 12 11 / 60%);
-  --modal-shadow: 0 18px 44px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 28%);
-  /* Shared semantic aliases for settings, workspaces and podcast panels. */
-  --text-color: var(--text);
-  --fg: var(--text);
-  --card-bg: var(--surface);
-  --card: var(--surface);
-  --panel: var(--surface);
-  --border-color: var(--border);
-  --border-subtle: var(--border);
 }
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
-  min-width: 320px;
+  min-width: min(320px, 100%);
 }
 button,
 input {
@@ -4614,42 +4564,6 @@ dialog.account-dialog {
   line-height: 1.9;
 }
 
-:root[data-theme='light'],
-.book-reader:not(.book-reader-dark) {
-  color-scheme: light;
-  color: var(--text);
-  --bg: #fafafa;
-  background: var(--bg);
-  --muted: #656565;
-  --faint: var(--muted);
-  --border: #e5e5e4;
-  --accent: #af4525;
-  --accent-text: var(--accent);
-  --accent-container: #fbe8de;
-  --on-accent-container: #8d351a;
-  --text: #202020;
-  --surface: #fff;
-  --surface-subtle: #f2f2f1;
-  --surface-code: var(--surface-subtle);
-  --surface-input: var(--surface);
-  --bg-hover: #ededeb;
-  --tag-bg: var(--surface-subtle);
-  --nav-active: #ebebea;
-  --row-active: var(--surface-subtle);
-  --accent-rgb: 175 69 37;
-  --accent-tint: rgb(var(--accent-rgb) / 14%);
-  --olive: var(--muted);
-  --border-strong: #ccc;
-  --accent-hover: #94391e;
-  --on-accent: #fff9f5;
-  --success: #496332;
-  --warning: #80591e;
-  --danger: #a64027;
-  --danger-container: #f5d8ce;
-  --on-danger-container: #7a2815;
-  --modal-backdrop: rgb(24 22 20 / 34%);
-  --modal-shadow: 0 12px 32px rgb(24 22 20 / 14%), 0 2px 6px rgb(24 22 20 / 8%);
-}
 [data-theme='light'] button {
   border-color: var(--border);
 }

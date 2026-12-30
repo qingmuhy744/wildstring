@@ -1,0 +1,63 @@
+@layer ws.ui {
+  .ws-kit {
+    max-inline-size: 1140px;
+    margin: 0 auto;
+    padding: clamp(16px, 3vw, 40px);
+    font-size: var(--text-sm);
+  }
+  .ws-kit-heading {
+    margin: clamp(18px, 4vh, 40px) 0 20px;
+  }
+  .ws-kit-heading i {
+    inline-size: 18px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+  }
+  .ws-kit h1,
+  .ws-kit-panels > section > h2 {
+    margin: 0;
+    font-weight: 600;
+    font-size: var(--text-xl);
+  }
+  .ws-kit-panels > section > h2 {
+    font-size: var(--text-lg);
+  }
+  .ws-kit-panels {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 16px;
+  }
+  .ws-kit-panels > section {
+    min-inline-size: 0;
+    display: grid;
+    align-content: start;
+    gap: 16px;
+    padding: clamp(16px, 2vw, 28px);
+    background: var(--surface);
+    border-radius: var(--radius-lg);
+  }
+  .ws-kit .ws-kit-states {
+    grid-column: 1/-1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .ws-kit-states h2 {
+    grid-column: 1/-1;
+  }
+  .ws-kit-panels > section:first-child .ws-button[data-variant='primary'] {
+    inline-size: 5.5rem;
+  }
+  .ws-kit .ws-input {
+    flex: 1 1 110px;
+  }
+  .ws-kit .ws-select {
+    inline-size: min(9rem, 100%);
+  }
+  @media (max-width: 870px) {
+    .ws-kit-panels {
+      grid-template-columns: 1fr;
+    }
+    .ws-kit .ws-kit-states {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}

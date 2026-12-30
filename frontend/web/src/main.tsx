@@ -1,5 +1,7 @@
+import './ui/tokens.css';
+import { TooltipProvider } from './ui/overlays';
 import { MotionConfig } from 'motion/react';
-import { StrictMode, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, StrictMode, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
 import i18n, { applyLanguagePreference } from './i18n';
@@ -395,12 +397,25 @@ function App() {
   );
 }
 
+const Gallery =
+  (import.meta.env.DEV || import.meta.env.MODE === 'test') &&
+  /^\/__ui-kit\/?$/.test(location.pathname)
+    ? lazy(() => import('./ui/gallery'))
+    : null;
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
-      <DesktopHelpProvider>
-        <App />
-      </DesktopHelpProvider>
+      <TooltipProvider>
+        {Gallery ? (
+          <Suspense fallback={null}>
+            <Gallery />
+          </Suspense>
+        ) : (
+          <DesktopHelpProvider>
+            <App />
+          </DesktopHelpProvider>
+        )}
+      </TooltipProvider>
     </MotionConfig>
   </StrictMode>,
 );

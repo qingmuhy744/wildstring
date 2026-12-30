@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
   captureExperience,
+  assertLayoutInvariants,
   expectContrast,
   expectSidebarAligned,
   login,
@@ -156,6 +157,7 @@ test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推�
           })
           .filter((c) => c.width > 1 && c.height > 1),
       );
+      await assertLayoutInvariants(page);
       expect(controls.length, group).toBeGreaterThan(1);
       for (const [index, control] of controls.entries()) {
         const where = group + ' at ' + width + ' control ' + index;

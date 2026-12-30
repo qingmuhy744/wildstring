@@ -65,6 +65,9 @@ services:
 
 - 服务端使用 `backend-go/go.mod` 与 `go.sum`，Web 使用 `frontend/web/package-lock.json`。
 - 脚本使用 Python 3.12。修改依赖后运行 `uv lock --project scripts`，同步 `scripts/uv.lock`。
+- `make test-ui` 用独立测试构建验收控件、锚定菜单、焦点和逐帧动效。运行 Web 开发服务器时，可打开 `/__ui-kit` 交互检查。生产包不含画廊。
+- `make audit-ui` 通过隔离合成库逐页检查布局，宽窄桌面与日夜主题截图写入 `artifacts/screens-verification/`。几何断言覆盖标记过的同行控件、菜单锚点、越界和落位稳定性。截图仍须人工复核。
+- `make ui-tokens` 检查界面令牌。移除既有违规后运行 `uv run --frozen --project scripts python scripts/check_ui_tokens.py --tighten` 更新基线。新增违规会阻止更新。
 - `make bench-web` 测量播放时钟、队列、长列表和逐字稿。修改共享组件时记录测试环境和基准数据。
 
 ### 后端请求耗时
