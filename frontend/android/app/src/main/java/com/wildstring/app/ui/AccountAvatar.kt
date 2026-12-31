@@ -28,22 +28,29 @@ import java.io.ByteArrayOutputStream
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Composable internal fun AccountAvatar(vm: MusicViewModel, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val profiles by vm.repository.session.profiles.collectAsStateWithLifecycle()
     val owner = remember(profiles) { vm.repository.session.cacheScope() }
     val accountId = remember(profiles) { vm.repository.session.account?.id }
     val revision by vm.settings.avatarRevision.collectAsStateWithLifecycle()
-    var version by remember(owner) { mutableStateOf<String?>(null) }
+    val avatarState by vm.avatar.collectAsStateWithLifecycle()
+    val version = avatarState.takeIf { it.owner == owner }?.version
     var failed by remember(owner, version) { mutableStateOf(false) }
     LaunchedEffect(owner, revision) {
-        version = null
-        if (owner != null) try {
-            val value = vm.repository.feature("auth/avatar/info").text("version").takeIf { it.matches(Regex("[a-f0-9]{64}")) }
-            if (owner == vm.repository.session.cacheScope()) version = value
-        } catch (error: CancellationException) { throw error } catch (_: Exception) { /* Older servers retain the default avatar. */ }
+        vm.ensureAvatar(owner, revision)
+    }
+    val request = remember(context, owner, accountId, version) {
+        if (version != null && accountId != null) {
+            ImageRequest.Builder(context)
+                .data(vm.repository.url("api", "v1", "auth", "avatar").toHttpUrl().newBuilder().addQueryParameter("v", version).addQueryParameter("account", accountId).build())
+                .memoryCacheKey("$owner:avatar:$version")
+                .crossfade(false)
+                .build()
+        } else null
     }
     Surface(modifier.clip(CircleShape), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-        if (version != null && accountId != null && !failed) AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(vm.repository.url("api", "v1", "auth", "avatar").toHttpUrl().newBuilder().addQueryParameter("v", version).addQueryParameter("account", accountId).build()).memoryCacheKey("$owner:avatar:$version").build(),
+        if (request != null && !failed) AsyncImage(
+            model = request,
             imageLoader = vm.imageLoader, contentDescription = stringResource(R.string.user_avatar), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
         else Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
             Icon(Icons.Default.Person, null, Modifier.fillMaxSize(.62f), tint = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -80,7 +87,7 @@ private data class AvatarDraft(val owner: String, val bytes: ByteArray)
         Row {
             TextButton({ pickerOwner = owner; chooser.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, enabled = !action.busy && owner != null) { Text(stringResource(R.string.avatar_choose)) }
             TextButton({ scope.launch { action.run {
-                vm.repository.feature("auth/avatar", "DELETE"); vm.settings.avatarChanged(); action.message = resources.getString(R.string.avatar_reset_done)
+                vm.repository.feature("auth/avatar", "DELETE"); vm.clearAvatarVersion(); vm.settings.avatarChanged(); action.message = resources.getString(R.string.avatar_reset_done)
             } } }, enabled = !action.busy) { Text(stringResource(R.string.avatar_reset)) }
         }
         ActionStatus(action)

@@ -17,6 +17,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.ImageLoader
+import coil.disk.DiskCache
+import java.io.File
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.wildstring.app.data.*
@@ -185,11 +187,110 @@ class MusicViewModel @Inject constructor(
         }
     }
 
+    internal data class AvatarState(
+        val owner: String? = null,
+        val revision: Long = -1L,
+        val version: String? = null,
+        val loaded: Boolean = false,
+    )
+    private val avatarState = MutableStateFlow(AvatarState())
+    internal val avatar = avatarState.asStateFlow()
+    private var avatarJob: Job? = null
+
+    private fun clearAvatarState() {
+        avatarJob?.cancel()
+        avatarJob = null
+        avatarState.value = AvatarState()
+    }
+
+    internal fun clearAvatarVersion() {
+        val owner = repository.session.cacheScope()
+        avatarJob?.cancel()
+        avatarJob = null
+        avatarState.value = if (owner == null) AvatarState() else AvatarState(owner = owner, version = null, loaded = false)
+    }
+
+    internal fun ensureAvatar(owner: String?, revision: Long) {
+        if (owner == null) {
+            clearAvatarState()
+            return
+        }
+        val current = avatarState.value
+        if (current.owner == owner && current.revision == revision && (current.loaded || avatarJob?.isActive == true)) return
+        // Preserve the existing version hash for the same account while refreshing to avoid placeholder flash.
+        val retained = current.version.takeIf { current.owner == owner }
+        avatarJob?.cancel()
+        avatarState.value = AvatarState(owner = owner, revision = revision, version = retained, loaded = false)
+        avatarJob = viewModelScope.launch {
+            try {
+                val value = repository.feature("auth/avatar/info").text("version").takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+                if (owner == repository.session.cacheScope()) {
+                    avatarState.value = AvatarState(owner = owner, revision = revision, version = value, loaded = true)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (owner == repository.session.cacheScope()) {
+                    avatarState.value = AvatarState(owner = owner, revision = revision, version = retained, loaded = true)
+                }
+            }
+        }
+    }
+
+    private val albumDetailCache = object : LinkedHashMap<String, Album>(24, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Album>?) = size > 24
+    }
+    private val missingTracksCache = mutableMapOf<String, Page<MissingTrack>>()
+    private val podcastPublisherCache = mutableMapOf<String, PodcastPublisherDetail>()
+    private var lastSharingRefreshMs = 0L
+    private var lastSharingOwner: String? = null
+    private var lastPodcastCloudRefreshMs = 0L
+    private var lastPodcastCloudOwner: String? = null
+    private var lastPodcastFavoritesRefreshMs = 0L
+    private var lastPodcastFavoritesOwner: String? = null
+
+    private fun clearTransientCaches() {
+        albumDetailCache.clear()
+        missingTracksCache.clear()
+        podcastPublisherCache.clear()
+        lastSharingRefreshMs = 0L
+        lastSharingOwner = null
+        lastPodcastCloudRefreshMs = 0L
+        lastPodcastCloudOwner = null
+        lastPodcastFavoritesRefreshMs = 0L
+        lastPodcastFavoritesOwner = null
+        BookCoverAuraCache.clear()
+    }
+
+    internal fun cachedAlbumDetail(id: String): Album? = albumDetailCache[id]
+    internal fun rememberAlbumDetail(album: Album) { albumDetailCache[album.id] = album }
+
+    private fun missingKey(owner: String?, playlistId: String?) = "${owner.orEmpty()}:${playlistId.orEmpty()}"
+    internal fun cachedMissingTracks(owner: String?, playlistId: String?): Page<MissingTrack>? =
+        missingTracksCache[missingKey(owner, playlistId)]
+    internal fun rememberMissingTracks(owner: String?, playlistId: String?, page: Page<MissingTrack>) {
+        missingTracksCache[missingKey(owner, playlistId)] = page
+    }
+    internal fun invalidateMissingTracks(owner: String?, playlistId: String?) {
+        missingTracksCache.remove(missingKey(owner, playlistId))
+    }
+
+    internal fun cachedPodcastPublisher(id: String): PodcastPublisherDetail? = podcastPublisherCache[id]
+    internal fun rememberPodcastPublisher(detail: PodcastPublisherDetail) { podcastPublisherCache[detail.publisher.id] = detail }
+
+    internal val bookImageLoader: ImageLoader by lazy {
+        ImageLoader.Builder(context).okHttpClient(repository.client).networkObserverEnabled(false).diskCache {
+            DiskCache.Builder().directory(File(context.filesDir, "book_cache/images"))
+                .maxSizeBytes(32L * 1024 * 1024).build()
+        }.build()
+    }
+
     internal fun loadDaily(refresh: Boolean = false) {
         if (state.value.librariesSupported && state.value.libraries.none { it.displayed }) return
         val owner = repository.session.cacheScope() ?: return
         val previous = daily.value.takeIf { it.owner == owner }
         if (previous?.busy == true) return
+        if (!refresh && previous?.batch != null) return
         val loading = (previous ?: DailyState(owner)).copy(busy = true, error = null)
         dailyJob?.cancel()
         dailyState.value = loading
@@ -299,7 +400,11 @@ class MusicViewModel @Inject constructor(
         return withPage(CatalogPage(tracks = ordered.flatMap { it.tracks }, albums = ordered.flatMap { it.albums },
             artists = ordered.flatMap { it.artists }, playlists = ordered.flatMap { it.playlists }, addedTracks = ordered.flatMap { it.addedTracks.orEmpty() }, total = value.total, discs = ordered.firstOrNull()?.discs)).copy(window = value)
     }
-    private fun cancelRanges() { rangeJobs.values.forEach { it.cancel() }; rangeJobs.clear() }
+    private fun cancelRanges() {
+        val active = rangeJobs.values.toList()
+        rangeJobs.clear()
+        active.forEach { it.cancel() }
+    }
     suspend fun cacheUsage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { val (metadata, art) = repository.cache.usage(); Triple(metadata, art + repository.bookCacheBytes(), audioCache.bytes()) }
     internal val bookDirectories = BookDirectories()
     internal var shelf by mutableStateOf(ShelfSnapshot(repository.session.cacheScope()))
@@ -320,13 +425,17 @@ class MusicViewModel @Inject constructor(
         bookDirectories.clear()
         repository.clearBookshelfStorage()
         if (owner == repository.session.cacheScope()) {
+            loadGeneration++
             shelf = ShelfSnapshot(owner)
+            clearDaily()
+            clearAvatarState()
+            clearTransientCaches()
             pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); podcastBrowser.reset(); imageLoader.memoryCache?.clear()
         }
     }
     private fun requireOwner(owner: String?) { if (owner == null || owner != repository.session.cacheScope()) throw CancellationException(AppLanguage.string(R.string.vm_server_or_account_changed)) }
     private suspend fun invalidateCatalog(owner: String? = repository.session.cacheScope()) {
-        requireOwner(owner); pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges()
+        requireOwner(owner); loadGeneration++; albumDetailCache.clear(); missingTracksCache.clear(); pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges()
         withContext(Dispatchers.IO) { repository.cache.invalidateCatalog(owner) }
         requireOwner(owner)
     }
@@ -450,7 +559,8 @@ class MusicViewModel @Inject constructor(
             DiagnosticLog.record("session", "invalidated")
             cast.reset()
             authGeneration++; optimisticFavorites.clear(); pendingPodcastFavorites.value = emptySet(); podcastFavoriteOverrides.value = emptyMap()
-            loadGeneration++; loadJob?.cancel(); lyricJob?.cancel(); lyricTrack = null; pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); navigation.reset(); repository.knownTracks.clear(); controller?.stop(); controller?.clearMediaItems(); bookPlayback.stopAndClose()
+            loadGeneration++; clearDaily(); clearAvatarState(); clearTransientCaches()
+            loadJob?.cancel(); lyricJob?.cancel(); lyricTrack = null; pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); navigation.reset(); repository.knownTracks.clear(); controller?.stop(); controller?.clearMediaItems(); bookPlayback.stopAndClose()
             val message = invalidationMessage ?: AppLanguage.string(R.string.vm_login_expired)
             invalidationMessage = null
             mutable.value = connectionState(message.takeIf { it.isNotBlank() })
@@ -497,6 +607,7 @@ class MusicViewModel @Inject constructor(
                     if (generation != authGeneration) throw CancellationException(AppLanguage.string(R.string.vm_server_changed))
                     if (changed) {
                         DiagnosticLog.enable(false)
+                        loadGeneration++; clearDaily(); clearAvatarState(); clearTransientCaches()
                         pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); navigation.reset(); controller?.stop(); controller?.clearMediaItems()
                         mutable.update { connectionState().copy(account = status.user, connected = true) }
                     }
@@ -570,7 +681,7 @@ class MusicViewModel @Inject constructor(
         supersededInvalidationSelection = repository.session.requestState()?.selection.orEmpty()
         val generation = ++authGeneration
         invalidationMessage = null
-        loadGeneration++; optimisticFavorites.clear(); favoriteJobs.clear(); playlistJobs.clear(); pendingPodcastFavorites.value = emptySet(); podcastFavoriteOverrides.value = emptyMap()
+        loadGeneration++; clearDaily(); clearAvatarState(); clearTransientCaches(); optimisticFavorites.clear(); favoriteJobs.clear(); playlistJobs.clear(); pendingPodcastFavorites.value = emptySet(); podcastFavoriteOverrides.value = emptyMap()
         loadJob?.cancel(); lyricJob?.cancel(); lyricTrack = null; pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); navigation.reset()
         repository.client.dispatcher.cancelAll(); sleep.cancel()
         controller?.stop(); controller?.clearMediaItems(); bookPlayback.stopAndClose(); repository.knownTracks.clear(); queueSnapshot = emptyList()
@@ -816,6 +927,13 @@ class MusicViewModel @Inject constructor(
         if (state.value.kind == "discover") load()
     }
 
+    fun ensureSharing() {
+        val owner = repository.session.cacheScope() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastSharingOwner == owner && state.value.sharing.data != null && now - lastSharingRefreshMs < 30_000L) return
+        refreshSharing()
+    }
+
     fun refreshSharing() = viewModelScope.launch {
         val owner = repository.session.cacheScope() ?: return@launch
         val next = try {
@@ -826,6 +944,10 @@ class MusicViewModel @Inject constructor(
             SharingState(error = friendlyError(error))
         }
         requireOwner(owner)
+        if (next.data != null) {
+            lastSharingOwner = owner
+            lastSharingRefreshMs = android.os.SystemClock.elapsedRealtime()
+        }
         val previous = state.value.sharing.data?.spaces
         val changed = previous != null && next.data != null && previous != next.data.spaces
         if (changed && previous.filter { it.kind == "book" } != next.data.spaces.filter { it.kind == "book" }) {
@@ -923,6 +1045,15 @@ class MusicViewModel @Inject constructor(
         }
     }
 
+    fun ensurePodcastCloud() {
+        val owner = repository.session.cacheScope() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastPodcastCloudOwner == owner && podcastCloud.value.syncError == null && now - lastPodcastCloudRefreshMs < 30_000L) return
+        lastPodcastCloudOwner = owner
+        lastPodcastCloudRefreshMs = now
+        refreshPodcastCloud()
+    }
+
     fun refreshPodcastCloud() = podcastQueues.refresh()
     fun refreshPodcastQueuePreferences() = podcastQueues.refreshPreferences()
     fun refreshPodcastAutoPreview() = podcastQueues.refreshAutoPreview()
@@ -997,6 +1128,15 @@ class MusicViewModel @Inject constructor(
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { notify(friendlyError(e)) }
+    }
+
+    fun ensurePodcastFavoriteIds() {
+        val owner = repository.session.cacheScope() ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastPodcastFavoritesOwner == owner && now - lastPodcastFavoritesRefreshMs < 30_000L) return
+        lastPodcastFavoritesOwner = owner
+        lastPodcastFavoritesRefreshMs = now
+        refreshPodcastFavoriteIds()
     }
 
     fun refreshPodcastFavoriteIds() = viewModelScope.launch {
@@ -1166,8 +1306,8 @@ class MusicViewModel @Inject constructor(
     fun load(delayMs: Long = 0, preserveWindow: Boolean = false) {
         cancelCollectionPlayback()
         catalogPlayback = null
-        loadJob?.cancel(); cancelRanges()
         val generation = ++loadGeneration
+        loadJob?.cancel(); cancelRanges()
         val request = query().copy(offset = 0)
         val owner = repository.session.cacheScope()
         val sameRoute = mutable.value.contentKey == request.key
@@ -1279,8 +1419,10 @@ class MusicViewModel @Inject constructor(
                 if (generation == loadGeneration && owner == repository.session.cacheScope())
                     mutable.update { it.copy(rangeErrors = it.rangeErrors + (offset to friendlyError(e))) }
             } finally {
-                if (generation == loadGeneration) {
+                if (generation == loadGeneration && rangeJobs[offset] === coroutineContext[Job]) {
                     rangeJobs.remove(offset)
+                }
+                if (generation == loadGeneration) {
                     mutable.update { it.copy(rangeLoading = it.rangeLoading - offset) }
                 }
             }
@@ -2159,6 +2301,7 @@ class MusicViewModel @Inject constructor(
         notify(AppLanguage.string(R.string.vm_removed_from_playlist))
     }
     internal suspend fun refreshPlaylistCatalog(playlistId: String?, owner: String?) {
+        invalidateMissingTracks(owner, playlistId)
         invalidateCatalog(owner)
         load()
         if (playlistId == null) return
@@ -2300,6 +2443,7 @@ class MusicViewModel @Inject constructor(
         cast.close()
         agentNetworkCallback?.let { callback -> runCatching { context.getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(callback) } }
         bookPlayback.release()
+        bookImageLoader.shutdown()
         controller?.removeListener(playerListener); MediaController.releaseFuture(controllerFuture); super.onCleared()
     }
 }

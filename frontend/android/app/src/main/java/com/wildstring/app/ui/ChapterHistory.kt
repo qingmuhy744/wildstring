@@ -17,8 +17,9 @@ internal class ChapterVisits(val entries: Map<Int, ChapterVisit>, val incomplete
 internal fun rememberChapterVisits(vm: MusicViewModel, id: String, audio: Boolean): ChapterVisits? {
     val repository = vm.repository
     val profile = repository.session.cacheScope()
+    val shelf = vm.shelf.takeIf { it.owner == profile }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var history by remember(profile, id) { mutableStateOf<BookChapterHistory?>(null) }
+    var history by remember(profile, id) { mutableStateOf(shelf?.chapterHistories?.get(id)) }
     LaunchedEffect(lifecycle, profile, id) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Refresh after a confirmed chapter change, never on every playback tick.
@@ -29,13 +30,15 @@ internal fun rememberChapterVisits(vm: MusicViewModel, id: String, audio: Boolea
                 .map { Unit }
                 .onStart { emit(Unit) }
                 .collect {
-                    history = try {
-                        repository.api().bookChapterProgress(id, RequestOwner(profile))
+                    try {
+                        val fresh = repository.api().bookChapterProgress(id, RequestOwner(profile))
+                        shelf?.chapterHistories?.put(id, fresh)
+                        history = fresh
                     } catch (_: IOException) {
-                        null
+                        if (history == null) history = null
                     } catch (_: HttpException) {
                         // Older servers have no history endpoint. Keep the ordinary directory usable.
-                        null
+                        if (history == null) history = null
                     }
                 }
         }

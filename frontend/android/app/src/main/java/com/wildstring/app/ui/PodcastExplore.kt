@@ -184,7 +184,7 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
                                     modifier = Modifier.weight(1f).testTag("podcast-explore-results"),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    items(page?.results.orEmpty(), key = { it.feedUrl }) { item ->
+                                    items(page?.results.orEmpty().distinctBy { it.feedUrl }, key = { it.feedUrl }) { item ->
                                         ListItem(
                                             headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                             supportingContent = { Text(listOf(item.author, if (item.followed) followedBadge else if (item.explicit) explicitBadge else item.genres.joinToString(" · ")).filter { it.isNotEmpty() }.joinToString("\n"), maxLines = 2) },

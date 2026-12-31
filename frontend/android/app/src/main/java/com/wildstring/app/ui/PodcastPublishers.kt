@@ -69,15 +69,20 @@ internal fun PodcastByline(podcast: PodcastSummary, onOpen: (PodcastPublisher) -
 @Composable
 internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublisher,
     onBack: () -> Unit, onSelect: (PodcastSummary) -> Unit) {
-    var detail by remember(publisher.id) { mutableStateOf<PodcastPublisherDetail?>(null) }
+    var detail by remember(publisher.id) { mutableStateOf(vm.cachedPodcastPublisher(publisher.id)) }
     var error by remember(publisher.id) { mutableStateOf<String?>(null) }
-    var loading by remember(publisher.id) { mutableStateOf(true) }
+    var loading by remember(publisher.id) { mutableStateOf(detail == null) }
     var reload by remember(publisher.id) { mutableIntStateOf(0) }
     LaunchedEffect(publisher.id, reload) {
-        loading = true; error = null
-        try { detail = vm.repository.podcastPublisher(publisher.id) }
+        if (detail == null) loading = true
+        error = null
+        try {
+            val fetched = vm.repository.podcastPublisher(publisher.id)
+            vm.rememberPodcastPublisher(fetched)
+            detail = fetched
+        }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = friendlyError(e) }
+        catch (e: Exception) { if (detail == null) error = friendlyError(e) }
         finally { loading = false }
     }
     val shows = detail?.podcasts.orEmpty()

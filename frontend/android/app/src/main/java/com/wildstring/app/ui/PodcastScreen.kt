@@ -139,13 +139,13 @@ fun PodcastChannelPage(
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val currentPending = currentEpisode?.takeIf { it in queuedEpisodes && vm.followsPodcastQueue }
     val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
-    LaunchedEffect(owner) { vm.refreshSharing() }
+    LaunchedEffect(owner) { vm.ensureSharing() }
 
     LaunchedEffect(owner, browser.listLoaded) { vm.podcastBrowser.ensureList() }
     LaunchedEffect(owner) {
         if (owner != null) {
-            vm.refreshPodcastCloud()
-            vm.refreshPodcastFavoriteIds()
+            vm.ensurePodcastCloud()
+            vm.ensurePodcastFavoriteIds()
         }
     }
     LaunchedEffect(cloud.notice) {

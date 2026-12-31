@@ -28,13 +28,15 @@ internal fun MissingTracks(vm: MusicViewModel, playlist: Playlist?) {
     val owner = RequestOwner(vm.repository.session.cacheScope())
     val action = remember(owner, playlistId) { FeatureAction() }
     val scope = rememberCoroutineScope()
-    var missing by remember(owner, playlistId) { mutableStateOf<Page<MissingTrack>?>(null) }
+    var missing by remember(owner, playlistId) { mutableStateOf(vm.cachedMissingTracks(owner.profile, playlistId)) }
     var open by remember(owner, playlistId) { mutableStateOf(false) }
     var target by remember(owner, playlistId) { mutableStateOf<MissingTrack?>(null) }
     var removing by remember(owner, playlistId) { mutableStateOf<MissingTrack?>(null) }
     suspend fun load(offset: Int) {
         val page = vm.repository.api().missingTracks(playlistId, offset, owner)
-        missing = if (offset == 0) page else page.copy(items = missing?.items.orEmpty() + page.items)
+        val merged = if (offset == 0) page else page.copy(items = missing?.items.orEmpty() + page.items)
+        vm.rememberMissingTracks(owner.profile, playlistId, merged)
+        missing = merged
     }
     LaunchedEffect(owner, playlistId) { action.run { load(0) } }
     val total = missing?.total ?: 0
@@ -56,6 +58,7 @@ internal fun MissingTracks(vm: MusicViewModel, playlist: Playlist?) {
             if (!response.isSuccessful && response.code() != 404) throw HttpException(response)
             target = null
             missing = null
+            vm.invalidateMissingTracks(owner.profile, playlistId)
             vm.refreshPlaylistCatalog(playlistId, owner.profile)
             load(0)
             if (response.code() == 404) {

@@ -184,6 +184,13 @@ internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt
 internal class ShelfSnapshot(val owner: String?) {
     val books = mutableStateOf<List<BookSummary>?>(null)
     var libraries by mutableStateOf<List<BookLibrary>?>(null)
+    var loaded by mutableStateOf(false)
+    var loadedRevision by mutableIntStateOf(-1)
+    var loadedBookSpaces: List<SharingSpace>? = null
+    val coverRevision = mutableIntStateOf(0)
+    val bookDetails = mutableStateMapOf<String, BookSummary>()
+    val bookAudioChapters = mutableStateMapOf<String, List<BookAudioChapter>>()
+    val chapterHistories = mutableStateMapOf<String, BookChapterHistory>()
 }
 
 private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
@@ -207,13 +214,7 @@ internal fun BookshelfScreen(
     if (shelf.owner != profile) return
     val gson = remember { Gson() }
     val context = LocalContext.current
-    val coverLoader = remember(repository, owner) {
-        ImageLoader.Builder(context).okHttpClient(repository.client).diskCache {
-            DiskCache.Builder().directory(File(context.filesDir, "book_cache/images"))
-                .maxSizeBytes(32L * 1024 * 1024).build()
-        }.build()
-    }
-    DisposableEffect(coverLoader) { onDispose { coverLoader.shutdown() } }
+    val coverLoader = vm.bookImageLoader
 
     val gridState = key(owner) { rememberLazyListState() }
     var books by shelf.books
@@ -267,7 +268,7 @@ internal fun BookshelfScreen(
         }
     }
     var reload by remember(owner) { mutableIntStateOf(0) }
-    var coverRev by remember(owner) { mutableIntStateOf(0) }
+    var coverRev by shelf.coverRevision
     var uploading by remember(owner) { mutableStateOf(false) }
     var uploadLibraryId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var attachTargetBookId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
@@ -319,7 +320,7 @@ internal fun BookshelfScreen(
     // A shortcut opens the reader without selecting a detail page underneath it.
     val activeId = readerId ?: selectedId
     val catalogSelection = remember(books, activeId) { activeId?.let { id -> books?.find { it.id == id } } }
-    var detail by remember(owner, selectedId) { mutableStateOf<BookSummary?>(null) }
+    var detail by remember(owner, selectedId) { mutableStateOf(selectedId?.let(shelf.bookDetails::get)) }
     val selected = catalogSelection?.let { summary ->
         detail?.takeIf { it.id == summary.id }?.let {
             summary.copy(
@@ -331,12 +332,15 @@ internal fun BookshelfScreen(
 
     LaunchedEffect(owner, selectedId, reload) {
         val bookId = selectedId ?: return@LaunchedEffect
+        if (reload == 0 && shelf.bookDetails.containsKey(bookId)) return@LaunchedEffect
         try {
-            detail = repository.api().book(bookId)
+            val fetched = repository.api().book(bookId)
+            shelf.bookDetails[bookId] = fetched
+            detail = fetched
         } catch (cause: CancellationException) {
             throw cause
         } catch (_: Exception) {
-            detail = null
+            if (!shelf.bookDetails.containsKey(bookId)) detail = null
         }
     }
 
@@ -464,6 +468,12 @@ internal fun BookshelfScreen(
     }
 
     LaunchedEffect(shelf, reload, vmState.shelfRevision, vmState.sharing.data?.spaces) {
+        val currentBookSpaces = vmState.sharing.data?.spaces?.filter { it.kind == "book" }
+        if (reload == 0 && shelf.loaded && shelf.loadedRevision == vmState.shelfRevision &&
+            shelf.loadedBookSpaces == currentBookSpaces && shelf.books.value != null
+        ) {
+            return@LaunchedEffect
+        }
         error = false
         librariesFailed = false
         try {
@@ -480,6 +490,7 @@ internal fun BookshelfScreen(
             if (cause is HttpException && cause.code() in setOf(401, 403)) {
                 shelf.libraries = null
                 books = null
+                shelf.loaded = false
                 error = true
                 return@LaunchedEffect
             }
@@ -495,6 +506,9 @@ internal fun BookshelfScreen(
                 offset += page.size
             }
             books = all
+            shelf.loaded = true
+            shelf.loadedRevision = vmState.shelfRevision
+            shelf.loadedBookSpaces = currentBookSpaces
             all.firstOrNull { it.id == bookPlaybackState.book?.id }?.let { updated ->
                 vm.bookPlayback.refreshBookSummary(updated)
             }
@@ -517,6 +531,7 @@ internal fun BookshelfScreen(
             if (cause.code() in setOf(401, 403, 404)) {
                 books = null
                 shelf.libraries = null
+                shelf.loaded = false
             }
             error = true
         }
@@ -1245,8 +1260,9 @@ private fun BookDetailScreen(
     onReportError: (String) -> Unit,
 ) {
     val repository = vm.repository
+    val shelf = vm.shelf.takeIf { it.owner == directory.owner.profile }
     val scope = rememberCoroutineScope()
-    var audioChapters by remember(book.id) { mutableStateOf<List<BookAudioChapter>?>(null) }
+    var audioChapters by remember(book.id) { mutableStateOf(shelf?.bookAudioChapters?.get(book.id)) }
     var audioListError by remember(book.id) { mutableStateOf(false) }
     var ebookError by remember(book.id) { mutableStateOf<Int?>(null) }
     var ebookChapters by remember(directory) {
@@ -1266,14 +1282,17 @@ private fun BookDetailScreen(
         if (book.hasAudiobook) {
             audioListError = false
             try {
-                audioChapters = repository.api().bookAudio(book.id).chapters
+                val loaded = repository.api().bookAudio(book.id).chapters
+                audioChapters = loaded
+                shelf?.bookAudioChapters?.put(book.id, loaded)
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
-                audioListError = true
+                if (audioChapters == null) audioListError = true
             }
         } else {
             audioChapters = emptyList()
+            shelf?.bookAudioChapters?.put(book.id, emptyList())
         }
         if (book.hasEbook && book.ebookSummary?.format != "pdf") {
             ebookError = null

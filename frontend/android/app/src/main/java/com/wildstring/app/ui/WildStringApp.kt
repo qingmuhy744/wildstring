@@ -528,18 +528,23 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val libraryLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val selectedPodcastId = (vm.navigation.page as? LibraryPage.Podcasts)?.selectedId
-    LaunchedEffect(libraryLifecycle, state.serverSelection, selectedPodcastId) {
+    LaunchedEffect(libraryLifecycle, state.serverSelection) {
         libraryLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             // Ask mode needs a dialog; leaving the foreground releases any blocked preparation.
             vm.podcastProgress.setPromptHosted(true)
             try {
                 vm.refreshLibraries()
                 vm.podcastProgress.refreshMode()
-                selectedPodcastId?.let(vm.podcastBrowser::refreshForeground)
                 while (true) { kotlinx.coroutines.delay(30_000); vm.refreshLibraries() }
             } finally {
                 vm.podcastProgress.setPromptHosted(false)
             }
+        }
+    }
+    LaunchedEffect(libraryLifecycle, state.serverSelection, selectedPodcastId) {
+        if (selectedPodcastId == null) return@LaunchedEffect
+        libraryLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            vm.podcastBrowser.refreshForeground(selectedPodcastId)
         }
     }
     val progressPrompt by vm.podcastProgress.prompt.collectAsStateWithLifecycle()
@@ -1023,7 +1028,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         vm.catalogState(state, entry.query, !entry.libraryFilter && navigation.stacks.values.none { it.first() == entry })
                                     }
                                     val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
-                                    val albumDetail = if (current) albumDetail else albumId?.let { remember(entry) { AlbumDetailState() } }
+                                    val albumDetail = if (current) albumDetail else albumId?.let { remember(entry) { AlbumDetailState(vm.cachedAlbumDetail(it)) } }
                                     val selection = selectedTracks.takeIf { current }
                                     val replaceTabs = selection != null && rail && !state.canGoBack &&
                                         state.tab == "library" && state.collection == null
