@@ -2,6 +2,7 @@ package com.wildstring.app.data
 
 import okhttp3.ResponseBody
 import com.google.gson.JsonObject
+import com.google.gson.annotations.SerializedName
 import retrofit2.http.*
 
 interface Api {
@@ -207,6 +208,14 @@ interface Api {
     @GET("api/v1/books/{id}/ebook/search") suspend fun searchBookEbook(
         @Path("id") id: String, @Query("q") query: String, @Tag owner: RequestOwner,
     ): BookSearchResult<EbookSearchHit>
+    @GET("api/v1/books/{id}/ebook/recall") suspend fun recallBookEbook(
+        @Path("id") id: String,
+        @Query("q") query: String,
+        @Query("spine_index") spine: Int,
+        @Query("block_index") block: Int,
+        @Query("char_offset") offset: Int,
+        @Tag owner: RequestOwner,
+    ): EbookRecall
     @GET("api/v1/books/{id}/audiobook/transcripts/search") suspend fun searchBookTranscripts(
         @Path("id") id: String, @Query("q") query: String, @Tag owner: RequestOwner,
     ): BookSearchResult<BookTranscriptHit>
@@ -295,6 +304,10 @@ interface Api {
         @Query("person_id") personId: String?, @Query("name") name: String?, @Query("q") keyword: String?,
         @Query("limit") limit: Int, @Query("offset") offset: Int, @Tag owner: RequestOwner,
     ): PodcastSpeechPage
+    @GET("api/v1/podcasts/episodes/{id}/speakers")
+    suspend fun episodeSpeakers(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeSpeakers
+    @PATCH("api/v1/podcasts/episodes/{id}/speakers")
+    suspend fun updateEpisodeSpeakers(@Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner): EpisodeSpeakers
     @GET("api/v1/podcasts/episodes/{id}/transcript") suspend fun podcastTranscript(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeTranscriptResponse
     @POST("api/v1/podcasts/episodes/{id}/transcribe") suspend fun startPodcastTranscription(@Path("id") id: String, @Body body: StartTranscriptionRequest, @Tag owner: RequestOwner): EpisodeTranscriptResponse
     @DELETE("api/v1/podcasts/episodes/{id}/transcribe") suspend fun cancelPodcastTranscription(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeTranscriptResponse
@@ -304,4 +317,24 @@ interface Api {
     @DELETE("api/v1/cast/nodes/{id}") suspend fun revokeCastNode(@Path("id") id: String, @Tag owner: RequestOwner): retrofit2.Response<Unit>
     @GET("api/v1/cast/devices") suspend fun castSnapshot(@Tag owner: RequestOwner): CastSnapshot
     @POST("api/v1/cast/commands") suspend fun sendCastCommand(@Body body: CastCommandRequest, @Tag owner: RequestOwner): CastCommandResponse
+}
+
+data class EpisodeSpeakers(
+    @SerializedName("transcript_version") val version: Long,
+    val speakers: List<EpisodeSpeaker>,
+    val people: List<SpeakerPerson>,
+)
+
+data class SpeakerPerson(val id: String, val name: String)
+data class SpeakerClip(val start: Double)
+
+data class EpisodeSpeaker(
+    @SerializedName("speaker_id") val id: String,
+    val name: String,
+    @SerializedName("person_id") val personId: String?,
+    val remembered: Boolean,
+    val clip: SpeakerClip?,
+    val segments: List<ServerTranscriptSegment>,
+) {
+    val excerpt get() = segments.firstOrNull { it.start == clip?.start } ?: segments.firstOrNull()
 }
