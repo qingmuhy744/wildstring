@@ -2,6 +2,7 @@ import { Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bindManagementLibrary } from './library-context';
+import { getMusicUploadsSnapshot, resetMusicUploadManager } from './upload-manager';
 import { readPreference, writePreference } from './user-preferences';
 import { type Space, useSharingResource, useSpaces } from './sharing';
 import { Pagination } from './track-list';
@@ -49,10 +50,13 @@ export function ManagementRange({
   const [bound, setBound] = useState<string>();
   useLayoutEffect(() => {
     if (kind !== 'music' || !data) return;
+    const uploadLibrary = getMusicUploadsSnapshot().libraryId;
+    if (uploadLibrary && (musicId !== uploadLibrary || selected?.role !== 'manager'))
+      resetMusicUploadManager();
     const clear = bindManagementLibrary(musicId);
     setBound(musicId);
     return clear;
-  }, [data, kind, musicId]);
+  }, [data, kind, musicId, selected?.role]);
   function choose(id: string) {
     writePreference(key, id);
     setChoice(id);

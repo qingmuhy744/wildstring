@@ -184,6 +184,7 @@ export function uploadFormWithProgress<T>(
 
 export interface PersistentUploadSnapshot {
   items: UploadItem[];
+  importedTrackIds: string[];
   libraryId: string | null;
   uploading: boolean;
   message: string;
@@ -199,6 +200,7 @@ export interface PersistentUploadSnapshot {
 
 const INITIAL_SNAPSHOT: PersistentUploadSnapshot = {
   items: [],
+  importedTrackIds: [],
   libraryId: null,
   uploading: false,
   message: '',
@@ -327,9 +329,8 @@ export function stageMusicUploads(
   libraryId: string,
   emptyMessage: string,
 ) {
-  if (state.uploading) return;
-  const sameLibrary = state.libraryId === libraryId || state.items.length === 0;
-  const base = sameLibrary ? state.items : [];
+  if (state.uploading || managementLibrary() !== libraryId) return;
+  if (state.libraryId && state.libraryId !== libraryId) clearMusicUploads();
   const additions: UploadItem[] = selection.map((item) => ({
     ...item,
     status: 'pending',
@@ -338,7 +339,7 @@ export function stageMusicUploads(
   }));
   emit({
     libraryId,
-    items: [...base, ...additions],
+    items: [...state.items, ...additions],
     message: additions.length ? '' : emptyMessage,
   });
 }
@@ -376,7 +377,7 @@ export function resetMusicUploadManager() {
 }
 
 export function startMusicUploads(libraryId: string, onUploaded: () => void) {
-  if (state.uploading || !libraryId) return;
+  if (state.uploading || state.libraryId !== libraryId) return;
   const queue = state.items
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.status === 'pending' || item.status === 'error');
@@ -429,6 +430,7 @@ export function startMusicUploads(libraryId: string, onUploaded: () => void) {
   };
 
   let imported = false;
+  const importedTrackIds = new Set(state.importedTrackIds);
   const runOne = async ({ item, index }: { item: UploadItem; index: number }) => {
     if (session !== uploadSession || abortedByUser) return;
     const controller = new AbortController();
@@ -440,8 +442,9 @@ export function startMusicUploads(libraryId: string, onUploaded: () => void) {
     if (state.overrideArtist.trim()) body.append('override_artist', state.overrideArtist.trim());
     if (state.overrideAlbum.trim()) body.append('override_album', state.overrideAlbum.trim());
     try {
-      const { status } = await uploadFormWithProgress<{
+      const { status, id } = await uploadFormWithProgress<{
         status: 'imported' | 'duplicate' | 'pending' | 'conflict';
+        id?: string;
       }>('/manage/library/upload?library_id=' + encodeURIComponent(libraryId), body, {
         libraryId,
         signal: controller.signal,
@@ -461,10 +464,19 @@ export function startMusicUploads(libraryId: string, onUploaded: () => void) {
         phase: undefined,
         loadedBytes: item.totalBytes,
       });
-      if (status === 'imported') imported = true;
+      if (status === 'imported') {
+        imported = true;
+        // A standalone lyric upload returns the existing song's ID too.
+        if (id && !isLyric(item.file)) importedTrackIds.add(id);
+      }
     } catch (reason) {
       if (controller.signal.aborted || abortedByUser) {
         patchItem(index, { status: 'pending', phase: undefined, loadedBytes: 0 });
+        return;
+      }
+      if (reason instanceof ApiError && reason.status === 403) {
+        resetMusicUploadManager();
+        setMusicUploadMessage(reason.message);
         return;
       }
       patchItem(index, {
@@ -524,9 +536,9 @@ export function startMusicUploads(libraryId: string, onUploaded: () => void) {
           }
           return;
         }
-        if (reason instanceof ApiError && reason.status === 401) {
-          speedSamples = [];
-          emit({ uploading: false, message: '' });
+        if (reason instanceof ApiError && (reason.status === 401 || reason.status === 403)) {
+          resetMusicUploadManager();
+          setMusicUploadMessage(reason.message);
           return;
         }
         // Gracefully fall back to regular upload if pre-flight check is unavailable.
@@ -581,6 +593,7 @@ export function startMusicUploads(libraryId: string, onUploaded: () => void) {
     speedSamples = [];
     emit({
       uploading: false,
+      importedTrackIds: [...importedTrackIds],
       message: abortedByUser ? i18n.t('musicUploader.stopped') : '',
     });
     if (imported) onUploadedCallback?.();

@@ -11,7 +11,7 @@ import { api, ApiError, eventId } from './api';
 import type { AgentPage } from './agent-api';
 import { ReviewCovers, useReviewCovers, type CoverChoice } from './metadata-review-covers';
 import { ReviewLyrics, type ReviewLyric } from './metadata-review-lyrics';
-import { MetadataRefreshDialog } from './metadata-refresh';
+import { MetadataRefreshDialog, useRefreshProgress } from './metadata-refresh';
 import { errorFeedback, errorText } from './workspace-ui';
 import { JobDiagnostics, jobStatus, type ProviderJob } from './provider-diagnostics';
 import './metadata-review.css';
@@ -215,11 +215,13 @@ function acceptedFields(rows: ReturnType<typeof fieldRows>) {
 export function MetadataReviewDialog({
   trackId: initialTrackId,
   batchId: initialBatchId,
+  watchBatch = false,
   onClose,
   onApplied,
 }: {
   trackId?: string;
   batchId?: string;
+  watchBatch?: boolean;
   onClose: () => void;
   onApplied?: () => void | Promise<void>;
 }) {
@@ -250,6 +252,8 @@ export function MetadataReviewDialog({
   const visited = useRef(new Map<string, string>());
   const items = page?.items ?? [];
   const current = items.find((track) => track.id === active);
+  const waitingId = watchBatch && !current && !error ? (page?.batch_id ?? undefined) : undefined;
+  const { batch: progress, statusError, retryProgress } = useRefreshProgress(waitingId);
   const previews = useReviewCovers(current);
   const draft = multiple ? undefined : edits[active];
   const rows = useMemo(() => (current ? fieldRows(current, draft) : []), [current, draft]);
@@ -442,6 +446,10 @@ export function MetadataReviewDialog({
       sequence.current++;
     };
   }, [initialTrackId, initialBatchId]);
+  useEffect(() => {
+    if (waitingId && progress?.completed)
+      void load({ query: 'batch_id=' + encodeURIComponent(waitingId) });
+  }, [waitingId, progress?.completed]);
 
   function advance(removed: string[], wholeAlbum = false) {
     if (!page || !current) return;
@@ -727,7 +735,7 @@ export function MetadataReviewDialog({
           libraryId: managementLibrary(),
           label: t('metadataReview.library'),
         };
-  const canQuery = (!!refreshTarget.libraryId || !!refreshTarget.id) && !failed;
+  const canQuery = (!!refreshTarget.libraryId || !!refreshTarget.id) && !failed && !waitingId;
   const placeholders = loading && !current && (
     <LoadingPlaceholder className="review-placeholders" aria-hidden="true">
       {[1, 2, 3].map((row) => (
@@ -1003,7 +1011,23 @@ export function MetadataReviewDialog({
             {placeholders}
             {!loading && !error && !current && (
               <div className="review-empty">
-                <p>{t('metadataReview.noReviewableTracks')}</p>
+                {statusError ? (
+                  <>
+                    <p role="alert">{statusError}</p>
+                    <button onClick={retryProgress}>{t('metadataRefresh.retryProgress')}</button>
+                  </>
+                ) : waitingId && (!progress || progress.queued + progress.running > 0) ? (
+                  <p role="status">
+                    {progress
+                      ? t('metadataTasks.queueStatus', {
+                          queued: progress.queued,
+                          running: progress.running,
+                        })
+                      : t('metadataRefresh.loadingProgress')}
+                  </p>
+                ) : (
+                  <p>{t('metadataReview.noReviewableTracks')}</p>
+                )}
                 {canQuery && (
                   <button onClick={() => setRefresh(true)}>{t('metadataReview.requery')}</button>
                 )}

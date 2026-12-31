@@ -8,7 +8,7 @@ import { managementLibrary } from './library-context';
 import { useVisiblePoll, visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
 import { DriveAccounts, type DriveBinding } from './remote-storage';
-import { MusicUploader } from './music-uploader';
+import { MusicUploader, type UploadBatch } from './music-uploader';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
 import { PodcastResourceManager } from './podcast-resources';
 import { PodcastDownloadManager } from './podcast-downloads';
@@ -16,7 +16,7 @@ import { HelpText } from './desktop-help';
 import { importCounterHelp } from './help-content';
 import { SystemDiagnostics } from './system-diagnostics';
 import { ProviderSettings } from './providers';
-import { LyricScanEntry } from './lyric-scans';
+import { LyricScanDialog, LyricScanEntry } from './lyric-scans';
 import { UsersPanel } from './accounts';
 import { TranscodingSettings } from './transcoding-settings';
 import { ServerSettings } from './server-settings';
@@ -688,7 +688,7 @@ function ManagementContent({
     setJobOffset(0);
     setTab('jobs');
   }
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [review, setReview] = useState<UploadBatch>();
   const [metadataBatchId, setMetadataBatchId] = useState<string | undefined>(
     initialAction?.type === 'metadata-center' ? initialAction.batchId : undefined,
   );
@@ -826,8 +826,20 @@ function ManagementContent({
   const independent = tab === 'tracks' || tab === 'jobs';
   return (
     <>
-      {reviewOpen && (
-        <MetadataReviewDialog onClose={() => setReviewOpen(false)} onApplied={onChanged} />
+      {review?.type === 'metadata-center' && (
+        <MetadataReviewDialog
+          batchId={review.batchId}
+          watchBatch
+          onClose={() => setReview(undefined)}
+          onApplied={onChanged}
+        />
+      )}
+      {review?.type === 'lyric-scan' && (
+        <LyricScanDialog
+          libraryId={scope?.selected?.id}
+          batchId={review.batchId}
+          onClose={() => setReview(undefined)}
+        />
       )}
       {tab === 'libraries' && canOwner && (
         <>
@@ -911,7 +923,12 @@ function ManagementContent({
                     overview.storage_backend === 'gdrive' &&
                     (overview.remote?.scope_mode === 'drive_file' &&
                     overview.remote.account_status === 'connected' ? (
-                      <MusicUploader canImport={canOwner} cloud onUploaded={onChanged} />
+                      <MusicUploader
+                        canImport
+                        cloud
+                        onUploaded={onChanged}
+                        onOrganize={setReview}
+                      />
                     ) : (
                       <p className="muted">
                         {t(
@@ -926,13 +943,15 @@ function ManagementContent({
                     canManageMusic &&
                     overview.storage_backend !== 'gdrive' && (
                       <>
+                        {spaces.some(
+                          (space) =>
+                            space.kind === 'music' &&
+                            space.id === managementLibrary() &&
+                            space.storage_mode === 'copy',
+                        ) && (
+                          <MusicUploader canImport onUploaded={onChanged} onOrganize={setReview} />
+                        )}
                         <LibrarySources
-                          canUpload={spaces.some(
-                            (space) =>
-                              space.kind === 'music' &&
-                              space.id === managementLibrary() &&
-                              space.storage_mode === 'copy',
-                          )}
                           canImport={canManageMusic}
                           canDelete={canManageMusic}
                           canPurge={canOwner}
@@ -967,7 +986,7 @@ function ManagementContent({
                             <button onClick={onRefresh}>
                               {t('management.refreshLibraryMetadata')}
                             </button>
-                            <button onClick={() => setReviewOpen(true)}>
+                            <button onClick={() => setReview({ type: 'metadata-center' })}>
                               {t('management.batchMetadataReview')}
                             </button>
                           </ControlRow>

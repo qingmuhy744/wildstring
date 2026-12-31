@@ -26,6 +26,14 @@ Web 保存响应丢失时先只读核对。仅当文件签名相同、覆盖文�
 
 公开读取路径仍为 `GET /api/v1/tracks/{id}/lyrics`，向全部已登录用户开放。增加 `source:"user"`，优先级为人工覆盖 → 同名 LRC → 内嵌 → 同名文本。空覆盖返回 none；重扫不删除覆盖，恢复文件歌词后重新应用文件优先级。
 
+## 指定歌曲扫描歌词
+
+对所选音乐库有编辑权限的用户可向 `POST /api/v1/manage/lyric-scans/preview` 和 `POST /api/v1/manage/lyric-scans` 提交相同的范围。全库使用 `scope=library`，专辑使用 `scope=album` 和 `scope_id`，指定歌曲使用 `{"scope":"tracks","track_ids":["a","b"]}`。仅专辑范围使用 `scope_id`，仅指定歌曲使用 `track_ids`。
+
+指定歌曲时传入 1–500 个非空 ID，每个最多 128 字节，按首次出现去重。格式或数量错误返回 422 `lyric_scan_invalid_scope`。预览只返回 `total` 和 `options`，创建时再次按所选库和当前权限核对曲目。未知、不可用、已移入回收站或跨库的曲目使整次请求返回 404 `track_not_found`。仅有较低角色返回 403，未获库授权返回 404。不会缩小范围或回退到全库。
+
+创建成功返回含 `id`、`total`、`items` 的任务详情。未启用可用歌词插件时返回 409 `source_plugins_disabled`。Web [上传完成后](multiple-libraries.md#添加音乐)沿用默认扫描频率和升级目标，按返回的 `id` 打开任务查看进度与候选。扫描不自动覆盖已有歌词。
+
 ## 网页制作流程
 
 1. 粘贴或编辑歌词，每句一行，也可直接编辑 LRC。

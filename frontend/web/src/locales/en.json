@@ -3371,6 +3371,12 @@
     "watchFoldersLegend": "Monitored folders"
   },
   "musicUploader": {
+    "completeMetadata_one": "Find details and cover art for {{count}} track",
+    "completeMetadata_other": "Find details and cover art for these {{count}} tracks",
+    "scanLyrics_one": "Scan {{count}} track for lyrics",
+    "scanLyrics_other": "Scan these {{count}} tracks for lyrics",
+    "batchLimit": "You imported {{count}} tracks. To look up details or lyrics, work in batches of up to 500 tracks.",
+    "reviewHiddenLibrary": "This music library is hidden. Select it in Personal settings → Visible libraries to find and review details.",
     "clearList": "Clear list",
     "dropzoneFormats": "Upload FLAC, MP3, M4A and companion lyrics. Import WAV from a source folder.",
     "dropzonePrompt": "Drag and drop folders or audio files here",

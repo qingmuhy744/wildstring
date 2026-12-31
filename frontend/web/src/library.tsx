@@ -1568,6 +1568,16 @@ export function Library({
     setRevision((value) => value + 1);
   }
   const uploads = useMusicUploads();
+  useEffect(() => {
+    if (
+      uploads.libraryId &&
+      sharing.data &&
+      !sharing.data.spaces.some(
+        (s) => s.kind === 'music' && s.id === uploads.libraryId && s.role === 'manager',
+      )
+    )
+      resetMusicUploadManager();
+  }, [sharing.data, uploads.libraryId]);
   const showUploadPill = uploads.uploading && !(manageOpen && managementTab === 'intake');
   const uploadPillLabel =
     uploads.speedBps > 0

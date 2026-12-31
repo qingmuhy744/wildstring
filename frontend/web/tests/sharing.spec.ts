@@ -805,6 +805,12 @@ test('管理工作台上传前预检零字节跳过已导入文件', async ({ pa
     });
     await expect(seeded).toBeOK();
     expect((await seeded.json()).status).toBe('imported');
+    await expect(
+      await page.request.put(`/api/v1/sharing/music/${id}/display`, {
+        headers,
+        data: { displayed: false },
+      }),
+    ).toBeOK();
 
     const checkResponses: string[][] = [];
     const uploadedNames: string[] = [];
@@ -843,8 +849,197 @@ test('管理工作台上传前预检零字节跳过已导入文件', async ({ pa
       '重复跳过',
     );
     expect(uploadedNames.sort()).toEqual(['改名.mp3', '新歌曲.mp3']);
+    const organize = uploader.getByRole('button', { name: '为这 1 首补全资料与封面' });
+    await organize.click();
+    await expect(uploader.getByText(/这座音乐库已隐藏/)).toBeVisible();
+    const scope = page.getByRole('combobox', { name: '选择音乐库' });
+    await chooseOption(scope, 'main');
+    await expect(uploader).toBeVisible();
+    await expect(organize).toHaveCount(0);
+    await chooseOption(scope, id);
+    await expect(uploader).toBeVisible();
+    await expect(uploader.getByText('新歌曲.mp3')).toHaveCount(0);
+    await expect(organize).toHaveCount(0);
   } finally {
     await page.request.delete('/api/v1/libraries/' + id, { headers });
+  }
+});
+
+test('管理工作台上传只为新入库的歌曲补全资料和扫描歌词，清空后不会带入旧曲目', async ({
+  page,
+}, info) => {
+  await login(page);
+  await manageTab(page, '导入与整理');
+  const uploader = page.getByRole('region', { name: '上传音乐工作台' });
+  const metadata = uploader.getByRole('button', { name: '为这 2 首补全资料与封面' });
+  const lyrics = uploader.getByRole('button', { name: '为这 2 首扫描歌词' });
+  const files = ['first.mp3', 'second.mp3', 'same.mp3', 'duplicate.mp3', 'failed.mp3', 'old.lrc'];
+  await page.route('**/api/v1/manage/library/upload/check?*', (route) =>
+    route.fulfill({ json: { existing: [] } }),
+  );
+  await page.route('**/api/v1/manage/library/upload?*', (route) => {
+    const form = route.request().postDataBuffer()!.toString();
+    if (form.includes('failed.mp3'))
+      return route.fulfill({ status: 503, json: { detail: 'upload_failed' } });
+    if (form.includes('duplicate.mp3'))
+      return route.fulfill({ json: { status: 'duplicate', id: 'existing' } });
+    const id = form.includes('old.lrc') ? 'old' : form.includes('second.mp3') ? 'b' : 'a';
+    return route.fulfill({ json: { status: 'imported', id } });
+  });
+  async function upload(names: string[]) {
+    await uploader
+      .locator('input[accept]')
+      .setInputFiles(
+        names.map((name) => ({ name, mimeType: 'audio/mpeg', buffer: Buffer.from(name) })),
+      );
+    await uploader.getByRole('button', { name: '开始上传' }).click();
+  }
+  await upload(files);
+  await expect(metadata).toBeVisible();
+  await expect(lyrics).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 720 });
+  await captureThemes(page, uploader, info, 'organize-uploaded-tracks');
+
+  const refresh = '**/api/v1/manage/providers/refresh';
+  const scans = '**/api/v1/manage/lyric-scans';
+  await page.route(refresh, (route) =>
+    route.fulfill({ status: 409, json: { detail: 'providers_disabled' } }),
+  );
+  await metadata.click();
+  await expect(uploader.getByText('请先在管理设置中启用联网资料。')).toBeVisible();
+  await page.route(scans, (route) =>
+    route.fulfill({ status: 409, json: { detail: 'source_plugins_disabled' } }),
+  );
+  await lyrics.click();
+  await expect(uploader.getByText('请先导入并启用提供歌词的数据源插件。')).toBeVisible();
+
+  let ready = false;
+  await page.route(refresh, (route) => route.fulfill({ json: { batch_id: 'upload-batch' } }));
+  await page.route(refresh + '/upload-batch', (route) =>
+    route.fulfill({ json: { running: ready ? 0 : 1, queued: 0, completed: ready ? 1 : 0 } }),
+  );
+  await page.route('**/api/v1/agent/metadata-review?*', (route) => {
+    const items = ready
+      ? [
+          {
+            id: 'a',
+            title: '新入库歌曲',
+            artists: ['测试艺人'],
+            album: '测试专辑',
+            library_id: 'main',
+            current: {},
+            original: {},
+            overrides: {},
+            suggestions: [
+              {
+                id: 'new',
+                provider: 'fixture',
+                match: {},
+                fields: { genres: ['Rock'] },
+                field_keys: { genres: '["Rock"]' },
+                fill_fields: ['genres'],
+              },
+            ],
+          },
+        ]
+      : [];
+    return route.fulfill({
+      json: {
+        batch_id: 'upload-batch',
+        provider_names: {},
+        items,
+        total: items.length,
+        offset: 0,
+        limit: 100,
+      },
+    });
+  });
+  const post = page.waitForRequest(refresh);
+  const review = page.waitForRequest('**/api/v1/agent/metadata-review?*');
+  await metadata.click();
+  const submitted = await post;
+  expect(submitted.headers()['x-wildstring-library']).toBe('main');
+  expect(submitted.postDataJSON()).toEqual({
+    scope: 'tracks',
+    track_ids: expect.arrayContaining(['a', 'b']),
+  });
+  expect(submitted.postDataJSON().track_ids).toHaveLength(2);
+  expect(new URL((await review).url()).searchParams.get('batch_id')).toBe('upload-batch');
+  const dialog = page.getByRole('dialog', { name: '批量核对资料' });
+  await expect(dialog.getByText('等待 0 首 · 查询中 1 首')).toBeVisible();
+  ready = true;
+  await expect(dialog.getByRole('heading', { name: '新入库歌曲' })).toBeVisible();
+  await dialog.getByRole('button', { name: '关闭批量核对' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(metadata).toBeFocused();
+
+  await page.route(scans, (route) => route.fulfill({ json: { id: 'upload-scan' } }));
+  await page.route(scans + '/upload-scan?*', (route) =>
+    route.fulfill({
+      json: {
+        id: 'upload-scan',
+        status: 'running',
+        total: 2,
+        counts: { queued: 2 },
+        cooldowns: [],
+        options: { scope: 'tracks', interval_seconds: 10 },
+        items: ['a', 'b'].map((id) => ({
+          id,
+          track_id: id,
+          title: '扫描曲目 ' + id,
+          status: 'queued',
+          lyric_lock: { locked: false },
+        })),
+      },
+    }),
+  );
+  const scan = page.waitForRequest(scans);
+  await lyrics.click();
+  const started = await scan;
+  expect(started.headers()['x-wildstring-library']).toBe('main');
+  expect(started.postDataJSON()).toEqual(submitted.postDataJSON());
+  const task = page.getByRole('dialog', { name: '歌词补全与洗版' });
+  await expect(task.getByText('扫描曲目 a', { exact: true })).toBeVisible();
+  await expect(task.getByRole('button', { name: '检查扫描范围' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(task).toHaveCount(0);
+  await expect(lyrics).toBeFocused();
+  await uploader.getByRole('button', { name: '清空列表' }).click();
+  await upload(['duplicate.mp3']);
+  await expect(uploader.getByText('重复跳过 1')).toBeVisible();
+  await expect(uploader.getByRole('button', { name: /补全资料与封面|扫描歌词/ })).toHaveCount(0);
+});
+
+test('管理工作台上传在退出或收到 401 后清空，原页重登不再显示旧批次', async ({ page }) => {
+  await login(page);
+  await page.route('**/api/v1/manage/library/upload?*', (route) =>
+    route.fulfill({ json: { status: 'imported', id: 'private' } }),
+  );
+  await page.route('**/api/v1/manage/lyric-scans', (route) =>
+    route.fulfill({ status: 401, json: { detail: 'authentication_required' } }),
+  );
+  const uploader = page.getByRole('region', { name: '上传音乐工作台' });
+  const scan = uploader.getByRole('button', { name: '为这 1 首扫描歌词' });
+  await manageTab(page, '导入与整理');
+  for (const action of ['logout', '401']) {
+    await uploader.locator('input[accept]').setInputFiles({
+      name: 'private.mp3',
+      mimeType: 'audio/mpeg',
+      buffer: Buffer.from('fixture'),
+    });
+    await uploader.getByRole('button', { name: '开始上传' }).click();
+    await expect(scan).toBeVisible();
+    if (action === '401') await scan.click();
+    else await page.getByRole('button', { name: '退出登录' }).filter({ visible: true }).click();
+
+    // No page navigation. Reloading would clear the in-memory uploader on its own.
+    await page.getByLabel('账号', { exact: true }).fill('admin');
+    await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
+    await page.getByRole('button', { name: '进入曲库' }).click();
+    await manageTab(page, '导入与整理');
+    await expect(uploader).toBeVisible();
+    await expect(uploader.getByText('private.mp3')).toHaveCount(0);
+    await expect(scan).toHaveCount(0);
   }
 });
 

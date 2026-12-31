@@ -131,18 +131,17 @@ export function LyricScans({
   };
   const optionsKey = JSON.stringify(options);
   useEffect(() => setPreview(null), [optionsKey]);
-  async function load(id = batch?.id, pageOffset = offset) {
-    const list = await api<{ items: Scan[] }>(endpoint, { libraryId });
-    const scoped = list.items.filter((s) => !albumId || s.options.scope_id === albumId);
-    const selectedId = id ?? (albumId ? scoped[0]?.id : undefined);
-    if (selectedId)
-      setBatch(
-        await api<Scan>(`${endpoint}/${selectedId}?offset=${pageOffset}&limit=50`, { libraryId }),
-      );
-    setScans(scoped);
+  async function load(id = batch?.id ?? initialBatchId, pageOffset = offset) {
+    const list = initialBatchId ? null : await api<{ items: Scan[] }>(endpoint, { libraryId });
+    const scoped = list?.items.filter((s) => !albumId || s.options.scope_id === albumId);
+    if (albumId) id ??= scoped?.[0]?.id;
+    if (id)
+      setBatch(await api<Scan>(`${endpoint}/${id}?offset=${pageOffset}&limit=50`, { libraryId }));
+    if (scoped) setScans(scoped);
   }
   useEffect(() => {
     void load(initialBatchId).catch((error) => setMessage(String(error)));
+    if (initialBatchId) return;
     void api<RateSettings>('/manage/lyric-scan-settings', { libraryId })
       .then((value) => {
         setDefaults(value);
@@ -334,28 +333,30 @@ export function LyricScans({
   );
   return (
     <section className="management-card lyric-scans" aria-label={t('lyricScans.sectionAria')}>
-      {!albumId && <h3>{t('lyricScans.libraryHeader')}</h3>}
+      {!albumId && !initialBatchId && <h3>{t('lyricScans.libraryHeader')}</h3>}
       <p className="muted">
         {t(albumId ? 'lyricScans.albumReviewBeforeApply' : 'lyricScans.headingMuted')}
       </p>
-      {!albumId && scanOptions}
+      {!albumId && !initialBatchId && scanOptions}
       <ControlRow className="button-row">
-        <button
-          className={albumId ? 'primary' : undefined}
-          disabled={
-            optionsDisabled ||
-            (!!albumId && !scans) ||
-            (!!albumId && !!batch && ['queued', 'running', 'paused'].includes(batch.status))
-          }
-          onClick={() =>
-            void run(async () => {
-              const total = await checkScope();
-              if (albumId && total > 0) await createScan();
-            })
-          }
-        >
-          {t(albumId ? 'lyricScans.startAlbumScan' : 'lyricScans.checkScope')}
-        </button>
+        {!initialBatchId && (
+          <button
+            className={albumId ? 'primary' : undefined}
+            disabled={
+              optionsDisabled ||
+              (!!albumId && !scans) ||
+              (!!albumId && !!batch && ['queued', 'running', 'paused'].includes(batch.status))
+            }
+            onClick={() =>
+              void run(async () => {
+                const total = await checkScope();
+                if (albumId && total > 0) await createScan();
+              })
+            }
+          >
+            {t(albumId ? 'lyricScans.startAlbumScan' : 'lyricScans.checkScope')}
+          </button>
+        )}
         {!albumId && preview !== null && (
           <>
             <span>{t('lyricScans.scopeCount', { count: preview })}</span>
