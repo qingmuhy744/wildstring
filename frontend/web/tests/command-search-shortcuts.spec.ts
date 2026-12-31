@@ -111,6 +111,7 @@ test('全局搜索四类授权结果、回焦、空态与失败重试', async ({
     await page.route('**/api/v1/artists?*', (route) => route.abort(), { times: 1 });
     await input.fill('测试');
     await expect(dialog.getByRole('alert')).toContainText('搜索失败');
+    await expect(dialog.getByRole('columnheader', { name: '歌曲', exact: true })).toBeVisible();
     await captureExperience(page, 'music-error');
     await dialog.getByRole('button', { name: '重试加载' }).click();
     await expect(dialog.locator('.command-result').first()).toBeVisible();
@@ -423,4 +424,80 @@ test('侧栏与关于页打开键盘快捷键，中文问号与输入态保护�
   await captureThemes(page, page.locator('.sidebar'), info, 'sidebar-shortcuts');
   await page.setViewportSize({ width: 900, height: 800 });
   await captureThemes(page, page.locator('.sidebar'), info, 'sidebar-shortcuts-900');
+});
+
+test('慢歌单不阻塞歌曲，提前回车只插播一次，上一首和下一首衔接原队列', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  const source = (await audio(page)).source;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  // Album search can match the same text. For the early Enter, make the song arrive first.
+  await page.route(/\/api\/v1\/(playlists|albums|artists)\?.*limit=6/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/playlists') || url.searchParams.get('q') === '夜晚') await held;
+    await route.continue();
+  });
+  await page.keyboard.press('Control+k');
+  const input = page.locator('.command-search input[data-initial-focus]');
+  try {
+    await input.fill('晴天');
+    await expect(page.locator('.command-open').first()).toContainText('晴天测试曲');
+    await input.fill('夜晚');
+    await input.press('Enter');
+    await expect(input).toHaveCount(0);
+    await expect.poll(async () => (await audio(page)).source).not.toBe(source);
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+    const rows = page.locator('.queue-panel li');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(1)).toContainText('夜晚测试曲');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '上一首', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).source).toBe(source);
+    await page.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    await page
+      .locator('audio')
+      .evaluate((el: HTMLAudioElement) => (el.currentTime = el.duration - 0.1));
+    await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+    await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true');
+  } finally {
+    release();
+  }
+});
+
+test('提前回车跟随本次输入，改词、组词和关闭取消，Shift+Enter 只排下一首', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  const source = (await audio(page)).source;
+  const input = page.locator('.command-search input[data-initial-focus]');
+  const first = page.locator('.command-open').first();
+  await page.keyboard.press('Control+k');
+  await input.fill('晴天');
+  await input.press('Enter');
+  await input.fill('夜晚');
+  await expect(first).toContainText('夜晚测试曲');
+  await input.fill('晴天');
+  await input.press('Enter');
+  await input.dispatchEvent('compositionstart');
+  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await input.dispatchEvent('compositionend');
+  await expect(first).toContainText('晴天测试曲');
+  await input.fill('夜晚');
+  await input.press('Enter');
+  await input.press('Escape');
+  await expect(input).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await input.fill('晴天');
+  await expect(first).toContainText('晴天测试曲');
+  await input.fill('夜晚');
+  await input.press('Shift+Enter');
+  await expect(input).toHaveCount(0);
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  await expect(page.locator('.queue-panel li')).toHaveCount(3);
+  await expect(page.locator('.queue-panel li').nth(1)).toContainText('夜晚测试曲');
+  expect((await audio(page)).source).toBe(source);
 });
