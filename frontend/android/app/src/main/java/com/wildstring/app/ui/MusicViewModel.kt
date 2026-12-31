@@ -1803,7 +1803,7 @@ class MusicViewModel @Inject constructor(
             podcastEpisodeId(c.currentMediaItem?.mediaMetadata?.extras?.getString("track_id")) == null
         val tracks = listOf(track)
         val heart = if (insert) c.currentMediaItem.heartBatch() else null
-        val items = withContext(Dispatchers.IO) { tracks.mediaItems(repository, heart) }
+        val items = withContext(Dispatchers.IO) { listOf(track.mediaItem(repository, heart = heart, searchInsert = insert)) }
         if (source != catalogSource() || epoch != localPlaybackEpoch) return false
         if (!insert || !track.isAvailable) return playPrepared(tracks, 0, true, null, false, items)
         if (!applyQueue(c, tracks, true, items)) return false
