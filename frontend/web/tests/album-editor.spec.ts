@@ -141,8 +141,10 @@ test('简洁与对照共用草稿，切换视图和返回编辑保留当前字�
   const body = editor.locator('.scroll-dialog-body');
   await expect(title).toHaveValue('晴天测试曲');
   await expect(simple).toHaveAttribute('aria-pressed', 'true');
-  await expect(body.getByRole('textbox')).toHaveCount(6);
-  await expect(body.getByRole('spinbutton')).toHaveCount(2);
+  await expect(body.getByRole('textbox')).toHaveCount(7);
+  await expect(body.getByRole('spinbutton')).toHaveCount(3);
+  await expect(body.getByRole('textbox', { name: '版本说明', exact: true })).toBeVisible();
+  await expect(body.getByRole('spinbutton', { name: '子曲号', exact: true })).toBeVisible();
   await expect(action('使用文件值 · 歌名')).toHaveCount(0);
   const draft = '录音室版';
   await title.fill(draft);

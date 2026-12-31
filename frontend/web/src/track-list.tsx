@@ -10,7 +10,15 @@ import { AlbumLink } from './album-link';
 import { beforeTrackListSizeChange, useTrackListSize } from './track-list-size';
 import { PlaybackIndicator } from './playback-indicator';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
-import { Button, ControlRow, openActionContextMenu } from './ui';
+import {
+  AnchoredMenu,
+  Button,
+  ControlRow,
+  Menu,
+  MenuSurface,
+  openActionContextMenu,
+  type MenuAction,
+} from './ui';
 
 export function useTrackSelection(identity: string, page: TrackPage | null) {
   const [ids, setIds] = useState<Set<string> | null>(null);
@@ -115,6 +123,97 @@ function SelectionBar({
   );
 }
 
+function trackPart({ track_number, part_number }: Track) {
+  return track_number && (part_number ?? 0) > 0 ? part_number : null;
+}
+
+function EditionMenu({
+  track,
+  primary,
+  onPlay,
+}: {
+  track: Track;
+  primary: Track;
+  onPlay: (track: Track, primary: Track) => void;
+}) {
+  const { t } = useTranslation();
+  const editions = [primary, ...primary.alternates!];
+  const label = t('trackList.switchEdition', { count: editions.length });
+  return (
+    <Menu.Root modal={false}>
+      <Menu.Trigger
+        className="track-edition"
+        aria-label={track.version ? `${track.version} · ${label}` : label}
+      >
+        <span className="ellipsis">{track.version || label}</span>
+        <Icon name="down" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <MenuSurface
+          align="start"
+          avoidPlayer
+          className="song-menu edition-menu"
+          aria-label={label}
+        >
+          {editions.map((edition) => (
+            <Menu.Item
+              key={edition.id}
+              nativeButton
+              render={<button type="button" />}
+              aria-current={edition.id === track.id || undefined}
+              onClick={() => onPlay(edition, primary)}
+            >
+              <span>
+                {edition.title}
+                <small>{edition.version || t('trackList.originalEdition')}</small>
+              </span>
+              {edition.id === track.id && <Icon name="check" />}
+              <time>{time(edition.duration_ms / 1000)}</time>
+            </Menu.Item>
+          ))}
+        </MenuSurface>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function SplitGroupMenu({
+  primary,
+  player,
+  operations,
+}: {
+  primary: Track;
+  player: Player;
+  operations: TrackOperations;
+}) {
+  const { t } = useTranslation();
+  const { mother_track, child_ids } = primary.split_group!;
+  const label = t('trackList.splitCount', { count: child_ids.length });
+  const actions: MenuAction[] = [
+    { label: t('trackList.playMaster'), icon: 'play', run: () => player.start([mother_track], 0) },
+  ];
+  if (operations.canManageTrack(primary)) {
+    // The first child can itself be folded behind another edition.
+    const child = [primary, ...(primary.alternates ?? [])].find(
+      (item) => item.id === child_ids[0],
+    )!;
+    actions.push({
+      label: t('trackSplit.undo'),
+      icon: 'undo',
+      danger: true,
+      run: () => operations.onSplit(child),
+    });
+  }
+  return (
+    <AnchoredMenu label={label} align="start" actions={actions}>
+      <Button size="sm" variant="ghost" className="track-split-group">
+        {label}
+        <Icon name="down" />
+      </Button>
+    </AnchoredMenu>
+  );
+}
+
 export function TrackList({
   page,
   selection,
@@ -126,7 +225,7 @@ export function TrackList({
   anchorID,
   showStats = false,
   statsSort = 'last_played_at',
-  albumArtists,
+  album,
   groupDiscs = false,
   onTrackDrag,
   onPlay,
@@ -142,16 +241,16 @@ export function TrackList({
   anchorID?: string;
   showStats?: boolean;
   statsSort?: string;
-  albumArtists?: string[];
+  album?: { artists: string[]; page: TrackPage };
   groupDiscs?: boolean;
   onTrackDrag: (track: Track | null) => void;
-  onPlay?: (track: TrackPage['items'][number]) => void;
+  onPlay: (track: Track, primary?: Track) => void;
   onOpenArtist?: (name: string, track: Track) => void;
 }) {
   const { t } = useTranslation();
   const listSize = useTrackListSize();
   const allSelected = selection.tracks.length === page.items.length;
-  const albumTracks = albumArtists !== undefined;
+  const albumArtists = album?.artists;
   const root = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ id: string; top: number } | null>(null);
   useLayoutEffect(
@@ -191,17 +290,19 @@ export function TrackList({
     if (row) window.scrollBy(0, row.getBoundingClientRect().top - previous.top);
   }, [listSize]);
   const multiDisc = (page.discs?.length || 0) > 1;
+  const hasParts = useMemo(() => page.items.some(trackPart), [page.items]);
   const boundaries = useMemo(
     () => new Map(groupDiscs && multiDisc ? page.discs?.map((disc) => [disc.offset, disc]) : []),
     [groupDiscs, multiDisc, page.discs],
   );
   const discOffsets = useMemo(() => [...boundaries.keys()], [boundaries]);
-  const playTrack = (track: TrackPage['items'][number], index: number) =>
-    onPlay ? onPlay(track) : player.start(page.items, index);
   function renderTrack(i: number) {
     const track = page.items[i];
+    const primary = album?.page.items[i];
     const selected = selection.ids?.has(track.id);
     const absolute = page.offset + i;
+    const part = trackPart(track);
+    const number = (album || part) && track.track_number ? track.track_number : absolute + 1;
     const disc = boundaries.get(absolute);
     const sameArtist =
       albumArtists &&
@@ -209,7 +310,7 @@ export function TrackList({
       track.artists.every((name, index) => name === albumArtists[index]);
     const rowIndex = absolute + 2 + discOffsets.filter((offset) => offset <= absolute).length;
     return (
-      <Fragment key={track.id}>
+      <Fragment key={primary?.id ?? track.id}>
         {disc && (
           <div
             className="disc-heading"
@@ -228,7 +329,6 @@ export function TrackList({
           className={`track-row ${player.current?.id === track.id ? 'current' : ''} ${trackUnavailableReason(track) ? 'track-unavailable' : ''}`}
           role="row"
           aria-current={player.current?.id === track.id ? 'true' : undefined}
-          key={track.id}
           aria-rowindex={rowIndex}
           data-browse-id={track.id}
           aria-selected={selected}
@@ -267,7 +367,7 @@ export function TrackList({
               event.target.closest('button, a, input, select, summary, label')
             )
               return;
-            playTrack(track, i);
+            onPlay(track);
           }}
         >
           <span role="cell" className="track-number">
@@ -283,13 +383,11 @@ export function TrackList({
             ) : player.current?.id === track.id ? (
               <PlaybackIndicator playing={player.playing} buffering={player.buffering} />
             ) : (
-              String(
-                albumTracks ? track.track_number || page.offset + i + 1 : page.offset + i + 1,
-              ).padStart(2, '0')
+              `${String(number).padStart(2, '0')}${part ? `.${part}` : ''}`
             )}
           </span>
           <div role="cell" className="track-identity">
-            {!albumTracks && (
+            {!album && (
               <Cover
                 key={`${track.id}-${revision}`}
                 trackId={track.id}
@@ -299,22 +397,34 @@ export function TrackList({
               />
             )}
             <div className="track-title-group">
-              <button
-                className="track-title"
-                onClick={() => playTrack(track, i)}
-                aria-label={
-                  selection.active
-                    ? t('library.selectTrack', { title: track.title })
-                    : t('trackList.playTrackAria', { title: track.title })
-                }
-              >
-                <strong>{track.title}</strong>
-                {trackUnavailableReason(track) && (
-                  <span className="track-unavailable-label">{trackUnavailableReason(track)}</span>
+              <div className="track-title-line">
+                <button
+                  className="track-title"
+                  onClick={() => onPlay(track)}
+                  aria-label={
+                    selection.active
+                      ? t('library.selectTrack', { title: track.title })
+                      : t('trackList.playTrackAria', { title: track.title })
+                  }
+                >
+                  <strong>{track.title}</strong>
+                  {trackUnavailableReason(track) && (
+                    <span className="track-unavailable-label">{trackUnavailableReason(track)}</span>
+                  )}
+                </button>
+                {primary?.alternates?.length ? (
+                  <EditionMenu track={track} primary={primary} onPlay={onPlay} />
+                ) : track.version ? (
+                  <span className="track-edition ellipsis" title={track.version}>
+                    {track.version}
+                  </span>
+                ) : null}
+                {primary?.split_group && (
+                  <SplitGroupMenu primary={primary} player={player} operations={operations} />
                 )}
-              </button>
+              </div>
               <small className="track-artist-row">
-                {albumTracks && multiDisc && !groupDiscs && (
+                {album && multiDisc && !groupDiscs && (
                   <span className="disc-chip">Disc {track.disc_number || 1}</span>
                 )}
                 {sameArtist
@@ -385,8 +495,9 @@ export function TrackList({
   return (
     <>
       <div
-        className={`track-list ${albumTracks ? 'album-tracks' : ''}`}
+        className={`track-list ${album ? 'album-tracks' : ''}`}
         data-list-size={listSize}
+        data-parts={hasParts || undefined}
         ref={root}
         role="table"
         aria-rowcount={page.total + 1 + discOffsets.length}
@@ -422,7 +533,7 @@ export function TrackList({
           </span>
         </div>
         <TrackWindow
-          page={page}
+          page={album?.page ?? page}
           discOffsets={discOffsets}
           listSize={listSize}
           measurements={measurements}

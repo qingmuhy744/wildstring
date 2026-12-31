@@ -7,6 +7,7 @@ import { errorFeedback } from './workspace-ui';
 
 const fields: Record<string, string> = {
   title: 'metadataEditor.fieldTitle',
+  subtitle: 'metadataEditor.fieldVersion',
   artist: 'metadataEditor.fieldArtistCredit',
   artists: 'metadataEditor.fieldArtists',
   album: 'metadataEditor.fieldAlbum',
@@ -18,6 +19,7 @@ const fields: Record<string, string> = {
   genre: 'metadataEditor.fieldGenres',
   date: 'metadataEditor.fieldReleaseDate',
   track: 'metadataEditor.fieldTrackNumber',
+  partnumber: 'metadataEditor.fieldPartNumber',
   disc: 'metadataEditor.fieldDiscNumber',
   compilation: 'tagWriteback.compilation',
   lyrics: 'musicUploader.lyrics',

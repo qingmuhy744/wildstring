@@ -1,5 +1,6 @@
 import {
   answerConfirmation,
+  captureThemes,
   newTestShelf,
   captureExperience,
   login,
@@ -91,6 +92,68 @@ async function loseWrite(route: Route) {
   expect(committed.ok()).toBe(true);
   await route.abort('timedout');
 }
+
+test('单曲版本说明与子曲号校验后独立合并，留空明确清空并保留其他覆盖', async ({ page }, info) => {
+  const { dialog, path } = await trackEditor(page);
+  const read = async () => (await page.request.get(path)).json();
+  const base = await read();
+  const version = dialog.getByRole('textbox', { name: '版本说明' });
+  const part = dialog.getByRole('spinbutton', { name: '子曲号' });
+  const preview = dialog.getByRole('button', { name: '预览修改' });
+  const edition = '演'.repeat(79) + String.fromCodePoint(0x20000);
+  const other = {
+    ...base.overrides,
+    label: '新厂牌',
+    track_total: 12,
+    disc_total: 2,
+    external_ids: { custom: ['A', 'B'] },
+  };
+  try {
+    await version.fill(edition + '版');
+    await preview.click();
+    await expect(dialog.getByRole('alert')).toContainText('80');
+    await version.fill(edition);
+    for (const invalid of ['0', '1.5', '1000']) {
+      await part.fill(invalid);
+      await preview.click();
+      await expect(dialog.getByRole('alert')).toContainText('1–999');
+    }
+    await part.fill('999');
+    await part.press('End');
+    await part.press('e');
+    await preview.click();
+    await expect(dialog.getByRole('alert')).toContainText('1–999');
+    await version.fill('夏日音乐会现场版');
+    await part.fill('999');
+    await captureThemes(page, dialog, info, 'track-edition');
+    await captureExperience(page, 'track-edition');
+    await version.fill(edition);
+    const remote = await page.request.put(path, {
+      headers,
+      data: { version: base.version, overrides: other },
+    });
+    expect(remote.ok()).toBe(true);
+    await saveTrack(dialog);
+    await expect(dialog).toBeHidden();
+    const saved = await read();
+    expect(saved.version).toBe(base.version + 2);
+    expect(saved.overrides).toEqual({ ...other, version: edition, part_number: 999 });
+
+    await trackEditor(page);
+    await expect(version).toHaveValue(edition);
+    await expect(part).toHaveValue('999');
+    await version.fill('');
+    await part.fill('');
+    await saveTrack(dialog);
+    await expect(dialog).toBeHidden();
+    expect((await read()).overrides).toEqual({ ...other, version: null, part_number: null });
+  } finally {
+    await page.request.put(path, {
+      headers,
+      data: { version: (await read()).version, overrides: base.overrides },
+    });
+  }
+});
 
 test('单曲响应丢失且首次核对失败，重新检查后只写一次', async ({ page }, info) => {
   const { dialog, path } = await trackEditor(page);

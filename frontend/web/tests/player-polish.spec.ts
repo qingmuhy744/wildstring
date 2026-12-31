@@ -145,3 +145,18 @@ test('窄桌面队列遮住侧栏，删除时后排连续上移，标题和播�
   await page.mouse.click(50, 100);
   await expect(panel).toHaveCount(0);
 });
+
+test('390px 播放栏完整显示两位短署名，保留独立点击区域', async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  const names = page.locator('.player .player-artists button');
+  await expect(names).toHaveText(['撒野测试', '客席测试']);
+  const widths = await names.evaluateAll((nodes) =>
+    nodes.map((el) => [el.clientWidth, el.scrollWidth]),
+  );
+  for (const [visible, content] of widths) {
+    expect(visible).toBeGreaterThanOrEqual(28);
+    expect(visible).toBeGreaterThanOrEqual(content);
+  }
+});

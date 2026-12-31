@@ -28,6 +28,7 @@ import {
   api,
   ApiError,
   localizedErrorCodeMessage,
+  hasSplitTracks,
   type Track,
   type TrackPage,
   type User,
@@ -377,6 +378,8 @@ type ManagementActions = {
   onOpenMusicLibrary: (id: string) => void;
   onOpenBookLibrary: (id: string) => void;
   onOpenDrafts?: OpenDrafts;
+  canSplit: (track: Track) => boolean;
+  onSplit: (track: Track) => void;
   canEditTrack: (track: Track) => boolean;
   initialAction?:
     | { type: 'metadata-center'; batchId?: string }
@@ -672,6 +675,8 @@ function ManagementContent({
   onOpenBookLibrary,
   onOpenDrafts,
   canEditTrack,
+  canSplit,
+  onSplit,
   canManageMusic,
   scope,
   initialAction,
@@ -1252,7 +1257,7 @@ function ManagementContent({
                               )}
                             </ControlRow>
                           )}
-                          <ul className="manage-track-list">
+                          <ul className="manage-track-list track-admin-rows">
                             {tracks.items.map((track, index) => (
                               <li key={track.id}>
                                 {canWriteTags && (
@@ -1284,6 +1289,16 @@ function ManagementContent({
                                   >
                                     {scope?.libraries.find((l) => l.id === track.library_id)?.name}
                                     <Icon name="chevron" />
+                                  </Button>
+                                )}
+                                {canSplit(track) && (
+                                  <Button size="sm" onClick={() => onSplit(track)}>
+                                    <Icon name={hasSplitTracks(track) ? 'undo' : 'split'} />
+                                    {t(
+                                      hasSplitTracks(track)
+                                        ? 'trackSplit.undo'
+                                        : 'trackSplit.title',
+                                    )}
                                   </Button>
                                 )}
                                 {canManageMusic && canEditTrack(track) && (

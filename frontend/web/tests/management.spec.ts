@@ -317,11 +317,12 @@ test('托管副本标签写回须预览后确认，范围和资料变更使旧�
     const conflict = files.find((file) => file.title === '另一张专辑的歌曲')!;
     await utimes(conflict.path, 1, 1);
     const metadata = 'manage/tracks/' + first.id + '/metadata';
+    const edition = { version: '现场版', part_number: 3 };
     async function edit(title: string) {
       const { version } = await get(metadata);
       const saved = await page.request.put('/api/v1/' + metadata, {
         headers: scoped,
-        data: { version, overrides: { title } },
+        data: { version, overrides: { title, ...edition } },
       });
       expect(saved.ok(), await saved.text()).toBe(true);
     }
@@ -390,6 +391,8 @@ test('托管副本标签写回须预览后确认，范围和资料变更使旧�
     await preview.click();
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText(/待写回.*歌名/);
+    await expect(rows).toContainText('版本说明');
+    await expect(rows).toContainText('子曲号');
     await expect(rows).not.toContainText(/封面|歌词/);
     await cover.click();
     await expect(confirm).toHaveCount(0);
@@ -433,6 +436,7 @@ test('托管副本标签写回须预览后确认，范围和资料变更使旧�
     await expect(progress.getByRole('listitem')).toContainText('最终歌名');
     await captureThemes(page, progress, info, 'tag-written');
     const observed = await get(metadata);
+    expect(observed.observed).toMatchObject(edition);
     expect(observed.observed.title).toBe('最终歌名');
     expect(observed.overrides.title).toBe('最终歌名');
     const probe = execFileSync(
