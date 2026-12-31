@@ -28,7 +28,7 @@ else:
 
 ROOT = Path(__file__).resolve().parent
 K6_IMAGE = "grafana/k6:0.54.0"
-POSTGRES_IMAGE = "postgres:16-alpine"
+POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 CPU = 2
 MEMORY_MIB = 1024
 PG_MEMORY_MIB = 256

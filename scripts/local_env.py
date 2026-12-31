@@ -1229,7 +1229,7 @@ def _isolated_postgres(data_dir: Path):
         "POSTGRES_PASSWORD",
         "--volume",
         f"{pg_data}:/var/lib/postgresql/data",
-        os.environ.get("WILDSTRING_GO_PG_IMAGE", "postgres:16-alpine"),
+        os.environ.get("WILDSTRING_GO_PG_IMAGE", "pgvector/pgvector:pg16"),
         env={**os.environ, "POSTGRES_PASSWORD": password},
     )
     try:

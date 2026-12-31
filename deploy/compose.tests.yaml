@@ -9,7 +9,7 @@ services:
       WILDSTRING_BOOK_TEST_DSN: *dsn
       WILDSTRING_DRIVE_TEST_DSN: *dsn
   test-postgres:
-    image: ${WILDSTRING_GO_PG_IMAGE:-postgres:16-alpine}
+    image: ${WILDSTRING_GO_PG_IMAGE:-pgvector/pgvector:pg16}
     environment:
       POSTGRES_PASSWORD: fixture
     tmpfs:
