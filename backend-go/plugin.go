@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +34,7 @@ CREATE TABLE IF NOT EXISTS source_plugins (
  metadata_enabled boolean NOT NULL DEFAULT true, lyrics_enabled boolean NOT NULL DEFAULT true,
  priority integer NOT NULL DEFAULT 50, config jsonb NOT NULL DEFAULT '{}', credential_file text
 );
+ALTER TABLE source_plugins ADD COLUMN IF NOT EXISTS credential_key bytea;
 `
 
 type pluginNetworkConfig struct {
@@ -65,6 +69,7 @@ type pluginConfig struct {
 	Version, Priority                       int
 	Config                                  map[string]string
 	CredentialFile                          *string
+	credentialKey                           []byte
 }
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,40}$`)
@@ -175,13 +180,15 @@ func (s *server) registerPlugins(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/manage/source-plugins/{plugin}/export", s.protected(s.exportPlugin))
 	mux.HandleFunc("DELETE /api/v1/manage/source-plugins/{plugin}", s.protected(s.deletePlugin))
 	mux.HandleFunc("POST /api/v1/manage/source-plugins/{plugin}/test", s.protected(s.testPlugin))
+	mux.HandleFunc("POST /api/v1/manage/source-plugins/{plugin}/qr-login/start", s.protected(s.startPluginQR))
+	mux.HandleFunc("POST /api/v1/manage/source-plugins/{plugin}/qr-login/poll", s.protected(s.pollPluginQR))
 }
 
 func (p *pluginConfig) fields() []any {
-	return []any{&p.Manifest, &p.Version, &p.Enabled, &p.MetadataEnabled, &p.LyricsEnabled, &p.Priority, &p.Config, &p.CredentialFile}
+	return []any{&p.Manifest, &p.Version, &p.Enabled, &p.MetadataEnabled, &p.LyricsEnabled, &p.Priority, &p.Config, &p.CredentialFile, &p.credentialKey}
 }
 
-const pluginColumns = "manifest,version,enabled,metadata_enabled,lyrics_enabled,priority,config,credential_file"
+const pluginColumns = "manifest,version,enabled,metadata_enabled,lyrics_enabled,priority,config,credential_file,credential_key"
 
 func getPlugin(ctx context.Context, db queryable, id string, full, lock bool) (pluginConfig, error) {
 	var p pluginConfig
@@ -202,6 +209,14 @@ func getPlugin(ctx context.Context, db queryable, id string, full, lock bool) (p
 	return p, err
 }
 
+func pluginCipher(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
 func (s *server) pluginSecrets(p pluginConfig) (map[string]string, error) {
 	value := map[string]string{}
 	if p.CredentialFile == nil {
@@ -210,6 +225,23 @@ func (s *server) pluginSecrets(p pluginConfig) (map[string]string, error) {
 	raw, err := s.media.ReadFile(*p.CredentialFile)
 	if err != nil {
 		return nil, err
+	}
+	// Legacy files (including SQLite imports) have no key and contain a JSON map.
+	if p.credentialKey != nil {
+		box, err := pluginCipher(p.credentialKey)
+		if err != nil {
+			return nil, err
+		}
+		var stored struct {
+			Ciphertext []byte `json:"ciphertext"`
+		}
+		if err = json.Unmarshal(raw, &stored); err != nil {
+			return nil, err
+		}
+		raw, err = box.Open(nil, nil, stored.Ciphertext, []byte(p.Manifest.ID))
+		if err != nil {
+			return nil, err
+		}
 	}
 	return value, json.Unmarshal(raw, &value)
 }
@@ -351,6 +383,18 @@ func (s *server) importPlugin(w http.ResponseWriter, r *http.Request, u user) er
 	return nil
 }
 
+func (m pluginManifest) settingTypes() map[string]string {
+	types := map[string]string{}
+	for _, field := range m.Settings {
+		types[field.Key] = field.Type
+	}
+	return types
+}
+
+func validPluginSetting(value string) bool {
+	return len(value) <= 8000 && strings.IndexFunc(value, unicode.IsControl) < 0
+}
+
 func (s *server) savePlugin(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := userOwner(u); err != nil {
 		return err
@@ -388,14 +432,11 @@ func (s *server) savePlugin(w http.ResponseWriter, r *http.Request, u user) erro
 	if err != nil {
 		return err
 	}
-	types := map[string]string{}
-	for _, field := range p.Manifest.Settings {
-		types[field.Key] = field.Type
-	}
+	types := p.Manifest.settingTypes()
 	changed := false
 	for key, value := range body.Config {
 		kind := types[key]
-		if kind == "" || len(value) > 8000 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		if kind == "" || !validPluginSetting(value) {
 			return failure(422, "source_plugin_invalid_config")
 		}
 		if kind == "secret" {
@@ -437,48 +478,58 @@ func (s *server) savePlugin(w http.ResponseWriter, r *http.Request, u user) erro
 			}
 		}
 	}
-	old := p.CredentialFile
-	var pending string
-	if changed {
-		p.CredentialFile = nil
-		if len(secrets) > 0 {
-			if err := s.media.MkdirAll("plugin-secrets", 0700); err != nil {
-				return err
-			}
-			pending = "plugin-secrets/" + id + "-" + strconv.Itoa(body.Version+1) + ".json"
-			raw, err := json.Marshal(secrets)
-			if err != nil {
-				return err
-			}
-			if err := s.media.WriteFile(pending, raw, 0600); err != nil {
-				return err
-			}
-			p.CredentialFile = &pending
-		}
-	}
-	_, err = tx.Exec(ctx, `UPDATE source_plugins SET enabled=$2,metadata_enabled=$3,lyrics_enabled=$4,priority=$5,
-		config=$6,credential_file=$7,version=version+1 WHERE id=$1`, id, body.Enabled, body.MetadataEnabled, body.LyricsEnabled,
-		body.Priority, p.Config, p.CredentialFile)
-	if err != nil {
-		if pending != "" {
-			_ = s.media.Remove(pending)
-		}
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	if changed && old != nil {
-		_ = s.media.Remove(*old)
-	}
-	p.Version++
 	p.Enabled, p.MetadataEnabled, p.LyricsEnabled, p.Priority = body.Enabled, body.MetadataEnabled, body.LyricsEnabled, body.Priority
-	public, err := s.pluginPublic(p)
+	public, err := s.commitPluginConfig(ctx, tx, p, secrets, changed)
 	if err != nil {
 		return err
 	}
 	writeJSON(w, 200, public)
 	return nil
+}
+
+// Both configuration edits and QR authorization hold the plugin row lock.
+// The database holds the key, the private file holds only authenticated ciphertext.
+func (s *server) commitPluginConfig(ctx context.Context, tx pgx.Tx, p pluginConfig, secrets map[string]string, changed bool) (object, error) {
+	id, old := p.Manifest.ID, p.CredentialFile
+	p.Version++
+	if changed {
+		p.CredentialFile, p.credentialKey = nil, nil
+		if len(secrets) > 0 {
+			if err := s.media.MkdirAll("plugin-secrets", 0700); err != nil {
+				return nil, err
+			}
+			p.credentialKey = make([]byte, 32)
+			if _, err := rand.Read(p.credentialKey); err != nil {
+				return nil, err
+			}
+			box, err := pluginCipher(p.credentialKey)
+			if err != nil {
+				return nil, err
+			}
+			raw, _ := json.Marshal(secrets)
+			data, _ := json.Marshal(object{"ciphertext": box.Seal(nil, nil, raw, []byte(id))})
+			path := "plugin-secrets/" + id + "-" + strconv.Itoa(p.Version) + ".json"
+			if err := s.media.WriteFile(path, data, 0600); err != nil {
+				return nil, err
+			}
+			p.CredentialFile = &path
+		}
+	}
+	_, err := tx.Exec(ctx, `UPDATE source_plugins SET enabled=$2,metadata_enabled=$3,lyrics_enabled=$4,priority=$5,
+		config=$6,credential_file=$7,credential_key=$8,version=version+1 WHERE id=$1`, id, p.Enabled, p.MetadataEnabled, p.LyricsEnabled, p.Priority, p.Config, p.CredentialFile, p.credentialKey)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		if changed && p.CredentialFile != nil {
+			_ = s.media.Remove(*p.CredentialFile)
+		}
+		return nil, err
+	}
+	if changed && old != nil {
+		_ = s.media.Remove(*old)
+	}
+	return s.pluginPublic(p)
 }
 
 func (s *server) exportPlugin(w http.ResponseWriter, r *http.Request, u user) error {

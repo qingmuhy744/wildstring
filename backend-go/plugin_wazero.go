@@ -215,6 +215,7 @@ type wasmFetchHost struct {
 }
 
 type wasmFetchRequest struct {
+	NoRedirect bool              `json:"no_redirect"`
 	Method     string            `json:"method"`
 	URL        string            `json:"url"`
 	Headers    map[string]string `json:"headers"`
@@ -375,7 +376,11 @@ func (h *wasmFetchHost) httpFetch(ctx context.Context, mod api.Module, stack []u
 		httpReq.Header.Set(key, v)
 	}
 
-	resp, err := h.client.Do(httpReq)
+	client := *h.client
+	if req.NoRedirect {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		if errors.Is(err, errPluginRedirectBlocked) {
 			set(pluginFetchHostBlocked)
@@ -399,11 +404,11 @@ func (h *wasmFetchHost) httpFetch(ctx context.Context, mod api.Module, stack []u
 	headers := make(map[string]string, len(resp.Header))
 	for k, vals := range resp.Header {
 		lk := strings.ToLower(k)
-		if lk == "set-cookie" {
-			headers[lk] = strings.Join(vals, "; ")
-		} else {
-			headers[lk] = strings.Join(vals, ", ")
-		}
+		headers[lk] = strings.Join(vals, ", ")
+	}
+	if cookies := resp.Header.Values("Set-Cookie"); len(cookies) > 0 {
+		headers["set-cookie"] = strings.Join(cookies, "; ")
+		headers["set-cookie-lines"] = strings.Join(cookies, "\n")
 	}
 	encoded, err := json.Marshal(wasmFetchResponse{
 		Status:     resp.StatusCode,

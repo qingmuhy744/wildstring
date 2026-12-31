@@ -1,10 +1,12 @@
 # 数据源插件
 
-实现、测试与独立发版位于 [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin)。主仓库维护[协议](../../contracts/plugin-abi-v3.md)、宿主与配置管理。服务端只接受 WASM v3，插件运行不依赖外部解释器。
+实现、测试与独立发版位于 [wildstring-plugin](https://github.com/qingmuhy744/wildstring-plugin)。主仓库维护[协议](../../contracts/plugin-abi-v3.md)、宿主与配置管理。服务端接受 ABI v3 的 WASM 和原生二进制包，插件运行不依赖外部解释器。
 
 ## Web 导入与维护
 
 在管理中心的「AI 与数据源 → 音乐数据源」选择匹配当前接口的 ZIP。所有者应核对来源、域名白名单与校验和。新包和升级包安装后默认禁用，检查配置后再开启。凭据保存在服务端私有目录，导出不含用户凭据。
+
+支持 [扫码登录](../../contracts/plugin-abi-v3.md#插件扫码登录) 的插件由所有者主动发起授权。服务端保留短期扫码会话，浏览器只收到公开二维码和状态。备份新凭据时须同时保护数据库和媒体根下的 `plugin-secrets` 目录，两者组合可解密文件。
 
 ## 包结构与生命周期
 
