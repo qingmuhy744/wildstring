@@ -253,13 +253,18 @@ class StabilityAndCacheTest {
         }
     }
 
-    @Test fun loadDailySkipsRefetchWhenBatchExistsAndHonorsExplicitRefresh() {
+    @Test fun ensureDailySkipsHealthyBatchWhileLoadDailyRevalidatesSwr() {
         val calls = AtomicInteger(0)
+        val failNext = java.util.concurrent.atomic.AtomicBoolean(false)
         val dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 return if (request.requestUrl?.encodedPath?.contains("/recommendations/daily") == true) {
                     val n = calls.incrementAndGet()
-                    json("""{"id":"batch-$n","date":"2026-12-31","items":[],"engine":"local"}""")
+                    if (failNext.compareAndSet(true, false)) {
+                        json("""{"detail":"generating"}""", code = 500)
+                    } else {
+                        json("""{"id":"batch-$n","date":"2026-12-31","items":[],"engine":"local"}""")
+                    }
                 } else {
                     json("""{"items":[],"total":0}""")
                 }
@@ -267,19 +272,37 @@ class StabilityAndCacheTest {
         }
         Fixture(dispatcher).use { f ->
             runBlocking {
-                withContext(Dispatchers.Main) { f.vm.loadDaily(refresh = false) }
+                // First ensureDaily fetches the initial batch.
+                withContext(Dispatchers.Main) { f.vm.ensureDaily() }
                 withTimeout(5_000L) { f.vm.daily.first { it.batch?.id == "batch-1" && !it.busy } }
                 assertEquals(1, calls.get())
 
-                // Returning to Home calls loadDaily(false) again and must not flash busy or refetch.
-                withContext(Dispatchers.Main) { f.vm.loadDaily(refresh = false) }
+                // Returning to Home calls ensureDaily() again and skips refetch when healthy.
+                withContext(Dispatchers.Main) { f.vm.ensureDaily() }
                 assertFalse(f.vm.daily.value.busy)
                 assertEquals(1, calls.get())
 
-                // Explicit refresh still fetches a new batch.
-                withContext(Dispatchers.Main) { f.vm.loadDaily(refresh = true) }
+                // loadDaily(false) always performs SWR: retains previous batch and refetches.
+                withContext(Dispatchers.Main) { f.vm.loadDaily(refresh = false) }
                 withTimeout(5_000L) { f.vm.daily.first { it.batch?.id == "batch-2" && !it.busy } }
                 assertEquals(2, calls.get())
+
+                // Simulate a failed explicit refresh leaving previous batch with an error.
+                failNext.set(true)
+                withContext(Dispatchers.Main) { f.vm.loadDaily(refresh = true) }
+                withTimeout(5_000L) { f.vm.daily.first { it.error != null && !it.busy } }
+                assertEquals("batch-2", f.vm.daily.value.batch?.id)
+                assertEquals(3, calls.get())
+
+                // ensureDaily() retries when error != null, clears error, and refreshes SWR.
+                withContext(Dispatchers.Main) { f.vm.ensureDaily() }
+                withTimeout(5_000L) { f.vm.daily.first { it.batch?.id == "batch-4" && it.error == null && !it.busy } }
+                assertEquals(4, calls.get())
+
+                // Explicit refresh still fetches a new batch.
+                withContext(Dispatchers.Main) { f.vm.loadDaily(refresh = true) }
+                withTimeout(5_000L) { f.vm.daily.first { it.batch?.id == "batch-5" && !it.busy } }
+                assertEquals(5, calls.get())
             }
         }
     }
