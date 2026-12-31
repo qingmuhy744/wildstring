@@ -8,6 +8,52 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const confirmedPodcastSpeaker = `a.person_id IS NOT NULL AND a.auto_score IS NULL
+ AND t.status='ready' AND t.speaker_map_json->>a.speaker_id=a.name`
+
+// Resolve the same edited segments and cluster keys as the transcript reader.
+const podcastTranscriptSegments = `jsonb_array_elements(coalesce(nullif(nullif(t.polished_segments_json,'null'::jsonb),'[]'::jsonb),t.raw_segments_json)) WITH ORDINALITY`
+const podcastSegmentSpeaker = `coalesce(nullif(trim(v->>'cluster_id'),''),(v->>'chunk')||':'||(v->>'speaker'),v->>'speaker')`
+
+func (s *server) searchPodcastSpeech(w http.ResponseWriter, r *http.Request, u user) error {
+	query := r.URL.Query()
+	person := strings.TrimSpace(query.Get("person_id"))
+	name := strings.TrimSpace(query.Get("name"))
+	term := strings.TrimSpace(query.Get("q"))
+	if (person == "") == (name == "") || len([]rune(name)) > 80 || len([]rune(term)) > 200 {
+		return failure(422, "invalid_request")
+	}
+	limit, offset, err := pageValues(r, 100)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object(
+ 'person_id',a.person_id,'name',p.name,'podcast_id',e.show_id,'podcast_title',s.title,
+ 'episode_id',e.id,'episode_title',e.metadata->>'title','index',idx-1,
+ 'start',v->'start','end',v->'end','text',v->>'text')
+ FROM podcast_episode_people a JOIN podcast_people p ON p.id=a.person_id
+ JOIN podcast_episodes e ON e.id=a.episode_id JOIN podcast_shows s ON s.id=e.show_id
+ JOIN podcast_displayed_access g ON g.show_id=e.show_id AND g.user_id=$1
+ JOIN podcast_episode_transcripts t ON t.episode_id=e.id
+ CROSS JOIN LATERAL `+podcastTranscriptSegments+` AS lines(v,idx)
+ WHERE `+confirmedPodcastSpeaker+`
+ AND (($2<>'' AND a.person_id=$2) OR ($2='' AND lower(p.name)=lower($3)))
+ AND a.speaker_id=`+podcastSegmentSpeaker+`
+ AND coalesce(nullif(v->>'speaker_override',''),a.name)=a.name
+ AND ($4='' OR strpos(lower(v->>'text'),lower($4))>0)
+ ORDER BY e.published_at DESC,e.id,idx LIMIT $5 OFFSET $6`, u.ID, person, name, term, limit+1, offset)
+	if err != nil {
+		return err
+	}
+	items, err := collectJSON(rows)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, object{"items": items[:min(limit, len(items))], "has_more": len(items) > limit})
+	return nil
+}
+
 func (s *server) getEpisodeSpeakers(w http.ResponseWriter, r *http.Request, u user) error {
 	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, r.PathValue("episode_id")); err != nil {
 		return err

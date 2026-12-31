@@ -88,12 +88,15 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/rss+xml")
-			fmt.Fprint(w, `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel>
+			fmt.Fprint(w, `<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0"><channel>
+				<podcast:person role="host">小川</podcast:person>
 				<title>合成 RSS 电台</title><itunes:image href="http://broadcast.example.com/cover.png"/><itunes:author>本地夹具</itunes:author><description>合成音频</description>`)
 			if r.URL.Path == "/serial.xml" {
 				fmt.Fprint(w, `<itunes:type>serial</itunes:type>`)
 			}
 			fmt.Fprint(w, `<item><guid>one</guid><title>第一期</title><pubDate>Thu, 10 Dec 2026 10:00:00 GMT</pubDate>
+				<podcast:person role="guest">青禾</podcast:person><content:encoded><![CDATA[<p>本期嘉宾：青禾、李安</p>]]></content:encoded>
+				<description><![CDATA[<p>读《风中的树》</p>]]></description>
 				<itunes:duration>00:06</itunes:duration><enclosure url="/voice.wav" type="audio/wav"/></item>`)
 			if newer.Load() {
 				fmt.Fprint(w, `<item><guid>two</guid><title>第二期</title><pubDate>Fri, 11 Dec 2026 10:00:00 GMT</pubDate>
@@ -149,6 +152,10 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	detail := owner.request("POST", "/podcasts?library_id=family", feed, 200)
 	show := detail["podcast"].(map[string]any)["id"].(string)
 	episode := detail["episodes"].([]any)[0].(map[string]any)["id"].(string)
+	words, err := podcastGlossaries(ctx, db, []string{episode}, nil)
+	if err != nil || !reflect.DeepEqual(words[episode], []string{"青禾", "李安", "小川", "风中的树"}) {
+		t.Fatalf("RSS person and Show Notes did not survive subscription: %v %v", words, err)
+	}
 	coverURL := "/podcasts/" + show + "/cover"
 	if doc := detail["podcast"].(map[string]any); doc["cover_url"] != "/api/v1"+coverURL || doc["upstream_cover"] != nil {
 		t.Fatalf("cover must stay on server: %#v", doc)
