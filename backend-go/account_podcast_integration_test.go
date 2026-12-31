@@ -352,3 +352,49 @@ func TestPodcastCleanupAfterLibraryRemoval(t *testing.T) {
 		t.Fatalf("orphaned file left behind: %v", err)
 	}
 }
+
+func TestPodcastDiscoverDeduplicatesFeedURLs(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	const password = "fixture-discover-password"
+	if err := bootstrapOwner(ctx, s.db, password); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dummyHash = hash
+	s.podcastHTTP = &http.Client{Transport: contractTransport(func(r *http.Request) (*http.Response, error) {
+		var body []byte
+		switch {
+		case r.URL.Host == "rss.marketingtools.apple.com":
+			body = []byte(`{"feed":{"results":[{"id":"11111"},{"id":"22222"},{"id":"33333"}]}}`)
+		case r.URL.Host == "itunes.apple.com":
+			body = []byte(`{"results":[
+				{"collectionId":11111,"collectionName":"Show Dup First","artistName":"Host A","feedUrl":"https://example.test/shared-feed.xml"},
+				{"collectionId":22222,"collectionName":"Show Dup Second","artistName":"Host B","feedUrl":"https://example.test/shared-feed.xml"},
+				{"collectionId":33333,"collectionName":"Show Unique","artistName":"Host C","feedUrl":"https://example.test/unique-feed.xml"}
+			]}`)
+		default:
+			t.Errorf("unexpected discover host %s", r.URL.String())
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})}
+	app := httptest.NewServer(s.handler(t.TempDir()))
+	defer app.Close()
+	owner := newRSSFixtureClient(t, app.URL)
+	owner.request("POST", "/auth/login", object{"username": "admin", "password": password}, 200)
+	resp := owner.request("GET", "/podcasts/discover?limit=10", nil, 200)
+	hits, _ := resp["results"].([]any)
+	if len(hits) != 2 {
+		t.Fatalf("expected 2 deduplicated discover results, got %d: %v", len(hits), resp["results"])
+	}
+	first := remoteObject(hits[0])
+	second := remoteObject(hits[1])
+	if first["itunes_id"] != "11111" || first["feed_url"] != "https://example.test/shared-feed.xml" {
+		t.Fatalf("expected higher-ranked duplicate to win, got %v", first)
+	}
+	if second["itunes_id"] != "33333" || second["feed_url"] != "https://example.test/unique-feed.xml" {
+		t.Fatalf("unexpected second discover hit: %v", second)
+	}
+}

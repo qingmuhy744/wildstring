@@ -44,7 +44,9 @@ class PodcastBrowser(
     fun reset() {
         generation++
         listJob?.cancel(); listJob = null
-        detailJobs.values.forEach { it.cancel() }; detailJobs.clear(); detailRequests.clear(); lastDetailFetch.clear()
+        val active = detailJobs.values.toList()
+        detailJobs.clear(); detailRequests.clear(); lastDetailFetch.clear()
+        active.forEach { it.cancel() }
         mutable.value = PodcastBrowserState(owner = currentOwner())
     }
 

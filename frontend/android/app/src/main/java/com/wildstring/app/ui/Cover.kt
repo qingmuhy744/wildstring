@@ -2,6 +2,8 @@ package com.wildstring.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
+import coil.memory.MemoryCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -49,6 +51,15 @@ internal fun Cover(
         track?.artworkKind ?: ArtworkKind.Album, shape, contentScale, keepPrevious)
 }
 
+internal data class BookCoverLayout(val isSquare: Boolean, val aura: Bitmap?)
+
+internal object BookCoverAuraCache {
+    private val entries = object : LruCache<String, BookCoverLayout>(64) {}
+    fun get(key: String): BookCoverLayout? = entries.get(key)
+    fun put(key: String, layout: BookCoverLayout) { entries.put(key, layout) }
+    fun clear() { entries.evictAll() }
+}
+
 @Composable
 internal fun Cover(
     vm: MusicViewModel, coverId: String?, title: String, modifier: Modifier,
@@ -59,13 +70,20 @@ internal fun Cover(
     val covers = LocalCovers.current ?: rememberCoverState(vm)
     val profile = covers.profile.value
     val context = LocalContext.current
-    val fadeMillis = if (keepPrevious) 0 else WildStringMotion.artworkFadeMillis
     val request = coverId?.let {
         val url = vm.repository.cover(it)
         val revision by remember(covers, url) { computedStateOf { covers.revisions.value[url] ?: 0L } }
         val hardware = onArtwork == null
-        remember(context, profile, url, revision, fadeMillis, hardware) {
-            ImageRequest.Builder(context).data(url).memoryCacheKey("$profile:$url:$revision")
+        val baseKey = "$profile:$url:$revision"
+        val cacheKey = if (hardware) baseKey else "$baseKey:sw"
+        val hasCached = remember(vm.imageLoader, baseKey, cacheKey) {
+            val cache = vm.imageLoader.memoryCache
+            cache?.get(MemoryCache.Key(cacheKey)) != null || (!hardware && cache?.get(MemoryCache.Key(baseKey)) != null)
+        }
+        val fadeMillis = if (keepPrevious || hasCached) 0 else WildStringMotion.artworkFadeMillis
+        remember(context, profile, url, revision, fadeMillis, hardware, baseKey, cacheKey) {
+            ImageRequest.Builder(context).data(url).memoryCacheKey(cacheKey)
+                .apply { if (!hardware) placeholderMemoryCacheKey(baseKey) }
                 .allowHardware(hardware).crossfade(fadeMillis).build()
         }
     }
@@ -116,35 +134,52 @@ internal fun BookCoverThumb(
     val profile = (LocalCovers.current ?: rememberCoverState(vm)).profile.value
     val fade = WildStringMotion.artworkFadeMillis
     val url = vm.repository.url("api", "v1", "books", book.id, "cover") + "?rev=$cacheRevision"
-    val request = remember(context, url, profile, fade) {
+    val cacheKey = "${profile.orEmpty()}:${book.id}:cover:$cacheRevision"
+    val request = remember(context, url, cacheKey, fade) {
         ImageRequest.Builder(context).data(url)
-            .memoryCacheKey("${profile.orEmpty()}:${book.id}:cover:$cacheRevision")
+            .memoryCacheKey(cacheKey)
             .allowHardware(false).crossfade(fade).build()
     }
-    var square by remember(request) { mutableStateOf<Bitmap?>(null) }
-    Box(if (square != null && book.hasAudiobook && showAudioBadge) frame.audioBadge() else frame, contentAlignment = Alignment.Center) {
-        val source = square
-        if (source != null) {
-            val aura by produceState<Bitmap?>(null, source) {
-                value = withContext(Dispatchers.Default) {
-                    val pixels = source.artworkSample()
-                    Bitmap.createBitmap(ArtworkPixels.blur(pixels, 32, 32, 5), 32, 32, Bitmap.Config.ARGB_8888)
-                }
+    val cachedLayout = remember(cacheKey) { BookCoverAuraCache.get(cacheKey) }
+    var isSquare by remember(cacheKey) { mutableStateOf(cachedLayout?.isSquare == true) }
+    var squareSource by remember(cacheKey) { mutableStateOf<Bitmap?>(null) }
+    var cachedAura by remember(cacheKey) { mutableStateOf(cachedLayout?.aura) }
+    val showSquareFrame = isSquare
+    Box(if (showSquareFrame && book.hasAudiobook && showAudioBadge) frame.audioBadge() else frame, contentAlignment = Alignment.Center) {
+        val computedAura by produceState(cachedAura, squareSource, cacheKey) {
+            if (value != null) return@produceState
+            val source = squareSource ?: return@produceState
+            val blurred = withContext(Dispatchers.Default) {
+                val pixels = source.artworkSample()
+                Bitmap.createBitmap(ArtworkPixels.blur(pixels, 32, 32, 5), 32, 32, Bitmap.Config.ARGB_8888)
             }
-            aura?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            BookCoverAuraCache.put(cacheKey, BookCoverLayout(true, blurred))
+            cachedAura = blurred
+            value = blurred
+        }
+        if (showSquareFrame) {
+            computedAura?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
         AsyncImage(
             model = request, imageLoader = vm.imageLoader, contentDescription = book.title,
             placeholder = fallback, error = fallback,
-            contentScale = if (source == null) ContentScale.Crop else ContentScale.Fit,
-            modifier = if (source == null) Modifier.fillMaxSize()
+            contentScale = if (!showSquareFrame) ContentScale.Crop else ContentScale.Fit,
+            modifier = if (!showSquareFrame) Modifier.fillMaxSize()
                 else Modifier.fillMaxWidth(.82f).aspectRatio(1f).artworkFrame(WildStringShapes.cover),
             onSuccess = {
                 val bitmap = (it.result.drawable as? BitmapDrawable)?.bitmap
-                square = bitmap?.takeIf { it.width.toFloat() / it.height in .9f..1.1f }
+                val square = bitmap != null && bitmap.width.toFloat() / bitmap.height in .9f..1.1f
+                isSquare = square
+                if (square) {
+                    if (cachedAura == null) squareSource = bitmap
+                } else {
+                    squareSource = null
+                    cachedAura = null
+                    BookCoverAuraCache.put(cacheKey, BookCoverLayout(false, null))
+                }
                 onArtwork?.invoke(bitmap)
             },
-            onError = { square = null; onArtwork?.invoke(null) },
+            onError = { isSquare = false; squareSource = null; cachedAura = null; onArtwork?.invoke(null) },
         )
     }
 }

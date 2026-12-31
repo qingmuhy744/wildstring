@@ -30,23 +30,25 @@ import com.wildstring.app.ui.designsystem.DetailHeroShell
 internal fun MusicState.albumCount(album: Album?): Int =
     if (albumFilter != null) total else album?.trackCount ?: total
 
-internal class AlbumDetailState {
-    var album by mutableStateOf<Album?>(null)
+internal class AlbumDetailState(initial: Album? = null) {
+    var album by mutableStateOf(initial)
     var error by mutableStateOf<String?>(null)
     var refresh by mutableIntStateOf(0)
 }
 
 @Composable
 internal fun rememberAlbumDetail(vm: MusicViewModel, id: String, libraryId: String?): AlbumDetailState {
-    val detail = remember(id, libraryId) { AlbumDetailState() }
+    val detail = remember(id, libraryId) { AlbumDetailState(vm.cachedAlbumDetail(id)) }
     LaunchedEffect(detail, detail.refresh) {
         detail.error = null
         try {
-            detail.album = vm.repository.albumDetail(id)
+            val fetched = vm.repository.albumDetail(id)
+            vm.rememberAlbumDetail(fetched)
+            detail.album = fetched
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            detail.error = friendlyError(failure)
+            if (detail.album == null) detail.error = friendlyError(failure)
         }
     }
     return detail

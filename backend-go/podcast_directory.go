@@ -500,14 +500,29 @@ func (s *server) discoverDirectory(w http.ResponseWriter, r *http.Request, u use
 		for i, id := range ids {
 			ranks[id] = i
 		}
+		byKey := map[string]*podcastDirectoryHit{}
+		byID := map[string]*podcastDirectoryHit{}
 		for _, listing := range listings {
 			hit, ok := directoryResult(listing)
 			rank, requested := ranks[hit.iTunes]
 			if !ok || !requested {
 				continue
 			}
-			hit.rank, hit.regions = rank, []string{region}
-			hits = append(hits, &hit)
+			value := byKey[hit.feedKey]
+			if value == nil && hit.iTunes != "" {
+				value = byID[hit.iTunes]
+			}
+			if value == nil {
+				value = &hit
+				value.rank, value.regions = rank, []string{region}
+				hits = append(hits, value)
+			} else {
+				value.rank = min(value.rank, rank)
+			}
+			byKey[hit.feedKey] = value
+			if hit.iTunes != "" {
+				byID[hit.iTunes] = value
+			}
 		}
 	}
 	results, hidden, err := s.composeDirectory(ctx, u, library, hits, settings.Filter, limit)

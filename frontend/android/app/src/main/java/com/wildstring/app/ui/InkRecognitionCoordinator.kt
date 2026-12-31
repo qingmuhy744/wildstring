@@ -289,11 +289,11 @@ internal sealed interface RecognitionCompletionEvent {
 
 /** The index directory already identifies the account, book and PDF edition. */
 internal class IdleInkPages(private val scope: CoroutineScope, private val idleMillis: Long = 1800L) {
-    private val jobs = mutableMapOf<Pair<File, Int>, Job>()
+    private val jobs = java.util.concurrent.ConcurrentHashMap<Pair<File, Int>, Job>()
 
     fun schedule(directory: File, page: Int, ink: PdfInk, enabled: Boolean, recognize: suspend () -> Unit) {
         val key = directory to page
-        jobs[key]?.cancel()
+        jobs.remove(key)?.cancel()
         val job = scope.launch {
             if (ink.strokes.isEmpty()) {
                 NoteIndex(directory).delete(page)
@@ -307,7 +307,9 @@ internal class IdleInkPages(private val scope: CoroutineScope, private val idleM
     }
 
     fun cancelAll() {
-        jobs.values.toList().forEach { it.cancel() }
+        val active = jobs.values.toList()
+        jobs.clear()
+        active.forEach { it.cancel() }
     }
 }
 
