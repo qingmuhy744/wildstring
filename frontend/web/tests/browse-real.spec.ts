@@ -12,7 +12,7 @@ async function login(page: Page) {
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(51);
 }
 
-test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及从所点位置建立队列', async ({ page }) => {
+test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及保留末尾歌曲的前文', async ({ page }) => {
   await login(page);
   await expect(page.locator('.pagination')).toHaveCount(0);
   const rail = page.getByRole('navigation', { name: '首字母定位' });
@@ -72,7 +72,7 @@ test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及
         return key ? JSON.parse(localStorage.getItem(key)!).tracks.length : 0;
       });
     })
-    .toBe(Math.min(100, index.total - last.offset));
+    .toBe(100);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
 });
 

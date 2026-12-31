@@ -1655,8 +1655,12 @@ export function Library({
         const row = target ? visible.items.findIndex((track) => track.id === target.id) : 0;
         if (row < 0) throw new Error(t('library.trackRemovedFromCollection'));
         const selected = target ? visible.offset + row : undefined;
-        const count = await player.startCollection(visible, selected, controller, (signal) =>
-          catalogMusicWindow(source, total, selected ?? 0, signal, browseLibraryId),
+        const count = await player.startCollection(
+          visible,
+          selected,
+          controller,
+          (offset, count, signal) =>
+            catalogMusicWindow(source, total, offset, count, signal, browseLibraryId),
         );
         if (count && !controller.signal.aborted) setNotice(t('library.fullQueueReady', { count }));
       }
@@ -2188,7 +2192,7 @@ export function Library({
         <CommandSearch
           close={() => setPanel(null)}
           operations={operations}
-          play={(track) => player.start([track], 0)}
+          play={player.playSearch}
           next={playNext}
           openCollection={(result) => {
             setLyricsOpen(false);

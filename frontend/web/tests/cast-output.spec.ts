@@ -1180,7 +1180,8 @@ for (const endedFirst of [true, false]) {
         .poll(() => commands[0])
         .toMatchObject({
           action: 'play_queue',
-          track_ids: [items[0].id],
+          start_index: 25,
+          track_ids: tracks.slice(24, 50).map((track) => track.id),
         });
       await sendCastState(page, { ...state, state: 'playing', track_id: items[0].id });
       if (endedFirst) {
@@ -1202,9 +1203,37 @@ for (const endedFirst of [true, false]) {
       .poll(() => commands[1])
       .toMatchObject({
         action: 'play_queue',
-        start_index: 1,
-        track_ids: tracks.slice(49).map((track) => track.id),
+        start_index: 26,
+        track_ids: tracks.slice(24, 124).map((track) => track.id),
       });
+    if (!endedFirst) {
+      // The speaker advances through its original window while the browser loads the next one.
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: tracks[119].id,
+        queue_index: 95,
+      });
+      await page.locator('.player').getByRole('button', { name: '播放队列' }).click();
+      const rows = page.locator('.queue-panel li');
+      await expect(rows.nth(70)).toHaveAttribute('aria-current', 'true');
+      await expect(rows.last()).toContainText('合成 148');
+      expect(commands).toHaveLength(2);
+      await sendCastState(page, {
+        ...state,
+        state: 'stopped',
+        stop_reason: 'ended',
+        track_id: tracks[123].id,
+        queue_index: 99,
+      });
+      await expect
+        .poll(() => commands[2])
+        .toMatchObject({
+          action: 'play_queue',
+          start_index: 75,
+          track_ids: tracks.slice(49).map((track) => track.id),
+        });
+    }
     expect((await audio(page)).paused).toBe(true);
   });
 }
@@ -1745,16 +1774,16 @@ for (const edit of ['play-next', 'append'] as const) {
     await page.keyboard.press('Escape');
     await compact.getByRole('button', { name: '播放队列', exact: true }).click();
     const rows = page.getByRole('complementary', { name: '播放队列' }).getByRole('listitem');
-    const expected = edit === 'play-next' ? [a, a, b, a] : [a, b, a];
+    const expected = edit === 'play-next' ? [a, b, a, a] : [a, b, a];
     await expect(rows).toHaveCount(expected.length);
     for (const [index, title] of expected.entries()) {
       await expect(rows.nth(index)).toContainText(title);
     }
-    const selected = rows.nth(edit === 'play-next' ? 3 : 1);
+    const selected = rows.nth(remoteIndex);
     await expect(selected).toHaveAttribute('aria-current', 'true');
     await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6);
     if (edit === 'play-next') {
-      // The active song also appears twice earlier in this queue.
+      // The active song also appears before and after the selected entry.
       await page.reload();
       await compact.getByRole('button', { name: '播放队列', exact: true }).click();
       await expect(selected).toHaveAttribute('aria-current', 'true');

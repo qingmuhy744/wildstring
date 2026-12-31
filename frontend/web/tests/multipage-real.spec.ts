@@ -46,34 +46,180 @@ test('百首队列未返回就能听歌，连续点歌和切歌后补齐保留�
   const { requests, release } = await holdMusicWindow(page);
   const shared = async () => (await page.request.get('/api/v1/playback/state')).json();
   try {
-    await rows.nth(1).locator('.track-title').click();
-    await expect.poll(() => requests).toEqual([1]);
+    await rows.nth(5).locator('.track-title').click();
+    await expect.poll(() => requests).toEqual([0]);
     await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
-    expect((await audio(page)).source).toContain(ids[1]);
+    expect((await audio(page)).source).toContain(ids[5]);
+    await page.getByRole('button', { name: '上一首', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).source).toContain(ids[4]);
     await rows.nth(3).locator('.track-title').click();
-    await expect.poll(() => requests).toEqual([1, 3]);
+    await expect.poll(() => requests).toEqual([0, 0]);
     await expect.poll(async () => (await audio(page)).source).toContain(ids[3]);
     await page.getByRole('button', { name: '下一首', exact: true }).click();
     await expect.poll(async () => (await audio(page)).source).toContain(ids[4]);
     await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
     await page.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect.poll(shared).toMatchObject({ playback_state: 'paused', index: 1 });
+    await expect.poll(shared).toMatchObject({ playback_state: 'paused', index: 4 });
   } finally {
     release();
   }
   const paused = await audio(page);
   await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(100);
   const saved = await savedQueue(page);
-  expect(saved.index).toBe(1);
-  expect(saved.tracks[0].id).toBe(ids[3]);
-  expect(saved.tracks[1].id).toBe(ids[4]);
+  expect(saved.index).toBe(4);
+  expect(saved.tracks.slice(0, 6).map((track: { id: string }) => track.id)).toEqual(
+    ids.slice(0, 6),
+  );
   expect(await audio(page)).toEqual(paused);
   await expect.poll(shared).toMatchObject({
     playback_state: 'paused',
-    index: 1,
+    index: 4,
     track_ids: saved.tracks.map((track: { id: string }) => track.id),
     position_ms: Math.round(paused.time * 1000),
   });
+});
+
+test('整窗中下一首播放和追加保留当前、手动条目及重选时的模式', async ({ page }) => {
+  await loginLargeLibrary(page);
+  const rows = page.locator('.track-row');
+  await rows.nth(5).locator('.track-title').click();
+  await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(100);
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const paused = await audio(page);
+  const original = (await savedQueue(page)).tracks;
+  await rows
+    .nth(2)
+    .getByRole('button', { name: /^歌曲操作 / })
+    .click();
+  await page.getByRole('button', { name: /^将 .+ 加入队列/ }).click();
+  await rows
+    .nth(1)
+    .getByRole('button', { name: /^歌曲操作 / })
+    .click();
+  await page.getByRole('button', { name: '下一首播放', exact: true }).click();
+  const saved = await savedQueue(page);
+  expect(saved.tracks).toEqual([
+    ...original.slice(0, 6),
+    original[1],
+    ...original.slice(6, 98),
+    original[2],
+  ]);
+  expect(saved.index).toBe(5);
+  expect(await audio(page)).toEqual(paused);
+  await page.reload();
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(paused.time, 1);
+  await rows
+    .nth(3)
+    .getByRole('button', { name: /^歌曲操作 / })
+    .click();
+  await page.getByRole('button', { name: /^将 .+ 加入队列/ }).click();
+  const restored = await savedQueue(page);
+  expect(restored.tracks.slice(-2)).toEqual([original[2], original[3]]);
+  await page.getByRole('button', { name: '下一首', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).source).toContain(original[1].id);
+  await page.getByRole('button', { name: '播放模式：顺序播放', exact: true }).click();
+  await page.getByRole('button', { name: '播放模式：列表循环', exact: true }).click();
+  await rows.nth(3).locator('.track-title').click();
+  await expect.poll(async () => (await savedQueue(page))?.index).toBe(3);
+  expect((await savedQueue(page)).mode).toBe('repeat_one');
+  await page.getByRole('button', { name: '播放模式：单曲循环', exact: true }).click();
+  await rows.nth(4).locator('.track-title').click();
+  await expect.poll(async () => (await savedQueue(page))?.index).toBe(4);
+  expect((await savedQueue(page)).mode).toBe('shuffle');
+});
+
+test('窗口两端补齐保留当前和暂停进度，迟到的末尾继续原列表', async ({ page }) => {
+  await loginLargeLibrary(page);
+  await page.getByRole('button', { name: '从头播放', exact: true }).click();
+  await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(100);
+  const first = (await savedQueue(page)).tracks;
+  let cachedReads = 0;
+  await page.route('**/api/v1/recommendations/daily/cached', (route) => {
+    cachedReads++;
+    return route.fulfill({ status: 204 });
+  });
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  const rows = page.locator('.queue-panel li .track-title');
+  const tail = await holdMusicWindow(page);
+  try {
+    await rows.nth(95).click();
+    await expect.poll(() => tail.requests).toEqual([70]);
+    await rows.last().click();
+    await expect.poll(async () => (await audio(page)).source).toContain(first[99].id);
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+    await page.locator('audio').evaluate((a: HTMLAudioElement) => {
+      a.currentTime = a.duration - 0.1;
+    });
+    await expect.poll(async () => (await audio(page)).ended).toBe(true);
+  } finally {
+    tail.release();
+  }
+  await expect.poll(async () => (await savedQueue(page))?.index).toBe(30);
+  const second = (await savedQueue(page)).tracks;
+  expect(second).toHaveLength(100);
+  expect(second.slice(0, 30)).toEqual(first.slice(70));
+  await expect.poll(async () => (await audio(page)).source).toContain(second[30].id);
+  expect(cachedReads).toBe(0);
+  const head = await holdMusicWindow(page);
+  try {
+    await rows.first().click();
+    await expect.poll(() => head.requests).toEqual([0]);
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '暂停', exact: true }).click();
+  } finally {
+    head.release();
+  }
+  const paused = await audio(page);
+  await expect.poll(async () => (await savedQueue(page))?.index).toBe(70);
+  expect((await savedQueue(page)).tracks).toEqual(first);
+  expect(await audio(page)).toEqual(paused);
+});
+
+test('向前快切取消旧滑窗，补齐失败后下一首重试且保留手动插歌', async ({ page }) => {
+  await loginLargeLibrary(page);
+  await page.getByRole('button', { name: '从头播放', exact: true }).click();
+  await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(100);
+  const first = (await savedQueue(page)).tracks;
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  const rows = page.locator('.queue-panel li .track-title');
+  const pending = await holdMusicWindow(page);
+  try {
+    await rows.last().click();
+    await expect.poll(() => pending.requests).toEqual([74]);
+    const aborted = page.waitForEvent('requestfailed', (req) => req.url().includes('offset=74'));
+    await rows.first().click();
+    await aborted;
+    expect((await savedQueue(page)).index).toBe(0);
+  } finally {
+    pending.release();
+  }
+  await page.keyboard.press('Escape');
+  await page
+    .locator('.track-row')
+    .nth(4)
+    .getByRole('button', { name: /^歌曲操作 / })
+    .click();
+  await page.getByRole('button', { name: '下一首播放', exact: true }).click();
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  let attempts = 0;
+  await page.route('**/api/v1/tracks?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('limit') === '99' && ++attempts === 1)
+      return route.fulfill({ status: 503, json: {} });
+    return route.continue();
+  });
+  await rows.last().click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.player')).toContainText('请求未完成');
+  expect((await savedQueue(page)).tracks[1]).toEqual(first[4]);
+  await page.getByRole('button', { name: '下一首', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).source).toContain(first[99].id);
+  const retried = await savedQueue(page);
+  expect(retried.tracks).toHaveLength(100);
+  expect(retried.tracks[0]).toEqual(first[4]);
+  expect(attempts).toBe(2);
 });
 
 test('手动改队列取消未完成的补齐，保留插播顺序', async ({ page }) => {
@@ -111,9 +257,9 @@ test('当前页末曲在补齐前结束，列表循环仍优先播放下一页',
   try {
     // Avoid scrolling, which would also prefetch the next browse page.
     await page.locator('.track-row .track-title').nth(49).dispatchEvent('click');
-    await expect.poll(() => requests).toEqual([49]);
+    await expect.poll(() => requests).toEqual([24]);
     await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
-    expect((await savedQueue(page)).tracks).toHaveLength(1);
+    expect((await savedQueue(page)).tracks).toHaveLength(26);
     await page.getByRole('button', { name: '播放模式：顺序播放', exact: true }).click();
     await audioElement.evaluate((element: HTMLAudioElement) => {
       element.currentTime = element.duration - 0.1;
@@ -122,15 +268,15 @@ test('当前页末曲在补齐前结束，列表循环仍优先播放下一页',
   } finally {
     release();
   }
-  await expect.poll(async () => (await savedQueue(page)).index).toBe(1);
+  await expect.poll(async () => (await savedQueue(page)).index).toBe(26);
   const saved = await savedQueue(page);
   expect(saved.tracks).toHaveLength(100);
   expect(saved.mode).toBe('repeat_all');
-  await expect.poll(async () => (await audio(page)).source).toContain(saved.tracks[1].id);
+  await expect.poll(async () => (await audio(page)).source).toContain(saved.tracks[26].id);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
 });
 
-test('真实257首专辑：从第201首装入末尾57首，播完使用已有推荐', async ({ page }, info) => {
+test('真实257首专辑：第201首前后保留整窗，播完使用已有推荐', async ({ page }, info) => {
   await loginLargeLibrary(page);
   const firstWindow = page.waitForRequest((req) => {
     const url = new URL(req.url());
@@ -172,19 +318,20 @@ test('真实257首专辑：从第201首装入末尾57首，播完使用已有推
   const requests: number[] = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (/\/albums\/[^/]+\/tracks$/.test(url.pathname) && url.searchParams.get('limit') === '57')
+    if (/\/albums\/[^/]+\/tracks$/.test(url.pathname) && url.searchParams.get('limit') === '100')
       requests.push(Number(url.searchParams.get('offset')));
   });
   await page.getByRole('button', { name: '播放 跨页测试曲 201', exact: true }).click();
-  await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(57);
-  await expect.poll(async () => (await savedQueue(page))?.index).toBe(0);
+  await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(100);
+  await expect.poll(async () => (await savedQueue(page))?.index).toBe(43);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
-  expect(requests).toEqual([]); // The entire tail is already in the displayed album.
+  expect(requests).toEqual([]); // The whole window is already in the displayed album.
   const tracks = (await savedQueue(page)).tracks;
-  expect(new Set(tracks.map((track: { id: string }) => track.id)).size).toBe(57);
+  expect(new Set(tracks.map((track: { id: string }) => track.id)).size).toBe(100);
+  expect(tracks[43].title).toBe('跨页测试曲 201');
   await page.locator('audio').evaluate((element) => element.dispatchEvent(new Event('ended')));
-  await expect.poll(async () => (await savedQueue(page))?.index).toBe(1);
-  await expect.poll(async () => (await audio(page)).source).toContain(tracks[1].id);
+  await expect.poll(async () => (await savedQueue(page))?.index).toBe(44);
+  await expect.poll(async () => (await audio(page)).source).toContain(tracks[44].id);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
   await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
   const queue = page.getByRole('complementary', { name: '播放队列', exact: true });
@@ -208,7 +355,7 @@ test('真实257首专辑：从第201首装入末尾57首，播完使用已有推
       : route.fulfill({ status: 204 });
   });
   await queue.locator('li .track-title').last().click();
-  await expect.poll(async () => (await audio(page)).source).toContain(tracks[56].id);
+  await expect.poll(async () => (await audio(page)).source).toContain(tracks[99].id);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
   await page.locator('audio').evaluate((element) => element.dispatchEvent(new Event('ended')));
   await expect(queue.getByRole('heading')).toHaveText(/心动模式\s*2$/);

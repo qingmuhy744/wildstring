@@ -61,18 +61,34 @@ export function sameQueueOrder(previous: { id: number }[], next: { id: number }[
   return previous.length === next.length && previous.every((entry, i) => entry.id === next[i].id);
 }
 
+// Shared and saved snapshots have no source to page through. Restore from the saved cursor.
 export function musicWindow(total: number, selected: number) {
   const offset = total > MUSIC_QUEUE_LIMIT ? selected : 0;
   return { offset, count: Math.min(total - offset, MUSIC_QUEUE_LIMIT), index: selected - offset };
 }
 
+// Keep a quarter of the window behind the cursor in the direction of travel.
+// At either end, use the remaining space for tracks on the other side.
+export function collectionWindow(
+  total: number,
+  selected: number,
+  backwards = false,
+  capacity = MUSIC_QUEUE_LIMIT,
+) {
+  const count = Math.min(total, capacity);
+  const context = Math.floor(count / 4);
+  const before = backwards ? count - context - 1 : context;
+  const offset = Math.max(0, Math.min(selected - before, total - count));
+  return { offset, count };
+}
+
 // Some sources return fewer rows than requested. Stop at the end of the window.
 export async function readMusicWindow<T>(
   total: number,
-  selected: number,
+  offset: number,
+  count: number,
   read: (offset: number, limit: number) => Promise<{ total: number; items: T[] }>,
 ) {
-  const { offset, count } = musicWindow(total, selected);
   const items: T[] = [];
   while (items.length < count) {
     const remaining = count - items.length;
@@ -86,12 +102,13 @@ export async function readMusicWindow<T>(
 export function catalogMusicWindow(
   path: string,
   total: number,
-  selected: number,
+  start: number,
+  count: number,
   signal: AbortSignal,
   libraryId?: string,
 ) {
   const url = new URL(path, location.origin);
-  return readMusicWindow(total, selected, (offset, limit) => {
+  return readMusicWindow(total, start, count, (offset, limit) => {
     url.searchParams.set('offset', String(offset));
     url.searchParams.set('limit', String(limit));
     return api<TrackPage>(url.pathname + url.search, {
@@ -103,6 +120,7 @@ export function catalogMusicWindow(
 export interface SavedPlayback {
   bookId?: string | null;
   heart?: HeartBatch | null;
+  automatic?: number[];
   tracks: Track[];
   index: number;
   position: number;
@@ -143,6 +161,7 @@ export function readPlayback(userId: string): SavedPlayback | null {
     return {
       ...value,
       bookId,
+      automatic: music && Array.isArray(value.automatic) ? value.automatic : [],
       heart:
         value.heart?.library === selectedLibrary()
           ? value.heart
