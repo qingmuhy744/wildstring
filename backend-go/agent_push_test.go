@@ -163,6 +163,9 @@ func TestNotificationTargetsAndDeliveries(t *testing.T) {
 	if settings["outbound_enabled"] != false || settings["telegram_enabled"] != false {
 		t.Fatalf("default outbound preferences: %v", settings)
 	}
+	if saved := call("PUT", prefs, object{"outbound_enabled": true}, 200); saved["telegram_enabled"] != true || saved["min_severity"] != "info" || saved["timezone"] != "Asia/Shanghai" {
+		t.Fatal(saved)
+	}
 	for _, test := range []struct {
 		client, key string
 		value, echo bool

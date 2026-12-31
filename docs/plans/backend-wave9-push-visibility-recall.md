@@ -18,6 +18,8 @@
 
 - WASM 宿主复用编译产物与按代理隔离的连接池。核对 plugin_test 的默认节奏断言，补交互 350ms、后台最小 1s 和自定义间隔、代理隔离、热编译基准。合成 4.2 MiB 来宾仅用 CompilationCache 时仍会重复解码和校验，须一并测量复用已编译模块的路径。
 
+- 插件扫码登录复用 Owner 鉴权和配置事务，服务端保留短期状态，使用独立于文件的随机密钥加密新凭据，兼容存量文件。补 plugin_test 多 Cookie、302、扫码状态、权限、到期与加密读回用例。
+
 ## 验收（按 AGENTS.md §3 定级）
 按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
 
