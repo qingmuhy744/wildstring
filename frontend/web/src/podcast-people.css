@@ -114,20 +114,6 @@ dialog.show-people {
 .show-people-filters {
   margin-top: 16px;
 }
-.show-people-filters button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: var(--radius-pill);
-  min-height: 36px;
-  font-size: var(--text-sm);
-}
-.show-people-filters button[aria-pressed='true'] {
-  background: var(--row-active);
-  color: var(--text);
-  font-weight: 600;
-  border-color: var(--border-strong);
-}
 .show-people-item {
   padding-block: 12px;
   column-gap: 16px;
@@ -141,4 +127,10 @@ dialog.show-people {
 }
 .show-people-item p {
   margin-top: 4px;
+}
+.speech-search .ws-input {
+  flex: 1 1 130px;
+}
+.speech-search .ws-input:nth-child(2) {
+  flex-grow: 2;
 }

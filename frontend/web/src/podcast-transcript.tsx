@@ -1,7 +1,7 @@
-import { ControlRow, Select } from './ui/controls';
+import { Button, ControlRow, Select } from './ui/controls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, time } from './api';
+import { api, ApiError, time } from './api';
 import { SharingDialog } from './sharing';
 import { PodcastPeople } from './podcast-people';
 import type { PlaybackPosition } from './playback-state';
@@ -53,6 +53,7 @@ export function useEpisodeTranscript(episodeId: string | null) {
   const [data, setData] = useState<EpisodeTranscriptResponse | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [hotwords, setHotwords] = useState<string>();
   const request = useRef(0);
   const remote = data?.episode_id === episodeId ? data : null;
   const refresh = useCallback(async () => {
@@ -63,14 +64,20 @@ export function useEpisodeTranscript(episodeId: string | null) {
       if (seq !== request.current) return;
       setData(result);
       setError('');
-    } catch {
-      if (seq === request.current) setError(t('podcastStage.loadTranscriptFailed'));
+    } catch (reason) {
+      if (seq !== request.current) return;
+      if (reason instanceof ApiError && [403, 404].includes(reason.status)) {
+        setData(null);
+        setHotwords(undefined);
+      }
+      setError(t('podcastStage.loadTranscriptFailed'));
     }
   }, [episodeId, t]);
 
   useEffect(() => {
     setError('');
     setData(null);
+    setHotwords(undefined);
     setBusy(false);
     if (!episodeId) return;
     void refresh();
@@ -107,16 +114,27 @@ export function useEpisodeTranscript(episodeId: string | null) {
           : await startEpisodeTranscription(episodeId, {
               force: remote?.status === 'failed',
               content_mode: mode,
+              ...(hotwords !== undefined && {
+                hotwords: hotwords.split('\n'),
+                replace_hotwords: true,
+              }),
             });
-      if (seq === request.current) setData(response);
+      if (seq === request.current) {
+        setData(response);
+        setHotwords(undefined);
+      }
     } catch (reason) {
-      if (seq === request.current)
-        setError(reason instanceof Error ? reason.message : t('common.actionError'));
+      if (seq !== request.current) return;
+      if (reason instanceof ApiError && [403, 404].includes(reason.status)) {
+        setData(null);
+        setHotwords(undefined);
+      }
+      setError(reason instanceof Error ? reason.message : t('common.actionError'));
     } finally {
       setBusy(false);
     }
   }
-  return { remote, error, busy, refresh, submit, setData };
+  return { remote, error, busy, refresh, submit, setData, hotwords, setHotwords };
 }
 
 export function PodcastTranscript({
@@ -210,6 +228,21 @@ export function PodcastTranscript({
   const job = remote?.job ?? null;
   const status = remote?.status ?? 'none';
   const canStart = Boolean(remote?.can_transcribe && remote.transcription_available);
+  const canGenerate = !hasLocalOverride && canStart && (status === 'none' || status === 'failed');
+  const words =
+    canGenerate && session.hotwords !== undefined
+      ? session.hotwords
+      : (remote?.hotwords?.join('\n') ?? '');
+  const entries = [
+    ...new Set(
+      words
+        .split('\n')
+        .map((word) => word.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  const invalidWords =
+    canGenerate && (entries.length > 80 || entries.some((word) => [...word].length > 80));
   const canCancel = Boolean(
     remote?.can_transcribe && (status === 'queued' || status === 'running'),
   );
@@ -379,13 +412,13 @@ export function PodcastTranscript({
             {t(following ? 'podcastStage.follow' : 'podcastStage.return')}
           </button>
         )}
-        {!hasLocalOverride && canStart && (status === 'none' || status === 'failed') && (
+        {canGenerate && (
           <>
             <TranscriptionMode value={mode} change={setMode} disabled={actionBusy} />
             <button
               type="button"
               className={position ? undefined : 'primary'}
-              disabled={actionBusy}
+              disabled={actionBusy || invalidWords}
               onClick={() => void submit('generate', mode)}
             >
               {t(status === 'failed' ? 'podcastStage.retry' : 'podcastStage.generateTranscript')}
@@ -441,6 +474,38 @@ export function PodcastTranscript({
           </div>
         )}
       </ControlRow>
+      {(canGenerate || (canCancel && !hasLocalOverride && entries.length > 0)) && (
+        <details className="transcript-hotwords" key={remote?.episode_id}>
+          <summary>{t('podcastGlossary.words', { count: entries.length })}</summary>
+          {canGenerate ? (
+            <>
+              <label>
+                {t('podcastGlossary.hint')}
+                <textarea
+                  rows={4}
+                  aria-invalid={invalidWords}
+                  disabled={actionBusy}
+                  value={words}
+                  onChange={(event) => session.setHotwords(event.target.value)}
+                />
+              </label>
+              {session.hotwords !== undefined && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={actionBusy}
+                  onClick={() => session.setHotwords(undefined)}
+                >
+                  {t('podcastGlossary.reset')}
+                </Button>
+              )}
+            </>
+          ) : (
+            <p>{remote?.hotwords?.join(' · ')}</p>
+          )}
+        </details>
+      )}
+      {invalidWords && <p role="alert">{t('podcastGlossary.limit')}</p>}
       {finding && segments?.length === 0 && <p>{t('podcastStage.noneFound')}</p>}
       {error && <p role="alert">{t('podcastStage.fileError')}</p>}
       {!error && remoteError && (

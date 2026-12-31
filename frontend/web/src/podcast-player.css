@@ -429,6 +429,28 @@
   color: var(--muted);
   margin-block: 4px 16px;
 }
+.transcript-hotwords {
+  flex-basis: 100%;
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  margin-block: 4px 12px;
+}
+.transcript-hotwords summary {
+  cursor: pointer;
+  min-height: var(--control-sm);
+  font-variant-numeric: tabular-nums;
+}
+.transcript-hotwords label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+}
+.transcript-hotwords textarea {
+  color: var(--text);
+  resize: vertical;
+}
 .episode-transcript .transcript-lines {
   margin: 0;
   padding: 0;

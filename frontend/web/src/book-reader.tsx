@@ -1,3 +1,4 @@
+import { BookSearchForm, type BookSearchResult, useBookSearch } from './book-search';
 import { indicatorSpring } from './ui/motion';
 import { ControlRow, Select } from './ui/controls';
 import { useModelConnections } from './model-connection';
@@ -507,7 +508,11 @@ export function BookReader({
   const [manifestState, setManifestState] = useState<ReaderLoad>('loading');
   const [notesState, setNotesState] = useState<ReaderLoad>('loading');
   const [notesAttempt, retryNotes] = useState(0);
-  const [searchState, setSearchState] = useState<ReaderLoad>('ready');
+  const search = useBookSearch((term, signal) =>
+    api<BookSearchResult<Match>>(prefix + '/ebook/search?q=' + encodeURIComponent(term), {
+      signal,
+    }),
+  );
   const [manifestAttempt, setManifestAttempt] = useState(0);
   const [spine, setSpine] = useState(initialSpine ?? 0);
   const initialJump = useRef<number | null>(initialSpine);
@@ -565,8 +570,6 @@ export function BookReader({
   const [error, setError] = useState('');
   const [marks, setMarks] = useState<Bookmark[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [matches, setMatches] = useState<Match[]>([]);
-  const [searchedQuery, setSearchedQuery] = useState<string | null>(null);
   const [selection, setSelection] = useState<{
     range: SelectionRange;
     anchor: PopoverAnchor;
@@ -589,9 +592,6 @@ export function BookReader({
   const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
   const [editingAnnNote, setEditingAnnNote] = useState('');
-  const [query, setQuery] = useState('');
-  const searchRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => searchRequest.current?.abort(), []);
   const [visibleEnd, setVisibleEnd] = useState<Anchor>();
   const hasAI = useModelConnections().models.length > 0;
   const [chatPinned, setChatPinned] = useState(() => readPreference('reader-chat-pinned') === '1');
@@ -1723,84 +1723,25 @@ export function BookReader({
               )}
               {panel === 'search' && (
                 <div className="book-search-panel">
-                  <form
-                    className="book-search-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (searchState === 'denied' || searchState === 'loading') return;
-                      event.currentTarget.querySelector('input')?.focus({ preventScroll: true });
-                      const request = new AbortController();
-                      searchRequest.current = request;
-                      const submitted = query;
-                      setSearchState('loading');
-                      setSearchedQuery(null);
-                      setMatches([]);
-                      void api<{ items: Match[] }>(
-                        prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
-                        { signal: request.signal },
-                      )
-                        .then((value) => {
-                          if (request.signal.aborted) return;
-                          setMatches(value.items);
-                          setSearchedQuery(submitted);
-                          setSearchState('ready');
-                        })
-                        .catch((cause: Error) => {
-                          if (!request.signal.aborted) setSearchState(loadFailure(cause));
-                        });
-                    }}
-                  >
-                    <input
-                      type="search"
-                      aria-label={t('bookshelf.searchText')}
-                      placeholder={t('bookshelf.searchText')}
-                      value={query}
-                      required
-                      onChange={(event) => {
-                        searchRequest.current?.abort();
-                        setQuery(event.target.value);
-                        setMatches([]);
-                        setSearchedQuery(null);
-                        if (searchState !== 'denied') setSearchState('ready');
-                      }}
-                    />
-                    <button
-                      type="submit"
-                      disabled={searchState === 'loading' || searchState === 'denied'}
-                    >
-                      {t(
-                        searchState === 'loading'
-                          ? 'bookshelf.loading'
-                          : searchState === 'failed'
-                            ? 'bookshelf.retry'
-                            : 'bookshelf.search',
-                      )}
-                    </button>
-                  </form>
-                  {(searchState === 'failed' || searchState === 'denied') && (
-                    <p role="alert">
-                      {t(
-                        searchState === 'denied'
-                          ? 'bookshelf.readDenied'
-                          : 'bookshelf.searchFailed',
-                      )}
-                    </p>
-                  )}
-                  {!!matches.length ? (
+                  <BookSearchForm search={search} label={t('bookshelf.searchText')} />
+                  {search.result?.items.length ? (
                     <ul className="bookshelf-note-list">
-                      {matches.map((match, index) => (
+                      {search.result.items.map((match, index) => (
                         <li key={index} className="book-bookmark-card">
                           <button
                             type="button"
                             className="book-bookmark-quote"
                             onClick={() => jumpWithReturn(match)}
                           >
+                            {match.match_kind === 'semantic' && (
+                              <span className="muted">{t('bookSemantic.match')} · </span>
+                            )}
                             {match.excerpt}
                           </button>
                         </li>
                       ))}
                     </ul>
-                  ) : searchedQuery !== null ? (
+                  ) : search.result ? (
                     <p role="status" className="muted book-sheet-status">
                       {t('bookshelf.noMatches')}
                     </p>

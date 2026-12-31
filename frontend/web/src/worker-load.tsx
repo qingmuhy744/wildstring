@@ -21,10 +21,17 @@ export function WorkerOverview({ queue }: { queue: WorkerQueue }) {
     <>
       <dl className="worker-stats">
         {(
-          ['transcribe', 'audiobook', 'voiceprint_only', 'lyrics_align', 'prefetched'] as const
+          [
+            'transcribe',
+            'audiobook',
+            'voiceprint_only',
+            'lyrics_align',
+            'text_embed',
+            'prefetched',
+          ] as const
         ).map((k) => (
           <div key={k}>
-            <dt>{t('workerLoad.queue.' + k)}</dt>
+            <dt>{t(k === 'text_embed' ? 'computeEmbedding.queue' : 'workerLoad.queue.' + k)}</dt>
             <dd>{queue[k]}</dd>
           </div>
         ))}
@@ -67,15 +74,31 @@ export function WorkerRow({
         ' GiB'
       : null;
   const device = [caps.device, caps.dtype].filter(Boolean).join(' · ') || gpu?.name;
+  const typeName = (kind: string) =>
+    t(kind === 'text_embed' ? 'computeEmbedding.type' : 'workerLoad.types.' + kind);
+  const workloads = caps.job_types?.map(typeName).join(' · ');
   const stage =
     current &&
-    t('workerLoad.stages.' + current.stage, { defaultValue: t('workerLoad.processing') });
+    t(
+      current.stage === 'embedding'
+        ? 'computeEmbedding.stage'
+        : 'workerLoad.stages.' + current.stage,
+      {
+        defaultValue: t('workerLoad.processing'),
+      },
+    );
   const chunk = tuning?.chunk_target_sec ?? caps.chunk_target_sec;
   const infoId = 'worker-' + w.id;
   const metrics = [
+    [t('workerLoad.capabilities'), workloads],
     [
-      t('workerLoad.capabilities'),
-      caps.job_types?.map((k) => t('workerLoad.types.' + k)).join(' · '),
+      t('computeEmbedding.model'),
+      caps.text_embed && caps.job_types?.includes('text_embed')
+        ? t('computeEmbedding.modelDetails', {
+            model: caps.embedding_model,
+            dim: caps.embedding_dim,
+          })
+        : null,
     ],
     [t('workerLoad.gpuName'), gpu?.name],
     [t('workerLoad.runtime'), [caps.device, caps.dtype].filter(Boolean).join(' · ')],
@@ -146,9 +169,7 @@ export function WorkerRow({
           <strong className={w.online ? 'worker-live' : ''}>
             {w.online
               ? current
-                ? (current.audiobook
-                    ? t('bookshelf.audiobook')
-                    : t('workerLoad.types.' + current.job_type)) +
+                ? (current.audiobook ? t('bookshelf.audiobook') : typeName(current.job_type)) +
                   ' · ' +
                   stage
                 : t(jobs.length ? 'workerLoad.preparing' : 'workerLoad.idle')
@@ -159,15 +180,19 @@ export function WorkerRow({
               ? w.last_seen_at && clock(w.last_seen_at)
               : [
                   current?.total_chunks
-                    ? t('workerLoad.chunks', {
-                        done: current.progress_chunk,
-                        total: current.total_chunks,
-                      })
+                    ? t(
+                        current.job_type === 'text_embed'
+                          ? 'computeEmbedding.batches'
+                          : 'workerLoad.chunks',
+                        {
+                          done: current.progress_chunk,
+                          total: current.total_chunks,
+                        },
+                      )
                     : null,
                   jobs.some((j) => j.role === 'suspended') && t('workerLoad.suspended'),
                   jobs.some((j) => j.role === 'prefetched') && t('workerLoad.prefetched'),
-                  !jobs.length &&
-                    caps.job_types?.map((k) => t('workerLoad.types.' + k)).join(' · '),
+                  !jobs.length && workloads,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -228,7 +253,7 @@ export function WorkerRow({
                       </strong>
                       <span>
                         {job.content_mode === 'pingshu' ? t('podcastStage.pingshu') + ' · ' : ''}
-                        {job.title}
+                        {job.job_type === 'text_embed' ? typeName(job.job_type) : job.title}
                       </span>
                       {!!job.switch_chunk && (
                         <small>{t('lyricsAlignment.switched', { chunk: job.switch_chunk })}</small>

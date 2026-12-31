@@ -27,6 +27,8 @@ test('节点单独授权曲库，节目页暂停、恢复与取消批量任务',
     await music.getByRole('button', { name: '保存授权' }).click();
     await expect(music.locator('summary')).toContainText('已授权 1 个曲库');
     await books.locator('summary').click();
+    await expect(books.locator('summary')).toContainText('语义搜索');
+    await expect(books).toContainText('处理个人笔记还需本人授权');
     await books.getByRole('checkbox', { name: '章节测试书库' }).check();
     await books.getByRole('button', { name: '保存授权' }).click();
     await expect(books.locator('summary')).toContainText('已授权 1 个书库');
@@ -121,6 +123,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
       audiobook: 13,
       voiceprint_only: 2,
       lyrics_align: 1,
+      text_embed: 38,
       prefetched: 1,
       retry: 1,
       expired: 0,
@@ -189,6 +192,28 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
       },
       {
         ...base,
+        name: '文本节点',
+        id: 'embed',
+        capabilities: {
+          job_types: ['text_embed'],
+          text_embed: true,
+          embedding_model: 'Qwen/Qwen3-Embedding-0.6B',
+          embedding_dim: 1024,
+          engines: [],
+        },
+        jobs: [
+          {
+            job_type: 'text_embed',
+            stage: 'embedding',
+            role: 'active',
+            title: null,
+            total_chunks: 3,
+            progress_chunk: 1,
+          },
+        ],
+      },
+      {
+        ...base,
         name: '家庭工作站'.repeat(9),
         id: 'c',
         protocol_version: 2,
@@ -220,6 +245,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
             audiobook: 0,
             voiceprint_only: 0,
             lyrics_align: 0,
+            text_embed: 0,
             prefetched: 0,
             retry: 0,
             expired: 0,
@@ -239,6 +265,15 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
   await expect(monitor).toContainText('暂无硬件采样');
   await expect(monitor).toContainText('尚未连接');
   await expect(monitor).toContainText('617');
+  await expect(monitor.getByText('等待生成向量').locator('..').locator('dd')).toHaveText('38');
+  const embedding = monitor.getByTestId('transcription-worker-row-文本节点');
+  const job = embedding.getByRole('button', { name: /文本节点/ });
+  await expect(job).toContainText('文本向量 · 编码中');
+  await expect(job).toContainText('已完成 1 / 3 批');
+  await job.click();
+  await expect(embedding.getByText('Qwen/Qwen3-Embedding-0.6B · 1024 维')).toBeVisible();
+  await expect(embedding.locator('.worker-lease')).toContainText('文本向量');
+  await job.click();
   const mismatched = monitor.getByRole('button', { name: /家庭工作站/ });
   await mismatched.click();
   await expect(monitor.getByText(/节点协议不匹配/)).toBeVisible();

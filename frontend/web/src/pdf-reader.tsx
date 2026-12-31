@@ -1,5 +1,6 @@
 import { Select } from './ui/controls';
-import { type FormEvent, useId, useEffect, useState, useRef } from 'react';
+import { BookSearchForm, type BookSearchResult, useBookSearch } from './book-search';
+import { useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bookBackLabel } from './workspace-history';
 import { api } from './api';
@@ -262,13 +263,27 @@ export function PdfReader({
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [ink, setInk] = useState<Ink[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
-  const [noteHits, setNoteHits] = useState<InkNote[]>([]);
-  const [outlineHits, setOutlineHits] = useState<Bookmark[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
-  const [searchedQuery, setSearchedQuery] = useState('');
+  const search = useBookSearch(async (term, signal) => {
+    const pdfRoot = root + '/ebook/pdf/' + edition;
+    const [body, notes, outline] = await Promise.all([
+      api<BookSearchResult<SearchHit>>(pdfRoot + '/search?q=' + encodeURIComponent(term), {
+        signal,
+      }),
+      api<{ items: InkNote[] }>(pdfRoot + '/ink-notes', { signal }).catch(() => ({ items: [] })),
+      api<Bookmark[]>(pdfRoot + '/outline', { signal }).catch(() => []),
+    ]);
+    const needle = term.toLocaleLowerCase();
+    return {
+      ...body,
+      notes: notes.items.filter((item) => item.effective_text.toLocaleLowerCase().includes(needle)),
+      outline: outline.filter((entry) => entry.title.toLocaleLowerCase().includes(needle)),
+    };
+  });
+  const {
+    items: searchHits = [],
+    notes: noteHits = [],
+    outline: outlineHits = [],
+  } = search.result ?? {};
   const [highlights, setHighlights] = useState<[number, number, number, number][]>([]);
   const [returnPage, setReturnPage] = useState<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -382,32 +397,6 @@ export function PdfReader({
     setFailure(false);
     setPage(next);
     viewport.current?.scrollTo(0, 0);
-  }
-  async function runSearch(event: FormEvent) {
-    event.preventDefault();
-    const term = searchQuery.trim();
-    if (!edition || !term) return;
-    setSearching(true);
-    setSearchError(false);
-    setSearchedQuery(term);
-    try {
-      const pdfRoot = root + '/ebook/pdf/' + edition;
-      const [body, notes, outline] = await Promise.all([
-        api<{ items: SearchHit[] }>(pdfRoot + '/search?q=' + encodeURIComponent(term)),
-        api<{ items: InkNote[] }>(pdfRoot + '/ink-notes').catch(() => ({ items: [] as InkNote[] })),
-        api<Bookmark[]>(pdfRoot + '/outline').catch(() => [] as Bookmark[]),
-      ]);
-      const needle = term.toLocaleLowerCase();
-      setSearchHits(body.items);
-      setNoteHits(
-        notes.items.filter((item) => item.effective_text.toLocaleLowerCase().includes(needle)),
-      );
-      setOutlineHits(outline.filter((entry) => entry.title.toLocaleLowerCase().includes(needle)));
-    } catch {
-      setSearchError(true);
-    } finally {
-      setSearching(false);
-    }
   }
   const viewHeight = size ? (800 * size.height) / size.width : 800;
   return (
@@ -589,25 +578,11 @@ export function PdfReader({
         </div>
         {searchOpen && (
           <aside className="pdf-search-pane" aria-label={t('pdf.search')}>
-            <form onSubmit={runSearch} className="pdf-search-form">
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('pdf.searchPlaceholder')}
-                aria-label={t('pdf.searchPlaceholder')}
-              />
-              <button type="submit" disabled={searching || !searchQuery.trim()}>
-                {t('pdf.search')}
-              </button>
-              <button
-                type="button"
-                aria-label={t('bookshelf.close')}
-                onClick={() => setSearchOpen(false)}
-              >
-                ×
-              </button>
-            </form>
+            <BookSearchForm
+              search={search}
+              label={t('pdf.searchPlaceholder')}
+              closePDF={() => setSearchOpen(false)}
+            />
             {returnPage !== null && returnPage !== page && (
               <button
                 type="button"
@@ -621,14 +596,10 @@ export function PdfReader({
                 {t('pdf.returnToPage', { number: returnPage + 1 })}
               </button>
             )}
-            {searchError && <div role="alert">{t('pdf.searchError')}</div>}
             <div className="pdf-search-results">
-              {searchedQuery &&
-                !searching &&
-                !searchError &&
-                !searchHits.length &&
-                !noteHits.length &&
-                !outlineHits.length && <p>{t('pdf.searchNoMatches')}</p>}
+              {search.result && !searchHits.length && !noteHits.length && !outlineHits.length && (
+                <p>{t('pdf.searchNoMatches')}</p>
+              )}
               {noteHits.length > 0 && (
                 <section>
                   <h4>{t('pdf.searchNotes')}</h4>
@@ -682,7 +653,10 @@ export function PdfReader({
                         go(hit.page, hit.rects);
                       }}
                     >
-                      <small className="tnum">{t('pdf.page', { number: hit.page + 1 })}</small>
+                      <small className="tnum">
+                        {t('pdf.page', { number: hit.page + 1 })}
+                        {hit.match_kind === 'semantic' && ' · ' + t('bookSemantic.match')}
+                      </small>
                       <span>{hit.excerpt}</span>
                     </button>
                   ))}

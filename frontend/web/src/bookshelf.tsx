@@ -8,9 +8,11 @@ import {
   PageHeader,
   SegmentedControl,
 } from './ui/presentation';
-import { ControlRow, Select, Input } from './ui/controls';
+import { ControlRow, Select, Input, Switch } from './ui/controls';
+import { useWorkspaceResource } from './workspace-ui';
 import { hasRole, type Role, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
+import { BookSearchStatus, type BookSearchResult } from './book-search';
 import { PdfContents, PdfReader } from './pdf-reader';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import {
@@ -431,20 +433,24 @@ export function Bookshelf({
   const [filter, setFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
   const [searchMode, setSearchMode] = useState<'books' | 'notes'>('books');
+  const noteSettings = useWorkspaceResource<{
+    sync_recognized_notes: boolean;
+    allow_worker_note_processing: boolean;
+  }>(searchMode === 'notes' ? '/books/note-settings' : null);
+  const noteConsent = noteSettings.value?.allow_worker_note_processing;
   const [noteResults, setNoteResults] = useState<
-    | {
-        id: string;
-        kind: 'pdf_ink' | 'annotation_note' | 'highlight' | 'bookmark';
-        book_id: string;
-        book_title: string;
-        chapter_title: string | null;
-        page: number | null;
-        spine_index: number | null;
-        edited: boolean;
-        excerpt: string;
-      }[]
-    | null
-  >(null);
+    BookSearchResult<{
+      id: string;
+      kind: 'pdf_ink' | 'annotation_note' | 'highlight' | 'bookmark';
+      book_id: string;
+      book_title: string;
+      chapter_title: string | null;
+      page: number | null;
+      spine_index: number | null;
+      edited: boolean;
+      excerpt: string;
+    }>
+  >();
   const [noteSearchError, setNoteSearchError] = useState(false);
   const [noteSearching, setNoteSearching] = useState(false);
   const [format, setFormat] = useState('all');
@@ -594,10 +600,10 @@ export function Bookshelf({
   }, [filter]);
 
   useEffect(() => {
+    setNoteResults(undefined);
     if (searchMode !== 'notes') return;
     const term = debouncedFilter.trim();
     if (!term) {
-      setNoteResults(null);
       setNoteSearchError(false);
       setNoteSearching(false);
       return;
@@ -607,11 +613,11 @@ export function Bookshelf({
     setNoteSearchError(false);
     const params = new URLSearchParams({ q: term });
     if (libraryId) params.set('library_id', libraryId);
-    void api<{
-      items: NonNullable<typeof noteResults>;
-    }>(`/books/notes/search?${params.toString()}`, { signal: controller.signal })
+    void api<NonNullable<typeof noteResults>>(`/books/notes/search?${params.toString()}`, {
+      signal: controller.signal,
+    })
       .then((res) => {
-        if (!controller.signal.aborted) setNoteResults(res.items);
+        if (!controller.signal.aborted) setNoteResults(res);
       })
       .catch(() => {
         if (!controller.signal.aborted) setNoteSearchError(true);
@@ -620,7 +626,7 @@ export function Bookshelf({
         if (!controller.signal.aborted) setNoteSearching(false);
       });
     return () => controller.abort();
-  }, [searchMode, debouncedFilter, libraryId]);
+  }, [searchMode, debouncedFilter, libraryId, noteConsent]);
 
   useEffect(
     () => () => {
@@ -3078,8 +3084,37 @@ export function Bookshelf({
               onSave={(metadata) => runBatch('metadata', metadata)}
             />
           )}
+          {searchMode === 'notes' && noteSettings.value && (
+            <label className="management-checkbox">
+              <Switch
+                size="sm"
+                aria-label={t('bookSemantic.consent')}
+                checked={!!noteConsent}
+                disabled={pending || noteSettings.loading}
+                onCheckedChange={(allow) =>
+                  void write(async () => {
+                    const next = await api<NonNullable<typeof noteSettings.value>>(
+                      '/books/note-settings',
+                      {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          ...noteSettings.value,
+                          allow_worker_note_processing: allow,
+                        }),
+                      },
+                    );
+                    noteSettings.setValue(next);
+                  })
+                }
+              />
+              {t('bookSemantic.consent')}
+            </label>
+          )}
+          {searchMode === 'notes' && noteResults && filter === debouncedFilter && (
+            <BookSearchStatus available={noteResults.semantic_available} />
+          )}
           {searchMode === 'notes' ? (
-            noteSearching ? (
+            noteSearching || filter !== debouncedFilter ? (
               <p role="status" className="muted">
                 {t('bookshelf.loading')}
               </p>
@@ -3089,11 +3124,11 @@ export function Bookshelf({
               </p>
             ) : !debouncedFilter.trim() ? (
               <p className="workspace-empty">{t('pdf.noteSearchEmpty')}</p>
-            ) : !noteResults?.length ? (
+            ) : !noteResults?.items.length ? (
               <p className="workspace-empty">{t('pdf.noteSearchNoMatches')}</p>
             ) : (
               <ul className="bookshelf-note-search-list">
-                {noteResults.map((hit) => (
+                {noteResults.items.map((hit) => (
                   <li key={hit.id}>
                     <button
                       type="button"
@@ -3108,7 +3143,7 @@ export function Bookshelf({
                       <div className="bookshelf-note-search-meta">
                         <strong>{hit.book_title}</strong>
                         <span className="tnum muted">
-                          {hit.page !== null
+                          {hit.page != null
                             ? t('pdf.page', { number: hit.page + 1 })
                             : (hit.chapter_title ?? '')}
                         </span>
@@ -3123,6 +3158,7 @@ export function Bookshelf({
                                   : 'pdf.noteKindBookmark',
                           )}
                           {hit.edited ? ` · ${t('pdf.noteEdited')}` : ''}
+                          {hit.match_kind === 'semantic' && ' · ' + t('bookSemantic.match')}
                         </span>
                       </div>
                       <p>{hit.excerpt}</p>

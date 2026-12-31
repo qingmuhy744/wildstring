@@ -41,19 +41,20 @@ export interface EpisodeTranscriptResponse {
   can_edit: boolean;
   transcription_available: boolean;
   transcription_online: boolean;
+  hotwords: string[] | null;
   job: TranscriptionJob | null;
   transcript: ServerTranscript | null;
 }
 
 export type ContentMode = 'podcast' | 'audiobook' | 'pingshu';
-type WorkType = 'audiobook' | TranscriptionJob['job_type'] | 'lyrics_align';
+type WorkType = 'audiobook' | TranscriptionJob['job_type'] | 'lyrics_align' | 'text_embed';
 export type WorkerQueue = Record<WorkType | 'paused' | 'retry' | 'expired' | 'prefetched', number>;
 export type WorkerLease = {
-  audiobook?: number;
+  audiobook?: boolean;
   content_mode?: ContentMode;
   job_type: WorkType;
   stage: string;
-  title: string;
+  title: string | null;
   role: 'active' | 'suspended' | 'prefetched';
   progress_chunk: number;
   total_chunks: number;
@@ -107,6 +108,9 @@ export interface TranscriptionWorker {
   protocol_version: number;
   capabilities: {
     job_types?: string[];
+    text_embed?: boolean;
+    embedding_model?: string;
+    embedding_dim?: number;
     engines?: string[];
     voiceprint_backends?: string[];
     device?: string;
@@ -145,7 +149,12 @@ export function fetchEpisodeTranscript(episodeId: string): Promise<EpisodeTransc
 
 export function startEpisodeTranscription(
   episodeId: string,
-  options: { force?: boolean; content_mode?: ContentMode } = {},
+  options: {
+    force?: boolean;
+    content_mode?: ContentMode;
+    hotwords?: string[];
+    replace_hotwords?: boolean;
+  } = {},
 ): Promise<EpisodeTranscriptResponse> {
   return api<EpisodeTranscriptResponse>(
     `/podcasts/episodes/${encodeURIComponent(episodeId)}/transcribe`,
