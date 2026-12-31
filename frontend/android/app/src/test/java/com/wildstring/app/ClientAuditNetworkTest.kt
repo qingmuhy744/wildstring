@@ -955,7 +955,7 @@ class ClientAuditNetworkTest {
                         nodes = listOf(node), devices = listOf(device),
                     )))
                     "/api/v1/events" -> MockResponse().setHeader("Content-Type", "text/event-stream")
-                        .setBody("event: playback.changed\ndata: {\"version\":1,\"kind\":\"music\"}\n\nevent: cast.state\ndata: ${fixture.gson.toJson(playback)}\n\n")
+                        .setBody("event: handoff.updated\ndata: {\"version\":1,\"kind\":\"music\"}\n\nevent: cast.state\ndata: ${fixture.gson.toJson(playback)}\n\n")
                     "/api/v1/cast/commands" -> {
                         val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
                         if (command.action == "play_queue") {

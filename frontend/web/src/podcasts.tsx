@@ -20,7 +20,7 @@ import {
 } from './podcast-libraries';
 import { ActionLabel } from './action-label';
 import { PodcastCover } from './podcast-cover';
-import { visibleInterval } from './visible-interval';
+import { useVisiblePoll } from './visible-interval';
 import { TrackWindow, type TrackBlockMeasurements } from './track-window';
 import type { Player } from './player';
 import { Menu, MenuSurface, ModalShell } from './ui/overlays';
@@ -1041,26 +1041,27 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  const fetchQueue = async () => {
-    try {
-      const q = await api<DownloadQueueInfo>(
-        owner
-          ? '/podcasts/downloads/queue'
-          : selectedPodcast?.can_manage
-            ? '/podcasts/downloads/queue?podcast_id=' + encodeURIComponent(selectedPodcast.id)
-            : '/podcasts/downloads/mine',
-      );
-      setQueueInfo(q);
-    } catch {
-      // Polling only refreshes completed downloads; keep the last known queue on failure.
-    }
-  };
-
-  useEffect(() => {
-    void fetchQueue();
-    const intervalTime = queueInfo && queueInfo.total_pending > 0 ? 3000 : 10000;
-    return visibleInterval(fetchQueue, intervalTime);
-  }, [queueInfo?.total_pending, owner, selectedPodcast?.id, canManageShow]);
+  const queuePath = owner
+    ? '/podcasts/downloads/queue'
+    : selectedPodcast?.can_manage
+      ? '/podcasts/downloads/queue?podcast_id=' + encodeURIComponent(selectedPodcast.id)
+      : '/podcasts/downloads/mine';
+  const fetchQueue = useVisiblePoll(
+    queuePath,
+    queueInfo?.total_pending ? 3000 : 10000,
+    async (signal) => {
+      try {
+        const q = await api<DownloadQueueInfo>(queuePath, { signal });
+        if (!signal.aborted) setQueueInfo(q);
+      } catch (cause) {
+        // Keep the last snapshot on transport errors, but never after losing access.
+        if (!signal.aborted && cause instanceof ApiError && [403, 404].includes(cause.status))
+          setQueueInfo(null);
+      }
+    },
+    // Personal saves and playback caches can change outside the managed queue.
+    owner || canManageShow ? 'podcast_download.updated' : undefined,
+  );
 
   const handleDownloadAll = async (p: PodcastSummary) => {
     try {
@@ -1070,7 +1071,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         { method: 'POST' },
       );
       showNotice(res.message);
-      void fetchQueue();
+      fetchQueue();
       if (selectedPodcast?.id === p.id) {
         await openDetail(p);
       }
@@ -1109,7 +1110,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       ) {
         void loadDetail(ep.podcast_id, undefined, selectedDetail.episodes.length);
       }
-      void fetchQueue();
+      fetchQueue();
       showNotice(
         !saved
           ? t('podcasts.unsavedNotice')
@@ -1816,7 +1817,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 onNotice={showNotice}
                 onRefresh={(downloads) => {
                   void loadDetail(selectedPodcast.id, undefined, displayedEpisodes.length);
-                  if (downloads) void fetchQueue();
+                  if (downloads) fetchQueue();
                 }}
               />
             )}

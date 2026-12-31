@@ -1526,6 +1526,7 @@ function InspectionGroups({
       ? `/agent/tasks/${encodeURIComponent(task.id)}?issue=${encodeURIComponent(issue)}&result_offset=${offset}`
       : null,
     ['queued', 'running', 'retry_wait', 'cancel_requested'].includes(task.status) ? 2000 : 0,
+    'job.agent',
   );
   if (!task.issue_groups?.length) {
     return task.status === 'succeeded' ? (
@@ -1614,6 +1615,7 @@ export function AgentTasks({
   const tasks = useWorkspaceResource<AgentPage<AgentTask>>(
       `/agent/tasks?limit=20&offset=${offset}&summary=true`,
       5000,
+      'job.agent',
     ),
     schedules = useWorkspaceResource<AgentPage<AgentSchedule>>('/agent/schedules?limit=100'),
     connections = useModelConnections(),
@@ -1622,6 +1624,7 @@ export function AgentTasks({
         ? `/agent/tasks/${encodeURIComponent(selected)}?group_by_issue=true&result_offset=${resultOffset}`
         : null,
       2000,
+      'job.agent',
     );
   function openTask(id: string | null) {
     revealTask.current = Boolean(id);

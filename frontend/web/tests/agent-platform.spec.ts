@@ -1,4 +1,5 @@
 import {
+  installControlledAccountEvents,
   inspectOptions,
   expectSelectArrow,
   chooseOption,
@@ -1123,6 +1124,52 @@ test('受控诊断保存采集设置、展开错误栈，临时调试最长15分
   await panel.getByLabel('详细日志分钟数', { exact: true }).fill('5');
   await panel.getByRole('button', { name: '开启临时详细日志', exact: true }).click();
   await expect.poll(() => debug).toEqual({ minutes: 5, module: 'outbound' });
+});
+
+test('账号事件只刷新相关快照，断线恢复轮询，重连补齐检查、通知和接续', async ({ page }) => {
+  await fixture(page);
+  const stream = await installControlledAccountEvents(page);
+  const reads = { tasks: 0, inbox: 0, handoff: 0 };
+  await page.route('**/api/v1/agent/tasks?*', (route) => {
+    reads.tasks++;
+    return route.fulfill({ json: list([]) });
+  });
+  await page.route('**/api/v1/agent/notifications?*', (route) => {
+    reads.inbox++;
+    return route.fulfill({
+      json: list([], { next_cursor: 'c', high_watermark: 0, unread_count: 0 }),
+    });
+  });
+  await page.route('**/api/v1/playback/state', (route) => {
+    reads.handoff++;
+    return route.continue();
+  });
+  await page.clock.install();
+  await login(page, { automaticSync: true });
+  await stream('open');
+  await section(page, '曲库检查');
+  await expect(page.getByText('还没有检查记录。')).toBeVisible();
+  await expect.poll(() => Object.values(reads).every((n) => n > 0)).toBe(true);
+  const before = { ...reads };
+  await stream('job.updated', { kind: 'music' });
+  await page.clock.fastForward(300001);
+  expect(reads).toEqual(before);
+  await stream('job.updated', { kind: 'agent' });
+  await stream('notification.created');
+  await stream('handoff.updated', { kind: 'music', version: 2 });
+  const counts = (n: number) => ({
+    tasks: before.tasks + n,
+    inbox: before.inbox + n,
+    handoff: before.handoff + n,
+  });
+  await expect.poll(() => reads).toEqual(counts(1));
+  await stream('drop');
+  await page.clock.fastForward(300001);
+  await expect.poll(() => reads).toEqual(counts(2));
+  await stream('open');
+  await expect.poll(() => reads).toEqual(counts(3));
+  await page.clock.fastForward(300001);
+  expect(reads).toEqual(counts(3));
 });
 
 test('通知游标过期自动完整补拉，隐藏页面停止定时请求，前台与恢复网络再同步', async ({ page }) => {

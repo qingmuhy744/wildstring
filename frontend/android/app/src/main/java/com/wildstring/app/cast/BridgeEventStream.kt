@@ -126,7 +126,7 @@ class BridgeEventStream(
 
     private suspend fun dispatchEvent(event: String, payload: String) {
         when (event) {
-            "playback.changed" -> onPlaybackChanged()
+            "handoff.updated" -> onPlaybackChanged()
             "cast.devices" -> runCatching { gson.fromJson(payload, CastSnapshot::class.java) }
                 .getOrNull()
                 ?.let { withContext(playbackContext) { onCastDevices(it) } }

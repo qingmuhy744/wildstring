@@ -5,6 +5,7 @@ import {
   captureExperience,
   captureThemes,
   login,
+  installControlledAccountEvents,
   manageTab,
   leaveSettings,
   test,
@@ -385,7 +386,9 @@ async function setHidden(page: Page, hidden: boolean) {
 }
 
 test('管理页空闲停查，恢复可见和启动任务后读取进度，完成后停查', async ({ page }) => {
+  const stream = await installControlledAccountEvents(page);
   await login(page);
+  await stream('open');
   await page.clock.install();
   const reads = { overview: 0, jobs: 0, intake: 0, downloads: 0 };
   let active = false;
@@ -430,20 +433,28 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   await expect(scan).toBeDisabled();
   await scan.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await captureExperience(page, 'poll-overview');
+  const watching = { ...reads };
   active = false;
-  await page.clock.fastForward(2100);
+  await page.clock.fastForward(13000);
+  expect(reads).toEqual(watching);
+  await stream('job.updated', { kind: 'music' });
   await expect(scan).toBeEnabled();
   await scan.click();
   const status = page.locator('.management-job .job-status');
   await expect(status).toHaveText('排队中');
   job.status = 'running';
+  await stream('drop');
   await page.clock.fastForward(2100);
   await expect(status).toHaveText('执行中');
   await status.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await captureExperience(page, 'poll-jobs');
+  const offline = reads.jobs;
+  await stream('open');
+  await expect.poll(() => reads.jobs).toBeGreaterThan(offline);
   await setHidden(page, true);
   const running = { ...reads };
   await page.clock.fastForward(13000);
+  await stream('job.updated', { kind: 'music' });
   expect(reads).toEqual(running);
   job.status = 'completed';
   await setHidden(page, false);
@@ -459,12 +470,16 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   expect(reads).toEqual({ ...done, overview: done.overview + 1 });
   downloads = 1;
   await page.clock.fastForward(13000);
+  expect(reads.downloads).toBe(done.downloads);
+  await stream('podcast_download.updated');
   await expect(page.getByRole('tab', { name: '下载管理 (1)' })).toBeVisible();
   await captureExperience(page, 'poll-podcasts');
   await manageTab(page, '概览');
   await expect(scan).toBeEnabled();
   downloads = 0;
   await page.clock.fastForward(5100);
+  expect(reads.downloads).toBe(done.downloads + 1);
+  await stream('podcast_download.updated');
   await expect.poll(() => reads.downloads).toBe(done.downloads + 2);
   await page.clock.fastForward(13000);
   await manageTab(page, '节目管理');
@@ -475,7 +490,7 @@ test('管理页空闲停查，恢复可见和启动任务后读取进度，完�
   await manageTab(page, '概览');
   await expect(scan).toBeDisabled();
   denied = true;
-  await page.clock.fastForward(2100);
+  await stream('job.updated', { kind: 'music' });
   const alert = page.locator('.management').getByRole('alert');
   await expect(alert).toContainText('没有操作权限');
   await expect(alert.getByRole('button')).toHaveCount(0);
