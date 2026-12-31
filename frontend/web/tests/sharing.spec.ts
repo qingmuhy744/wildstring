@@ -785,7 +785,12 @@ test('管理工作台上传前预检零字节跳过已导入文件', async ({ pa
   const existingPath = folder + '/已存在.mp3';
   const freshPath = folder + '/新歌曲.mp3';
   await writeFile(existingPath, sampleAudio);
-  await writeFile(freshPath, sampleAudio);
+  const renamedPath = folder + '/改名.mp3';
+  await writeFile(renamedPath, sampleAudio);
+  await writeFile(
+    freshPath,
+    await readFile(new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url)),
+  );
   try {
     const seeded = await page.request.post('/api/v1/manage/library/upload?library_id=' + id, {
       headers: { ...headers, 'X-Wildstring-Library': id },
@@ -812,6 +817,7 @@ test('管理工作台上传前预检零字节跳过已导入文件', async ({ pa
     await page.route('**/api/v1/manage/library/upload?*', async (route) => {
       const body = route.request().postDataBuffer()?.toString('utf8') ?? '';
       if (body.includes('已存在.mp3')) uploadedNames.push('已存在.mp3');
+      if (body.includes('改名.mp3')) uploadedNames.push('改名.mp3');
       if (body.includes('新歌曲.mp3')) uploadedNames.push('新歌曲.mp3');
       await route.continue();
     });
@@ -823,7 +829,7 @@ test('管理工作台上传前预检零字节跳过已导入文件', async ({ pa
     await expect(uploader).toBeVisible();
     const chooser = page.waitForEvent('filechooser');
     await uploader.getByRole('button', { name: '选择音频文件' }).click();
-    await (await chooser).setFiles([existingPath, freshPath]);
+    await (await chooser).setFiles([existingPath, renamedPath, freshPath]);
     await uploader.getByRole('button', { name: '开始上传' }).click();
 
     await expect(uploader.locator('.upload-item-row', { hasText: '已存在.mp3' })).toContainText(
@@ -833,7 +839,10 @@ test('管理工作台上传前预检零字节跳过已导入文件', async ({ pa
       '已导入',
     );
     expect(checkResponses).toEqual([['已存在.mp3']]);
-    expect(uploadedNames).toEqual(['新歌曲.mp3']);
+    await expect(uploader.locator('.upload-item-row', { hasText: '改名.mp3' })).toContainText(
+      '重复跳过',
+    );
+    expect(uploadedNames.sort()).toEqual(['改名.mp3', '新歌曲.mp3']);
   } finally {
     await page.request.delete('/api/v1/libraries/' + id, { headers });
   }

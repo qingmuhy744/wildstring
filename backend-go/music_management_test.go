@@ -24,6 +24,85 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestManagerUploadContentMatch(t *testing.T) {
+	audio, err := os.ReadFile("../tests/fixtures/audio/playback.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		trashed bool
+		want    string
+		count   int
+	}{
+		{"same_library_different_path", false, "duplicate", 1},
+		{"trashed_copy_allows_upload", true, "imported", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, s := isolatedContractServer(t)
+			_, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES ('owner','owner','x','owner');
+				INSERT INTO libraries(id,name) VALUES ('lib','Music');
+				INSERT INTO user_library_access(user_id,library_id,role) VALUES ('owner','lib','manager')`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := user{ID: "owner", Profile: "owner"}
+			upload := func(name string) object {
+				t.Helper()
+				var body bytes.Buffer
+				form := multipart.NewWriter(&body)
+				file, err := form.CreateFormFile("file", "song.mp3")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = file.Write(audio); err != nil {
+					t.Fatal(err)
+				}
+				if err = form.WriteField("relative_path", name); err != nil {
+					t.Fatal(err)
+				}
+				if err = form.Close(); err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest("POST", "/api/v1/manage/library/upload?library_id=lib", &body)
+				req.Header.Set("Content-Type", form.FormDataContentType())
+				w := httptest.NewRecorder()
+				if err := s.uploadMusic(w, req, owner); err != nil || w.Code != 200 {
+					t.Fatalf("upload %s: %d %v", name, w.Code, err)
+				}
+				var result object
+				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			first := upload("A/song.mp3")
+			if first["status"] != "imported" {
+				t.Fatal(first)
+			}
+			if tc.trashed {
+				if _, err := s.db.Exec(ctx, "UPDATE tracks SET trashed=true WHERE id=$1", first["id"]); err != nil {
+					t.Fatal(err)
+				}
+				check := fmt.Sprintf(`{"items":[{"relative_path":"A/song.mp3","size_bytes":%d}]}`, len(audio))
+				req := httptest.NewRequest("POST", "/api/v1/manage/library/upload/check?library_id=lib", strings.NewReader(check))
+				w := httptest.NewRecorder()
+				if err := s.checkMusicUploads(w, req, owner); err != nil || !strings.Contains(w.Body.String(), `"existing":[]`) {
+					t.Fatal(err, w.Body.String())
+				}
+			}
+			got := upload("B/song.mp3")
+			if got["status"] != tc.want || !tc.trashed && (got["id"] != first["id"] || got["target_path"] != first["target_path"]) {
+				t.Fatalf("first %v, second %v", first, got)
+			}
+			var count int
+			if err := s.db.QueryRow(ctx, "SELECT count(*) FROM tracks WHERE library_id='lib'").Scan(&count); err != nil || count != tc.count {
+				t.Fatal(err, count)
+			}
+		})
+	}
+}
+
 func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	dsn := os.Getenv("WILDSTRING_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -317,7 +396,9 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = streamPart.Write(original); err != nil {
+	// Use different content from the file already imported by the scanner.
+	streamAudio := append(bytes.Clone(original), 0)
+	if _, err = streamPart.Write(streamAudio); err != nil {
 		t.Fatal(err)
 	}
 	if err = streamForm.WriteField("relative_path", "Streamed/Track.mp3"); err != nil {
@@ -350,9 +431,9 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	// Pre-flight dedup check matches existing web-upload tracks by path, size, and managed file presence.
 	checkBody, _ := json.Marshal(object{
 		"items": []object{
-			{"relative_path": "Streamed/Track.mp3", "size_bytes": len(original)},
-			{"relative_path": "Streamed/Track.mp3", "size_bytes": len(original) + 1},
-			{"relative_path": "Streamed/Missing.mp3", "size_bytes": len(original)},
+			{"relative_path": "Streamed/Track.mp3", "size_bytes": len(streamAudio)},
+			{"relative_path": "Streamed/Track.mp3", "size_bytes": len(streamAudio) + 1},
+			{"relative_path": "Streamed/Missing.mp3", "size_bytes": len(streamAudio)},
 		},
 	})
 	w = call("POST", "/api/v1/manage/library/upload/check?library_id="+lib.ID, string(checkBody), "owner", lib.ID)
@@ -752,7 +833,7 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		t.Fatal("source fixture missing")
 	}
 	// Discovery remains disabled until explicitly enabled and does not publish unstable files.
-	if err := os.WriteFile(filepath.Join(source, "new.mp3"), original, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "new.mp3"), append(bytes.Clone(original), 1), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.scanMusicWatches(ctx); err != nil {
@@ -803,7 +884,9 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := db.QueryRow(ctx, "SELECT count(*) FROM tracks WHERE library_id=$1", lib.ID).Scan(&count); err != nil || count != 2 {
+	// Scanner source, distinct streaming upload, and the watched file.
+	var watched bool
+	if err := db.QueryRow(ctx, "SELECT count(*),bool_or(id=$2) FROM tracks WHERE library_id=$1", lib.ID, importID(lib.ID, source, "new.mp3")).Scan(&count, &watched); err != nil || count != 3 || !watched {
 		t.Fatal("watch did not import new file", count, err)
 	}
 	if _, err := db.Exec(ctx, "UPDATE music_sources SET watch_enabled=false WHERE id=$1", lib.Sources[0].ID); err != nil {
