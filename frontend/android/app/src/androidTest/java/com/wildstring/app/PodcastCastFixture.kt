@@ -14,8 +14,8 @@ internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : D
     private val gson = Gson()
     private val server = MockWebServer()
     private val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
-    private val show = PodcastSummary("studio", "声音档案", author = "山野录音室", feedUrl = "https://example.invalid/rss")
-    private val episodes = listOf("清晨的海岸", "林间的回声").mapIndexed { index, title ->
+    val show = PodcastSummary("studio", "声音档案", author = "山野录音室", feedUrl = "https://example.invalid/rss")
+    val episodes = listOf("清晨的海岸", "林间的回声").mapIndexed { index, title ->
         PodcastEpisode("episode-$index", show.id, "guid-$index", title, audioUrl = "https://example.invalid/$index.mp3",
             description = "沿着山路收录风声、树梢的鸟鸣和溪水流过岩石的声音。", durationSeconds = 12,
             positionSeconds = if (index == 1) 3 else 0)
@@ -40,8 +40,11 @@ internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : D
         address = server.url("/").toString()
     }
 
+    var speech: ((RecordedRequest) -> MockResponse?)? = null
+
     override fun dispatch(request: RecordedRequest): MockResponse {
         fun json(body: Any) = MockResponse().setHeader("Content-Type", "application/json").setBody(gson.toJson(body))
+        speech?.invoke(request)?.let { return it }
         val path = request.requestUrl!!.encodedPath
         return when {
             path.endsWith("/auth/status") -> json(AuthStatus(true, request.getHeader("Cookie") != null, Account("cast-user", "cast")))
@@ -96,6 +99,7 @@ internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : D
                     else -> json(EpisodeProgress(id))
                 }
             }
+            path.endsWith("/transcript") -> json(EpisodeTranscriptResponse())
             path.contains("/podcasts/episodes/") -> json(episodes.first { path.endsWith("/${it.id}") })
             else -> MockResponse().setResponseCode(404)
         }

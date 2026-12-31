@@ -270,6 +270,15 @@ class PodcastQueueController(
     fun playEpisode(episode: PodcastEpisode, podcast: PodcastSummary, positionMs: Long?) =
         requestPlayback { playShowNow(episode, podcast, positionMs) }
 
+    fun playSpeech(hit: PodcastSpeech, canSeek: () -> Boolean) = requestPlayback {
+        val episode = repository.podcastEpisode(hit.episodeId)
+        if (!canSeek()) {
+            mutable.update { it.copy(notice = context.getString(R.string.pod_speech_no_seek)) }
+            return@requestPlayback
+        }
+        playShowNow(episode, PodcastSummary(episode.podcastId, hit.podcastTitle, feedUrl = ""), hit.startMs)
+    }
+
     fun playHomeEpisode(item: HomeEpisode) = requestPlayback {
         // The home feed carries a summary. Use the full episode and normal bookmark policy.
         val detail = repository.podcastDetail(item.podcastId)

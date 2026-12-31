@@ -1,0 +1,16 @@
+<resources>
+    <string name="pod_speech_people">节目人物</string>
+    <string name="pod_speech_find">查找发言</string>
+    <string name="pod_speech_name">输入人物全名</string>
+    <string name="pod_speech_keyword">关键词（可选）</string>
+    <string name="pod_speech_empty">未找到这位人物已确认的发言</string>
+    <string name="pod_speech_more">更多发言</string>
+    <string name="pod_speech_no_seek">当前播放设备不支持定位，请切换输出后重试。</string>
+    <string name="pod_speech_start">发起转写</string>
+    <string name="pod_speech_queued">排队中 · 取消转写</string>
+    <string name="pod_speech_running">转写中 · 取消转写</string>
+    <string name="pod_speech_cancelled">已取消转写</string>
+    <string name="pod_speech_forbidden">权限已变更，请刷新节目。</string>
+    <string name="pod_speech_search">搜索</string>
+    <string name="pod_speech_heading">按人物查找发言</string>
+</resources>

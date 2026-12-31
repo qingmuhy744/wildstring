@@ -1,0 +1,16 @@
+<resources>
+    <string name="pod_speech_people">People</string>
+    <string name="pod_speech_find">Find speech</string>
+    <string name="pod_speech_name">Full name</string>
+    <string name="pod_speech_keyword">Keyword (optional)</string>
+    <string name="pod_speech_empty">No confirmed speech matches this person</string>
+    <string name="pod_speech_more">More results</string>
+    <string name="pod_speech_no_seek">This output cannot seek. Switch outputs to play a match.</string>
+    <string name="pod_speech_start">Transcribe episode</string>
+    <string name="pod_speech_queued">Queued · Cancel transcription</string>
+    <string name="pod_speech_running">Transcribing · Cancel transcription</string>
+    <string name="pod_speech_cancelled">Transcription cancelled</string>
+    <string name="pod_speech_forbidden">Access changed. Refresh the show.</string>
+    <string name="pod_speech_search">Search</string>
+    <string name="pod_speech_heading">Find speech by person</string>
+</resources>

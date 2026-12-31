@@ -335,6 +335,12 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             requireProfile(owner); save("podcast-episode:$id", episode, owner)
         }
     }
+    suspend fun podcastSpeech(personId: String?, name: String, keyword: String, offset: Int): PodcastSpeechPage {
+        val owner = session.cacheScope()
+        requireProfile(owner)
+        return api().podcastSpeech(personId, name.trim().takeIf { personId == null }, keyword.trim().ifEmpty { null },
+            30, offset, RequestOwner(owner)).also { requireProfile(owner) }
+    }
     suspend fun podcastTranscript(id: String): EpisodeTranscriptResponse {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastTranscript(id, RequestOwner(owner)).also { requireProfile(owner) }

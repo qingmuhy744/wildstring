@@ -121,6 +121,13 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
             "books/book-0/ebook/manifest" -> BookManifest(chapters, "synthetic")
             "books/book-0/chapter-progress" -> BookChapterHistory(emptyMap(), emptyMap(), emptySet())
             "podcasts" -> shows
+            "podcasts/people/search" -> PodcastSpeechPage(episodes.zip(listOf(
+                868.0 to "每个城市都有自己的时钟，修理铺的卷帘门总是最先响起来。",
+                315.0 to "沿着老河道走，听到的不只是流水，还有城市的呼吸。",
+                1267.0 to "我在桥上留了整整一天，记录一座城市从早到晚的声音。",
+                76.0 to "站台上有一种别处听不到的城市节奏。",
+            )) { ep, (seconds, speech) -> PodcastSpeech("lin", "林川", ep.podcastId, shows.first().title,
+                ep.id, ep.title, seconds, speech) }, false)
             "podcasts/show-0" -> PodcastDetail(shows.first(), episodes)
             "podcasts/resume-mode" -> PodcastResumeMode("auto")
             "podcasts/queue" -> PodcastQueueSnapshot()

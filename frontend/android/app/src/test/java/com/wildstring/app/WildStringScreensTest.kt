@@ -5,9 +5,11 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.QueueRow
@@ -42,6 +44,7 @@ class WildStringScreensTest {
     @Test @Config(qualifiers = "zh-rCN-w1280dp-h800dp-land-xhdpi")
     fun pad() = screens("pad")
 
+    @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
     private fun screens(device: String) {
         val library = ScreenLibrary()
         val vm = compose.runOnUiThread {
@@ -81,7 +84,10 @@ class WildStringScreensTest {
                 compose.waitForIdle()
                 // Report all changed screens in one run, even when the shared palette changes.
                 differences.checkSucceeds {
-                    compose.onRoot().captureRoboImage("src/test/snapshots/$device-$theme-$screen.png")
+                    val file = "src/test/snapshots/$device-$theme-$screen.png"
+                    // A phone sheet lives in a separate window. Capture it together with its backdrop.
+                    if (device == "phone" && screen == "speech") captureScreenRoboImage(file)
+                    else compose.onRoot().captureRoboImage(file)
                 }
             }
         }
@@ -114,6 +120,24 @@ class WildStringScreensTest {
         val show = "podcast-show-${library.shows.first().id}"
         if (device == "pad") open(show)
         capture("podcast", hasTestTag(if (device == "pad") "podcast-episode-${library.episodes.first().id}" else show))
+        if (device == "phone") open(show)
+        compose.waitUntil(10_000) { compose.onNodeWithTag("speech-find").isDisplayed() }
+        open("speech-find")
+        compose.onNodeWithTag("speech-name").performTextInput("林川")
+        compose.onNodeWithTag("speech-keyword").performTextInput("城市")
+        compose.onNodeWithTag("speech-keyword").performImeAction()
+        if (device == "pad") {
+            val panel = compose.onNodeWithTag("speech-side").assertIsDisplayed().assertWidthIsAtLeast(336.dp)
+            val results = panel.fetchSemanticsNode().boundsInRoot
+            val showPane = compose.onNodeWithTag("podcast-episodes").fetchSemanticsNode().boundsInRoot
+            check(showPane.right <= results.left)
+        } else {
+            compose.onNodeWithTag("speech-sheet").assertIsDisplayed().assertHeightIsAtLeast(320.dp)
+        }
+        capture("speech", hasTestTag("speech-play-episode-0-868000"))
+        open("speech-close")
+        if (device == "phone") compose.runOnIdle { vm.back() }
+        compose.waitUntil(10_000) { compose.onNodeWithTag("nav-profile").isDisplayed() }
         open("nav-profile")
         capture("profile", hasText(AppLanguage.string(R.string.statistics_hours_minutes, 2, 32)))
         compose.onNodeWithText(AppLanguage.string(R.string.login_devices)).assertDoesNotExist()

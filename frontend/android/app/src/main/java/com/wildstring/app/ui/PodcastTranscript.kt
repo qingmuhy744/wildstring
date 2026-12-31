@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,104 +48,115 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun EpisodeTranscriptResponse.transcriptionAction(): Int? = when {
+    !canTranscribe -> null
+    status == "queued" -> R.string.pod_speech_queued
+    status == "running" -> R.string.pod_speech_running
+    transcriptionAvailable && status in listOf("none", "failed") -> R.string.pod_speech_start
+    else -> null
+}
+
+internal class EpisodeTranscription {
+    var remote by mutableStateOf<EpisodeTranscriptResponse?>(null)
+    var error by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+    var reload by mutableIntStateOf(0)
+    lateinit var change: () -> Unit
+}
+
+@Composable
+internal fun rememberTranscription(vm: MusicViewModel, owner: String?, id: String?, visible: Boolean): EpisodeTranscription {
+    val state = remember(owner, id) { EpisodeTranscription() }
+    val scope = rememberCoroutineScope()
+    val denied = stringResource(R.string.pod_speech_forbidden)
+    val failed = stringResource(R.string.pod_transcript_load_failed)
+    fun unavailable(e: Exception): Boolean {
+        if (e !is retrofit2.HttpException || e.code() !in listOf(403, 404)) return false
+        state.remote = null
+        state.error = denied
+        return true
+    }
+    LaunchedEffect(owner, id, state.reload, visible, state.busy) {
+        if (!visible || owner == null || id == null || state.busy) return@LaunchedEffect
+        // A denied write must not immediately re-enable its menu via a fresh read.
+        if (state.remote == null && state.error != null) return@LaunchedEffect
+        do {
+            try {
+                state.remote = vm.repository.podcastTranscript(id)
+                state.error = null
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (unavailable(e)) break
+                if (state.remote == null) state.error = failed
+            }
+            if (state.remote?.status !in listOf("queued", "running")) break
+            delay(5_000L)
+        } while (true)
+    }
+    state.change = change@{
+        val remote = state.remote ?: return@change
+        if (state.busy || id == null || remote.transcriptionAction() == null) return@change
+        val cancel = remote.status == "running" || remote.status == "queued"
+        state.busy = true
+        state.error = null
+        scope.launch {
+            try {
+                state.remote = if (cancel) vm.repository.cancelPodcastTranscription(id)
+                    else vm.repository.startPodcastTranscription(id, force = remote.status == "failed")
+                vm.notify(com.wildstring.app.AppLanguage.string(
+                    if (cancel) R.string.pod_speech_cancelled else R.string.pod_transcript_queued))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!unavailable(e)) state.error = friendlyError(e)
+                vm.notify(state.error.orEmpty())
+            } finally { state.busy = false }
+        }
+    }
+    return state
+}
+
+@Composable
+internal fun TranscribeMenuItem(state: EpisodeTranscription, dismiss: () -> Unit) {
+    val label = state.remote?.transcriptionAction() ?: return
+    DropdownMenuItem(text = { Text(stringResource(label)) },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("episode-transcribe"),
+        enabled = !state.busy, onClick = tactile { state.change(); dismiss() })
+}
+
+@Composable
+internal fun TranscribeMore(state: EpisodeTranscription) {
+    if (state.remote?.transcriptionAction() == null) return
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(tactile { menu = true }, Modifier.size(48.dp).testTag("transcription-more")) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+        }
+        DropdownMenu(menu, { menu = false }) { TranscribeMenuItem(state) { menu = false } }
+    }
+}
+
 @Composable
 internal fun PodcastTranscript(
     vm: MusicViewModel, owner: String?, episodeId: String, description: String, duration: Long, wide: Boolean,
-    transcriptState: MutableState<EpisodeTranscriptResponse?> = remember(owner, episodeId) { mutableStateOf(null) },
+    transcription: EpisodeTranscription = rememberTranscription(vm, owner, episodeId.takeIf { it.startsWith("podcast_ep_") }?.removePrefix("podcast_ep_"), true),
+    onSpeaker: ((String, String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val draft by vm.localTranscript.collectAsStateWithLifecycle()
     val localSegments = draft?.takeIf { it.owner == owner && it.episodeId == episodeId }?.segments
-    val serverEpisodeId = remember(episodeId) {
-        if (episodeId.startsWith("podcast_ep_")) episodeId.removePrefix("podcast_ep_") else null
-    }
-    var remote by transcriptState
-    var remoteActionError by remember(owner, serverEpisodeId) { mutableStateOf<String?>(null) }
-    var reloadTick by remember(owner, serverEpisodeId) { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<Int?>(null) }
-    val actionFailedText = stringResource(R.string.pod_transcript_action_failed)
-    val loadFailedText = stringResource(R.string.pod_transcript_load_failed)
-
-    LaunchedEffect(owner, serverEpisodeId, reloadTick) {
-        if (owner == null || serverEpisodeId == null) return@LaunchedEffect
-        try {
-            remote = vm.repository.podcastTranscript(serverEpisodeId)
-            remoteActionError = null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            remote = null
-            remoteActionError = loadFailedText
-        }
-    }
-
-    LaunchedEffect(owner, serverEpisodeId, remote?.status) {
-        if (owner == null || serverEpisodeId == null) return@LaunchedEffect
-        val status = remote?.status
-        if (status != "queued" && status != "running") return@LaunchedEffect
-        while (true) {
-            delay(5_000L)
-            try {
-                val updated = vm.repository.podcastTranscript(serverEpisodeId)
-                remote = updated
-                if (updated.status != "queued" && updated.status != "running") break
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep polling quietly on transient network hiccups
-            }
-        }
-    }
-
+    val remote = transcription.remote
+    val remoteStatus = remote?.status ?: "none"
+    val remoteActionError = transcription.error
     val serverSegments = remember(remote) { remote?.toSegments() }
     val segments = localSegments ?: serverSegments
     val hasLocalOverride = localSegments != null
-    val remoteStatus = remote?.status ?: "none"
-    val canStartServer = serverEpisodeId != null &&
-        owner != null &&
-        remote?.canTranscribe == true &&
-        remote?.transcriptionAvailable == true
-    val canCancelServer = serverEpisodeId != null &&
-        owner != null &&
-        remote?.canTranscribe == true &&
-        (remoteStatus == "queued" || remoteStatus == "running")
-
-    val startServer: (Boolean) -> Unit = { force ->
-        if (serverEpisodeId != null) scope.launch {
-            busy = true
-            remoteActionError = null
-            try {
-                remote = vm.repository.startPodcastTranscription(serverEpisodeId, force = force)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                remoteActionError = e.message ?: actionFailedText
-            } finally {
-                busy = false
-            }
-        }
-    }
-    val cancelServer: () -> Unit = {
-        if (serverEpisodeId != null) scope.launch {
-            busy = true
-            remoteActionError = null
-            try {
-                remote = vm.repository.cancelPodcastTranscription(serverEpisodeId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                remoteActionError = e.message ?: actionFailedText
-            } finally {
-                busy = false
-            }
-        }
-    }
-
+    var importing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<Int?>(null) }
+    val busy = importing || transcription.busy
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && owner != null) scope.launch {
-            busy = true
+            importing = true
             error = null
             try {
                 val lines = withContext(Dispatchers.IO) {
@@ -164,7 +176,7 @@ internal fun PodcastTranscript(
             } catch (_: IllegalArgumentException) {
                 error = R.string.pod_transcript_invalid
             } finally {
-                busy = false
+                importing = false
             }
         }
     }
@@ -179,14 +191,14 @@ internal fun PodcastTranscript(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(msg, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                if (serverEpisodeId != null) {
-                    TextButton(tactile { remoteActionError = null; reloadTick++ }) {
+                if (episodeId.startsWith("podcast_ep_")) {
+                    TextButton(tactile { transcription.error = null; transcription.reload++ }) {
                         Text(stringResource(R.string.pod_transcript_retry))
                     }
                 }
             }
         }
-        val waiting = segments == null && owner != null && serverEpisodeId != null && remote == null && remoteActionError == null
+        val waiting = segments == null && owner != null && episodeId.startsWith("podcast_ep_") && remote == null && remoteActionError == null
         if (waiting) {
             Box(Modifier.fillMaxSize().testTag("transcript-loading")) {
                 if (delayed(true, 160)) Column(
@@ -236,18 +248,14 @@ internal fun PodcastTranscript(
                             color = if (remoteStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (canStartServer && remoteStatus == "none") {
-                                Button(tactile { startServer(false) }, enabled = !busy) {
-                                    Text(stringResource(R.string.pod_transcript_generate))
+                            when (remote?.transcriptionAction()) {
+                                R.string.pod_speech_start -> Button(tactile(transcription.change), enabled = !busy) {
+                                    Text(stringResource(if (remoteStatus == "failed") R.string.pod_transcript_retry else R.string.pod_transcript_generate))
                                 }
-                            } else if (canStartServer && remoteStatus == "failed") {
-                                Button(tactile { startServer(true) }, enabled = !busy) {
-                                    Text(stringResource(R.string.pod_transcript_retry))
-                                }
-                            } else if (canCancelServer) {
-                                OutlinedButton(tactile { cancelServer() }, enabled = !busy) {
-                                    Text(stringResource(R.string.pod_transcript_cancel))
-                                }
+                                R.string.pod_speech_running, R.string.pod_speech_queued ->
+                                    OutlinedButton(tactile(transcription.change), enabled = !busy) {
+                                        Text(stringResource(R.string.pod_transcript_cancel))
+                                    }
                             }
                             FilledTonalButton(open, enabled = !busy && owner != null) {
                                 Text(stringResource(R.string.pod_transcript_open))
@@ -273,7 +281,7 @@ internal fun PodcastTranscript(
         } else key(segments) {
             val cast = vm.cast.state.collectAsStateWithLifecycle()
             val local = vm.position.collectAsStateWithLifecycle()
-            TranscriptReader(segments, wide, { cast.value.activeState?.positionMs ?: local.value }, vm::seek) {
+            TranscriptReader(segments, wide, { cast.value.activeState?.positionMs ?: local.value }, vm::seek, onSpeaker = onSpeaker) {
                 IconButton(open, enabled = !busy) { Icon(Icons.Default.FolderOpen, stringResource(R.string.pod_transcript_open)) }
                 if (hasLocalOverride) {
                     IconButton(tactile { vm.localTranscript.value = null; error = null }, enabled = !busy) {
@@ -299,6 +307,7 @@ private fun timestampWidth(lastMs: Long, style: TextStyle, minimum: Dp): Dp {
 internal fun TranscriptReader(
     segments: List<TranscriptSegment>, wide: Boolean, positionMs: () -> Long, onSeek: (Long) -> Unit,
     chapterTitle: String? = null,
+    onSpeaker: ((String, String) -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val position by rememberUpdatedState(positionMs)
@@ -362,13 +371,19 @@ internal fun TranscriptReader(
                     Text(formatTime(line.startMs), style = timeStyle, color = if (active) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
                     if (chapterTitle == null) Text(formatTime(line.endMs), style = timeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val speaker: @Composable (Modifier) -> Unit = { modifier ->
-                    Text(line.speaker, modifier, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.tertiary)
-                }
-                if (wide) speaker(Modifier.width(80.dp).alignByBaseline())
+                val confirmed = line.personId != null && onSpeaker != null
+                if (wide && !confirmed) Text(line.speaker, Modifier.width(80.dp).alignByBaseline(),
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.tertiary)
                 Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!wide && line.speaker.isNotEmpty()) speaker(Modifier)
+                    if (line.personId != null && onSpeaker != null) {
+                        FilledTonalButton(
+                            onClick = tactile { onSpeaker(line.personId, line.speaker) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("speech-speaker-$index"),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                        ) { Text(line.speaker, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    } else if (!wide && line.speaker.isNotEmpty()) Text(line.speaker, style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.tertiary)
                     Text(line.text, style = MaterialTheme.typography.bodyLarge)
                 }
             }

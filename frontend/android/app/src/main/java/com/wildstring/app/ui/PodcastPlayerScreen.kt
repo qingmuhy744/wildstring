@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
-import com.wildstring.app.data.EpisodeTranscriptResponse
 import com.wildstring.app.data.PodcastEpisode
 import kotlin.math.roundToInt
 import com.wildstring.app.data.friendlyError
@@ -85,7 +84,7 @@ internal fun PodcastPlayerScreen(
     val article = page != PodcastPage.Cover
     val transcript = page == PodcastPage.Transcript
     val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    val transcriptState = remember(owner, track.id) { mutableStateOf<EpisodeTranscriptResponse?>(null) }
+    val transcription = rememberTranscription(vm, owner, track.podcastEpisodeId, true)
     var preview by rememberSaveable(track.id) { mutableStateOf(false) }
     var episode by remember(track.id, state.serverSelection) { mutableStateOf<PodcastEpisode?>(null) }
     var loading by remember(track.id) { mutableStateOf(true) }
@@ -110,12 +109,8 @@ internal fun PodcastPlayerScreen(
     val dismissScroll = rememberPlayerDismissScroll(dragEnabled, onDismiss, onDragOffset, thresholdTick)
     Box(Modifier.fillMaxSize().testTag("podcast-player").nestedScroll(dismissScroll)) {
         ArtworkBackdrop(vm, track)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = if (wide) 24.dp else 0.dp),
-        ) {
+        PodcastSpeechLayout(vm, "player", Modifier.safeDrawingPadding()) { openSpeech, side ->
+        Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 0.dp)) {
             val favorite: @Composable () -> Unit = {
                 val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
                 val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
@@ -172,6 +167,7 @@ internal fun PodcastPlayerScreen(
                 }
             }
             val timer: @Composable () -> Unit = {
+                TranscribeMore(transcription)
                 IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
                     Icon(
                         Icons.Default.Bedtime,
@@ -227,7 +223,7 @@ internal fun PodcastPlayerScreen(
                             }
                             if (transcript) {
                                 key(owner, track.id) {
-                                    PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide, transcriptState)
+                                    PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide, transcription, openSpeech)
                                 }
                             } else PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
                                 if (!wide) {
@@ -385,7 +381,12 @@ internal fun PodcastPlayerScreen(
                 page = page.ordinal, lastPage = PodcastPage.entries.lastIndex,
                 onSwitch = { page = PodcastPage.entries[it]; feedback(TactileKind.Tap) },
             )
-            if (wide) Row(
+            if (side) {
+                PlayerColumnHeader(Modifier.testTag("podcast-player-header"), navigation) { timer() }
+                Box(Modifier.weight(1f)) { articlePane() }
+                PodcastPlayerControls(vm, state, duration, onQueue, onCast, compact = true, motionAllowed = motionAllowed,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+            } else if (wide) Row(
                 Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
@@ -407,6 +408,7 @@ internal fun PodcastPlayerScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 6.dp).then(swipeModifier),
                 )
             }
+        }
         }
         state.playbackError?.let { PlaybackErrorNotice(it) { vm.retryPlayback(state.entryId) } }
     }
