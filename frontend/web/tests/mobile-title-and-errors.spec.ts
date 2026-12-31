@@ -119,7 +119,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
   const bell = page.getByRole('button', { name: '通知中心', exact: true });
   await expect(bell.locator('.notification-corner-count')).toHaveText('1');
   const main = page.locator('main.library');
-  const heading1 = main.locator('h1');
+  const heading1 = main.getByRole('heading', { level: 1 });
   const popover = page.getByRole('region', { name: '通知中心', exact: true });
 
   for (const size of sizes) {

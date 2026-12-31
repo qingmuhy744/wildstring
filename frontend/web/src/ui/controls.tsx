@@ -130,6 +130,7 @@ type SelectProps = ControlProps &
     value?: string | null;
     defaultValue?: string;
     onValueChange?: (value: string) => void;
+    onReselect?: (value: string) => void;
     placeholder?: string;
   };
 
@@ -139,6 +140,7 @@ export function Select({
   items,
   value,
   onValueChange,
+  onReselect,
   defaultValue,
   placeholder,
   id,
@@ -149,6 +151,7 @@ export function Select({
   readOnly,
   ...aria
 }: SelectProps) {
+  const selected = value;
   // A portal outside a native modal is inert, regardless of its stacking order.
   const container = useRef<HTMLElement | null>(null);
   return (
@@ -204,6 +207,11 @@ export function Select({
                 lang={lang}
                 value={value}
                 disabled={disabled}
+                onClick={
+                  onReselect && value === selected && !disabled
+                    ? () => onReselect(value)
+                    : undefined
+                }
                 className="ws-select-item"
               >
                 <BaseSelect.ItemText>{label}</BaseSelect.ItemText>

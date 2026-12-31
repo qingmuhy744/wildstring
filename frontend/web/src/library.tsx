@@ -34,11 +34,14 @@ import { AddMusic } from './music-libraries';
 import { hasRole, Spaces, useSharingResource, type Sharing, type Space } from './sharing';
 import { MissingTracks } from './missing-tracks';
 import {
+  Activity,
   Fragment,
   Suspense,
+  type ReactNode,
   lazy,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -241,6 +244,16 @@ const navigationEntries = {
   account: { icon: 'settings', label: 'nav.account' },
 } as const;
 type Entry = keyof typeof navigationEntries;
+type Primary = (typeof primaryEntries)[number];
+
+// A hidden Activity retains form and list state, but disconnects effects (including
+// polling and history listeners). Don't load a workspace before the first visit.
+function Workspace({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  if (!visited && !active) return null;
+  if (!visited) setVisited(true);
+  return <Activity mode={active ? 'visible' : 'hidden'}>{children}</Activity>;
+}
 
 type CatalogLocation = {
   entryId?: number;
@@ -383,15 +396,18 @@ export function Library({
   const profile = currentUser.profile;
   const sharing = useSharingResource<Sharing>('/sharing');
   const spaces = sharing.data?.spaces ?? [];
-  const previousMemberships = useRef<Set<string>>(new Set());
+  const previousMemberships = useRef<string | null>(null);
   useEffect(() => {
     if (!sharing.data) return;
-    const memberships = new Set(
-      sharing.data.spaces.map((space) => [space.kind, space.id, space.role].join('/')),
+    const memberships = JSON.stringify(
+      sharing.data.spaces
+        .map(({ kind, id, role, displayed }) => [kind, id, role, displayed])
+        .sort(),
     );
-    if ([...previousMemberships.current].some((grant) => !memberships.has(grant)))
-      window.dispatchEvent(new Event('wildstring:library-access-changed'));
+    const previous = previousMemberships.current;
     previousMemberships.current = memberships;
+    if (previous !== null && previous !== memberships)
+      window.dispatchEvent(new Event('wildstring:library-access-changed'));
   }, [sharing.data]);
   const [temporary, setTemporary] = useState<Pick<Space, 'id' | 'kind'>>();
   const space = spaces.find(
@@ -624,6 +640,44 @@ export function Library({
     managementOpener.current = null;
   }, [manageOpen]);
   const refreshLibrary = useCallback(() => setRevision((value) => value + 1), []);
+  const tabs = useRef(
+    new Map<
+      Primary,
+      {
+        location: CatalogLocation;
+        navigation: CatalogLocation[];
+        detail?: string;
+        selection: Set<string> | null;
+      }
+    >(),
+  );
+  const [resets, setResets] = useState({ discover: 0, books: 0, podcasts: 0 });
+  const forgetTabs = useEffectEvent(() => {
+    tabs.current.clear();
+    setResets(({ discover, books, podcasts }) => ({
+      discover: discover + 1,
+      books: books + 1,
+      podcasts: podcasts + 1,
+    }));
+    setNavigation([]);
+    setTemporary(undefined);
+    selectLibrary('');
+    setFocusPodcastId(null);
+    setFocusedAudioBook(null);
+    selection.setIds(null);
+    scrollToRestore.current = null;
+    catalogSession.current = performance.timeOrigin + performance.now();
+    catalogEntry.current = null;
+    window.history.replaceState(null, '', '/');
+    if (music) {
+      setAlbum(null);
+      setPlaylist(null);
+      setSelectedArtist(null);
+      setArtistLibraryId(undefined);
+      setArtistRole('');
+      clearSearch();
+    }
+  });
   useLayoutEffect(() => {
     const update = () => {
       sharing.refresh();
@@ -648,8 +702,7 @@ export function Library({
       setLyricScanAlbum(null);
       setLyricScanBatch(null);
       setSelectedAgentItem(null);
-      if (!manageOpen && !accountOpen && !specialView && (album || selectedArtist))
-        switchView('tracks');
+      forgetTabs();
       refreshLibrary();
     };
     window.addEventListener('wildstring:library-access-changed', accessChanged);
@@ -661,7 +714,7 @@ export function Library({
       window.removeEventListener('focus', sharing.refresh);
       window.removeEventListener('online', sharing.refresh);
     };
-  }, [refreshLibrary, view, manageOpen, accountOpen, sharing.refresh]);
+  }, [refreshLibrary, sharing.refresh]);
   useEffect(() => {
     if (!sharing.data) return;
     if (temporary && !space) {
@@ -1065,6 +1118,12 @@ export function Library({
     };
   }
   const bookDestination = useRef('');
+  const detailToRestore = useRef<string | undefined>(undefined);
+  const catalogSession = useRef<number>(
+    window.history.state?.catalog?.userId === user.id && window.history.state.catalog.session
+      ? window.history.state.catalog.session
+      : performance.timeOrigin + performance.now(),
+  );
   const catalogEntry = useRef<{ route: string; id: number; hasBack: boolean } | null>(null);
   const restoringCatalog = useRef(false);
   const catalogRoute = new URLSearchParams({ view });
@@ -1084,15 +1143,34 @@ export function Library({
   const catalogPath = `/?${catalogRoute}${agentHash}`;
   function captureCatalogScroll() {
     const entry = window.history.state?.catalog;
-    if (!entry) return;
+    if (!entry || entry.session !== catalogSession.current) return;
+    const current = catalogLocation();
+    const tab = primaryEntries.find((item) => item === activeEntry);
+    if (!manageOpen && !accountOpen && tab) {
+      const params = new URLSearchParams(location.search);
+      const detail =
+        (view === 'books' && (params.has('book') || readingBookId())) ||
+        (view === 'podcasts' && (params.has('show') || params.has('publisher')));
+      tabs.current.set(tab, {
+        location: current,
+        navigation,
+        selection: music ? selection.ids : null,
+        detail: detail ? location.pathname + location.search : undefined,
+      });
+    }
     window.history.replaceState(
-      { ...window.history.state, catalog: { ...entry, location: catalogLocation(), navigation } },
+      { ...window.history.state, catalog: { ...entry, location: current, navigation } },
       '',
     );
   }
   useLayoutEffect(() => {
     const existing = window.history.state?.catalog;
-    if (!catalogEntry.current && !offlineStart && existing?.userId === user.id) {
+    if (
+      !catalogEntry.current &&
+      !offlineStart &&
+      existing?.userId === user.id &&
+      existing.session === catalogSession.current
+    ) {
       catalogEntry.current = existing;
       restoringCatalog.current = true;
       restoreLocation(existing.location);
@@ -1121,7 +1199,13 @@ export function Library({
       hasBack: previous !== null,
     };
     const state = {
-      catalog: { ...entry, userId: user.id, location: catalogLocation(), navigation },
+      catalog: {
+        ...entry,
+        userId: user.id,
+        session: catalogSession.current,
+        location: catalogLocation(),
+        navigation,
+      },
     };
     if (bookDestination.current) {
       // A deep link from recommendations returns directly to that page.
@@ -1133,6 +1217,10 @@ export function Library({
       bookDestination.current = '';
     } else if (previous) window.history.pushState(state, '', catalogPath);
     else window.history.replaceState({ ...state, workspaceDetail: false }, '');
+    if (detailToRestore.current) {
+      window.history.pushState({ ...state, workspaceDetail: true }, '', detailToRestore.current);
+      detailToRestore.current = undefined;
+    }
     catalogEntry.current = entry;
   }, [catalogPath, album, managementTab, settingsLocation, navigation, user.id]);
   useEffect(() => {
@@ -1141,7 +1229,12 @@ export function Library({
     window.history.scrollRestoration = 'manual';
     const restore = (event: PopStateEvent) => {
       const entry = event.state?.catalog;
-      if (entry?.userId !== user.id || entry.id === catalogEntry.current?.id) return;
+      if (!entry) return;
+      if (entry.userId !== user.id || entry.session !== catalogSession.current) {
+        window.history.replaceState(null, '', '/');
+        return;
+      }
+      if (entry.id === catalogEntry.current?.id) return;
       catalogEntry.current = entry;
       restoringCatalog.current = true;
       navigationRequest.current?.abort();
@@ -1205,7 +1298,7 @@ export function Library({
   function backToLocation() {
     const previous = navigation.at(-1);
     if (
-      previous &&
+      previous?.entryId &&
       previous.entryId !== catalogEntry.current?.id &&
       catalogEntry.current?.hasBack
     ) {
@@ -1809,6 +1902,9 @@ export function Library({
     );
   }
   const activeEntry = music ? 'music' : footprint ? 'profile' : organizing ? 'organize' : view;
+  // A different tab's library must not remount the hidden shelf and discard its filters.
+  const shelfSpace = view === 'books' ? temporary : tabs.current.get('books')?.location.space;
+  const shelfId = shelfSpace?.kind === 'book' ? shelfSpace.id : undefined;
   const organizerTitle = canOrganize
     ? t('nav.organize')
     : view === 'drafts'
@@ -1821,7 +1917,31 @@ export function Library({
     if (entry === 'account') return openPersonalSettings();
     if (entry === 'manage') return openManagement();
     if (entry === 'organize') return openOrganize(organizeViews[0]);
+    if (entry === 'profile' || entry === 'assistant') return switchView(entry);
+    const reselect = entry === activeEntry && !manageOpen && !accountOpen;
+    const saved = tabs.current.get(entry);
+    if (saved && !reselect) {
+      captureCatalogScroll();
+      navigationRequest.current?.abort();
+      collectionRequest.current?.abort();
+      setNotificationsOpen(false);
+      setManagementAction(null);
+      setContext(undefined);
+      setFocusPodcastId(null);
+      writePreference('wildstring:active_view', saved.location.view);
+      detailToRestore.current = saved.detail;
+      restoreLocation({ ...saved.location, playerOpen: false, queueOpen: false });
+      // The parent belongs to this tab, not to the last browser history entry.
+      setNavigation(saved.navigation.map((item) => ({ ...item, entryId: undefined })));
+      selection.restore(saved.selection);
+      return;
+    }
     switchView(entry === 'music' ? 'albums' : entry);
+    if (reselect) {
+      tabs.current.delete(entry);
+      scrollToRestore.current = null;
+      if (entry !== 'music') setResets((before) => ({ ...before, [entry]: before[entry] + 1 }));
+    }
   }
   const nav = (target: Entry) => {
     const { icon, label } = navigationEntries[target];
@@ -2247,6 +2367,9 @@ export function Library({
               value={organizing && !canOrganize ? null : activeEntry}
               placeholder={organizerTitle}
               onValueChange={(entry) => enter(entry as Entry)}
+              onReselect={(entry) => {
+                if (primaryEntries.some((tab) => tab === entry)) enter(entry as Primary);
+              }}
               items={[
                 ...primaryEntries,
                 ...workspaceEntries,
@@ -2301,47 +2424,51 @@ export function Library({
           <BookAudioElement session={bookAudio} />
           {space?.kind === 'music' && !album && !selectedArtist && !playlist && spaceBack}
           {(view === 'discover' || isMusicOverview || view === 'listening') && <AmbientGlow />}
-          <Discover
-            key={JSON.stringify([
-              currentUser.id,
-              ...spaces.filter((item) => item.displayed).map((item) => [item.kind, item.id]),
-            ])}
-            onDisplay={() => openPersonalSettings('display')}
-            sharing={sharing}
-            restoreScroll={scrollToRestore}
+          <Workspace
             active={view === 'discover' && !manageOpen && !accountOpen}
-            owner={profile === 'owner'}
-            onAssistant={hasAI ? () => switchView('assistant') : undefined}
-            onPodcasts={() => switchView('podcasts')}
-            onOpenMusicLibraries={() => openManagement('libraries')}
-            onBook={(book, resume) => {
-              if (resume && book.resume_kind === 'listening') {
-                if (bookAudio.book?.id === book.id) bookAudio.togglePlay();
-                else bookAudio.open(book, true);
-                return;
-              }
-              bookDestination.current = resume
-                ? `/books/${book.id}/read`
-                : `/?view=books&book=${book.id}`;
-              switchView('books');
-            }}
-            onAlbum={(item) => {
-              rememberLocation();
-              switchView('albums', false);
-              setAlbum(item);
-            }}
-            cast={cast}
-            playingBookId={bookAudio.playing ? bookAudio.book?.id : undefined}
-            playlists={operations.playlists}
-            onOpenAlbum={operations.onOpenAlbum!}
-            player={player}
-            favorites={favorites}
-            onConnections={owner ? openModelConnections : undefined}
-            onSaved={(list) => {
-              setCollectionRevision((v) => v + 1);
-              setNotice(t('library.savedName', { name: list.name }));
-            }}
-          />
+            key={resets.discover}
+          >
+            <Discover
+              key={JSON.stringify([
+                currentUser.id,
+                ...spaces.filter((item) => item.displayed).map((item) => [item.kind, item.id]),
+              ])}
+              onDisplay={() => openPersonalSettings('display')}
+              sharing={sharing}
+              restoreScroll={scrollToRestore}
+              owner={profile === 'owner'}
+              onAssistant={hasAI ? () => switchView('assistant') : undefined}
+              onPodcasts={() => switchView('podcasts')}
+              onOpenMusicLibraries={() => openManagement('libraries')}
+              onBook={(book, resume) => {
+                if (resume && book.resume_kind === 'listening') {
+                  if (bookAudio.book?.id === book.id) bookAudio.togglePlay();
+                  else bookAudio.open(book, true);
+                  return;
+                }
+                bookDestination.current = resume
+                  ? `/books/${book.id}/read`
+                  : `/?view=books&book=${book.id}`;
+                switchView('books');
+              }}
+              onAlbum={(item) => {
+                rememberLocation();
+                switchView('albums', false);
+                setAlbum(item);
+              }}
+              cast={cast}
+              playingBookId={bookAudio.playing ? bookAudio.book?.id : undefined}
+              playlists={operations.playlists}
+              onOpenAlbum={operations.onOpenAlbum!}
+              player={player}
+              favorites={favorites}
+              onConnections={owner ? openModelConnections : undefined}
+              onSaved={(list) => {
+                setCollectionRevision((v) => v + 1);
+                setNotice(t('library.savedName', { name: list.name }));
+              }}
+            />
+          </Workspace>
           {(view === 'profile' || view === 'stats') && (
             <PersonalFootprint
               user={currentUser}
@@ -2365,7 +2492,7 @@ export function Library({
               </LoadingPlaceholder>
             }
           >
-            {view === 'books' && !focusPodcastId && (
+            <Workspace active={view === 'books' && !focusPodcastId} key={'books-' + resets.books}>
               <Bookshelf
                 onAsk={hasAI ? ask : undefined}
                 renderQuick={
@@ -2381,10 +2508,10 @@ export function Library({
                 }
                 renderAssistant={renderAssistant}
                 onOpenDrafts={openDrafts}
-                key={`${currentUser.id}:${temporary?.id ?? ''}`}
+                key={`${currentUser.id}:${shelfId ?? ''}`}
                 spaceBack={spaceBack}
                 libraryFilter={libraryFilter}
-                initialLibraryId={temporary?.kind === 'book' ? temporary.id : undefined}
+                initialLibraryId={shelfId}
                 owner={currentUser.profile === 'owner'}
                 onOpenBookIntake={(bookLibraryId) =>
                   openOrganize('intake', { scope: 'books', bookLibraryId })
@@ -2395,8 +2522,11 @@ export function Library({
                 onConnections={owner ? openModelConnections : undefined}
                 onNotice={setNotice}
               />
-            )}
-            {(view === 'podcasts' || !!focusPodcastId) && (
+            </Workspace>
+            <Workspace
+              active={view === 'podcasts' || !!focusPodcastId}
+              key={'podcasts-' + resets.podcasts}
+            >
               <PodcastsPage
                 sharingFeedback={sharing.feedback}
                 favorites={favorites.episodes}
@@ -2427,7 +2557,7 @@ export function Library({
                   player.removePodcastQueueEpisode(id);
                 }}
               />
-            )}
+            </Workspace>
             {view === 'assistant' && hasAI && renderAssistant()}
             {organizing && !accountOpen && !manageOpen && (
               <BrowseShell

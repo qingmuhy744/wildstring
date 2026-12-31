@@ -141,8 +141,11 @@ test('playback and large lists', async ({ page }, info) => {
       },
     }),
   );
+  // Returning to the tab reopens the show. Wait for its refreshed 500-episode fixture.
+  const populated = page.waitForResponse('**/api/v1/podcasts/radio-test/episodes?*');
   await section(page, '播客');
-  await show.click();
+  await populated;
+  await expect(page).toHaveURL(/show=radio-test/);
   await page.locator('.podcast-episode-row').first().waitFor();
   const time = () => book.evaluate((el: HTMLAudioElement) => el.currentTime);
   const before = await time();

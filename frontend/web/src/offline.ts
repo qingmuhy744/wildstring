@@ -164,6 +164,8 @@ export function setOfflineAccount(user: User, remember = true) {
 export async function clearOfflineAccount() {
   const user = account || (!rememberedCleared ? offlineUser() : null);
   rememberedCleared = true;
+  if (window.history.state?.catalog) window.history.replaceState(null, '', '/');
+  if (account) writePreference('wildstring:active_view', 'tracks');
   account = null;
   bindPreferences(null);
   generation++;

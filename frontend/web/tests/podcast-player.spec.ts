@@ -323,8 +323,9 @@ test('单集首次显示服务器已有，切换全部后跨页面和刷新保�
   await scope.getByRole('button', { name: '全部单集 7' }).click();
   await expect(page.locator('.podcast-episode-row')).toHaveCount(7);
   await section(page, '歌曲');
-  await podcastCatalog(page);
-  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await section(page, '播客');
+  await expect(page).toHaveURL(/show=/);
+  await expect(page.locator('.podcast-episode-row')).toHaveCount(7);
   await expect(scope.getByRole('button', { name: '全部单集 7' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -868,8 +869,8 @@ test('倍速即时生效、切集刷新保留，音乐正常速度且播客偏�
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
-  await podcastCatalog(page);
-  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await section(page, '播客');
+  await expect(page.getByRole('heading', { name: '午后广播测试', exact: true })).toBeVisible();
   await page.locator('.episode-play-btn').first().click();
   await expect.poll(async () => (await audio(page)).playbackRate).toBe(1.5);
 });

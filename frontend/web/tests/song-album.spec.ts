@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { audio, login, section, test } from './helpers';
+import { audio, chooseOption, login, section, test } from './helpers';
 
 test('歌曲行非按钮区域也可以直接播放', async ({ page }) => {
   await login(page);
@@ -87,6 +87,9 @@ test('从艺人歌曲打开完整所属专辑，清除艺人与搜索限制', as
   await expect(page.getByRole('heading', { name: '合成测试专辑', exact: true })).toBeVisible();
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
   await expect(page.getByRole('table')).toContainText('夜晚测试曲');
+  await section(page, '主页');
+  await page.locator('.sidebar .music-entry').click();
+  await expect(page.getByRole('heading', { name: '合成测试专辑', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '返回专辑', exact: false })).toBeVisible();
   await page.getByRole('button', { name: '返回专辑', exact: false }).click();
   await expect(page.getByRole('heading', { name: '客席测试', exact: true })).toBeVisible();
@@ -203,4 +206,62 @@ test('专辑不可用时保留当前页面，可重试打开', async ({ page }, 
     page.getByRole('status').filter({ hasText: '所属专辑已变化或不可用' }).first(),
   ).toBeVisible();
   await expect(dialog).toBeVisible();
+});
+
+test('一级入口在权限变动和注销后忘记搜索与选中歌曲', async ({ page }) => {
+  await login(page);
+  const music = page.locator('.sidebar .music-entry');
+  const search = page.getByLabel('搜索曲库');
+  await search.fill('晴天');
+  await search.press('Enter');
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
+  await page
+    .locator('.track-row')
+    .first()
+    .click({ modifiers: ['Control'] });
+  await section(page, '主页');
+  await page.getByRole('button', { name: '收听排行', exact: true }).click();
+  await music.click();
+  await expect(search).toHaveValue('晴天');
+  await expect(page.locator('.track-row input[type=checkbox]')).toBeChecked();
+  await section(page, '主页');
+  await expect(page.getByRole('button', { name: '收听排行', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('wildstring:library-access-changed')));
+  await music.click();
+  await expect(page.getByRole('tab', { name: '专辑', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await section(page, '歌曲');
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.track-row input[type=checkbox]')).toHaveCount(0);
+  await search.fill('夜晚');
+  await search.press('Enter');
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
+  await page
+    .getByRole('button', { name: '退出登录', exact: true })
+    .filter({ visible: true })
+    .click();
+  await expect(page.getByLabel('账号', { exact: true })).toBeVisible();
+  await page.getByLabel('账号', { exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
+  await page.getByRole('button', { name: '进入曲库' }).click();
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
+  await page.goBack();
+  await expect(search).toHaveValue('');
+});
+
+test('窄窗下拉重选音乐返回根页', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const picker = page.locator('.ws-select.mobile-section');
+  await chooseOption(picker, 'music');
+  await expect(page.getByRole('tab', { name: '专辑', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 });

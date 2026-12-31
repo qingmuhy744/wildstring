@@ -15,13 +15,15 @@ import { Button, ControlRow, openActionContextMenu } from './ui';
 export function useTrackSelection(identity: string, page: TrackPage | null) {
   const [ids, setIds] = useState<Set<string> | null>(null);
   const anchor = useRef<string | null>(null);
+  const pending = useRef<Set<string> | null>(null);
   const active = ids !== null;
   const tracks = useMemo(
     () => (ids && page ? page.items.filter((item) => ids.has(item.id)) : []),
     [ids, page],
   );
   useEffect(() => {
-    setIds(null);
+    setIds(pending.current);
+    pending.current = null;
   }, [identity]);
   useEffect(() => {
     if (!active) {
@@ -56,7 +58,16 @@ export function useTrackSelection(identity: string, page: TrackPage | null) {
     }
     setIds(next);
   }
-  return { ids, active, tracks, toggle, setIds };
+  return {
+    ids,
+    active,
+    tracks,
+    toggle,
+    setIds,
+    restore: (value: Set<string> | null) => {
+      pending.current = value;
+    },
+  };
 }
 
 function SelectionBar({

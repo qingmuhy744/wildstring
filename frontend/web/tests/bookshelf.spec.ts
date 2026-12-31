@@ -2342,6 +2342,12 @@ test('书架支持超过 100 本书的分页加载与服务端搜索筛选', asy
   await expect(page.getByRole('button', { name: '第101本长篇小说', exact: false })).toBeVisible();
   await expect(loadMore).toHaveCount(0);
 
+  const scrollBefore = await page.evaluate(() => scrollY);
+  expect(scrollBefore).toBeGreaterThan(0);
+  await section(page, '主页');
+  await section(page, '书架');
+  await expect(page.getByRole('button', { name: '第101本长篇小说', exact: false })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(scrollBefore);
   await page.getByRole('searchbox', { name: '查找书籍', exact: true }).fill('第101本');
   await expect(page.getByRole('button', { name: '第101本长篇小说', exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '馆藏样本 001', exact: false })).toHaveCount(0);
@@ -3303,6 +3309,22 @@ test('混合返回历史依次恢复书架、设置、节目和出版方', async
   await expect(showHeading).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/\?view=podcasts$/);
+  await expect(showCard).toBeVisible();
+  await showCard.click();
+  await expect(showHeading).toBeVisible();
+  await section(page, '书架');
+  await book.click();
+  await expect(page).toHaveURL(detailUrl);
+  await section(page, '播客');
+  await expect(showHeading).toBeVisible();
+  await section(page, '书架');
+  await expect(page).toHaveURL(detailUrl);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await page.getByRole('button', { name: '返回书架', exact: true }).click();
+  await expect(book).toBeVisible();
+  await section(page, '播客');
+  await expect(showHeading).toBeVisible();
+  await section(page, '播客');
   await expect(showCard).toBeVisible();
   await expect(page.locator('.app-shell')).toBeVisible();
 });

@@ -426,3 +426,35 @@ test('曲目资料仅滚动正文，关闭最后一个模态窗口后恢复原�
   await page.mouse.wheel(0, 160);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y);
 });
+
+test('一级入口保存歌曲搜索、排序与滚动，重选音乐才回到根页', async ({ page }) => {
+  await login(page);
+  const music = page.locator('.sidebar .music-entry');
+  const search = page.getByLabel('搜索曲库');
+  await search.fill('歌曲');
+  await search.press('Enter');
+  await expect(page).toHaveURL(/q=/);
+  await page.getByRole('button', { name: '切换为降序' }).click();
+  await expect(page.getByRole('button', { name: '切换为升序' })).toBeVisible();
+  const rows = page.locator('.track-row');
+  await expect(rows.first()).toBeVisible();
+  const first = await rows.first().getAttribute('data-browse-id');
+  await page.evaluate(() => window.scrollTo(0, 1300));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(1300);
+  await section(page, '主页');
+  await music.click();
+  await expect(page.getByRole('tab', { name: '歌曲', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(search).toHaveValue('歌曲');
+  await expect(rows.first()).toHaveAttribute('data-browse-id', first!);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(1300);
+  await music.click();
+  await expect(page.getByRole('tab', { name: '专辑', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(search).toHaveValue('');
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+});
