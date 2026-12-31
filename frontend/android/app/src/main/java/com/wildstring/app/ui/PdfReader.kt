@@ -947,6 +947,7 @@ private fun ColumnScope.PdfPage(
             val next = stringResource(R.string.pdf_next)
             val toggle = stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)
             val animate = LocalWaveformMotion.current && playbackMotionAllowed()
+            val feedback = LocalTactileFeedback.current
             val currentFit by rememberUpdatedState(fit)
             val currentNavigate by rememberUpdatedState(navigate)
             val currentPrevious by rememberUpdatedState(previousScreen)
@@ -974,7 +975,7 @@ private fun ColumnScope.PdfPage(
                         PdfPageView(
                             strip.context, checkNotNull(item.image), pens, { item.region = it },
                             { currentNavigate(it) }, { currentPrevious() }, { currentFit(it) },
-                            item.ink, index == page && enterAtBottom,
+                            item.ink, index == page && enterAtBottom, feedback = feedback,
                         )
                     }) { index, view ->
                         val active = index == page

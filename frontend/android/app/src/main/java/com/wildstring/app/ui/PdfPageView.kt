@@ -44,6 +44,7 @@ internal class PdfPageView(
     private val ink: PdfInkState,
     private var enterAtBottom: Boolean,
     private val magnified: Boolean = false,
+    private val feedback: (TactileKind) -> Unit = {},
 ) : View(context) {
 
     var pageKeysEnabled = false
@@ -159,6 +160,7 @@ internal class PdfPageView(
         val active = brush ?: return@Runnable
         if (active.tool == "marker") {
             straighten()
+            if (straight != null) feedback(TactileKind.DragEnd)
         } else if (active.shapes) {
             straight = tidyStroke(live.map { listOf(it.x, it.y) }, aspect)?.mapIndexed { i, p ->
                 InkSample(p[0], p[1], i * 8L, 0.5f)

@@ -11,7 +11,8 @@ class TactileFeedbackGateTest {
         var now = 0L
         val effects = mutableListOf<TactileKind>()
         val gate = TactileFeedbackGate({ true }, { now }, effects::add)
-        val expected = listOf(TactileKind.Select, TactileKind.ToggleOn, TactileKind.ToggleOff, TactileKind.Confirm, TactileKind.Favorite)
+        val expected = listOf(TactileKind.Select, TactileKind.ToggleOn, TactileKind.ToggleOff,
+            TactileKind.Confirm, TactileKind.Reject, TactileKind.Favorite)
         for (kind in expected) {
             gate.emit(kind)
             gate.emit(TactileKind.Tap)

@@ -13,7 +13,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 
-internal enum class TactileKind { Tap, Select, ToggleOn, ToggleOff, Confirm, Favorite, DragStart, DragEnd, ScrollTick, TextHandleMove }
+internal enum class TactileKind { Tap, Select, ToggleOn, ToggleOff, Confirm, Reject, Favorite, DragStart, DragEnd, ScrollTick, TextHandleMove }
 
 internal fun favoriteFeedback(loved: Boolean) = if (loved) TactileKind.Tap else TactileKind.Favorite
 
@@ -45,15 +45,23 @@ internal class TactileFeedbackGate(
 
 internal val LocalTactileFeedback = staticCompositionLocalOf<(TactileKind) -> Unit> { {} }
 
-/** Predefined effects work even when the vibrator reports no composition primitives. */
+/** Keep the beats separate so switching off feedback during the pause cancels the second one. */
 @RequiresApi(29)
 @Suppress("DEPRECATION")
-private fun View.favoriteBeat(effectId: Int): Boolean {
+private fun View.favoriteBeat(heavy: Boolean): Boolean {
     if (!isAttachedToWindow || !isHapticFeedbackEnabled) return false
     return try {
         val vibrator = context.getSystemService(Vibrator::class.java) ?: return false
-        if (!vibrator.hasVibrator()) return false
-        val effect = VibrationEffect.createPredefined(effectId)
+        if (!vibrator.hasVibrator() || !vibrator.hasAmplitudeControl()) return false
+        val effect = if (Build.VERSION.SDK_INT >= 30 && vibrator.areAllPrimitivesSupported(
+                VibrationEffect.Composition.PRIMITIVE_TICK, VibrationEffect.Composition.PRIMITIVE_CLICK,
+            )) {
+            VibrationEffect.startComposition().addPrimitive(
+                if (heavy) VibrationEffect.Composition.PRIMITIVE_CLICK else VibrationEffect.Composition.PRIMITIVE_TICK,
+            ).compose()
+        } else {
+            VibrationEffect.createPredefined(if (heavy) VibrationEffect.EFFECT_HEAVY_CLICK else VibrationEffect.EFFECT_TICK)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
         } else {
@@ -70,12 +78,13 @@ private fun View.favoriteBeat(effectId: Int): Boolean {
 
 @Composable internal fun rememberTactileFeedback(enabled: () -> Boolean): (TactileKind) -> Unit {
     val view = LocalView.current
+    val phone by rememberUpdatedState(currentAndroidLayoutMode() == AndroidLayoutMode.Phone)
     val currentEnabled by rememberUpdatedState(enabled)
     val gate = remember(view) {
         TactileFeedbackGate({ currentEnabled() }, SystemClock::uptimeMillis) { kind ->
-            if (kind == TactileKind.Favorite && Build.VERSION.SDK_INT >= 29 && view.favoriteBeat(VibrationEffect.EFFECT_TICK)) {
+            if (kind == TactileKind.Favorite && phone && Build.VERSION.SDK_INT >= 29 && view.favoriteBeat(heavy = false)) {
                 view.postDelayed({
-                    if (currentEnabled()) view.favoriteBeat(VibrationEffect.EFFECT_HEAVY_CLICK)
+                    if (phone && currentEnabled()) view.favoriteBeat(heavy = true)
                 }, 65L)
                 return@TactileFeedbackGate
             }
@@ -90,6 +99,7 @@ private fun View.favoriteBeat(effectId: Int): Boolean {
                 TactileKind.ToggleOn -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.ToggleOff -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.Confirm -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
+                TactileKind.Reject -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.DragStart -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_START else HapticFeedbackConstants.LONG_PRESS
                 TactileKind.DragEnd -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CLOCK_TICK
             }
@@ -103,6 +113,7 @@ private fun View.favoriteBeat(effectId: Int): Boolean {
 
 @Composable internal fun tactile(kind: TactileKind, action: () -> Unit): () -> Unit {
     val feedback = LocalTactileFeedback.current
+    val currentKind by rememberUpdatedState(kind)
     val currentAction by rememberUpdatedState(action)
-    return remember(feedback, kind) { { feedback(kind); currentAction() } }
+    return remember(feedback) { { feedback(currentKind); currentAction() } }
 }

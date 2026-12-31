@@ -20,12 +20,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
+import kotlinx.coroutines.flow.drop
 
 /** Three strings respond to the pull, then gently oscillate while the real request runs. */
 @Composable internal fun WildRefreshIndicator(
     refreshing: Boolean, state: PullToRefreshState, modifier: Modifier = Modifier, topPadding: Dp = 12.dp,
 ) {
     val resources = androidx.compose.ui.platform.LocalResources.current
+    val feedback = LocalTactileFeedback.current
+    val isRefreshing by rememberUpdatedState(refreshing)
+    LaunchedEffect(state, feedback) {
+        // Material refreshes on release strictly beyond the threshold. Ignore restored and animated positions.
+        snapshotFlow { state.distanceFraction > 1f }.drop(1).collect { beyond ->
+            if (beyond && !isRefreshing && !state.isAnimating) feedback(TactileKind.ScrollTick)
+        }
+    }
     val pull = state.distanceFraction.coerceIn(0f, 1f)
     if (!refreshing && pull <= 0f) return
     val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
