@@ -20,6 +20,8 @@
 
 - 插件扫码登录复用 Owner 鉴权和配置事务，服务端保留短期状态，使用独立于文件的随机密钥加密新凭据，兼容存量文件。补 plugin_test 多 Cookie、302、扫码状态、权限、到期与加密读回用例。
 
+- 歌词候选先按标题、歌手、时长筛选前八条，保留每来源最多三次拉词。扩展插件冷却后重扫用例，证明第 4 位 Live 可达且第 4 次请求不会发生。
+
 ## 验收（按 AGENTS.md §3 定级）
 按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
 
