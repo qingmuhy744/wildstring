@@ -153,6 +153,12 @@ func (s *server) changeServerSettings(w http.ResponseWriter, r *http.Request, u 
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	if updatePolicy {
+		hub := s.getCastHub()
+		for _, id := range hub.subscribedAccounts() {
+			hub.publish(id, "", nil)
+		}
+	}
 	return s.getServerSettings(w, r, u)
 }
 

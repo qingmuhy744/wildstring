@@ -65,7 +65,7 @@ func (s *server) agentBookPatchDraft(w http.ResponseWriter, r *http.Request, u u
 		sum := sha256.Sum256(encoded)
 		preview = hex.EncodeToString(sum[:])
 	}
-	tx, err := s.db.Begin(r.Context())
+	tx, err := s.beginEvents(r.Context())
 	if err != nil {
 		return err
 	}

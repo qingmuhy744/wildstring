@@ -180,7 +180,7 @@ func (s *server) createPodcastReview(r *http.Request, u user, raw json.RawMessag
 	if body.Key != "" {
 		id = importID(reviewKindPodcastTranscript, u.ID, body.Key)
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (change podcastReview) apply(ctx context.Context, tx pgx.Tx) ([]byte, error
 	return json.Marshal(snap)
 }
 
-func restorePodcastReview(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow) error {
+func restorePodcastReview(ctx context.Context, tx *eventTx, u user, row agentRevertRow) error {
 	if err := agentPodcastReviewManager(u); err != nil {
 		return err
 	}

@@ -218,7 +218,7 @@ func (s *server) podcastEpisodeActions(w http.ResponseWriter, r *http.Request, u
 	}
 	show := r.PathValue("show")
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

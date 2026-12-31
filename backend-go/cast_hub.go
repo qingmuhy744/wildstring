@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -35,7 +36,8 @@ type sseEvent struct {
 }
 
 type sseSubscriber struct {
-	ch chan sseEvent
+	ch     chan sseEvent
+	resync chan struct{}
 }
 
 type castNodeConn struct {
@@ -94,7 +96,7 @@ func (s *server) getCastHub() *castHub {
 }
 
 func (h *castHub) subscribe(userID string) (*sseSubscriber, func()) {
-	sub := &sseSubscriber{ch: make(chan sseEvent, castEventQueueSize)}
+	sub := &sseSubscriber{ch: make(chan sseEvent, castEventQueueSize), resync: make(chan struct{}, 1)}
 	h.mu.Lock()
 	set := h.subscribers[userID]
 	if set == nil {
@@ -115,27 +117,28 @@ func (h *castHub) subscribe(userID string) (*sseSubscriber, func()) {
 	}
 }
 
-func (h *castHub) publish(userID, eventName string, data any) {
+func (h *castHub) accountStreams(userID string) []*sseSubscriber {
 	h.mu.RLock()
-	set := h.subscribers[userID]
-	targets := make([]*sseSubscriber, 0, len(set))
-	for sub := range set {
-		targets = append(targets, sub)
+	defer h.mu.RUnlock()
+	return slices.Collect(maps.Keys(h.subscribers[userID]))
+}
+
+func (sub *sseSubscriber) requestResync() {
+	select {
+	case sub.resync <- struct{}{}:
+	default:
 	}
-	h.mu.RUnlock()
+}
+
+func (h *castHub) publish(userID, eventName string, data any) {
 	ev := sseEvent{Name: eventName, Data: data}
-	for _, sub := range targets {
+	for _, sub := range h.accountStreams(userID) {
 		select {
 		case sub.ch <- ev:
 		default:
-			select {
-			case <-sub.ch:
-			default:
-			}
-			select {
-			case sub.ch <- ev:
-			default:
-			}
+			// A dropped invalidation can leave the client stale indefinitely.
+			// Close the slow stream so reconnect fetches fresh snapshots.
+			sub.requestResync()
 		}
 	}
 }
@@ -170,26 +173,34 @@ func (s *server) sseEvents(w http.ResponseWriter, r *http.Request, u user) error
 	ticker := time.NewTicker(castHeartbeatPeriod)
 	defer ticker.Stop()
 
-	ctx := r.Context()
 	for {
+		var ev sseEvent
 		select {
-		case <-ctx.Done():
+		case <-r.Context().Done():
 			return nil
-		case ev := <-sub.ch:
-			frame, err := formatSSEEvent(ev.Name, ev.Data)
+		case <-sub.resync:
+			return nil
+		case ev = <-sub.ch:
+		case <-ticker.C:
+		}
+		// Revocations enqueue an empty event to wake the affected account.
+		// Also recheck on each heartbeat for expiry or out-of-process changes.
+		frame := []byte(": ping\n\n")
+		if ev.Name == "" {
+			if current, err := s.session(r); err != nil || current.ID != u.ID {
+				return nil
+			}
+		} else {
+			encoded, err := formatSSEEvent(ev.Name, ev.Data)
 			if err != nil {
 				continue
 			}
-			if _, err := w.Write(frame); err != nil {
-				return nil
-			}
-			flusher.Flush()
-		case <-ticker.C:
-			if _, err := w.Write([]byte(": keepalive\n\n")); err != nil {
-				return nil
-			}
-			flusher.Flush()
+			frame = encoded
 		}
+		if _, err := w.Write(frame); err != nil {
+			return nil
+		}
+		flusher.Flush()
 	}
 }
 

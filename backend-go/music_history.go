@@ -112,6 +112,7 @@ func (s *server) scanMusicNow(w http.ResponseWriter, r *http.Request, u user) er
 		}
 		return err
 	}
+	s.publishMusicJob(ctx, id)
 	s.spawn(func(base context.Context) {
 		worker, cancel := context.WithTimeout(base, time.Hour)
 		defer cancel()

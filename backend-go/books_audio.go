@@ -375,7 +375,7 @@ func (s *server) saveListeningProgress(w http.ResponseWriter, r *http.Request, u
 		return err
 	}
 	if changed {
-		s.getCastHub().publish(u.ID, "playback.changed", object{"kind": "audiobook", "version": version + 1})
+		s.getCastHub().publish(u.ID, "handoff.updated", object{"kind": "audiobook", "version": version + 1})
 	}
 	writeJSON(w, 200, state)
 	return nil

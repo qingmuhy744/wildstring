@@ -200,7 +200,7 @@ func (s *server) followPodcast(w http.ResponseWriter, r *http.Request, u user) e
 			return err
 		}
 	} else {
-		tx, err := s.db.Begin(ctx)
+		tx, err := s.beginEvents(ctx)
 		if err != nil {
 			return err
 		}
@@ -448,7 +448,7 @@ func (s *server) saveEpisodeProgress(w http.ResponseWriter, r *http.Request, u u
 		return failure(422, "invalid_podcast_progress")
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -515,7 +515,7 @@ func (s *server) saveEpisodeProgress(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	if changed {
-		s.getCastHub().publish(u.ID, "playback.changed", object{"kind": "podcast", "version": next.Version})
+		s.getCastHub().publish(u.ID, "handoff.updated", object{"kind": "podcast", "version": next.Version})
 	}
 	writeJSON(w, 200, next)
 	return nil

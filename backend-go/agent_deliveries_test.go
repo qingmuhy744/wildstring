@@ -130,7 +130,7 @@ func TestTelegramVerificationDeliveryAndUnknownRetry(t *testing.T) {
 	}
 	emit := func() {
 		t.Helper()
-		tx, err := db.Begin(ctx)
+		tx, err := s.beginEvents(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -110,7 +110,7 @@ func (s *server) agentApproveDraft(w http.ResponseWriter, r *http.Request, u use
 	}
 	return s.agentGetDraft(w, r, u)
 }
-func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, version int, alias map[string]agentRevertAlias) error {
+func (s *server) agentRevertOne(ctx context.Context, tx *eventTx, u user, row agentRevertRow, version int, alias map[string]agentRevertAlias) error {
 	if row.Status == "reverted" {
 		return failure(409, "draft_already_reverted")
 	}
@@ -190,7 +190,7 @@ func (s *server) agentRevertOne(ctx context.Context, tx pgx.Tx, u user, row agen
 	}
 	return finishDraftRevert(ctx, tx, u, row, snapshot.PlaylistID)
 }
-func finishDraftRevert(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, objectID string) error {
+func finishDraftRevert(ctx context.Context, tx *eventTx, u user, row agentRevertRow, objectID string) error {
 	if _, err := tx.Exec(ctx, `UPDATE go_agent_drafts SET status='reverted',version=version+1,reverted_at=now(),revert_values=NULL,updated_at=now() WHERE id=$1`, row.ID); err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func (s *server) agentRevertDraft(w http.ResponseWriter, r *http.Request, u user
 		return err
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func (s *server) agentRevertBatch(w http.ResponseWriter, r *http.Request, u user
 		seen[id] = true
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

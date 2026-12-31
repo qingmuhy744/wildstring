@@ -236,7 +236,7 @@ func (s *server) approveMusicIntake(w http.ResponseWriter, r *http.Request, u us
 		return failure(422, "invalid_metadata")
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func (s *server) approveMusicIntake(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 
-func (s *server) approveMusicIntakeTx(ctx context.Context, tx pgx.Tx, r *http.Request, u user, itemID, library string, version int, overrides map[string]any) (object, error) {
+func (s *server) approveMusicIntakeTx(ctx context.Context, tx *eventTx, r *http.Request, u user, itemID, library string, version int, overrides map[string]any) (object, error) {
 	if err := musicManager(ctx, tx, u, library); err != nil {
 		return nil, err
 	}
@@ -336,6 +336,7 @@ func (s *server) approveMusicIntakeTx(ctx context.Context, tx pgx.Tx, r *http.Re
 	if err != nil {
 		return nil, failure(409, "library_busy")
 	}
+	tx.musicJob = job
 	item.State = "approved"
 	item.Version++
 	return musicReviewDoc(item), nil

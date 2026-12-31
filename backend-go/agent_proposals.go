@@ -118,7 +118,7 @@ func (s *server) createAgentProposal(r *http.Request, u user, raw json.RawMessag
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, "", err
 	}

@@ -284,7 +284,7 @@ func (s *server) applyLyricsAlignment(w http.ResponseWriter, r *http.Request, u 
 		return failure(422, "invalid_alignment_apply")
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

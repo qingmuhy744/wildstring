@@ -42,7 +42,7 @@ func (s *server) agentCreateIntakeDraft(r *http.Request, u user, raw json.RawMes
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, "", err
 	}

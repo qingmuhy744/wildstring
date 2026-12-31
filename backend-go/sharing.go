@@ -222,6 +222,23 @@ func (s *server) changeSharingMember(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// After a downgrade, job and queue hints for this library must stop.
+	// Wake only streams that predate the change so they refetch on reconnect.
+	var stale []*sseSubscriber
+	if (kind == "music" || kind == "podcast") && in.Role != "manager" {
+		if streams := s.getCastHub().accountStreams(member); len(streams) > 0 {
+			var losesAccess bool
+			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+t.grants+`
+				WHERE library_id=$1 AND user_id=$2 AND (role='manager' OR (role='editor' AND $3)))`,
+				id, member, kind == "music" && in.Role != "editor").Scan(&losesAccess)
+			if err != nil {
+				return err
+			}
+			if losesAccess {
+				stale = streams
+			}
+		}
+	}
 	var query string
 	args := []any{id, member, in.Role}
 	switch {
@@ -246,6 +263,9 @@ func (s *server) changeSharingMember(w http.ResponseWriter, r *http.Request, u u
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
+	}
+	for _, sub := range stale {
+		sub.requestResync()
 	}
 	s.invalidateCatalogCache()
 	writeJSON(w, 200, object{"ok": true})

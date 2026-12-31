@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *server) enqueueSubmission(ctx context.Context, tx pgx.Tx, sub mediaSubmission) (string, error) {
+func (s *server) enqueueSubmission(ctx context.Context, tx *eventTx, sub mediaSubmission) (string, error) {
 	if sub.ID == "" {
 		id, err := agentID()
 		if err != nil {
@@ -37,8 +37,21 @@ func (s *server) enqueueSubmission(ctx context.Context, tx pgx.Tx, sub mediaSubm
 }
 
 // Use the existing inbox without embedding private filenames or the contents of a draft.
-func notifySubmission(ctx context.Context, tx pgx.Tx, sub mediaSubmission) error {
-	if _, err := tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=now(),changed_seq=nextval('go_agent_notification_changes')
+func notifySubmission(ctx context.Context, tx *eventTx, sub mediaSubmission) error {
+	// Include every changed recipient, including managers whose earlier
+	// review notification was settled by this decision.
+	change := func(query string, args ...any) (int, error) {
+		rows, err := tx.Query(ctx, query+" RETURNING user_id", args...)
+		if err != nil {
+			return 0, err
+		}
+		recipients, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		for _, id := range recipients {
+			tx.inboxes[id] = true
+		}
+		return len(recipients), err
+	}
+	if _, err := change(`UPDATE go_agent_notifications SET read_at=now(),changed_seq=nextval('go_agent_notification_changes')
  WHERE event_type='sharing.review' AND trace_id=$1 AND read_at IS NULL`, sub.ID); err != nil {
 		return err
 	}
@@ -46,16 +59,16 @@ func notifySubmission(ctx context.Context, tx pgx.Tx, sub mediaSubmission) error
 		return nil
 	}
 	if sub.Status == "returned" || sub.Status == "published" {
-		_, err := tx.Exec(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,trace_id)
+		_, err := change(`INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,trace_id)
     VALUES(replace(gen_random_uuid()::text,'-',''),$1,'sharing.result',$2,'查看投稿详情',$3)`, sub.SubmitterID, map[bool]string{true: "投稿已发布", false: "投稿已退回"}[sub.Status == "published"], sub.ID)
 		return err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,trace_id)
+	count, err := change(`INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,trace_id)
  SELECT replace(gen_random_uuid()::text,'-',''),u.id,'sharing.review',$3,'查看投稿详情',$1
  FROM users u JOIN `+sharingTables[sub.Kind].grants+` g ON g.user_id=u.id AND g.library_id=$2
  WHERE u.enabled AND g.role='manager'`, sub.ID, sub.LibraryID, map[bool]string{true: "有待整理的投稿", false: "有新的投稿待确认"}[sub.Status == "conflict"])
-	if err == nil && tag.RowsAffected() == 0 {
-		_, err = tx.Exec(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,trace_id)
+	if err == nil && count == 0 {
+		_, err = change(`INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,trace_id)
     SELECT replace(gen_random_uuid()::text,'-',''),id,'sharing.review','尚未设置库管理员','请在成员设置中指定库管理员。',$1
     FROM users WHERE profile='owner' AND enabled`, sub.ID)
 	}

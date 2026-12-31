@@ -239,7 +239,8 @@ func (s *server) startMusicMigration(w http.ResponseWriter, r *http.Request, lib
 	if err != nil {
 		return failure(409, "library_task_busy")
 	}
-	defer s.db.Exec(context.Background(), `UPDATE music_jobs SET status='completed',finished_at=now() WHERE id=$1 AND status='running'`, reservation)
+	s.publishMusicJob(ctx, reservation)
+	defer s.finishMusicReservation(reservation)
 	request := musicMigrationRequest{bookMigrationInput: input}
 	for _, plan := range plans {
 		request.Selections = append(request.Selections, musicRebindChoice{TrackID: plan.TrackID, SourceID: plan.SourceID, SourcePath: plan.SourcePath, Token: plan.Token, BindOnly: plan.Action == "bind"})
@@ -681,4 +682,12 @@ func (s *server) recoverMusicMigrations(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *server) finishMusicReservation(id string) {
+	ctx := context.Background()
+	updated, err := s.db.Exec(ctx, `UPDATE music_jobs SET status='completed',finished_at=now() WHERE id=$1 AND status='running'`, id)
+	if err == nil && updated.RowsAffected() > 0 {
+		s.publishMusicJob(ctx, id)
+	}
 }

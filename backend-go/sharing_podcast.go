@@ -80,7 +80,7 @@ func (s *server) deletePodcastLibrary(w http.ResponseWriter, r *http.Request, u 
 	return nil
 }
 
-func (s *server) publishPodcast(ctx context.Context, tx pgx.Tx, v mediaSubmission) (string, error) {
+func (s *server) publishPodcast(ctx context.Context, tx *eventTx, v mediaSubmission) (string, error) {
 	if err := lockPodcastResources(ctx, tx); err != nil {
 		return "", err
 	}

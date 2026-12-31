@@ -26,7 +26,7 @@ func (s *server) registerPodcastDownloads(mux *http.ServeMux) {
 func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u user) error {
 	id := r.PathValue("episode")
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 
-func (s *server) retainEpisode(ctx context.Context, tx pgx.Tx, u user, id string) (bool, error) {
+func (s *server) retainEpisode(ctx context.Context, tx *eventTx, u user, id string) (bool, error) {
 	var local, upstream string
 	if err := tx.QueryRow(ctx, "SELECT relative_path,upstream_audio FROM podcast_episodes WHERE id=$1 FOR UPDATE", id).Scan(&local, &upstream); err != nil {
 		return false, err
@@ -73,10 +73,13 @@ func (s *server) retainEpisode(ctx context.Context, tx pgx.Tx, u user, id string
 		if upstream == "" {
 			return false, failure(404, "episode_unavailable")
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status) VALUES($1,'queued')
+		queued, err := tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status) VALUES($1,'queued')
 			ON CONFLICT(episode_id) DO UPDATE SET status='queued',queued_at=now(),error=NULL WHERE podcast_download_jobs.status='failed'`, id)
 		if err != nil {
 			return false, err
+		}
+		if queued.RowsAffected() > 0 {
+			tx.downloadEpisodes = append(tx.downloadEpisodes, id)
 		}
 	}
 	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
@@ -291,6 +294,7 @@ func (s *server) processPodcastDownload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.publishDownloads(ctx, "", []string{id})
 	err = s.downloadEpisode(ctx, id)
 	if err == nil || ctx.Err() != nil {
 		return err
@@ -300,7 +304,7 @@ func (s *server) processPodcastDownload(ctx context.Context) error {
 	if errors.As(err, &problem) {
 		code = problem.code
 	}
-	_, updateErr := s.db.Exec(ctx, "UPDATE podcast_download_jobs SET status='failed',error=$2 WHERE episode_id=$1", id, code)
+	_, updateErr := s.updatePodcastDownloads(ctx, "UPDATE podcast_download_jobs SET status='failed',error=$2 WHERE episode_id=$1", id, code)
 	return updateErr
 }
 
@@ -386,5 +390,9 @@ func (s *server) downloadEpisode(ctx context.Context, id string) error {
 	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.publishDownloads(ctx, "", []string{id})
+	return nil
 }

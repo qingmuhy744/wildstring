@@ -488,7 +488,8 @@ func (s *server) submitMusicRebind(w http.ResponseWriter, r *http.Request, u use
 	if _, err = s.db.Exec(ctx, `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,status,started_at) VALUES($1,$2,$3,'migration',false,'running',now())`, reservation, library, u.ID); err != nil {
 		return failure(409, "library_task_busy")
 	}
-	defer s.db.Exec(context.Background(), `UPDATE music_jobs SET status='completed',finished_at=now() WHERE id=$1 AND status='running'`, reservation)
+	s.publishMusicJob(ctx, reservation)
+	defer s.finishMusicReservation(reservation)
 	state := object{"id": id, "status": "running", "target_root": storage.Name(), "target_storage_mode": mode, "error": nil}
 	if _, err = s.db.Exec(ctx, `INSERT INTO music_migration_jobs(id,library_id,state,request,recovery) VALUES($1,$2,$3,$4,$5)`, id, library, state, in, recovery); err != nil {
 		return err

@@ -350,7 +350,7 @@ func (s *server) putPlaybackState(w http.ResponseWriter, r *http.Request, u user
 		return err
 	}
 	if result.State == "paused" || current.State == "paused" {
-		s.getCastHub().publish(u.ID, "playback.changed", object{"kind": "music", "version": result.Version})
+		s.getCastHub().publish(u.ID, "handoff.updated", object{"kind": "music", "version": result.Version})
 	}
 	writeJSON(w, 200, result)
 	return nil

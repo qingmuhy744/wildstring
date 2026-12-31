@@ -381,7 +381,7 @@ func (s *server) subscribeRSSAddress(ctx context.Context, u user, a mediaSpace, 
 			feed.verifiedID, feed.directoryCover = s.verifiedDirectoryItem(ctx, *body.ItunesID, input.String(), feed.url)
 		}
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -483,7 +483,7 @@ func addPodcastSubscription(ctx context.Context, tx pgx.Tx, actor, show string) 
 }
 
 func (s *server) followRSS(ctx context.Context, actor, show string) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -617,7 +617,7 @@ func storeRSSFeed(ctx context.Context, tx pgx.Tx, feed loadedFeed, id string, bo
 }
 
 func (s *server) refreshFeed(ctx context.Context, feed loadedFeed, id string) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -859,7 +859,7 @@ func (s *server) runPodcastRefresh(ctx context.Context) {
 }
 
 func (s *server) runPodcastJobs(ctx context.Context) {
-	if _, err := s.db.Exec(ctx, "UPDATE podcast_download_jobs SET status='queued' WHERE status='downloading'"); err != nil {
+	if _, err := s.updatePodcastDownloads(ctx, "UPDATE podcast_download_jobs SET status='queued' WHERE status='downloading'"); err != nil {
 		log.Printf("recover podcast downloads: %v", err)
 	}
 	tick := time.NewTicker(time.Second)

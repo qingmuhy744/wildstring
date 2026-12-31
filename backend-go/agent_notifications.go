@@ -38,7 +38,7 @@ func (s *server) registerAgentNotifications(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/agent/notification-preferences", s.protected(s.agentNotificationPreferences))
 	mux.HandleFunc("PUT /api/v1/agent/notification-preferences", s.protected(s.agentSaveNotificationPreferences))
 }
-func agentNotify(ctx context.Context, tx pgx.Tx, userID, event, title, summary string, draftID *string, read bool) error {
+func agentNotify(ctx context.Context, tx *eventTx, userID, event, title, summary string, draftID *string, read bool) error {
 	id, err := agentID()
 	if err != nil {
 		return err
@@ -47,12 +47,13 @@ func agentNotify(ctx context.Context, tx pgx.Tx, userID, event, title, summary s
 	if err != nil {
 		return err
 	}
+	tx.inboxes[userID] = true
 	if !read {
 		return agentQueueDeliveries(ctx, tx, userID, id, event, "info")
 	}
 	return nil
 }
-func notifyMusicJob(ctx context.Context, tx pgx.Tx, jobID, kind, status string) error {
+func notifyMusicJob(ctx context.Context, tx *eventTx, jobID, kind, status string) error {
 	const event = "library.task.completed"
 	severity, completed := "info", 1
 	summary := "任务已完成，请到曲库管理查看逐项结果。"
@@ -81,6 +82,7 @@ func notifyMusicJob(ctx context.Context, tx pgx.Tx, jobID, kind, status string) 
 		return err
 	}
 	for _, r := range recipients {
+		tx.inboxes[r.UserID] = true
 		if err := agentQueueDeliveries(ctx, tx, r.UserID, r.EventID, event, severity); err != nil {
 			return err
 		}
@@ -88,8 +90,11 @@ func notifyMusicJob(ctx context.Context, tx pgx.Tx, jobID, kind, status string) 
 	return nil
 }
 
-func agentSettleDraftNotification(ctx context.Context, tx pgx.Tx, userID, draftID string) error {
-	_, err := tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type='draft.pending'`, userID, draftID)
+func agentSettleDraftNotification(ctx context.Context, tx *eventTx, userID, draftID string) error {
+	updated, err := tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type='draft.pending'`, userID, draftID)
+	if updated.RowsAffected() > 0 {
+		tx.inboxes[userID] = true
+	}
 	return err
 }
 func (s *server) agentNotifications(w http.ResponseWriter, r *http.Request, u user) error {
@@ -178,6 +183,9 @@ func (s *server) agentNotificationsRead(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
+	if result.RowsAffected() > 0 {
+		s.getCastHub().publish(u.ID, "notification.created", object{})
+	}
 	writeJSON(w, 200, object{"updated": result.RowsAffected()})
 	return nil
 }
@@ -194,6 +202,9 @@ func (s *server) agentNotificationsReadAll(w http.ResponseWriter, r *http.Reques
 	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_notifications SET read_at=now(),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND read_at IS NULL AND changed_seq<=$2`, u.ID, body.HighWatermark)
 	if err != nil {
 		return err
+	}
+	if result.RowsAffected() > 0 {
+		s.getCastHub().publish(u.ID, "notification.created", object{})
 	}
 	writeJSON(w, 200, object{"updated": result.RowsAffected()})
 	return nil
