@@ -109,7 +109,8 @@ internal fun PodcastPlayerScreen(
     val dismissScroll = rememberPlayerDismissScroll(dragEnabled, onDismiss, onDragOffset, thresholdTick)
     Box(Modifier.fillMaxSize().testTag("podcast-player").nestedScroll(dismissScroll)) {
         ArtworkBackdrop(vm, track)
-        PodcastSpeechLayout(vm, "player", Modifier.safeDrawingPadding()) { openSpeech, side ->
+        val contentInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        PodcastSpeechLayout(vm, "player", Modifier.windowInsetsPadding(contentInsets)) { openSpeech, side ->
         Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 0.dp)) {
             val favorite: @Composable () -> Unit = {
                 val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
