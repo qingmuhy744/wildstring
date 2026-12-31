@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -362,8 +364,99 @@ func (s *server) processPluginLyrics(ctx context.Context) error {
 	return errors.Join(err, statusErr)
 }
 
-func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, pluginIDs []string) ([]string, error) {
-	var limited []string
+var (
+	lyricVersionSuffix = regexp.MustCompile(`(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】))+$`)
+	lyricLive          = regexp.MustCompile(`\blive\b|现场|演唱会|音乐节`)
+	lyricBacking       = regexp.MustCompile(`伴奏|instrumental|karaoke`)
+)
+
+type pluginLyricSong struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Artists    []string `json:"artists"`
+	Duration   int64    `json:"duration_ms"`
+	URL        string   `json:"source_url"`
+	raw        json.RawMessage
+	score      float64
+	difference *int64
+	mismatch   bool
+}
+
+// Rank all local matches before spending the per-source lyric request budget.
+func matchPluginLyrics(title string, artists []string, duration int64, candidates []json.RawMessage) []pluginLyricSong {
+	title = normalize(title)
+	mainTitle := lyricVersionSuffix.ReplaceAllString(title, "")
+	live, backing := lyricLive.MatchString(title), lyricBacking.MatchString(title)
+	names := make(map[string]bool, len(artists))
+	for _, artist := range artists {
+		if name := normalize(artist); name != "" {
+			names[name] = true
+		}
+	}
+	var matches []pluginLyricSong
+	for _, raw := range candidates[:min(pluginSearchLimit, len(candidates))] {
+		var song pluginLyricSong
+		if json.Unmarshal(raw, &song) != nil || song.ID == "" {
+			continue
+		}
+		name := normalize(song.Title)
+		if name == "" || backing != lyricBacking.MatchString(name) {
+			continue
+		}
+		exact := name == title
+		if !exact && (mainTitle == "" || lyricVersionSuffix.ReplaceAllString(name, "") != mainTitle) {
+			continue
+		}
+		artistMatched := slices.ContainsFunc(song.Artists, func(a string) bool { return names[normalize(a)] })
+		if !artistMatched && (len(artists) > 0 || !exact) {
+			continue
+		}
+		song.score = 0.85
+		if duration > 0 && song.Duration > 0 {
+			delta := max(song.Duration-duration, duration-song.Duration)
+			song.difference = &delta
+			bothLive := live && lyricLive.MatchString(name)
+			switch {
+			case delta <= 2500 && (exact || bothLive):
+				song.score = 1
+			case exact && delta <= 6000:
+				// A near match remains available for review.
+			case artistMatched && (delta > 6000 || bothLive):
+				song.mismatch, song.score = true, 0.6
+			default:
+				continue
+			}
+		} else if !exact {
+			continue
+		}
+		song.raw = raw
+		matches = append(matches, song)
+	}
+	slices.SortStableFunc(matches, func(a, b pluginLyricSong) int {
+		if a.score != b.score {
+			return cmp.Compare(b.score, a.score)
+		}
+		if a.difference == nil && b.difference != nil {
+			return 1
+		}
+		if a.difference != nil && b.difference == nil {
+			return -1
+		}
+		if a.difference == nil {
+			return 0
+		}
+		return cmp.Compare(*a.difference, *b.difference)
+	})
+	if len(matches) > 2 && matches[0].mismatch {
+		return matches[:2]
+	}
+	return matches[:min(3, len(matches))]
+}
+
+type lyricSourceFailure struct{ source, code string }
+
+func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, pluginIDs []string) ([]lyricSourceFailure, error) {
+	var blocked []lyricSourceFailure
 	var role string
 	err := s.db.QueryRow(ctx, "SELECT profile FROM users WHERE id=$1 AND enabled", actor).Scan(&role)
 	if err != nil {
@@ -391,14 +484,20 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 		if err != nil || !p.Enabled || !p.LyricsEnabled {
 			continue
 		}
+		// Stop only this source when the account or service needs to recover.
+		failed := func(err error, fallback string) bool {
+			code := providerRequestError(err).Code
+			if code == pluginRateLimited || code == pluginAuthFailed {
+				blocked = append(blocked, lyricSourceFailure{pluginID, code})
+				warnings = append(warnings, code)
+				return true
+			}
+			warnings = append(warnings, fallback)
+			return false
+		}
 		raw, err := s.callPlugin(ctx, p, "search", strings.TrimSpace(track.Title+" "+strings.Join(track.Artists, " ")))
 		if err != nil {
-			if providerRequestError(err).Code == pluginRateLimited {
-				limited = append(limited, pluginID)
-				warnings = append(warnings, pluginRateLimited)
-			} else {
-				warnings = append(warnings, "source_plugin_worker_failed")
-			}
+			failed(err, "source_plugin_worker_failed")
 			continue
 		}
 		var candidates []json.RawMessage
@@ -406,57 +505,16 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			warnings = append(warnings, "source_plugin_invalid_response")
 			continue
 		}
-		fetches := 0
-		for _, candidate := range candidates[:min(pluginSearchLimit, len(candidates))] {
-			if fetches == 3 {
-				break
-			}
-			var song struct {
-				ID       string   `json:"id"`
-				Title    string   `json:"title"`
-				Artists  []string `json:"artists"`
-				Duration int64    `json:"duration_ms"`
-				URL      string   `json:"source_url"`
-			}
-			if json.Unmarshal(candidate, &song) != nil || song.ID == "" || normalize(song.Title) != normalize(track.Title) {
-				continue
-			}
-			matchingArtist := false
-			for _, a := range track.Artists {
-				for _, b := range song.Artists {
-					if normalize(a) == normalize(b) {
-						matchingArtist = true
-					}
-				}
-			}
-			if len(track.Artists) > 0 && !matchingArtist {
-				continue
-			}
-			var difference *int64
-			score := 0.85
-			if song.Duration > 0 && t.Duration > 0 {
-				delta := max(song.Duration-t.Duration, t.Duration-song.Duration)
-				if delta > 6000 {
-					continue
-				}
-				difference = &delta
-				if delta <= 2500 && matchingArtist {
-					score = 1
-				}
-			}
+		for _, song := range matchPluginLyrics(track.Title, track.Artists, t.Duration, candidates) {
 			if upstream, err := url.Parse(song.URL); err != nil || upstream.User != nil || upstream.Hostname() == "" ||
 				(upstream.Scheme != "http" && upstream.Scheme != "https") {
 				song.URL = ""
 			}
-			fetches++
-			lyrics, err := s.callPlugin(ctx, p, "lyrics", candidate)
+			lyrics, err := s.callPlugin(ctx, p, "lyrics", song.raw)
 			if err != nil {
-				if providerRequestError(err).Code == pluginRateLimited {
-					limited = append(limited, pluginID)
-					warnings = append(warnings, pluginRateLimited)
+				if failed(err, "source_plugin_no_lyrics") {
 					break
 				}
-				warnings = append(warnings, "source_plugin_no_lyrics")
 				continue
 			}
 			var reply struct {
@@ -492,7 +550,7 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			candidateID := importID(job, pluginID, song.ID)
 			metadata := object{"id": candidateID, "plugin_id": pluginID, "source_url": song.URL, "source_id": song.ID,
 				"line_count": len(full.Lines), "lyrics_version": lyricVersion, "file_version": pluginTrackVersion(id, t),
-				"match":      object{"title": song.Title, "artists": song.Artists, "score": score, "version_mismatch": false, "duration_difference_ms": difference},
+				"match":      object{"title": song.Title, "artists": song.Artists, "score": song.score, "version_mismatch": song.mismatch, "duration_difference_ms": song.difference},
 				"normalized": preview}
 			if song.Artists == nil {
 				metadata["match"].(object)["artists"] = []string{}
@@ -507,12 +565,12 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 	status := "completed"
 	if found == 0 {
 		status = "no_match"
-		if len(limited) > 0 {
+		if len(blocked) > 0 {
 			status = "failed"
 		}
 	}
 	_, err = s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status=$2,warnings=$3 WHERE id=$1", job, status, warnings)
-	return limited, err
+	return blocked, err
 }
 
 func (s *server) applyPluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
@@ -524,7 +582,7 @@ func (s *server) applyPluginLyrics(w http.ResponseWriter, r *http.Request, u use
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if body.Version < 1 || len(body.FileVersion) != 64 || body.Offset < -60000 || body.Offset > 60000 {
+	if body.Version < 1 || len(body.FileVersion) != 64 || body.Offset < -900_000 || body.Offset > 900_000 {
 		return failure(422, "invalid_request")
 	}
 	ctx := r.Context()

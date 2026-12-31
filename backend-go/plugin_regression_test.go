@@ -60,15 +60,19 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
  INSERT INTO go_lyric_batches(id,library_id,user_id,options,status,total) VALUES('batch','lib','owner','{}','running',1);
  INSERT INTO go_lyric_items(id,batch_id,track_id,title,position) VALUES('item','batch','song','Song',1)`)
 	const rate = "source_plugin_rate_limited"
-	failAt, calls := "search", 0
+	failAt, problem, calls := "search", rate, 0
 	var fetched []string
+	var liveSearch json.RawMessage
 	registerNativePlugin("fixture", func(_ context.Context, method string, value any, _, _ map[string]string) (json.RawMessage, error) {
 		calls++
 		if method == failAt {
-			return nil, failure(502, rate)
+			return nil, failure(502, problem)
 		}
 		switch method {
 		case "search":
+			if liveSearch != nil {
+				return liveSearch, nil
+			}
 			return json.RawMessage(`[
 				{"id":"studio","title":"Song","artists":["Tester"],"duration_ms":66001},
 				{"id":"other","title":"Other","artists":["Tester"]},
@@ -117,7 +121,7 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 		var marked, cooling bool
 		err = s.db.QueryRow(ctx, `SELECT i.status,coalesce(i.error,''),j.status,EXISTS(SELECT FROM go_lyric_scan_seen),
  EXISTS(SELECT FROM go_plugin_pacing WHERE cooldown_until>now()) FROM go_lyric_items i JOIN plugin_lyric_jobs j ON j.id=i.job_id`).Scan(&status, &reason, &job, &marked, &cooling)
-		if err != nil || status != want || marked != seen || (want == "failed" && (reason != rate || job != "failed" || !cooling)) {
+		if err != nil || status != want || marked != seen || (want == "failed" && (reason != problem || job != "failed" || cooling != (problem == rate))) {
 			t.Fatalf("scan %v: %s %s job %s marked=%v cooling=%v", err, status, reason, job, marked, cooling)
 		}
 	}
@@ -130,18 +134,56 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 	failAt = "lyrics"
 	scan("failed", false)
 	exec("UPDATE go_plugin_pacing SET cooldown_until='epoch'")
+	problem = pluginAuthFailed
+	scan("failed", false)
 	failAt = ""
 	scan("ready", true)
-	if calls != 7 || !slices.Equal(fetched, []string{"live", "long", "mix"}) {
+	if calls != 9 || !slices.Equal(fetched, []string{"live", "long", "mix"}) {
 		t.Fatalf("expected three filtered lookups after cooldown, calls=%d ids=%v", calls, fetched)
 	}
+	// An edited recording stays available for manual alignment without ever
+	// becoming an actionable batch item. A later safe Live match can win.
+	exec(`UPDATE tracks SET metadata=metadata||'{"title":"Song (Live 纯享版)"}';
+ DELETE FROM go_lyric_scan_seen`)
+	liveSearch = json.RawMessage(`[{"id":"cut","title":"Song【2012 Live】","artists":["Tester"],"duration_ms":145000}]`)
+	scan("review", true)
+	var safe bool
+	if err = s.db.QueryRow(ctx, `SELECT i.candidate_id IS NULL AND i.results#>>'{fixture,status}'='review'
+ AND c.data#>>'{match,version_mismatch}'='true' AND c.data#>>'{match,score}'='0.6'
+ AND c.data#>>'{match,duration_difference_ms}'='85000'
+ FROM go_lyric_items i JOIN plugin_lyric_candidates c ON c.job_id=i.job_id`).Scan(&safe); err != nil || !safe {
+		t.Fatal("missing manual alignment candidate", err)
+	}
+	r := httptest.NewRequest("POST", "/?library_id=lib", nil)
+	owner, err := s.agentRunActor(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.applyLyricScanItem(ctx, r, owner, "item", false); err == nil || err.Error() != "lyric_scan_item_not_ready" {
+		t.Fatal("unsafe batch application", err)
+	}
+	exec("DELETE FROM go_lyric_scan_seen")
+	liveSearch = json.RawMessage(`[{"id":"cut","title":"Song【2012 Live】","artists":["Tester"],"duration_ms":145000},
+ {"id":"same","title":"Song（现场版）","artists":["Tester"],"duration_ms":62500}]`)
+	scan("ready", true)
+	if err = s.db.QueryRow(ctx, `SELECT c.data->>'source_id'='same' AND c.data#>>'{match,version_mismatch}'='false'
+ AND c.data#>>'{match,score}'='1' AND i.results#>>'{fixture,status}'='ready'
+ FROM go_lyric_items i JOIN plugin_lyric_candidates c ON c.id=i.candidate_id`).Scan(&safe); err != nil || !safe {
+		t.Fatal("suitable live variant missing", err)
+	}
+	if err = s.applyLyricScanItem(ctx, r, owner, "item", false); err != nil {
+		t.Fatal(err)
+	}
+	liveSearch = nil
+	exec(`UPDATE tracks SET metadata=metadata||'{"title":"Song"}'`)
+	before := calls
 	exec(`INSERT INTO music_provider_jobs(id,track_id,metadata_version,options) VALUES('job','song',1,'{"mode":"all"}');
  INSERT INTO music_album_release_locks(library_id,album_id,provider,release_id,source_url) VALUES('lib','album','fixture','other','')`)
 	if err = s.processProviderJob(ctx, providerSettings{}, providerCredentials{}); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 9 {
-		t.Fatalf("metadata should add one search and one details call, got %d", calls-7)
+	if calls-before != 2 {
+		t.Fatalf("metadata should add one search and one details call, got %d", calls-before)
 	}
 	var id, release string
 	var score float64
@@ -172,5 +214,39 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 			}
 		}
 		exec("UPDATE music_album_release_locks SET release_id='edition'")
+	}
+}
+
+func TestPluginLyricVersions(t *testing.T) {
+	const local = "海【Live 纯享版】"
+	for _, tc := range []struct {
+		title    string
+		duration int
+		score    float64
+	}{
+		{local, 62500, 1}, {local, 66000, 0.85}, {local, 66001, 0.6},
+		{"海（2012 LIVE）", 57500, 1}, {"海 [现场版]", 57499, 0.6},
+		{"海（演唱会）", 60000, 1}, {"海 [音乐节] (纯享版)", 60000, 1},
+		{"海 (Live)", 0, 0}, {"海", 60000, 0}, {"海（纯享版）", 145000, 0.6},
+		{"海（伴奏 Live）", 60000, 0}, {"海 [Karaoke] [Live]", 145000, 0},
+		{"海 (Live Instrumental)", 60000, 0}, {"海 (Alive)", 60000, 0}, {"河 (Live)", 60000, 0},
+	} {
+		raw, _ := json.Marshal(object{"id": "a", "title": tc.title, "artists": []string{"歌手"}, "duration_ms": tc.duration})
+		songs := matchPluginLyrics(local, []string{"歌手"}, 60000, []json.RawMessage{raw})
+		if tc.score == 0 {
+			if len(songs) > 0 {
+				t.Errorf("unexpected match %q %d", tc.title, tc.duration)
+			}
+		} else if len(songs) != 1 || songs[0].score != tc.score || songs[0].mismatch != (tc.score == 0.6) {
+			t.Errorf("wrong version classification %q %d: %+v", tc.title, tc.duration, songs)
+		}
+	}
+	var raw []json.RawMessage
+	for i, ms := range []int{140000, 130000, 120000, 110000, 100000, 90000, 80000, 70000, 60000} {
+		b, _ := json.Marshal(object{"id": fmt.Sprint(i), "title": "海 (Live)", "artists": []string{"歌手"}, "duration_ms": ms})
+		raw = append(raw, b)
+	}
+	if picks := matchPluginLyrics(local, []string{"歌手"}, 60000, raw); len(picks) != 2 || picks[0].ID != "7" || picks[1].ID != "6" {
+		t.Fatal("wrong manual shortlist", picks)
 	}
 }

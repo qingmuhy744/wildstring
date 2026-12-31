@@ -540,7 +540,7 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	status := "no_match"
 	reason := ""
 	var baseline, quality *lyricScanQuality
-	var limited []string
+	var blocked []lyricSourceFailure
 	result := object{}
 	job, candidate, fingerprint := "", "", ""
 	encodedOptions, _ := json.Marshal(w.Options.Providers)
@@ -550,7 +550,7 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		 error=nullif($3,''),baseline=$4,quality=$5,job_id=nullif($6,''),candidate_id=nullif($7,''),fingerprint=$8,results=$9,updated_at=now()
 		 FROM go_lyric_batches b WHERE i.id=$1 AND i.batch_id=b.id AND i.status='running'`,
 			w.ID, status, reason, baseline, quality, job, candidate, fingerprint, result)
-		if err == nil && len(limited) == 0 && (status == "ready" || status == "review" || status == "no_match") {
+		if err == nil && len(blocked) == 0 && (status == "ready" || status == "review" || status == "no_match") {
 			_, err = s.db.Exec(ctx, `INSERT INTO go_lyric_scan_seen SELECT id,$2,$3 FROM tracks WHERE id=$1
 			 ON CONFLICT(track_id) DO UPDATE SET fingerprint=excluded.fingerprint,options_hash=excluded.options_hash`, w.Track, fingerprint, hash)
 		}
@@ -615,15 +615,15 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		return finish()
 	}
 	pluginCtx := pluginLookupContext(ctx, w.Batch, time.Duration(w.Options.Interval)*time.Second, false)
-	if limited, err = s.lookupPluginLyrics(pluginCtx, job, w.Track, w.Actor, ids); err != nil {
+	if blocked, err = s.lookupPluginLyrics(pluginCtx, job, w.Track, w.Actor, ids); err != nil {
 		_, _ = s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status='failed' WHERE id=$1", job)
 		status, reason = "failed", "source_plugin_worker_failed"
 		return finish()
 	}
-	for _, source := range limited {
-		result[source] = object{"status": "failed", "error": pluginRateLimited}
+	for _, problem := range blocked {
+		result[problem.source] = object{"status": "failed", "error": problem.code}
 	}
-	rows, err := s.db.Query(ctx, `SELECT id,data->>'plugin_id',coalesce((data->'match'->>'score')::numeric,0)::float8,normalized
+	rows, err := s.db.Query(ctx, `SELECT id,data->>'plugin_id',coalesce((data->'match'->>'score')::numeric,0)::float8,coalesce((data#>>'{match,version_mismatch}')::boolean,false),normalized
 	 FROM plugin_lyric_candidates WHERE job_id=$1 ORDER BY id`, job)
 	if err != nil {
 		return err
@@ -633,12 +633,21 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	for rows.Next() {
 		var id, source string
 		var match float64
+		var mismatch bool
 		var value normalizedPluginLyrics
-		if err = rows.Scan(&id, &source, &match, &value); err != nil {
+		if err = rows.Scan(&id, &source, &match, &mismatch, &value); err != nil {
 			return err
 		}
+		if current, _ := result[source].(object); current["status"] != "ready" {
+			result[source] = object{"status": "review"}
+		}
+		if mismatch {
+			if status == "no_match" {
+				status = "review"
+			}
+			continue
+		}
 		c := lyricQuality(value)
-		result[source] = object{"status": "review"}
 		if c.Level <= 0 || (q.Words && !c.Words) || (q.Bilingual && !c.Bilingual) || c.rank(w.Options.Preference) <= q.rank(w.Options.Preference) {
 			continue
 		}
@@ -660,8 +669,8 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		return err
 	}
 	rows.Close()
-	if len(limited) > 0 && status == "no_match" {
-		status, reason = "failed", pluginRateLimited
+	if len(blocked) > 0 && status == "no_match" {
+		status, reason = "failed", blocked[0].code
 	}
 	return finish()
 }
@@ -770,7 +779,8 @@ func (s *server) applyLyricScanItem(ctx context.Context, r *http.Request, u user
 		}
 	} else {
 		tag, err := tx.Exec(ctx, `UPDATE tracks t SET lyrics=c.normalized||'{"source":"online"}'::jsonb,lyrics_version=lyrics_version+1
-		 FROM plugin_lyric_candidates c WHERE c.id=$2 AND c.track_id=t.id AND t.id=$1`, track, *candidate)
+		 FROM plugin_lyric_candidates c WHERE c.id=$2 AND c.track_id=t.id AND t.id=$1
+		 AND c.data#>>'{match,version_mismatch}' IS DISTINCT FROM 'true'`, track, *candidate)
 		if err != nil {
 			return err
 		}
