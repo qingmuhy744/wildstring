@@ -227,7 +227,11 @@ func (s *server) musicOverview(w http.ResponseWriter, r *http.Request, u user) e
 	}
 	var id, name string
 	var version int
-	err := s.db.QueryRow(r.Context(), `SELECT l.id,l.name,l.version FROM libraries l WHERE `+allowedLibrary+` AND `+canManageMusic+` AND l.id=$3`, u.ID, u.Profile, selected).Scan(&id, &name, &version)
+	var writeback bool
+	err := s.db.QueryRow(r.Context(), `SELECT l.id,l.name,l.version,
+        NOT EXISTS(SELECT FROM drive_music_libraries WHERE library_id=l.id)
+        AND NOT EXISTS(SELECT FROM music_library_storage WHERE library_id=l.id AND mode<>'copy')
+        FROM libraries l WHERE `+allowedLibrary+` AND `+canManageMusic+` AND l.id=$3`, u.ID, u.Profile, selected).Scan(&id, &name, &version, &writeback)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -286,7 +290,7 @@ func (s *server) musicOverview(w http.ResponseWriter, r *http.Request, u user) e
 		"counts":      object{"tracks": tracks, "unavailable": unavailable, "size_bytes": size},
 		"albums":      albums, "artists": artists, "storage_backend": "local", "source": source, "library": library,
 		"data": musicDirectory(dataDir, u.Profile == "owner"), "last_scan": last,
-		"deployment": object{"host": host, "port": port, "cookie_secure": s.secureCookie, "connection_policy": sessionPolicy(r), "source_readonly": true, "metadata_writeback": false},
+		"deployment": object{"host": host, "port": port, "cookie_secure": s.secureCookie, "connection_policy": sessionPolicy(r), "source_readonly": true, "metadata_writeback": writeback},
 	})
 	return nil
 }
