@@ -134,32 +134,8 @@ def select_areas(files: list[str]) -> set[str]:
     return selected
 
 
-def codeql_languages(files: list[str]) -> set[str]:
-    """Use the languages of changed sources, independent of cross-platform test fixtures."""
-    languages = set()
-    for name in files:
-        if name.startswith(".github/codeql/") or name == ".github/workflows/codeql.yml":
-            return set(BUILD_MODES)
-        if name.startswith((".github/workflows/", ".github/actions/")):
-            languages.add("actions")
-        if name.endswith(
-            (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
-        ) or name.endswith(("/package.json", "/package-lock.json", "/tsconfig.json")):
-            languages.add("javascript-typescript")
-        if name.endswith((".py", ".pyi", "/pyproject.toml", "/uv.lock")):
-            languages.add("python")
-        if name.startswith("backend-go/") and name.endswith((".go", "/go.mod", "/go.sum")):
-            languages.add("go")
-        if name.startswith("frontend/android/") and name.endswith(
-            (".kt", ".kts", ".java", ".toml", ".properties", ".gradle", ".xml")
-        ):
-            languages.add("java-kotlin")
-    return languages
-
-
 def main(argv: list[str]) -> int:
     selected = set(AREAS)
-    languages = set(BUILD_MODES)
     if len(argv) == 3:
         try:
             files = changed_files(argv[1], argv[2])
@@ -167,18 +143,13 @@ def main(argv: list[str]) -> int:
             print(f"git diff failed ({error.returncode}); running everything", file=sys.stderr)
         else:
             selected = select_areas(files)
-            languages = codeql_languages(files)
             print(f"{len(files)} changed files", file=sys.stderr)
     elif argv[1:] != ["--all"]:
         print(__doc__, file=sys.stderr)
         return 2
     for area in AREAS:
         print(f"{area}={str(area in selected).lower()}")
-    matrix = [
-        {"language": name, "build-mode": mode}
-        for name, mode in BUILD_MODES.items()
-        if name in languages
-    ]
+    matrix = [{"language": name, "build-mode": mode} for name, mode in BUILD_MODES.items()]
     print("codeql=" + json.dumps(matrix, separators=(",", ":")))
     return 0
 
