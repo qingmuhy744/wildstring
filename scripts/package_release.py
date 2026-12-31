@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -114,6 +115,16 @@ def main() -> None:
     android_version = re.search(r'versionName = "([^"]+)"', android_config)
     if android_version is None or android_version[1] != expected_version:
         parser.error("Release tag must also match the Android versionName")
+    for manifest in (
+        "desktop/tauri/src-tauri/Cargo.toml",
+        "desktop/tauri/crates/desktop-core/Cargo.toml",
+    ):
+        package = tomllib.loads((ROOT / manifest).read_text())["package"]
+        if package.get("version") != expected_version:
+            parser.error(f"{manifest} package.version must match {expected_version}")
+    tauri_config = json.loads((ROOT / "desktop/tauri/src-tauri/tauri.conf.json").read_text())
+    if "version" in tauri_config and tauri_config["version"] != expected_version:
+        parser.error(f"tauri.conf.json version must match {expected_version}")
     try:
         check_native_builds(android_config, arguments.previous_tag)
         identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER") or None
@@ -140,7 +151,7 @@ def main() -> None:
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if arguments.check_only:
-        print(f"Go, Compose, Web and Android versions match {arguments.tag}")
+        print(f"Go, Compose, Web, Android and Tauri versions match {arguments.tag}")
         return
     dist = ROOT / "frontend/web/dist"
     if not (dist / "index.html").is_file():

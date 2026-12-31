@@ -4452,7 +4452,7 @@ dependencies = [
 
 [[package]]
 name = "wildstring-desktop"
-version = "0.1.0"
+version = "0.12.4"
 dependencies = [
  "souvlaki",
  "tauri",
@@ -4462,7 +4462,7 @@ dependencies = [
 
 [[package]]
 name = "wildstring-desktop-core"
-version = "0.1.0"
+version = "0.12.4"
 dependencies = [
  "axum",
  "cookie_store",

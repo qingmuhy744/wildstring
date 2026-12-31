@@ -8,6 +8,8 @@ PR 根据[改动路径](../scripts/ci_changed_areas.py)选择检查。容器作�
 
 [Go PostgreSQL](../.github/workflows/go.yml) 在相关 PR、main 提交和 Release 中运行带竞态检测的 `make go-test`，使用独立 PostgreSQL 和 Python 夹具检查 SQLite 迁移。容器任务用空卷启动 Go 和 PostgreSQL，检查就绪状态、Web 与构建信息。见 [Go 验收入口](../backend-go/README.md#验收入口)。
 
+[Tauri desktop](../.github/workflows/desktop-tauri.yml) 在相关 PR、main 提交和 Release 中构建 Web，运行 Rust 工作区测试，并在 Linux 和 Windows 上打包安装程序。macOS 只运行测试与编译检查。Release 传入已核对的标签提交 SHA，三个平台全部通过后才能发布。
+
 `make dependency-audit` 审计完整 Web npm 依赖，范围与例外有效期见[审计脚本](../scripts/audit_web_dependencies.py)。数据源插件的构建、测试和 ZIP 分发由[独立仓库](https://github.com/qingmuhy744/wildstring-plugin)负责。
 
 [Android 工作流](../.github/workflows/android.yml) 在普通 PR 执行 `make android-pr-ci`，包含 Debug 构建和 Lint、JVM 单测、Roborazzi 图像比较和设备测试编译。差异图以 `android-roborazzi-diffs` 上传。main、Release 和修改混淆或 Gradle 构建输入的 PR 执行 `make android-ci`，增加 R8 和 Release Lint。上传的 `wildstring-android-debug` 是「撒野 Dev」调试包，使用独立固定签名，可与正式版共存，同签名 Dev 包之间可覆盖安装；正式安装包从 Releases 下载。Fork / Dependabot 的无密钥构建继续检查，但不上传可安装的 Dev 附件。
@@ -26,9 +28,11 @@ CI 模拟器使用 API 35 的 AOSP `default` 镜像，完整回归和正式包�
 
 ## 版本要求与签名
 
-发版时同步 Python、Web、Android 的发布版本与锁文件，核对 [Go Compose](../deploy/compose.go.yaml) 的默认镜像版本。Android 的 `versionName` 和 Release 资产名保留发布版本及预发布后缀。客户端在关于页将构建号作为 `+N` 展示。
+发版时同步 Go、Web、Android 和 Tauri 的发布版本与锁文件，核对 [Go Compose](../deploy/compose.go.yaml) 的默认镜像版本。Android 的 `versionName` 和 Release 资产名保留发布版本及预发布后缀。客户端在关于页将构建号作为 `+N` 展示。
 
-Android 的 `versionCode` 使用该构建号。预发布标签使用对应生态的格式，例如 `v0.1.0-rc.1` 对应 Python `0.1.0rc1`、Web／Android `0.1.0-rc.1`，`v0.1.0-dev.1` 对应 Python `0.1.0.dev1`、Web／Android `0.1.0-dev.1`。
+Android 的 `versionCode` 使用该构建号。各端版本取标签去掉前缀 `v` 后的完整值，例如 `v0.1.0-rc.1` 对应 `0.1.0-rc.1`。
+
+Tauri 的[桌面应用](../desktop/tauri/src-tauri/Cargo.toml)和[核心库](../desktop/tauri/crates/desktop-core/Cargo.toml)都要更新 `package.version`，并同步 [Cargo.lock](../desktop/tauri/Cargo.lock) 中这两个包的版本。[tauri.conf.json](../desktop/tauri/src-tauri/tauri.conf.json) 默认沿用桌面应用版本，显式设置 `version` 时也必须与发布版本一致。
 
 将标签替换为实际版本后运行版本一致性检查：
 
@@ -36,7 +40,7 @@ Android 的 `versionCode` 使用该构建号。预发布标签使用对应生态
 python3 scripts/package_release.py --tag vX.Y.Z --previous-tag vA.B.C --check-only
 ```
 
-`vA.B.C` 为候选提交之前的已发布版本。脚本核对 Python、Web 与 Android 版本，以及递增的构建号。Release 自动选择对比标签，构建 Go 镜像时将已核对的 Web 版本传入 `WILDSTRING_APP_VERSION`。
+`vA.B.C` 为候选提交之前的已发布版本。脚本核对 Go、Compose、Web、Android 与 Tauri 版本，以及递增的构建号。Release 自动选择对比标签，构建 Go 镜像时将已核对的版本传入 `WILDSTRING_APP_VERSION`。
 
 Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UTC 提交时间，向后续浅克隆作业传递这些值。打包时回读 APK manifest 中的应用版本及构建号。旧标签的原生字面量和采用自动计数的标签都参与递增校验。Release 正文记录构建号、SHA、提交时间、APK 与 R8 mapping 的 SHA-256 及容器 digest。
 
@@ -56,8 +60,8 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 2. 通过 PR 合并进入 main，等待 **CI**、**Go PostgreSQL**、**CodeQL** 与适用的 **Android APK** 在待发布 SHA 上通过，核对告警和审阅意见。
 3. 涉及 Android、后端接口或设备夹具的改动，可以在打标签前用 `gh workflow run android.yml --ref main -f run_emulator=true` 先跑设备回归。核对运行的 `headSha` 与候选 SHA，并检查四个分片结果。
 4. 在已验证的提交创建并推送 `vX.Y.Z` 标签。
-5. **Release** 核对标签、各端版本、构建号和 main 祖先关系，复用同一 SHA 已通过的主线 **CI**，执行 **Go PostgreSQL** 与[投放桥构建](../.github/workflows/cast.yml)，并按 [发版验证范围](../scripts/release_verify_scope.py) 选择 Android 设备回归，安装并启动固定签名的 R8 APK。
-6. 验证通过后发布 Web ZIP、Android APK、投放桥静态程序、Go 服务端与投放桥镜像。**Sync stable channels** 从已发布的稳定版本中选择最高版本，更新 GitHub 最新版本与 GHCR `latest`。**Release summary** 记录各渠道状态、首轮失败作业、设备验证 SHA 和用例重试信息。
+5. **Release** 核对标签、各端版本、构建号和 main 祖先关系，复用同一 SHA 已通过的主线 **CI**，执行 **Go PostgreSQL**、[投放桥构建](../.github/workflows/cast.yml)与 **Tauri desktop**，并按 [发版验证范围](../scripts/release_verify_scope.py) 选择 Android 设备回归，安装并启动固定签名的 R8 APK。
+6. 验证通过后发布 Web ZIP、Android APK、Linux 和 Windows 桌面安装包、投放桥静态程序、Go 服务端与投放桥镜像。**Sync stable channels** 从已发布的稳定版本中选择最高版本，更新 GitHub 最新版本与 GHCR `latest`。**Release summary** 记录各渠道状态、首轮失败作业、设备验证 SHA 和用例重试信息。
 
 工作流也支持手动重试：选择对应标签作为运行 ref，并填入同一 tag。工作流提交必须与标签一致，避免用另一提交的检查代替发布验证。只保存 Release 草稿或直接在网页发布 Release 不会触发构建。发布步骤失败时应先检查日志，再重跑同一标签；不移动已有发布标签。
 
@@ -69,8 +73,9 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 - `wildstring-X.Y.Z-{arm64-v8a,armeabi-v7a,x86_64,x86}-release.apk`：同签名、同构建号的按架构分包（体积更小，新版内置更新器会自动匹配当前设备架构，缺失时回退至通用包）。
 - `wildstring-X.Y.Z-mapping.txt`：对应正式包的 R8 混淆映射，用于还原崩溃堆栈。
 - `wildstring-web-vX.Y.Z.zip`：Web 静态文件、LICENSE 与使用说明；运行时需要后端。
+- Linux 桌面包 `*.deb`、`*.AppImage` 和 Windows 安装程序 `*.exe`（NSIS）、`*.msi` 分别来自同次工作流的 `wildstring-linux` 和 `wildstring-windows` 附件。四种格式均须齐全，用户可从 GitHub Release 直接下载。
 - `wildstring-cast-linux-{amd64-musl,arm64-musl,armv7-musleabihf}` 为三种静态投放桥程序。镜像复用同一批已校验的 amd64 和 arm64 产物。
-- `SHA256SUMS` 覆盖 APK、R8 mapping、Web ZIP、投放桥程序与公开签名指纹文件。
+- `SHA256SUMS` 覆盖 APK、R8 mapping、Web ZIP、全部桌面安装包、投放桥程序与公开签名指纹文件。
 - `android-signing-certificate.sha256`：Android 发布签名的公开证书指纹。
 - `ghcr.io/qingmuhy744/wildstring-go:vX.Y.Z` 含 Go 服务端、Web 与 FFmpeg，新装配合独立的 PostgreSQL 使用。
 - `ghcr.io/qingmuhy744/wildstring-cast:vX.Y.Z` 为独立投放桥，见[部署说明](development.md#可选的局域网投放桥)。
