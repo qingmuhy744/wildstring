@@ -11,8 +11,9 @@ export default defineConfig(({ command, mode }) => {
   const env = command === 'serve' ? loadEnv(mode, '../..', 'WILDSTRING_') : {};
   const identityScript = fileURLToPath(new URL('../../scripts/build_identity.py', import.meta.url));
   const identityFile = fileURLToPath(new URL('./build-info.json', import.meta.url));
+  const python = process.platform === 'win32' ? 'python' : 'python3';
   const build = existsSync(identityScript)
-    ? JSON.parse(execFileSync('python3', [identityScript], { encoding: 'utf8' }))
+    ? JSON.parse(execFileSync(python, [identityScript], { encoding: 'utf8' }))
     : existsSync(identityFile)
       ? JSON.parse(readFileSync(identityFile, 'utf8'))
       : { build_number: null, commit_sha: null, commit_time: null, dirty: false };
