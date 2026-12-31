@@ -347,6 +347,64 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if secondStream.Code != 200 || !strings.Contains(secondStream.Body.String(), `"status":"duplicate"`) {
 		t.Fatal("streaming upload duplicate", secondStream.Code, secondStream.Body.String())
 	}
+	// Pre-flight dedup check matches existing web-upload tracks by path, size, and managed file presence.
+	checkBody, _ := json.Marshal(object{
+		"items": []object{
+			{"relative_path": "Streamed/Track.mp3", "size_bytes": len(original)},
+			{"relative_path": "Streamed/Track.mp3", "size_bytes": len(original) + 1},
+			{"relative_path": "Streamed/Missing.mp3", "size_bytes": len(original)},
+		},
+	})
+	w = call("POST", "/api/v1/manage/library/upload/check?library_id="+lib.ID, string(checkBody), "owner", lib.ID)
+	if w.Code != 200 {
+		t.Fatal("upload check status", w.Code, w.Body.String())
+	}
+	var checkResp struct {
+		Existing []string `json:"existing"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &checkResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(checkResp.Existing) != 1 || checkResp.Existing[0] != "Streamed/Track.mp3" {
+		t.Fatalf("upload check mismatch: got %v want [Streamed/Track.mp3]", checkResp.Existing)
+	}
+	// Non-manager account cannot run upload check.
+	w = call("POST", "/api/v1/manage/library/upload/check?library_id="+lib.ID, string(checkBody), "listener", lib.ID)
+	if w.Code != 403 {
+		t.Fatal("upload check non-manager", w.Code, w.Body.String())
+	}
+	// Exceeding the batch cap returns 422.
+	tooMany := make([]object, 2001)
+	for i := range tooMany {
+		tooMany[i] = object{"relative_path": fmt.Sprintf("Batch/%d.mp3", i), "size_bytes": 100}
+	}
+	tooManyBody, _ := json.Marshal(object{"items": tooMany})
+	w = call("POST", "/api/v1/manage/library/upload/check?library_id="+lib.ID, string(tooManyBody), "owner", lib.ID)
+	if w.Code != 422 {
+		t.Fatal("upload check limit", w.Code, w.Body.String())
+	}
+	// Missing managed copy on disk must not be reported as existing.
+	streamedID := importID(lib.ID, "web-upload", "Streamed/Track.mp3")
+	var streamedRel string
+	if err := db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", streamedID).Scan(&streamedRel); err != nil {
+		t.Fatal(err)
+	}
+	streamedAbs := filepath.Join(managed, streamedRel)
+	streamedBackup := streamedAbs + ".bak"
+	if err := os.Rename(streamedAbs, streamedBackup); err != nil {
+		t.Fatal(err)
+	}
+	w = call("POST", "/api/v1/manage/library/upload/check?library_id="+lib.ID, string(checkBody), "owner", lib.ID)
+	_ = os.Rename(streamedBackup, streamedAbs)
+	if w.Code != 200 {
+		t.Fatal("upload check missing file status", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &checkResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(checkResp.Existing) != 0 {
+		t.Fatalf("upload check should ignore missing managed copy: got %v", checkResp.Existing)
+	}
 	var oversizeBody bytes.Buffer
 	oversizeForm := multipart.NewWriter(&oversizeBody)
 	oversizeLyrics, err := oversizeForm.CreateFormFile("lyrics", "Track.lrc")

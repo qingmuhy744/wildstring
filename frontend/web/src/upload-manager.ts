@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { NetworkError, parseApiError } from './api';
+import { api, ApiError, NetworkError, parseApiError } from './api';
 import i18n from './i18n';
 import { libraryUser, managementLibrary } from './library-context';
 import type { UploadFile } from './upload-files';
@@ -33,6 +33,8 @@ export function uploadFormWithProgress<T>(
   options: {
     libraryId?: string | null;
     signal?: AbortSignal;
+    stallTimeoutMs?: number;
+    processingTimeoutMs?: number;
     onProgress?: (sample: UploadProgressSample) => void;
   } = {},
 ): Promise<T> {
@@ -42,6 +44,8 @@ export function uploadFormWithProgress<T>(
     (path.startsWith('/manage/') || path.startsWith('/agent/metadata-review')
       ? managementLibrary()
       : undefined);
+  const stallTimeoutMs = options.stallTimeoutMs ?? 45_000;
+  const processingTimeoutMs = options.processingTimeoutMs ?? 300_000;
 
   return new Promise<T>((resolve, reject) => {
     const signal = options.signal;
@@ -62,7 +66,18 @@ export function uploadFormWithProgress<T>(
 
     let settled = false;
     let lastTotal = 0;
+    let lastLoaded = -1;
+    let currentPhase: UploadPhase = 'uploading';
+    let stallTimedOut = false;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+    const clearWatchdog = () => {
+      if (watchdog !== null) {
+        clearTimeout(watchdog);
+        watchdog = null;
+      }
+    };
     const cleanup = () => {
+      clearWatchdog();
       if (signal) signal.removeEventListener('abort', onAbort);
     };
     const fail = (err: unknown) => {
@@ -70,6 +85,24 @@ export function uploadFormWithProgress<T>(
       settled = true;
       cleanup();
       reject(err);
+    };
+    const armWatchdog = (ms: number) => {
+      clearWatchdog();
+      if (ms <= 0 || settled) return;
+      watchdog = setTimeout(() => {
+        if (settled) return;
+        stallTimedOut = true;
+        xhr.abort();
+        fail(
+          new NetworkError(
+            i18n.t(
+              currentPhase === 'processing'
+                ? 'musicUploader.processingTimeout'
+                : 'musicUploader.uploadStalled',
+            ),
+          ),
+        );
+      }, ms);
     };
     const onAbort = () => {
       xhr.abort();
@@ -83,14 +116,28 @@ export function uploadFormWithProgress<T>(
       if (settled || !event.lengthComputable) return;
       lastTotal = event.total;
       const loaded = Math.min(event.loaded, event.total);
+      const nextPhase: UploadPhase = loaded >= event.total ? 'processing' : 'uploading';
+      if (nextPhase === 'processing') {
+        if (currentPhase !== 'processing') {
+          currentPhase = 'processing';
+          armWatchdog(processingTimeoutMs);
+        }
+      } else if (loaded > lastLoaded) {
+        lastLoaded = loaded;
+        armWatchdog(stallTimeoutMs);
+      }
       options.onProgress?.({
         loaded,
         total: event.total,
-        phase: loaded >= event.total ? 'processing' : 'uploading',
+        phase: nextPhase,
       });
     };
     xhr.upload.onload = () => {
       if (settled) return;
+      if (currentPhase !== 'processing') {
+        currentPhase = 'processing';
+        armWatchdog(processingTimeoutMs);
+      }
       options.onProgress?.({
         loaded: lastTotal,
         total: lastTotal,
@@ -105,6 +152,7 @@ export function uploadFormWithProgress<T>(
       fail(new NetworkError(i18n.t('api.networkFailed')));
     };
     xhr.onabort = () => {
+      if (stallTimedOut) return;
       fail(new DOMException('Aborted', 'AbortError'));
     };
     xhr.onload = () => {
@@ -129,6 +177,7 @@ export function uploadFormWithProgress<T>(
         reject(err);
       }
     };
+    armWatchdog(stallTimeoutMs);
     xhr.send(body);
   });
 }
@@ -442,7 +491,89 @@ export function startMusicUploads(libraryId: string, onUploaded: () => void) {
   };
 
   void (async () => {
-    await runPool(audioQueue, 2);
+    let remainingAudio = audioQueue;
+    if (audioQueue.length) {
+      const existingPaths = new Set<string>();
+      const checkController = new AbortController();
+      activeControllers.add(checkController);
+      try {
+        for (let offset = 0; offset < audioQueue.length; offset += 500) {
+          if (abortedByUser || session !== uploadSession) break;
+          const batch = audioQueue.slice(offset, offset + 500);
+          const result = await api<{ existing?: string[] }>(
+            '/manage/library/upload/check?library_id=' + encodeURIComponent(libraryId),
+            {
+              method: 'POST',
+              libraryId,
+              signal: checkController.signal,
+              body: JSON.stringify({
+                items: batch.map(({ item }) => ({
+                  relative_path: item.relativePath,
+                  size_bytes: item.file.size,
+                })),
+              }),
+            },
+          );
+          for (const rel of result.existing ?? []) existingPaths.add(rel);
+        }
+      } catch (reason) {
+        if (checkController.signal.aborted || abortedByUser || session !== uploadSession) {
+          if (session === uploadSession) {
+            speedSamples = [];
+            emit({ uploading: false, message: i18n.t('musicUploader.stopped') });
+          }
+          return;
+        }
+        if (reason instanceof ApiError && reason.status === 401) {
+          speedSamples = [];
+          emit({ uploading: false, message: '' });
+          return;
+        }
+        // Gracefully fall back to regular upload if pre-flight check is unavailable.
+      } finally {
+        activeControllers.delete(checkController);
+      }
+      if (abortedByUser || session !== uploadSession) {
+        if (session === uploadSession) {
+          speedSamples = [];
+          emit({ uploading: false, message: i18n.t('musicUploader.stopped') });
+        }
+        return;
+      }
+      if (existingPaths.size > 0) {
+        const nextItems = state.items.slice();
+        remainingAudio = [];
+        for (const entry of audioQueue) {
+          if (existingPaths.has(entry.item.relativePath)) {
+            nextItems[entry.index] = {
+              ...nextItems[entry.index],
+              status: 'duplicate',
+              phase: undefined,
+              loadedBytes: entry.item.totalBytes,
+              error: undefined,
+            };
+          } else {
+            remainingAudio.push(entry);
+          }
+        }
+        const baseline = nextItems.reduce((sum, item) => {
+          if (
+            item.status === 'imported' ||
+            item.status === 'duplicate' ||
+            item.status === 'review' ||
+            item.status === 'conflict'
+          ) {
+            return sum + item.totalBytes;
+          }
+          return sum;
+        }, 0);
+        speedSamples = [{ t: performance.now(), bytes: baseline }];
+        emit({ items: nextItems });
+      }
+    }
+    if (remainingAudio.length) {
+      await runPool(remainingAudio, 2);
+    }
     if (!abortedByUser && session === uploadSession && lyricQueue.length) {
       await runPool(lyricQueue, 2);
     }

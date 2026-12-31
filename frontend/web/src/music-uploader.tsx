@@ -324,6 +324,7 @@ export function MusicUploader({
         ? t('musicUploader.statusUploadingPercent', { percent: itemPercent })
         : t('musicUploader.statusUploading');
     }
+    if (item.status === 'pending' && !uploading) return t('musicUploader.statusReady');
     return t(labels[item.status as UploadStatus]);
   }
 
