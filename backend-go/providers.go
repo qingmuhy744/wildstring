@@ -292,8 +292,13 @@ func providerRequestError(err error) providerRemoteError {
 		return remote
 	}
 	var problem apiError
-	if errors.As(err, &problem) && problem.code == pluginRateLimited {
-		return providerRemoteError{pluginRateLimited, 429, true}
+	if errors.As(err, &problem) {
+		switch problem.code {
+		case pluginRateLimited:
+			return providerRemoteError{pluginRateLimited, 429, true}
+		case pluginAuthFailed:
+			return providerRemoteError{pluginAuthFailed, 401, false}
+		}
 	}
 	return providerRemoteError{"provider_unavailable", 0, true}
 }

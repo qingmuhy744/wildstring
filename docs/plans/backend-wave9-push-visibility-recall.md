@@ -24,6 +24,8 @@
 
 - 同步资料候选窗口为 8，插件一次搜索、一次批量详情。扩展发行锁回归，验证第 8 条高分结果在相同封面去重前胜出。
 
+- 凭据失效状态与通知以插件配置版本去重，旧通道同享授权和静默设置。歌词先分级再选择，保持同一来源最多 3 次拉词，现场同长可批选、剪辑版只可手动校准。直接选用支持 ±15 分钟，复核各时间层。补充 plugin、lyric_scans、通知与歌词批量草案回归，保留 Web lyric-scans 和 bilingual-lyrics 旧断言。
+
 ## 验收（按 AGENTS.md §3 定级）
 按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
 
