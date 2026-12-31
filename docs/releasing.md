@@ -4,7 +4,7 @@
 
 [主工作流](../.github/workflows/ci.yml) 在 main 提交、PR、手动触发和 Release 复用时执行。工具测试独立运行。Web 生产包和合成测试服务各构建一次，供五个 Playwright 分片和独立视觉检查下载。视觉作业执行 `make test-ui audit-ui`，在任务摘要中提供 `browser-visual-ui` 的浅深主题与几何检查截图。
 
-PR 根据[改动路径](../scripts/ci_changed_areas.py)选择检查。容器作业复用发布的 Buildx 缓存，加载本地镜像后执行 `make docker-start docker-smoke`。main 和 Release 另跑 `make docker-test`。CodeQL 在 PR 中按语言选择，main 和每周定时覆盖全部五种语言。`Code Quality & Packaging` 汇总静态检查和适用的视觉检查。维护必检项时使用汇总作业名，避免过滤工作流后缺失结果。
+PR 根据[改动路径](../scripts/ci_changed_areas.py)选择检查。容器作业复用发布的 Buildx 缓存，加载本地镜像后执行 `make docker-start docker-smoke`。main 和 Release 另跑 `make docker-test`。CodeQL 在 PR 中按语言选择，main 和每周定时覆盖全部五种语言。`Code Quality & Packaging` 和 `CodeQL Gate` 分别汇总静态检查（含适用视觉检查）与 CodeQL 扫描结果。维护必检项时使用汇总作业名，避免过滤工作流后缺失结果。
 
 [Go PostgreSQL](../.github/workflows/go.yml) 在相关 PR、main 提交和 Release 中运行带竞态检测的 `make go-test`，使用独立 PostgreSQL 和 Python 夹具检查 SQLite 迁移。容器任务用空卷启动 Go 和 PostgreSQL，检查就绪状态、Web 与构建信息。见 [Go 验收入口](../backend-go/README.md#验收入口)。
 
