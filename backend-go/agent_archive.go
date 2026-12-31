@@ -14,14 +14,17 @@ import (
 var archiveKinds = []string{"podcast", "ebook", "audiobook", "note", "lyrics"}
 
 type archiveResult struct {
-	Items         []map[string]any `json:"items"`
-	Count         int              `json:"count"`
-	Limit         int              `json:"limit"`
-	Truncated     bool             `json:"truncated"`
-	NotesIncluded bool             `json:"notes_included"`
+	Items            []map[string]any  `json:"items"`
+	Count            int               `json:"count"`
+	Limit            int               `json:"limit"`
+	Truncated        bool              `json:"truncated"`
+	NotesIncluded    bool              `json:"notes_included"`
+	SpoilerProtected bool              `json:"spoiler_protected,omitempty"`
+	Boundaries       map[string]object `json:"progress_boundaries,omitempty"`
+	Hint             string            `json:"hint,omitempty"`
 }
 
-func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage, notesAllowed bool) (archiveResult, error) {
+func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage, scopes []string) (archiveResult, error) {
 	var fields map[string]json.RawMessage
 	var q string
 	var requested []string
@@ -30,8 +33,8 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 		return result, failure(422, "agent_invalid_input")
 	}
 	for key := range fields {
-		if key != "q" && key != "kinds" && key != "limit" {
-			return result, agentInputIssue{trimText(key, 80), "Only q, kinds and limit are accepted"}
+		if key != "q" && key != "kinds" && key != "limit" && key != "allow_spoilers" {
+			return result, agentInputIssue{trimText(key, 80), "Only q, kinds, limit and allow_spoilers are accepted"}
 		}
 	}
 	if json.Unmarshal(fields["q"], &q) != nil {
@@ -47,6 +50,12 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 			return result, agentInputIssue{"limit", "Use an integer from 1 to 30"}
 		}
 	}
+	var allowSpoilers bool
+	if value, ok := fields["allow_spoilers"]; ok && (string(value) == "null" || json.Unmarshal(value, &allowSpoilers) != nil) {
+		return result, agentInputIssue{"allow_spoilers", "Use true or false"}
+	}
+	booksAllowed := containsAgentScope(scopes, "books:text")
+	notesAllowed := containsAgentScope(scopes, "notes:read")
 	kinds := map[string]bool{}
 	if value, ok := fields["kinds"]; ok {
 		if json.Unmarshal(value, &requested) != nil || len(requested) == 0 || len(requested) > len(archiveKinds) {
@@ -58,12 +67,12 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 			}
 			kinds[kind] = true
 		}
-		if kinds["note"] && !notesAllowed {
+		if kinds["note"] && !notesAllowed || (kinds["ebook"] || kinds["audiobook"]) && !booksAllowed {
 			return result, failure(403, "permission_required")
 		}
 	} else {
 		for _, kind := range archiveKinds {
-			kinds[kind] = kind != "note" || notesAllowed
+			kinds[kind] = (kind != "note" || notesAllowed) && (kind != "ebook" && kind != "audiobook" || booksAllowed)
 		}
 	}
 	bookVector, podcastVector, err := s.archiveVectors(r.Context(), u, q, kinds)
@@ -76,6 +85,12 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 		hits, err := s.agentArchiveBooks(r, u, q, kinds, limit+1, bookVector)
 		if err != nil {
 			return result, err
+		}
+		if !allowSpoilers {
+			hits, err = s.protectArchiveBooks(r.Context(), u, hits, &result, containsAgentScope(scopes, "personal:read"))
+			if err != nil {
+				return result, err
+			}
 		}
 		for _, hit := range hits {
 			kind := hit["kind"].(string)
@@ -103,7 +118,7 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 	}
 	// Interleave ranked lists so a common phrase in one medium cannot fill the page.
 	const maxArchiveItems = 30
-	result = archiveResult{Items: make([]map[string]any, 0, maxArchiveItems), Limit: limit, NotesIncluded: kinds["note"]}
+	result.Items, result.Limit, result.NotesIncluded = make([]map[string]any, 0, maxArchiveItems), limit, kinds["note"]
 	for rank := 0; ; rank++ {
 		before := result.Count
 		for _, kind := range archiveKinds {

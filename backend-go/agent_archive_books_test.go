@@ -200,7 +200,7 @@ func TestAgentArchiveBookVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"tree","kinds":["ebook","audiobook","note","podcast"]}`), true)
+	result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"tree","kinds":["ebook","audiobook","note","podcast"],"allow_spoilers":true}`), agentSupportedScopes)
 	if err != nil || len(result.Items) != 5 || result.Items[0]["snippet"] != "forest" || result.Items[0]["match_kind"] != "semantic" {
 		t.Fatalf("shared podcast and book query failed: %v %+v", err, result)
 	}
@@ -213,7 +213,7 @@ func TestAgentArchiveBookVectors(t *testing.T) {
 	if _, err := s.db.Exec(ctx, `UPDATE user_note_settings SET allow_worker_note_processing=false WHERE user_id='reader'`); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"orchard","kinds":["note"]}`), true); err != nil || len(result.Items) != 1 || result.Items[0]["match_kind"] != "exact" {
+	if result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"orchard","kinds":["note"]}`), agentSupportedScopes); err != nil || len(result.Items) != 1 || result.Items[0]["match_kind"] != "exact" {
 		t.Fatalf("private keyword fallback %v %v", err, result)
 	}
 }

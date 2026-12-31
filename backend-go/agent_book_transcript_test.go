@@ -70,6 +70,8 @@ func TestBookTranscriptReview(t *testing.T) {
 	read := object{"book_id": "book", "transcript_chapter": 0}
 	call("get_book_detail", read, "permission_required")
 	exec(`UPDATE go_agent_credentials SET scopes=scopes||ARRAY['books:review']`)
+	call("get_book_detail", read, "permission_required")
+	exec(`UPDATE go_agent_credentials SET scopes=scopes||ARRAY['books:text']`)
 	first := call("get_book_detail", read, "")
 	if first["job_id"] != "job" || first["items"].([]any)[0].(map[string]any)["speaker"] != "A" {
 		t.Fatal(first)
@@ -78,8 +80,6 @@ func TestBookTranscriptReview(t *testing.T) {
 	call("get_book_detail", read, "issues")
 	read["transcript_offset"] = 0
 	read["reference_book_id"] = "ref"
-	call("get_book_detail", read, "permission_required")
-	exec(`UPDATE go_agent_credentials SET scopes=scopes||ARRAY['books:text']`)
 	call("get_book_detail", read, "book_not_found")
 	exec(`INSERT INTO book_library_grants(library_id,user_id) VALUES('print','editor')`)
 	ref := call("get_book_detail", read, "")["reference"].(map[string]any)
@@ -89,6 +89,21 @@ func TestBookTranscriptReview(t *testing.T) {
 	if sample := call("get_book_detail", read, "")["reference"].(map[string]any); sample["text"] != "First chapter." {
 		t.Fatal(sample)
 	}
+	exec(`INSERT INTO book_reading_progress VALUES('ref','editor','{"spine_index":0,"completed":false}',1,'s','d',1);
+        UPDATE books SET chapters=chapters||'[{"blocks":[{"text":"ending"}]}]' WHERE id='ref'`)
+	read["reference_spine"] = 1
+	for _, tool := range []string{"get_book_detail", "get_book_transcript_for_review"} {
+		resp := call(tool, read, "")["reference"].(map[string]any)
+		if resp["spoiler_protected"] != true || resp["hint"] != agentSpoilerHint || resp["text"] != nil || resp["progress_boundary"].(map[string]any)["redacted"] != true {
+			t.Fatal(resp)
+		}
+		read["allow_spoilers"] = true
+		if got := call(tool, read, "")["reference"].(map[string]any)["text"]; got != "ending" {
+			t.Fatal(got)
+		}
+		delete(read, "allow_spoilers")
+	}
+	read["reference_spine"] = 0
 	patch := object{"index": 0, "text": "New"}
 	payload := object{"book_id": "book", "job_id": "job", "chapter_index": 0, "transcript_version": 1, "patches": []object{patch}, "reference_book_id": "ref", "reference_revision": ref["reference_revision"]}
 	proposal := object{"kind": reviewKindBookTranscript, "title": "Correction", "payload": payload, "idempotency_key": "review-book-1", "evidence": []object{{"source": "reference", "summary": "fix"}}}

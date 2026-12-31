@@ -46,7 +46,7 @@ func readBookTranscript(ctx context.Context, db mediaQuery, u user, book string,
 	state.ChapterTitle = ch.Title
 	query := `SELECT id,version,coalesce(result_json->'polished' NOT IN ('null','[]'),false),
  coalesce(nullif(nullif(result_json->'polished','null'),'[]'),result_json->'raw') FROM compute_jobs
- WHERE book_id=$1 AND chapter_index=$2 AND status='completed' AND extra_options_json @> ($3::jsonb-'content_mode')
+ WHERE book_id=$1 AND chapter_index=$2 AND job_type='transcribe' AND status='completed' AND extra_options_json @> ($3::jsonb-'content_mode')
  ORDER BY created_at DESC LIMIT 1`
 	if lock {
 		query += " FOR UPDATE"

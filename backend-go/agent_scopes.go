@@ -69,6 +69,11 @@ func (s *server) agentAllowedScopes(r *http.Request, u user) ([]string, error) {
 	}
 	allowed := []string{}
 	for _, scope := range agentSupportedScopes {
+		// Review responses include original text, including in draft previews.
+		if scope == "books:review" && !containsAgentScope(granted, "books:text") ||
+			scope == "lyrics:review" && !containsAgentScope(granted, "library:read") {
+			continue
+		}
 		if containsAgentScope(granted, scope) && agentRoleAllows(u, scope) {
 			allowed = append(allowed, scope)
 		}

@@ -224,7 +224,7 @@ func (s *server) revisionClause(r *http.Request, u user) (string, error) {
 	if !containsAgentScope(scopes, "lyrics:review") {
 		clause += " AND d.kind IS DISTINCT FROM 'lyrics_revision'"
 	}
-	if !containsAgentScope(scopes, "library:manage") {
+	if !containsAgentScope(scopes, "library:manage") || !containsAgentScope(scopes, "library:read") {
 		clause += " AND d.kind IS DISTINCT FROM 'podcast_transcript_review'"
 	}
 	return clause, nil

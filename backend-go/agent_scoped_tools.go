@@ -28,7 +28,8 @@ func init() {
 		agentTools = append(agentTools, object{"name": name, "description": description, "scope": scope, "read_only": read, "input_schema": schema})
 	}
 	paging := func() object { return object{"limit": integer, "offset": number} }
-	add("get_personal_library", "Read your own playlists, favorites, or listening history.", "personal:read", true, object{"kind": text, "limit": integer, "offset": number}, []string{"kind"})
+	personal := agentMCPSchemas["get_personal_library"]
+	agentTools = append(agentTools, object{"name": "get_personal_library", "description": personal["description"], "scope": "personal:read", "read_only": true, "input_schema": object(personal["inputSchema"].(map[string]any))})
 	add("get_playlist", "Read an owned playlist and accessible tracks.", "personal:read", true, object{"playlist_id": text, "q": text, "limit": integer, "offset": number}, []string{"playlist_id"})
 	add("get_application_policy", "Read your application policy.", "drafts:write", true, object{}, nil)
 	add("get_draft", "Read your draft.", "drafts:write", true, object{"draft_id": text}, []string{"draft_id"})
@@ -128,7 +129,7 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 	}
 	switch name {
 	case "search_archive":
-		return s.agentSearchArchive(r, u, raw, containsAgentScope(scopes, "notes:read"))
+		return s.agentSearchArchive(r, u, raw, scopes)
 	case "get_application_policy":
 		var args struct{}
 		if err := decodeScopedArgs(raw, &args); err != nil {
@@ -137,9 +138,11 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		return agentApplicationPolicyFor(r.Context(), s.db, u, false)
 	case "get_personal_library":
 		var args struct {
-			Kind   string `json:"kind"`
-			Limit  int    `json:"limit"`
-			Offset int    `json:"offset"`
+			Kind    string `json:"kind"`
+			ID      string `json:"id"`
+			Library string `json:"library_id"`
+			Limit   int    `json:"limit"`
+			Offset  int    `json:"offset"`
 		}
 		if err := decodeScopedArgs(raw, &args); err != nil {
 			return nil, err
@@ -147,6 +150,15 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		q, err := scopedPageQuery(args.Limit, args.Offset)
 		if err != nil {
 			return nil, err
+		}
+		if args.Kind == "book_progress" || args.Kind == "podcast_progress" {
+			return s.agentProgress(r, u, args.Kind, args.ID, args.Limit, args.Offset)
+		}
+		if args.ID != "" {
+			return nil, agentInputIssue{"id", "Only progress queries accept id"}
+		}
+		if args.Library != "" {
+			r = agentToolLibrary(r, args.Library)
 		}
 		if args.Kind == "playlists" {
 			return agentCallHandler(r, u, s.playlists, "/api/v1/playlists", "", nil, q)
@@ -477,12 +489,22 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 		return agentCallHandler(r, u, handler, "/api/v1/agent/tasks/"+args.TaskID, body, map[string]string{"task": args.TaskID}, q)
 	default:
 		if handler := extendedAgentTools[name]; handler != nil {
-			return handler(s, r, u, raw)
+			result, err := handler(s, r, u, raw)
+			if out, ok := result.(object); ok && !containsAgentScope(scopes, "personal:read") {
+				if out["spoiler_protected"] == true {
+					out["progress_boundary"] = object{"redacted": true}
+				}
+				if ref, ok := out["reference"].(object); ok && ref["spoiler_protected"] == true {
+					ref["progress_boundary"] = object{"redacted": true}
+				}
+			}
+			return result, err
 		}
 		args, err := agentParseArguments(name, raw)
 		if err != nil {
 			return nil, err
 		}
+		args.personal = containsAgentScope(scopes, "personal:read")
 		return s.agentTool(r, u, name, args)
 	}
 }

@@ -59,7 +59,7 @@ func reviewedSpeaker(seg object, aliases map[string]string) string {
 	return name
 }
 
-// The read tool and draft preview must show the same names and excerpt.
+// Read and review project the same names. Only draft previews clip long text.
 // Worker-only metadata (including embeddings) never leaves this projection.
 func podcastReviewSegment(index int, seg object, aliases map[string]string) object {
 	key := segmentCluster(seg)
@@ -71,12 +71,12 @@ func podcastReviewSegment(index int, seg object, aliases map[string]string) obje
 	speaker, _ := truncateReviewText(reviewedSpeaker(seg, aliases), 80)
 	alias, _ = truncateReviewText(alias, 80)
 	original, _ := seg["text"].(string)
-	text, truncated := truncateReviewText(original, 2000)
+
 	var cluster any
 	if key != "" && utf8.RuneCountInString(key) <= 128 {
 		cluster = key
 	}
-	return object{"index": index, "start": seg["start"], "end": seg["end"], "speaker": speaker, "speaker_alias": alias, "speaker_overridden": override != "", "cluster_id": cluster, "text": text, "text_truncated": truncated}
+	return object{"index": index, "start": seg["start"], "end": seg["end"], "speaker": speaker, "speaker_alias": alias, "speaker_overridden": override != "", "cluster_id": cluster, "text": original, "text_truncated": false}
 }
 
 func (change podcastReview) preview(state podcastReviewState) (object, error) {
@@ -118,6 +118,7 @@ func (change podcastReview) preview(state podcastReviewState) (object, error) {
 		seg := state.Segments[index]
 		old, _ := seg["text"].(string)
 		previous := podcastReviewSegment(index, seg, state.Aliases)
+		previous["text"], previous["text_truncated"] = truncateReviewText(old, 2000)
 		key := segmentCluster(seg)
 		override, _ := seg["speaker_override"].(string)
 		speaker := reviewedSpeaker(seg, state.Aliases)
@@ -144,6 +145,9 @@ func (change podcastReview) preview(state podcastReviewState) (object, error) {
 }
 
 func (s *server) createPodcastReview(r *http.Request, u user, raw json.RawMessage, tool bool) (any, error) {
+	if err := s.agentRequireScope(r, u, "library:read"); err != nil {
+		return nil, err
+	}
 	if err := s.agentRequireScope(r, u, "library:manage"); err != nil {
 		return nil, err
 	}
