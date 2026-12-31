@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, type Page } from '@playwright/test';
 import {
   chooseOption,
@@ -106,7 +111,7 @@ test('管理导航、播放持续、曲库命名持久化与部署设置', async
     await page.getByRole('button', { name: '保存设置', exact: true }).click();
     await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeDisabled();
     await manageTab(page, '服务状态');
-    await expect(page.getByText('媒体标签写回', { exact: true })).toBeVisible();
+    await expect(page.getByText('安全 Cookie', { exact: true })).toBeVisible();
     await leaveSettings(page);
     expect((await audio(page)).source).toBe(before.source);
     await page.reload();
@@ -244,6 +249,224 @@ test('直传跳过 WAV 并提示从来源目录导入', async ({ page, isMobile 
   ]);
   await expect(uploader.getByText('keep.flac', { exact: true })).toBeVisible();
   await expect(uploader.getByText('skip.wav', { exact: true })).toHaveCount(0);
+});
+
+test('托管副本标签写回须预览后确认，范围和资料变更使旧预览失效', async ({ page }, info) => {
+  test.setTimeout(60000);
+  await login(page);
+  const source = await mkdtemp(join(tmpdir(), 'wildstring-tag-source-'));
+  const target = join(source, '1.flac');
+  let libraryId: string | undefined;
+  try {
+    const fixture = new URL('../../../tests/fixtures/audio/', import.meta.url);
+    for (const [index, title] of ['原始歌名', '同专辑歌曲', '另一张专辑的歌曲'].entries()) {
+      execFileSync('ffmpeg', [
+        '-nostdin',
+        '-v',
+        'error',
+        '-i',
+        fileURLToPath(new URL('silence.flac', fixture)),
+        '-map_metadata',
+        '-1',
+        '-c:a',
+        'copy',
+        '-metadata',
+        'artist=合成艺人',
+        '-metadata',
+        'album=' + (index < 2 ? '写回测试专辑' : '其他专辑'),
+        '-metadata',
+        'title=' + title,
+        join(source, index + 1 + '.flac'),
+      ]);
+    }
+    await copyFile(new URL('cover.png', fixture), join(source, 'cover.png'));
+    await writeFile(join(source, '1.lrc'), '[00:00.01]合成歌词');
+    const original = await readFile(target);
+    const created = await page.request.post('/api/v1/libraries', {
+      headers,
+      data: {
+        name: '标签写回测试库',
+        storage_mode: 'copy',
+        source_roots: [source],
+        paused_source_roots: [source],
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const library = await created.json();
+    libraryId = library.id;
+    const scoped = { ...headers, 'X-Wildstring-Library': library.id };
+    const get = async (path: string) =>
+      (await page.request.get('/api/v1/' + path, { headers: scoped })).json();
+    const imported = await page.request.post('/api/v1/manage/jobs', {
+      headers: scoped,
+      data: { kind: 'import', source_id: library.sources[0].id },
+    });
+    expect(imported.status()).toBe(202);
+    const jobId = (await imported.json()).id;
+    await expect.poll(async () => (await get('manage/jobs/' + jobId)).status).toBe('completed');
+    const { items } = await get('manage/tracks');
+    expect(items).toHaveLength(3);
+    const files = await Promise.all(
+      items.map(async (item: { id: string; title: string }) => {
+        const path = (await get('tracks/' + item.id + '/file-info')).absolute_path;
+        return { ...item, path, bytes: await readFile(path) };
+      }),
+    );
+    const first = files.find((file) => file.title === '原始歌名')!;
+    const conflict = files.find((file) => file.title === '另一张专辑的歌曲')!;
+    await utimes(conflict.path, 1, 1);
+    const metadata = 'manage/tracks/' + first.id + '/metadata';
+    async function edit(title: string) {
+      const { version } = await get(metadata);
+      const saved = await page.request.put('/api/v1/' + metadata, {
+        headers: scoped,
+        data: { version, overrides: { title } },
+      });
+      expect(saved.ok(), await saved.text()).toBe(true);
+    }
+    await edit('修改后的歌名');
+    await page.reload();
+    await manageTab(page, '歌曲信息');
+    const select = page.getByRole('combobox', { name: '选择音乐库' });
+    await expect(select).toHaveAttribute('data-value', '');
+    await expect(page.getByRole('button', { name: '写回全库标签', exact: true })).toHaveCount(0);
+    await chooseOption(select, library.id);
+    const all = page.getByRole('button', { name: '写回全库标签' });
+    const dialog = page.getByRole('dialog', { name: '写回音频标签' });
+    const preview = dialog.getByRole('button', { name: '预览写回' });
+    const confirm = dialog.getByRole('button', { name: /确认写回/ });
+    const cancel = dialog.getByRole('button', { name: '取消' });
+    const cover = dialog.getByRole('switch', { name: '嵌入当前封面' });
+    const lyrics = dialog.getByRole('switch', { name: '嵌入当前歌词' });
+    const rows = dialog.getByRole('listitem');
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 880, height: 450 });
+    await all.click();
+    const body = dialog.locator('.ws-modal-body');
+    const top = await page.evaluate(() => scrollY);
+    await body.hover();
+    await page.mouse.wheel(0, 800);
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+    await preview.click();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: conflict.title })).toContainText('文件已变化');
+    await body.hover();
+    await page.mouse.wheel(0, 1000);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    for (const zone of [
+      dialog.locator('header'),
+      dialog.locator('.dialog-close'),
+      dialog.locator('footer'),
+      body,
+    ]) {
+      await zone.hover();
+      await page.mouse.wheel(0, 450);
+    }
+    await page.mouse.move(5, 5);
+    await page.mouse.wheel(0, 450);
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => scrollY)).toBe(top);
+    await cancel.click();
+    await expect(all).toBeFocused();
+    await page.setViewportSize(viewport);
+    const second = page.getByRole('checkbox', { name: '选择 同专辑歌曲' });
+    await page.getByRole('checkbox', { name: '选择 修改后的歌名' }).check();
+    await second.check();
+    await page.getByRole('button', { name: '写回标签 · 已选 2 首' }).click();
+    await preview.click();
+    await expect(rows).toHaveCount(2);
+    await expect(dialog).not.toContainText('另一张专辑的歌曲');
+    await cancel.click();
+    await second.uncheck();
+    const one = page.getByRole('button', { name: '写回标签 · 已选 1 首' });
+    await one.click();
+    const scope = dialog.getByRole('combobox', { name: '写回范围' });
+    await chooseOption(scope, 'album');
+    await preview.click();
+    await expect(rows).toHaveCount(2);
+    await chooseOption(scope, 'tracks');
+    await expect(confirm).toHaveCount(0);
+    await preview.click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(/待写回.*歌名/);
+    await expect(rows).not.toContainText(/封面|歌词/);
+    await cover.click();
+    await expect(confirm).toHaveCount(0);
+    await preview.click();
+    await expect(rows).toContainText('封面');
+    await expect(rows).not.toContainText('歌词');
+    await lyrics.click();
+    await expect(confirm).toHaveCount(0);
+    await preview.click();
+    await expect(rows).toContainText('歌词');
+    await expect(confirm).toHaveText('确认写回 1 首');
+    await captureThemes(page, dialog, info, 'tag-preview');
+    await page.keyboard.press('Escape');
+    await expect(one).toBeFocused();
+    expect((await get('manage/jobs')).total).toBe(1);
+    expect(await readFile(first.path)).toEqual(first.bytes);
+    await one.click();
+    await expect(cover).not.toBeChecked();
+    await expect(lyrics).not.toBeChecked();
+    await cover.click();
+    await lyrics.click();
+    await preview.click();
+    await expect(confirm).toBeEnabled();
+    await edit('最终歌名');
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toContainText('请重新预览');
+    await expect(confirm).toHaveCount(0);
+    expect(await readFile(first.path)).toEqual(first.bytes);
+    await preview.click();
+    await expect(rows).toContainText('最终歌名');
+    const submitted = page.waitForResponse(
+      (r) => r.url().endsWith('/manage/jobs') && r.request().method() === 'POST',
+    );
+    await confirm.click();
+    const response = await submitted;
+    expect(response.status()).toBe(202);
+    expect(response.request().headers()['x-wildstring-library']).toBe(library.id);
+    const progress = page.getByRole('region', { name: '标签写回进度' });
+    await expect(progress.locator('.job-status')).toHaveText('已完成');
+    await expect(progress.getByRole('status')).toContainText('已写回 1');
+    await expect(progress.getByRole('listitem')).toContainText('最终歌名');
+    await captureThemes(page, progress, info, 'tag-written');
+    const observed = await get(metadata);
+    expect(observed.observed.title).toBe('最终歌名');
+    expect(observed.overrides.title).toBe('最终歌名');
+    const probe = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', first.path],
+      { encoding: 'utf8' },
+    );
+    expect(probe).toContain('最终歌名');
+    expect(probe).toContain('合成歌词');
+    expect(JSON.parse(probe).streams).toContainEqual(
+      expect.objectContaining({ codec_type: 'video' }),
+    );
+    await manageTab(page, '歌曲信息');
+    await page.getByRole('checkbox', { name: '选择 最终歌名' }).check();
+    await one.click();
+    await cover.click();
+    await lyrics.click();
+    await preview.click();
+    await expect(rows).toContainText('未变化');
+    await expect(confirm).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    expect(await readFile(target)).toEqual(original);
+    for (const file of files) {
+      if (file.id !== first.id) expect(await readFile(file.path)).toEqual(file.bytes);
+    }
+  } finally {
+    if (libraryId) {
+      await expect
+        .poll(async () =>
+          (await page.request.delete('/api/v1/libraries/' + libraryId, { headers })).status(),
+        )
+        .toBe(204);
+    }
+    await rm(source, { recursive: true, force: true });
+  }
 });
 
 test('导入任务关闭页面继续处理、持久历史与逐文件错误', async ({ page }, info) => {

@@ -1897,7 +1897,13 @@
     "metadata_invalid": "无法读取音频资料，请检查文件能否正常播放。",
     "invalid_file": "文件为空或无法读取，请重新选择。",
     "unsupported_audio_format": "不支持这种音频格式，请选择其他文件。",
-    "submission_pending": "节目已提交，请在投稿记录中查看进度。"
+    "submission_pending": "节目已提交，请在投稿记录中查看进度。",
+    "managed_copy_required": "仅本地副本库支持写回标签。",
+    "tag_preview_changed": "文件或资料已变化，请重新预览后再写回。",
+    "tag_unsupported": "不支持此文件的标签格式。",
+    "tag_read_failed": "无法读取音频标签。",
+    "tag_write_failed": "无法写入音频标签，请检查目录权限与剩余空间。",
+    "tag_verify_failed": "标签校验失败，已保留原文件。"
   },
   "external": {
     "all": "全部线索",
@@ -1955,6 +1961,29 @@
   "favorites": {
     "loadError": "暂时无法读取收藏，请刷新重试。",
     "saveError": "收藏未保存，请重试。"
+  },
+  "tagWriteback": {
+    "title": "写回音频标签",
+    "selected": "写回标签 · 已选 {{count}} 首",
+    "library": "写回全库标签",
+    "limit": "单次最多选择 500 首。",
+    "scope": "写回范围",
+    "album": "整张专辑 · {{album}}",
+    "note": "将当前文字资料写入「{{library}}」的托管副本。导入源保持不变。写回后无法撤销。",
+    "include_cover": "嵌入当前封面",
+    "include_lyrics": "嵌入当前歌词",
+    "compilation": "合辑标记",
+    "preview": "预览写回",
+    "checking": "正在核对标签…",
+    "confirm": "确认写回 {{count}} 首",
+    "progress": "标签写回进度",
+    "total": "总计",
+    "changed": "待写回",
+    "written": "已写回",
+    "unchanged": "未变化",
+    "unsupported": "不支持",
+    "conflict": "冲突",
+    "failed": "失败"
   },
   "reorganize": {
     "title": "按元数据重排文件",
@@ -2459,8 +2488,6 @@
   },
   "librarySources": {
     "viewImportProgress": "查看进度",
-    "loadingImportProgress": "正在读取导入进度…",
-    "importProgressUnavailable": "暂时无法读取导入进度。",
     "importProgressTitle": "导入进度",
     "albumItem": "专辑 {{albumId}}",
     "audioFilesWithSubdirs": "{{count}} 个音频文件（含子目录）",
@@ -2875,6 +2902,8 @@
     "importSource": "导入源",
     "jobActiveNotice": "曲库任务正在排队或执行，可在任务记录中查看进展。",
     "jobIncomplete": "执行未完成，请检查服务端日志后重新提交。",
+    "jobProgress": "任务进度",
+    "jobProgressUnavailable": "暂时无法读取任务进度。",
     "jobQueuedNote": "等待服务端开始处理。",
     "jobTimes": "开始 {{start}} · 结束 {{end}}",
     "jobWaitingForLibrary": "等待其他曲库操作结束",
@@ -2931,7 +2960,6 @@
     "statusSchemaVersion": "数据库版本",
     "statusSecureCookie": "安全 Cookie",
     "statusServerAddress": "服务端地址",
-    "statusTagWriteback": "媒体标签写回",
     "statusVersion": "版本",
     "tabAccess": "访问设置",
     "tabBookLibraries": "书库与存储",

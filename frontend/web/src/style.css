@@ -3903,6 +3903,15 @@ textarea {
   min-width: 0;
   gap: 10px;
 }
+.manage-track-list .management-checkbox {
+  justify-content: center;
+  min-inline-size: var(--control-sm);
+  min-block-size: var(--control-sm);
+  margin: 0;
+}
+.manage-track-list .management-checkbox + div {
+  flex: 1;
+}
 .manage-track-list strong {
   font-size: var(--text-md);
   font-weight: 500;

@@ -151,6 +151,10 @@ test('单曲重绑和批量迁移共用预览，确认后保留原曲目', async
       headers: scoped,
     });
     expect(loaded.ok()).toBe(true);
+    await manageTab(page, '歌曲信息');
+    await chooseOption(page.getByRole('combobox', { name: '选择音乐库' }), library.id);
+    await expect(page.getByRole('button', { name: `编辑 ${title}` })).toBeVisible();
+    await expect(page.getByRole('button', { name: '写回全库标签' })).toHaveCount(0);
   } finally {
     try {
       if (libraryId) {
