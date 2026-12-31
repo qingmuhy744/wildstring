@@ -1236,12 +1236,9 @@ test('应用在线候选保留未提交的手工简介和关闭确认', async ({
     });
     await expect(form.locator('input[name=title]')).toHaveValue('在线候选书名');
     await expect(description).toHaveValue('我的未提交简介');
-    const confirmation = page.waitForEvent('dialog');
-    const closing = form.getByRole('button', { name: '关闭', exact: true }).click();
-    const prompt = await confirmation;
-    expect(prompt.message()).toBe('放弃未保存的更改？');
-    await prompt.dismiss();
-    await closing;
+    await form.getByRole('button', { name: '关闭', exact: true }).click();
+    expect(await answerConfirmation(page, '取消')).toBe('放弃未保存的更改？');
+    await expect(description).toHaveValue('我的未提交简介');
     await form.getByRole('button', { name: '保存', exact: true }).click();
     await expect
       .poll(async () => (await (await page.request.get(path)).json()).description)
