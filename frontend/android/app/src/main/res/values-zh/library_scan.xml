@@ -1,0 +1,11 @@
+<resources>
+    <string name="library_scan_music">扫描音乐库「%1$s」</string>
+    <string name="library_scan_books">扫描书库「%1$s」</string>
+    <string name="library_scanning">正在扫描「%1$s」…</string>
+    <string name="library_scan_done">「%1$s」扫描完成。</string>
+    <string name="library_scan_partial">「%1$s」扫描完成，部分项目失败。请在网页版查看扫描记录。</string>
+    <string name="library_scan_failed">「%1$s」扫描失败，请在网页版查看扫描记录。</string>
+    <string name="library_scan_busy">「%1$s」有任务正在运行，请稍后再试。</string>
+    <string name="library_scan_denied">无法扫描「%1$s」，请联系库管理员确认权限。</string>
+    <string name="library_scan_summary">「%1$s」新增 %2$d 本，更新 %3$d 本，失败 %4$d 项。</string>
+</resources>

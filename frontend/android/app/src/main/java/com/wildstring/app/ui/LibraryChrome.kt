@@ -68,7 +68,9 @@ import com.wildstring.app.ui.designsystem.ControlStrip
             BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) { Icon(Icons.Default.NotificationsNone, stringResource(R.string.notifications)) }
         } }
         personal?.let { ProfileButton(vm, it) }
-        if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
+        val scan = state.musicScanTarget()
+        if (scan != null) LibraryMoreMenu(vm, scan, onSettings = settings.takeIf { showSettings })
+        else if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
     }
     val barColors = TopAppBarDefaults.topAppBarColors(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,

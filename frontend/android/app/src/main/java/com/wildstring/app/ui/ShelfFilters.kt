@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.data.BookLibrary
+import com.wildstring.app.data.canScan
 import com.wildstring.app.data.BookSeriesGroup
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.extractSeriesOptions
@@ -29,6 +30,10 @@ import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.SegmentedControl
 import com.wildstring.app.ui.designsystem.ControlStrip
+
+// Even one local library needs an explicit selection before it can be scanned.
+internal val List<BookLibrary>.showLibraryFilter: Boolean
+    get() = size > 1 || singleOrNull()?.canScan == true
 
 internal data class ShelfFilters(
     val library: String? = null,
@@ -78,7 +83,7 @@ internal fun ShelfFilterBar(
 
     @Composable
     fun options(value: ShelfFilters, groups: List<BookSeriesGroup>, panel: Boolean, update: (ShelfFilters) -> Unit) {
-        if (libraries.size > 1) {
+        if (libraries.showLibraryFilter) {
             ShelfMenu(
                 R.string.books_filter_library, "books-library-filter", panel, value.library,
                 listOf(null to stringResource(R.string.books_all_libraries)) + libraries.map { it.id to it.name },
@@ -143,7 +148,7 @@ internal fun ShelfFilterBar(
             }
         }
         PhoneShelfBar(
-            mode, showFilters = !notes || libraries.size > 1 || active.isNotEmpty(),
+            mode, showFilters = !notes || libraries.showLibraryFilter || active.isNotEmpty(),
             active = active, onFilters = { draft = filters },
             clear = { onChange(if (notes) filters.withLibrary(null) else ShelfFilters(grouped = filters.grouped)) },
         )

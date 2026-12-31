@@ -194,7 +194,7 @@ private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 
 @Composable
 internal fun BookshelfScreen(
-    phoneMenu: @Composable () -> Unit,
+    libraryMenu: @Composable (LibraryScan?) -> Unit,
     foreground: Boolean,
     onAsk: ((AssistantEntry) -> Unit)? = null,
     vm: MusicViewModel,
@@ -473,7 +473,7 @@ internal fun BookshelfScreen(
             if (shelf.libraries != null && shelf.libraries != libraries) books = null
             shelf.libraries = libraries
             val visibleLibraries = libraries.filter { it.displayed }
-            if (visibleLibraries.size < 2 || visibleLibraries.none { it.id == filters.library }) {
+            if (visibleLibraries.none { it.id == filters.library } || !visibleLibraries.showLibraryFilter) {
                 filters = filters.withLibrary(null)
             }
         } catch (cause: CancellationException) {
@@ -586,7 +586,10 @@ internal fun BookshelfScreen(
     BrowseShell(header = {
         if (book == null) {
             if (searchVisible) PhoneShelfSearch(search, searchNotesMode, ::closeSearch, find)
-            else ShelfHeader(vm, search, searchNotesMode, find, { searchOpen = true }, onUpload, uploadEnabled, phoneMenu)
+            else ShelfHeader(vm, search, searchNotesMode, find, { searchOpen = true }, onUpload, uploadEnabled) {
+                val selected = bookLibraries.find { it.id == filters.library && it.canScan }
+                libraryMenu(selected?.let { LibraryScan(ScanKind.Books, it.id, it.name) })
+            }
         }
     }, controls = {
         if (book == null) {

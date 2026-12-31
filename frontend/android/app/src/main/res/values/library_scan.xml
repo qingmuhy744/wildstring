@@ -1,0 +1,11 @@
+<resources>
+    <string name="library_scan_music">Scan music library “%1$s”</string>
+    <string name="library_scan_books">Scan book library “%1$s”</string>
+    <string name="library_scanning">Scanning “%1$s”…</string>
+    <string name="library_scan_done">Finished scanning “%1$s”.</string>
+    <string name="library_scan_partial">Finished scanning “%1$s” with errors. Check the scan report on the web.</string>
+    <string name="library_scan_failed">Scan of “%1$s” failed. Check the scan report on the web.</string>
+    <string name="library_scan_busy">“%1$s” is busy. Try scanning again later.</string>
+    <string name="library_scan_denied">You can’t scan “%1$s”. Contact the library manager.</string>
+    <string name="library_scan_summary">%1$s · Added %2$d · Updated %3$d · Failed %4$d</string>
+</resources>

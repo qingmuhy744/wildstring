@@ -31,6 +31,9 @@ interface Api {
     @Multipart @POST("api/v1/manage/library/upload") suspend fun uploadMusic(
         @Query("library_id") libraryId: String, @Part file: okhttp3.MultipartBody.Part, @Tag owner: RequestOwner,
     ): JsonObject
+    @POST("api/v1/manage/library/scan") suspend fun scanMusicLibrary(
+        @Header("X-Wildstring-Library") id: String, @Tag owner: RequestOwner,
+    ): retrofit2.Response<JsonObject>
     @GET("api/v1/missing-tracks") suspend fun missingTracks(
         @Query("playlist_id") playlistId: String?, @Query("offset") offset: Int, @Tag owner: RequestOwner,
     ): Page<MissingTrack>
@@ -115,6 +118,9 @@ interface Api {
     @POST("api/v1/listening") suspend fun listening(@Body body: ListeningRequest, @Tag owner: RequestOwner? = null): ResponseBody
     @GET("api/v1/books") suspend fun books(@Query("library_id") libraryId: String? = null, @Query("limit") limit: Int = 100, @Query("offset") offset: Int = 0, @Query("series_name") seriesName: String? = null, @Query("q") query: String? = null): BookItems<BookSummary>
     @GET("api/v1/book-libraries") suspend fun bookLibraries(): BookItems<BookLibrary>
+    @POST("api/v1/book-libraries/{id}/scan") suspend fun scanBookLibrary(
+        @Path("id") id: String, @Tag owner: RequestOwner,
+    ): retrofit2.Response<JsonObject>
     @GET("api/v1/books/{id}") suspend fun book(@Path("id") id: String): BookSummary
     @GET("api/v1/books/metadata/sources") suspend fun bookMetadataSources(): BookItems<BookMetadataSource>
     @GET("api/v1/books/{id}/metadata/search") suspend fun searchBookMetadata(

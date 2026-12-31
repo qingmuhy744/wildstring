@@ -96,7 +96,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         // The music view must not narrow an existing queue, a personal playlist or another media type.
         val path = request.url.encodedPath.substringAfter("/api/v1/")
         val scoped = path == "tracks" || path.substringBefore('/') in setOf("albums", "artists", "browse-index")
-        val response = chain.proceed(if (scoped && selection != null && request.header("X-Wildstring-Library") == null) {
+        // Both scan endpoints wait for the final report, even for a full library.
+        val scan = path == "manage/library/scan" || (path.startsWith("book-libraries/") && path.endsWith("/scan"))
+        val sender = if (scan) chain.withReadTimeout(1, java.util.concurrent.TimeUnit.HOURS) else chain
+        val response = sender.proceed(if (scoped && selection != null && request.header("X-Wildstring-Library") == null) {
             request.newBuilder().header("X-Wildstring-Library", selection).build()
         } else request)
         if (owner == session.cacheScope()) response.header("X-Wildstring-Library-Access")?.let { fingerprint ->

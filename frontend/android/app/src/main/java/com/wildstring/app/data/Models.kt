@@ -316,6 +316,7 @@ data class MusicLibrary(val id: String, val name: String, val enabled: Boolean =
     val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null,
     val role: LibraryRole? = null, val displayed: Boolean = false,
     @SerializedName("require_confirmation") val requireConfirmation: Boolean = false,
+    @SerializedName("storage_backend") val storageBackend: String? = null,
 )
 data class AccountList(val items: List<Account>)
 data class PodcastFollow(val followed: Boolean)
