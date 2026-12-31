@@ -98,8 +98,8 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
         { items: rows.map((item) => item.track), offset: 0, total },
         id ? selected : undefined,
         c,
-        async (signal) => {
-          const items = await readMusicWindow(total, selected, (cursor, limit) =>
+        async (offset, count, signal) => {
+          const items = await readMusicWindow(total, offset, count, (cursor, limit) =>
             api<RankingPage>(`/recommendations/rankings?${query}&limit=${limit}&offset=${cursor}`, {
               signal,
             }),

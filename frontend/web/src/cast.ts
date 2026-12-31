@@ -186,7 +186,6 @@ type QueueCursor = {
   index: number;
   entryIds?: number[];
   windowStart?: number;
-  partial?: boolean;
 };
 type Handoff = QueueCursor & { positionMs: number };
 type UncommittedCastPlayback = {
@@ -359,6 +358,8 @@ export function useCast(userId: string, player: Player) {
 
   const publishQueue = useCallback((queue: QueueCursor | null) => {
     queueRef.current = queue;
+    const entry = queue?.entryIds?.[queue.index];
+    if (entry !== undefined) playerRef.current.followCastMusic(entry);
     setRemoteQueue(queue);
   }, []);
 
@@ -689,12 +690,13 @@ export function useCast(userId: string, player: Player) {
               : undefined;
             void playerRef.current.advanceCastMixedEpisode(live.tracks, nextIndex, entries);
           } else if (
-            sent?.partial &&
+            sent &&
+            (nextTrack || playerRef.current.fillingQueue) &&
             sent.index === sent.tracks.length - 1 &&
             sent.entryIds?.[sent.index] === live.entryIds?.[live.index]
           ) {
-            // The bridge only received the loaded prefix. Do not restart the
-            // speaker when the rest arrives. Continue on its confirmed EOF.
+            // The bridge still owns the window we sent. Keep it playing until
+            // confirmed EOF, then continue from the matching live entry.
             musicEndHandled.current = true;
             void stepRemote(1, true);
           }
@@ -733,6 +735,7 @@ export function useCast(userId: string, player: Player) {
     );
   }, [
     activeQueueTrackId,
+    player.fillingQueue,
     activeState,
     activeDevice,
     awaitingConfirmation,
@@ -870,7 +873,7 @@ export function useCast(userId: string, player: Player) {
         (isCurrent ? isCurrent() : true) &&
         (musicIntent === null || playerRef.current.isPodcastIntentCurrent(musicIntent));
       if (!isPhase1Valid()) return false;
-      let activeQueue = playerRef.current.fillingQueue ? { ...queue, partial: true } : queue;
+      let activeQueue = queue;
       if (reconcileAutoAdvance) {
         const live = reconcileAutoAdvance();
         if (!live.valid) return await live.retry();
@@ -1318,6 +1321,16 @@ export function useCast(userId: string, player: Player) {
                   reconcileAutoAdvance,
                   onDispatchClaimed,
                 ),
+              musicPosition: (entryId) => {
+                const sent = queueRef.current;
+                const state = snapshotRef.current.states[device.target_id];
+                if (
+                  sent &&
+                  sent.entryIds?.[sent.index] === entryId &&
+                  state?.track_id === sent.tracks[sent.index]?.id
+                )
+                  return positionSeconds(state, state.state === 'playing');
+              },
               takeOver: (session) => {
                 if (episode.current) episode.current.session = session;
               },

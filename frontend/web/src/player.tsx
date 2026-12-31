@@ -56,7 +56,7 @@ import {
 import type { PodcastProgressPrompt } from './podcast-progress-dialog';
 import {
   modeNames,
-  musicWindow,
+  collectionWindow,
   sameQueueOrder,
   readPlayback,
   savePlayback,
@@ -106,8 +106,30 @@ import {
 
 let nextQueueEntryId = 0;
 
-function createQueueEntries(tracks: Track[]) {
-  return tracks.map((track) => ({ id: ++nextQueueEntryId, track }));
+type QueueEntry = { id: number; track: Track; sourceIndex?: number; search?: boolean };
+type MusicCollection = {
+  total: number;
+  offset: number;
+  end: number;
+  read: (offset: number, count: number, signal: AbortSignal) => Promise<Track[]>;
+};
+
+function createQueueEntries(tracks: Track[], offset?: number): QueueEntry[] {
+  return tracks.map((track, index) => ({
+    id: ++nextQueueEntryId,
+    track,
+    sourceIndex: offset === undefined ? undefined : offset + index,
+  }));
+}
+
+function musicEntries(tracks: Track[], offset: number) {
+  return createQueueEntries(tracks, offset).filter(({ track }) => !trackUnavailableReason(track));
+}
+
+function heartAfterCollection(total: number, end: number) {
+  return total > MUSIC_QUEUE_LIMIT && end === total
+    ? { library: selectedLibrary(), recommended: false }
+    : null;
 }
 
 export type PodcastStartIntent =
@@ -127,7 +149,7 @@ export interface StartOptions {
   intent?: PodcastStartIntent;
   fallbackSeconds?: number;
   podcastLine?: 'show' | 'queue';
-  queueEntries?: { id: number; track: Track }[];
+  queueEntries?: QueueEntry[];
   skipCompleted?: boolean;
   onAutoAdvanceCompleted?: () => Promise<boolean>;
   resolveAutoAdvance?: () => AutoAdvanceResolution;
@@ -141,7 +163,13 @@ export function usePlayer(userId: string) {
   const [activeBookId, setActiveBookId] = useState(saved?.bookId ?? null);
   const [heart, setHeart] = useState<HeartBatch | null>(saved?.heart ?? null);
   const heartRequest = useRef<AbortController | null>(null);
-  const collectionRequest = useRef<AbortController | null>(null);
+  const collection = useRef<MusicCollection | null>(null);
+  const collectionRequest = useRef<{
+    controller: AbortController;
+    offset: number;
+    end: number;
+  } | null>(null);
+  const [collectionError, setCollectionError] = useState('');
   const [fillingQueue, setFillingQueue] = useState(false);
   const deferredStep = useRef<{
     direction: number;
@@ -149,7 +177,9 @@ export function usePlayer(userId: string) {
     remote?: () => void;
   } | null>(null);
   function cancelCollection() {
-    collectionRequest.current?.abort();
+    collection.current = null;
+    collectionRequest.current?.controller.abort();
+    setCollectionError('');
     collectionRequest.current = null;
     deferredStep.current = null;
     setFillingQueue(false);
@@ -180,21 +210,35 @@ export function usePlayer(userId: string) {
   const shuffleBag = useRef<number[]>([]);
   const audio = useRef<HTMLAudioElement>(null);
   const tracker = useRef(new ListeningTracker(userId));
-  const [queueEntries, setQueueEntriesState] = useState(() =>
-    createQueueEntries(saved?.tracks ?? []),
-  );
+  const [queueEntries, setQueueEntriesState] = useState(() => {
+    const entries = createQueueEntries(saved?.tracks ?? []);
+    entries.forEach((entry, i) => {
+      if (saved?.automatic?.includes(i)) entry.sourceIndex = i;
+    });
+    return entries;
+  });
   const queue = useMemo(() => queueEntries.map((entry) => entry.track), [queueEntries]);
   const [index, setIndexState] = useState(saved?.index ?? -1);
   const accessQueue = useRef({ queue, index, queueEntries });
   accessQueue.current = { queue, index, queueEntries };
   const setQueueEntries = (
     next: typeof queueEntries | ((items: typeof queueEntries) => typeof queueEntries),
+    extending = false,
   ) => {
     const previous = accessQueue.current.queueEntries;
     const resolved = typeof next === 'function' ? next(previous) : next;
     // Moving the cursor or refreshing metadata keeps entry IDs. Editing or replacing
     // the queue takes ownership away from the outstanding collection read.
-    if (collectionRequest.current && !sameQueueOrder(previous, resolved)) cancelCollection();
+    if (previous !== resolved && !sameQueueOrder(previous, resolved)) {
+      if (!extending) cancelCollection();
+      // A rolling window changes relative indices but does not replace the surviving entries.
+      const remap = (indices: number[]) =>
+        indices
+          .map((i) => resolved.findIndex((entry) => entry.id === previous[i]?.id))
+          .filter((i) => i >= 0);
+      shuffleHistory.current = remap(shuffleHistory.current);
+      shuffleBag.current = remap(shuffleBag.current);
+    }
     accessQueue.current = {
       ...accessQueue.current,
       queueEntries: resolved,
@@ -290,6 +334,7 @@ export function usePlayer(userId: string) {
       onDispatchClaimed?: (dispatchEpoch: number) => void,
     ) => Promise<boolean>;
     pause: () => void;
+    musicPosition: (entryId: number) => number | undefined;
     takeOver: (session: string) => void;
     reconcilePendingPlayback: () => Promise<void>;
   } | null>(null);
@@ -617,10 +662,13 @@ export function usePlayer(userId: string) {
         ...settings,
         heart: current?.podcast_id ? null : heart,
         tracks: entries.map((entry) => entry.track),
+        automatic: entries.flatMap((entry, i) => (entry.sourceIndex === undefined ? [] : [i])),
         index: Math.max(0, entries.indexOf(queueEntries[index])),
-        position: audio.current?.currentTime
-          ? offset.current + audio.current.currentTime
-          : position.read(),
+        position:
+          castOutput.current?.musicPosition(queueEntries[index]?.id) ??
+          (audio.current?.currentTime
+            ? offset.current + audio.current.currentTime
+            : position.read()),
       });
   };
   useEffect(() => {
@@ -710,7 +758,7 @@ export function usePlayer(userId: string) {
   useEffect(() => {
     shuffleHistory.current = [];
     shuffleBag.current = [];
-  }, [mode, queue]);
+  }, [mode]);
 
   useEffect(() => {
     const element = audio.current;
@@ -863,14 +911,52 @@ export function usePlayer(userId: string) {
     }
   }
 
+  function startMusicEntries(entries: QueueEntry[], index: number, batch: HeartBatch | null) {
+    const tracks = entries.map(({ track }) => track);
+    start(tracks, index, 0, true, false, false, batch, { queueEntries: entries });
+  }
+
+  // Update just the edges. The active entry, its audio and manual inserts
+  // survive even when the cursor moved while the page was in flight.
+  function mergeWindow(source: MusicCollection, offset: number, tracks: Track[]) {
+    const active = accessQueue.current;
+    const current = active.queueEntries[active.index];
+    const end = offset + tracks.length;
+    const middle = active.queueEntries.filter(
+      ({ sourceIndex }) =>
+        sourceIndex === undefined || (sourceIndex >= offset && sourceIndex < end),
+    );
+    if (!middle.includes(current)) return;
+    if (
+      middle.some(
+        ({ sourceIndex, track }) =>
+          sourceIndex !== undefined && tracks[sourceIndex - offset]?.id !== track.id,
+      )
+    )
+      throw new Error(i18n.t('playbackState.collectionOrderChanged'));
+    const before = tracks.slice(0, Math.max(0, source.offset - offset));
+    const after = tracks.slice(source.end - offset);
+    const entries = [
+      ...musicEntries(before, offset),
+      ...middle,
+      ...musicEntries(after, source.end),
+    ];
+    source.offset = offset;
+    source.end = end;
+    setQueueEntries(entries, true);
+    setIndex(entries.indexOf(current));
+    setHeart(heartAfterCollection(source.total, end));
+    return entries.length;
+  }
+
   async function startCollection(
     page: { items: Track[]; offset: number; total: number },
     selected: number | undefined,
     controller: AbortController,
-    read: (signal: AbortSignal) => Promise<Track[]>,
+    read: MusicCollection['read'],
   ) {
     const { total } = page;
-    const { offset, count } = musicWindow(total, selected ?? 0);
+    const { offset, count } = collectionWindow(total, selected ?? 0);
     const from = Math.max(offset, page.offset);
     const visible = page.items.slice(from - page.offset, Math.max(0, offset + count - page.offset));
     const target = selected === undefined ? undefined : visible[selected - from];
@@ -881,50 +967,94 @@ export function usePlayer(userId: string) {
       throw new Error(
         i18n.t('library.trackUnavailable', { title: target.title, reason: unavailable }),
       );
-    const playable = (track: Track) => !trackUnavailableReason(track);
-    const initial = visible.filter(playable);
-    const batch =
-      total > MUSIC_QUEUE_LIMIT ? { library: selectedLibrary(), recommended: false } : null;
+    const initial = musicEntries(visible, from);
     const immediate = initial.length > 0 && (!!target || from === offset);
+    const source = { total, read, offset: from, end: from + visible.length };
+    const batch = heartAfterCollection(total, offset + count);
     cancelCollection();
     if (immediate) {
-      const index = target ? initial.indexOf(target) : 0;
-      start(initial, index, 0, true, false, false, batch);
+      const index = target ? initial.findIndex(({ track }) => track === target) : 0;
+      startMusicEntries(initial, index, visible.length === count ? batch : null);
+      if (total > MUSIC_QUEUE_LIMIT) collection.current = source;
       if (visible.length === count) return initial.length;
     } else if (visible.length === count) throw new Error(i18n.t('library.noPlayableTracks'));
 
     // Once the music has started the player owns the read, even if we browse away.
     const request = immediate ? new AbortController() : controller;
-    collectionRequest.current = request;
+    collectionRequest.current = { controller: request, offset, end: offset + count };
     setFillingQueue(immediate);
     try {
-      const tracks = await read(request.signal);
+      const tracks = await read(offset, count, request.signal);
       if (request.signal.aborted) return;
-      if (!immediate) {
-        const queue = tracks.filter(playable);
-        if (!queue.length) throw new Error(i18n.t('library.noPlayableTracks'));
-        collectionRequest.current = null;
-        start(queue, 0, 0, true, false, false, batch);
-        return queue.length;
-      }
-      const prefix = from - offset;
-      if (visible.some((track, i) => tracks[prefix + i]?.id !== track.id))
-        throw new Error(i18n.t('playbackState.collectionOrderChanged'));
-      const before = createQueueEntries(tracks.slice(0, prefix).filter(playable));
-      const after = createQueueEntries(tracks.slice(prefix + visible.length).filter(playable));
-      const active = accessQueue.current;
-      const entries = [...before, ...active.queueEntries, ...after];
+      if (immediate) return mergeWindow(source, offset, tracks);
+      const entries = musicEntries(tracks, offset);
+      if (!entries.length) throw new Error(i18n.t('library.noPlayableTracks'));
       collectionRequest.current = null;
-      setQueueEntries(entries);
-      setIndex(before.length + active.index);
+      startMusicEntries(entries, 0, batch);
+      if (total > MUSIC_QUEUE_LIMIT)
+        collection.current = { total, read, offset, end: offset + count };
       return entries.length;
     } catch (error) {
-      if (!request.signal.aborted) throw error;
+      if (!request.signal.aborted) {
+        deferredStep.current = null;
+        throw error;
+      }
     } finally {
-      if (collectionRequest.current === request) collectionRequest.current = null;
+      if (collectionRequest.current?.controller === request) collectionRequest.current = null;
       if (!request.signal.aborted) setFillingQueue(false);
     }
   }
+
+  function fillMusicWindow() {
+    const source = collection.current;
+    const { queueEntries, index } = accessQueue.current;
+    if (!source) return;
+    setCollectionError('');
+    // An insert after the last loaded song still needs the following source page.
+    const selected =
+      queueEntries[index]?.sourceIndex ??
+      queueEntries
+        .slice(0, index)
+        .reverse()
+        .find((entry) => entry.sourceIndex !== undefined)?.sourceIndex;
+    if (selected === undefined) return;
+    const pending = collectionRequest.current;
+    if (pending) {
+      if (selected >= pending.offset && selected < pending.end) return;
+      // The user jumped past the pending window. A reverse step must not wait on it.
+      pending.controller.abort();
+      collectionRequest.current = null;
+      setFillingQueue(false);
+    }
+    const capacity =
+      MUSIC_QUEUE_LIMIT - queueEntries.filter((entry) => entry.sourceIndex === undefined).length;
+    const edge = Math.min(10, Math.floor(capacity / 4) - 1);
+    const backwards = selected - source.offset <= edge && source.offset > 0;
+    if (!backwards && (source.end === source.total || source.end - selected - 1 > edge)) return;
+    const { offset, count } = collectionWindow(source.total, selected, backwards, capacity);
+    const request = new AbortController();
+    collectionRequest.current = { controller: request, offset, end: offset + count };
+    setFillingQueue(true);
+    void source
+      .read(offset, count, request.signal)
+      .then((tracks) => {
+        if (!request.signal.aborted) mergeWindow(source, offset, tracks);
+      })
+      .catch((reason) => {
+        if (!request.signal.aborted) {
+          deferredStep.current = null;
+          setCollectionError(
+            reason instanceof Error ? reason.message : i18n.t('library.fullCollectionFailed'),
+          );
+        }
+      })
+      .finally(() => {
+        if (collectionRequest.current?.controller !== request) return;
+        collectionRequest.current = null;
+        setFillingQueue(false);
+      });
+  }
+  useEffect(fillMusicWindow, [index, queueEntries]);
 
   function start(
     tracks: Track[],
@@ -939,6 +1069,7 @@ export function usePlayer(userId: string) {
     const element = audio.current;
     const track = tracks[target];
     if (!element || !track) return;
+    let localCollection: MusicCollection | undefined;
     let entries = options?.queueEntries ?? (tracks === queue ? queueEntries : undefined);
     const unavailable = trackUnavailableReason(track);
     if (unavailable) {
@@ -955,10 +1086,19 @@ export function usePlayer(userId: string) {
       !track.podcast_id &&
       !tracks.some((item) => item.podcast_id)
     ) {
-      tracks = tracks.slice(target, target + MUSIC_QUEUE_LIMIT);
-      entries = entries?.slice(target, target + MUSIC_QUEUE_LIMIT);
-      target = 0;
-      batch = { library: selectedLibrary(), recommended: false };
+      const items = tracks;
+      const total = items.length;
+      const { offset, count } = collectionWindow(total, target);
+      tracks = items.slice(offset, offset + count);
+      entries = createQueueEntries(tracks, offset);
+      target -= offset;
+      batch = heartAfterCollection(total, offset + count);
+      localCollection = {
+        total,
+        offset,
+        end: offset + count,
+        read: async (from, size) => items.slice(from, from + size),
+      };
     }
     if (tracks.some((item) => trackUnavailableReason(item))) {
       target = tracks.slice(0, target).filter((item) => !trackUnavailableReason(item)).length;
@@ -988,8 +1128,8 @@ export function usePlayer(userId: string) {
       if (!casting) tracker.current.start(commitTrack, element);
       if (!automatic && tracks !== queue) dismissedEpisodes.current.clear();
       setHeart(commitTrack.podcast_id ? null : batch);
-      if (batch && tracks !== queue) setMode('sequential');
       setQueueEntries(commitEntries);
+      if (localCollection) collection.current = localCollection;
       setIndex(commitTarget);
     };
     const id = episodeId(track.id);
@@ -1749,7 +1889,7 @@ export function usePlayer(userId: string) {
     deferredStep.current = null;
     if (remote) remote();
     else step(direction, automatic);
-  }, [fillingQueue]);
+  }, [fillingQueue, queueEntries]);
 
   function musicStep(
     tracks: Track[],
@@ -1758,9 +1898,16 @@ export function usePlayer(userId: string) {
     automatic: boolean,
     remote?: () => void,
   ) {
-    if (automatic && mode === 'repeat_one') return index;
     const target = index + direction;
-    if (fillingQueue && (mode === 'shuffle' || target >= tracks.length || target < 0)) {
+    const search = accessQueue.current.queueEntries[index]?.search;
+    if (search && tracks[target]) return target;
+    if (!search && automatic && mode === 'repeat_one') return index;
+    const outside = target >= tracks.length || target < 0;
+    if (outside && collectionError) fillMusicWindow();
+    if (
+      (fillingQueue || (collectionError && collectionRequest.current)) &&
+      (mode === 'shuffle' || outside)
+    ) {
       // A partial tail is not the end of the list. Resolve the step in the live mode.
       deferredStep.current = { direction, automatic, remote };
       return;
@@ -2113,7 +2260,7 @@ export function usePlayer(userId: string) {
     if (podcastLine.current === 'queue') applyAudible(remoteQueue.current.items, resolved);
   }
 
-  function addToQueue(tracks: Track[], next = false) {
+  function addToQueue(tracks: Track[], next = false, playNow = false) {
     heartRequest.current?.abort();
     tracks = tracks.filter((track) => !trackUnavailableReason(track));
     if (!tracks.length) {
@@ -2124,21 +2271,50 @@ export function usePlayer(userId: string) {
       void queuePodcast(tracks, next);
       return true;
     }
-    if (queue.length + tracks.length > MUSIC_QUEUE_LIMIT) {
-      setError(i18n.t('playerPage.queueLimitMessage', { limit: MUSIC_QUEUE_LIMIT }));
-      return false;
+    const { queueEntries: live, index } = accessQueue.current;
+    const active = live[index];
+    const overflow = live.length + tracks.length - MUSIC_QUEUE_LIMIT;
+    let kept = live;
+    const source = collection.current;
+    if (overflow > 0) {
+      const candidates = live.flatMap((entry, i) =>
+        entry !== active && entry.sourceIndex !== undefined ? [i] : [],
+      );
+      if (overflow > candidates.length) {
+        setError(i18n.t('playerPage.queueLimitMessage', { limit: MUSIC_QUEUE_LIMIT }));
+        return false;
+      }
+      candidates.sort((a, b) => Math.abs(b - index) - Math.abs(a - index) || b - a);
+      const removed = new Set(candidates.slice(0, overflow));
+      kept = live.filter((entry, i) => {
+        if (!removed.has(i)) return true;
+        if (source) {
+          if (i < index) source.offset = Math.max(source.offset, entry.sourceIndex! + 1);
+          else source.end = Math.min(source.end, entry.sourceIndex!);
+        }
+        return false;
+      });
     }
-    if (index < 0 && next && !tracks.every((track) => track.podcast_id)) {
-      start(tracks, 0);
-      return true;
-    }
+    const currentIndex = kept.indexOf(active);
+    const at = next ? currentIndex + 1 : kept.length;
     const inserted = createQueueEntries(tracks);
-    setQueueEntries((items) => {
-      if (items.length + inserted.length > MUSIC_QUEUE_LIMIT) return items;
-      const at = next ? accessQueue.current.index + 1 : items.length;
-      return [...items.slice(0, at), ...inserted, ...items.slice(at)];
-    });
+    if (playNow) inserted[0].search = true;
+    const entries = [...kept.slice(0, at), ...inserted, ...kept.slice(at)];
+    const batch = source ? heartAfterCollection(source.total, source.end) : heart;
+    if (playNow || (index < 0 && next)) {
+      startMusicEntries(entries, at, batch);
+    } else {
+      setQueueEntries(entries);
+      setIndex(currentIndex);
+      setHeart(batch);
+    }
+    collection.current = source;
     return true;
+  }
+
+  function playSearch(track: Track) {
+    if (!current || activeBookId || queue.some((item) => item.podcast_id)) return start([track], 0);
+    addToQueue([track], true, true);
   }
 
   function seek(value: number, released = false) {
@@ -2374,6 +2550,14 @@ export function usePlayer(userId: string) {
         }
       }
     },
+    followCastMusic(entryId: number) {
+      const live = accessQueue.current;
+      const next = live.queueEntries.findIndex((item) => item.id === entryId);
+      if (next >= 0 && next !== live.index && !live.queue.some((track) => track.podcast_id)) {
+        deferredStep.current = null;
+        setIndex(next);
+      }
+    },
     leaveCastPodcast() {
       castingEpisode.current = false;
       podcastProgress.current?.leave();
@@ -2457,7 +2641,7 @@ export function usePlayer(userId: string) {
     position,
     duration,
     volume,
-    error,
+    error: error || collectionError,
     buffering,
     quality,
     playbackRate,
@@ -2540,7 +2724,7 @@ export function usePlayer(userId: string) {
     changeQuality,
     setPlaybackRate,
     plan,
-    mode,
+    mode: current?.podcast_id ? ('sequential' as const) : mode,
     setMode: (value: PlaybackMode) => {
       heartRequest.current?.abort();
       setMode(value);
@@ -2568,10 +2752,15 @@ export function usePlayer(userId: string) {
         ? `AAC ${plan.output.bitrate_kbps} kbps`
         : i18n.t('playerPage.playbackDirect'),
     start,
-    retryPlayback: () => (permissionBlocked.current ? toggle() : start(queue, index)),
+    retryPlayback: () => {
+      if (permissionBlocked.current) toggle();
+      else if (collectionError && !error) fillMusicWindow();
+      else start(queue, index);
+    },
     heart,
     startCollection,
     fillingQueue,
+    canRetryWindow: !!collectionError,
     musicStep,
     stopAfterCurrent,
     playPodcastEpisode,
@@ -2738,6 +2927,7 @@ export function usePlayer(userId: string) {
     toggleMute: () => setVolume(volumeRef.current === 0 ? beforeMute.current : 0),
     refreshTrack,
     addToQueue,
+    playSearch,
     playNext: (track: Track) => addToQueue([track], true),
     move: (from: number, to: number) => {
       heartRequest.current?.abort();
@@ -3631,11 +3821,14 @@ export function PlaybackControls({
   const effectiveBuffering = casting
     ? remoteState?.state === 'buffering' || !!cast?.busy
     : player.buffering;
+  const atQueueStart =
+    index <= 0 &&
+    (podcast || (player.mode === 'sequential' && !player.fillingQueue && !player.canRetryWindow));
   const atQueueEnd =
     index >= queue.length - 1 &&
     (podcast
       ? !podcastAutoContinues(player.podcastPreference) || player.podcastPreview.length === 0
-      : player.mode === 'sequential' && !player.fillingQueue);
+      : player.mode === 'sequential' && !player.fillingQueue && !player.canRetryWindow);
   return (
     <div className="transport">
       <div className={`transport-buttons ${podcast ? 'podcast-transport' : ''}`}>
@@ -3669,15 +3862,11 @@ export function PlaybackControls({
         <button
           className="icon-button transport-track-button"
           onClick={() => (casting ? void cast.stepRemote(-1) : player.step(-1))}
-          disabled={
-            casting
-              ? !cast.activeDevice || !current
-              : !current || (index <= 0 && (podcast || player.mode === 'sequential'))
-          }
+          disabled={casting ? !cast.activeDevice || !current : !current || atQueueStart}
           title={
             !current
               ? t('playerPage.selectMedia')
-              : !casting && index <= 0 && (podcast || player.mode === 'sequential')
+              : !casting && atQueueStart
                 ? t('playerPage.queueStart')
                 : undefined
           }
