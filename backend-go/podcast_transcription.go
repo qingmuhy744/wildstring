@@ -321,21 +321,25 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
 	}
 	var state object
 	err = s.db.QueryRow(ctx, `WITH last_job AS (
- SELECT id,episode_id,job_type,status,stage,hotwords_json,CASE WHEN $4 THEN worker_name END AS worker_name,progress_chunk,total_chunks,elapsed_sec,error_code,
+ SELECT id,episode_id,batch_id,job_type,status,stage,hotwords_json,CASE WHEN $4 THEN worker_name END AS worker_name,progress_chunk,total_chunks,elapsed_sec,error_code,
  CASE WHEN $4 THEN error_detail END AS error_detail,retryable,attempt_count,created_at,updated_at,started_at,completed_at
  FROM compute_jobs WHERE episode_id=$1 ORDER BY created_at DESC LIMIT 1),
  nodes AS (SELECT count(*) AS configured,count(*) FILTER (WHERE last_seen_at>=now()-interval '120 seconds') AS online
  FROM transcription_workers WHERE revoked_at IS NULL AND protocol_version=1 AND (last_seen_at IS NULL OR capabilities_json->'job_types' ? 'transcribe'))
- SELECT jsonb_build_object('episode_id',$1::text,'can_edit',$2::boolean,'transcript_version',t.transcript_version,'can_transcribe',a.manager,'transcription_available',n.configured>0,'transcription_online',n.online>0,
- 'job',to_jsonb(j)-'hotwords_json','hotwords',CASE WHEN a.manager THEN j.hotwords_json END,
+ SELECT jsonb_build_object('episode_id',$1::text,'can_edit',$2::boolean,'transcript_version',t.transcript_version,'can_transcribe',a.allowed,'transcription_available',n.configured>0,'transcription_online',n.online>0,
+ 'job',to_jsonb(j)-'hotwords_json'-'batch_id','hotwords',CASE WHEN a.allowed THEN j.hotwords_json END,
  'status',CASE WHEN j.status IN ('queued','running') THEN j.status WHEN t.status='ready' THEN 'ready' WHEN j.status='failed' THEN 'failed' ELSE 'none' END,
  'transcript',CASE WHEN t.status='ready' THEN jsonb_build_object('transcript_version',t.transcript_version,'transcription_model',t.transcription_model,'embedding_model',t.embedding_model,'audio_source',t.audio_source,
  'updated_at',t.updated_at,'segments',p.items,'speaker_count',p.speakers,'segment_count',jsonb_array_length(p.items)) END)
  FROM nodes n LEFT JOIN last_job j ON true LEFT JOIN podcast_episode_transcripts t ON t.episode_id=$1
- CROSS JOIN (SELECT EXISTS(SELECT FROM podcast_edit_access g JOIN podcast_episodes e USING(show_id) WHERE e.id=$1 AND g.user_id=$3 AND g.role='manager') AS manager) a
- LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('text',v->>'text','start',v->'start','end',v->'end','speaker',speaker) ORDER BY idx) AS items,count(distinct speaker) AS speakers
+ CROSS JOIN LATERAL (SELECT $2 AND (j.status IS NULL OR j.status NOT IN ('queued','running')
+ OR (j.batch_id IS NULL AND j.job_type='transcribe')
+ OR EXISTS(SELECT FROM podcast_edit_access g JOIN podcast_episodes e USING(show_id) WHERE e.id=$1 AND g.user_id=$3 AND g.role='manager')) AS allowed) a
+ LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('text',v->>'text','start',v->'start','end',v->'end','speaker',speaker,'person_id',a.person_id) ORDER BY idx) AS items,count(distinct speaker) AS speakers
  FROM `+podcastTranscriptSegments+` AS lines(v,idx)
- CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>`+podcastSegmentSpeaker+`,v->>'speaker','说话人') AS speaker) names) p ON true`, id, editable, u.ID, u.Profile == "owner").Scan(&state)
+ CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>`+podcastSegmentSpeaker+`,v->>'speaker','说话人') AS speaker) names
+ LEFT JOIN podcast_episode_people a ON a.episode_id=t.episode_id AND a.speaker_id=`+podcastSegmentSpeaker+`
+ AND a.name=speaker AND `+confirmedPodcastSpeaker+`) p ON true`, id, editable, u.ID, u.Profile == "owner").Scan(&state)
 	if err != nil {
 		return err
 	}
@@ -352,7 +356,7 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
 
 func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request, u user) error {
 	epID := r.PathValue("episode_id")
-	if err := requirePodcastEpisodeRole(r.Context(), s.db, u, epID, true); err != nil {
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, epID); err != nil {
 		return err
 	}
 	var body struct {
@@ -374,6 +378,11 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 	}
 	if body.JobType != "transcribe" && body.JobType != "voiceprint_only" {
 		return failure(422, "invalid_job_type")
+	}
+	if body.JobType == "voiceprint_only" {
+		if err := requirePodcastEpisodeRole(r.Context(), s.db, u, epID, true); err != nil {
+			return err
+		}
 	}
 	if body.ContentMode != "podcast" && body.ContentMode != "audiobook" && body.ContentMode != "pingshu" {
 		return failure(422, "invalid_content_mode")
@@ -415,14 +424,20 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 }
 func (s *server) cancelEpisodeTranscribe(w http.ResponseWriter, r *http.Request, u user) error {
 	epID := r.PathValue("episode_id")
-	if err := requirePodcastEpisodeRole(r.Context(), s.db, u, epID, true); err != nil {
+	if err := requirePodcastEpisodeEditor(r.Context(), s.db, u, epID); err != nil {
 		return err
 	}
 	var jobID string
-	err := s.db.QueryRow(r.Context(), `UPDATE compute_jobs SET status='cancelled',stage='cancelled',version=version+1,lease_expires_at=NULL,updated_at=now(),completed_at=now() WHERE episode_id=$1 AND status IN ('queued','running') RETURNING id`, epID).Scan(&jobID)
+	err := s.db.QueryRow(r.Context(), `UPDATE compute_jobs SET status='cancelled',stage='cancelled',version=version+1,lease_expires_at=NULL,updated_at=now(),completed_at=now() WHERE episode_id=$1 AND status IN ('queued','running')
+ AND ((batch_id IS NULL AND job_type='transcribe') OR EXISTS (
+ SELECT FROM podcast_edit_access g JOIN podcast_episodes e USING(show_id) WHERE e.id=$1 AND g.user_id=$2 AND g.role='manager')) RETURNING id`, epID, u.ID).Scan(&jobID)
 	if err == nil {
 		s.publishTranscription(r.Context(), jobID, "")
-	} else if err != pgx.ErrNoRows {
+	} else if err == pgx.ErrNoRows {
+		if err := requirePodcastEpisodeRole(r.Context(), s.db, u, epID, true); err != nil {
+			return err
+		}
+	} else {
 		return err
 	}
 	return s.getEpisodeTranscript(w, r, u)

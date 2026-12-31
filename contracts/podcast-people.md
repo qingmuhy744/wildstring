@@ -8,7 +8,7 @@
 
 订阅和刷新时读取节目与单集的 `podcast:person` 和单集的 `content:encoded`。已有节目在下一次刷新前可直接使用已存的标题、简介与确认记录。Show Notes 按纯文本中的主播、嘉宾、关键词等标注行和《书名号》提取，沿用节点协议 V1 的 `hotwords`。规则在服务端本地执行，不调用语言模型、不自动改稿、不据此确认身份。`voiceprint_only` 不携带热词。
 
-播客库管理员在单集 `GET /episodes/{episode_id}/transcript` 的 `hotwords` 查看建议或任务已用词。可以生成或重试时，Web 允许逐行编辑与恢复建议。编辑后向 `POST /episodes/{episode_id}/transcribe` 提交 `replace_hotwords=true` 与完整数组，空数组可清空本次热词。默认合并，批量请求中的 `hotwords` 适用于各集。词表只随任务保存，排队后不随 RSS 或人物变动。其他成员的响应中 `hotwords` 为 `null`。
+有单集转写权限的库编辑者和管理员在单集 `GET /episodes/{episode_id}/transcript` 的 `hotwords` 查看建议或任务已用词。可以生成或重试时，Web 允许逐行编辑与恢复建议。编辑后向 `POST /episodes/{episode_id}/transcribe` 提交 `replace_hotwords=true` 与完整数组，空数组可清空本次热词。默认合并，批量请求中的 `hotwords` 适用于各集。词表只随任务保存，排队后不随 RSS 或人物变动。其他成员的响应中 `hotwords` 为 `null`。
 
 ## 跨集查找发言
 
@@ -17,6 +17,8 @@
 每次检索都通过当前账号显示的播客库与节目挂载关系核对授权。同一节目挂入多个库时只返回一次。取消显示、撤权或移除最后一个可见挂载后，相关结果随即消失。无可见匹配时返回空列表。只检索已就绪的稿件，优先使用校订稿。仅含人工确认或人工批量回填且仍与当前分组名称一致的关联，排除自动归名、同名未绑定的组和被单段覆盖为其他人的发言。
 
 响应包含 `items` 和 `has_more`，按单集发布日期倒序、单集 ID 和原稿顺序排列。每一项提供 `person_id`、`name`、`podcast_id`、`podcast_title`、`episode_id`、`episode_title`、从零开始的分段 `index`、以秒计的 `start` 和 `end`、`text`。Web「节目人物」可从人物行选定 ID 或直接按姓名查找。无编辑权限的成员在节目详情使用「查找发言」，只按姓名检索，不加载管理目录或声纹。点击时间码时重新读取单集并从该句起点播放，投放设备不支持定位时禁用跳转。
+
+单集逐字稿的 `segments[].person_id` 只在该句符合跨集查询的人工确认条件时返回有效值。其他句子为 `null`。Android 在节目详情的「节目人物」按姓名检索，点逐字稿中已确认的人物胶囊则按 ID 查找。两者都不读取声纹管理目录。手机从底部抽屉查找，平板在右侧并排查找。
 
 ## 同节目自动归名与发现
 
