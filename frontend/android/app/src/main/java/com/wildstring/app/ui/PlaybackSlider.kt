@@ -46,6 +46,7 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
     onValueChange: (Float?) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
+    val feedback = LocalTactileFeedback.current
     val accent = MaterialTheme.colorScheme.primary
     val played = MaterialTheme.colorScheme.tertiary
     val track = MaterialTheme.colorScheme.outlineVariant
@@ -86,13 +87,16 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
         .pointerInput(valueRange, span) {
             detectTapGestures { offset -> commitValue(valueAt(offset.x, size.width.toFloat())) }
         }
-        .pointerInput(valueRange, span) {
+        .pointerInput(valueRange, span, feedback) {
+            // Use the same number of detents for a song and a long audiobook.
+            fun detent(x: Float) = ((x / size.width).coerceIn(0f, 1f) * 20).toInt()
             detectHorizontalDragGestures(
                 onDragStart = { offset -> onValueChange(valueAt(offset.x, size.width.toFloat())) },
                 onDragCancel = { onValueChange(null) },
                 onDragEnd = { onValueChangeFinished() },
             ) { change, _ ->
                 change.consume()
+                if (detent(change.previousPosition.x) != detent(change.position.x)) feedback(TactileKind.ScrollTick)
                 onValueChange(valueAt(change.position.x, size.width.toFloat()))
             }
         }

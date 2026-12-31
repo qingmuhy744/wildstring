@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import com.wildstring.app.ui.TactileFeedbackGate
 import com.wildstring.app.ui.TactileKind
+import com.wildstring.app.ui.favoriteFeedback
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -10,13 +11,18 @@ class TactileFeedbackGateTest {
         var now = 0L
         val effects = mutableListOf<TactileKind>()
         val gate = TactileFeedbackGate({ true }, { now }, effects::add)
-        val expected = listOf(TactileKind.Select, TactileKind.ToggleOn, TactileKind.ToggleOff, TactileKind.Confirm)
+        val expected = listOf(TactileKind.Select, TactileKind.ToggleOn, TactileKind.ToggleOff, TactileKind.Confirm, TactileKind.Favorite)
         for (kind in expected) {
             gate.emit(kind)
             gate.emit(TactileKind.Tap)
             now += 60
         }
         assertEquals(expected, effects)
+    }
+
+    @Test fun removingAFavoriteKeepsTheOrdinaryTap() {
+        assertEquals(TactileKind.Favorite, favoriteFeedback(loved = false))
+        assertEquals(TactileKind.Tap, favoriteFeedback(loved = true))
     }
 
     @Test fun preferenceChangesApplyImmediatelyAndDisabledEventsDoNotConsumeTheInterval() {
@@ -49,18 +55,19 @@ class TactileFeedbackGateTest {
         assertEquals(listOf(TactileKind.Tap, TactileKind.DragStart, TactileKind.DragEnd), effects)
     }
 
-    @Test fun scrollTicksHaveAnIndependent22msIntervalAndRespectPreferences() {
+    @Test fun scrollTicksHaveAnIndependent24msIntervalAndRespectPreferences() {
         var enabled = true
         var now = 0L
         val effects = mutableListOf<TactileKind>()
         val feedback = TactileFeedbackGate({ enabled }, { now }, effects::add)
         feedback.emit(TactileKind.Tap)
         feedback.emit(TactileKind.ScrollTick)
-        now = 21
+        now = 23
         feedback.emit(TactileKind.ScrollTick)
-        now = 22
+        assertEquals(listOf(TactileKind.Tap, TactileKind.ScrollTick), effects)
+        now = 24
         feedback.emit(TactileKind.ScrollTick)
-        now = 44
+        now = 48
         enabled = false
         feedback.emit(TactileKind.ScrollTick)
         feedback.emit(TactileKind.TextHandleMove)

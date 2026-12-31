@@ -236,7 +236,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
         actions = { expanded ->
             if (expanded && track != null && !podcast) {
                 Box(Modifier.testTag("mini-player-favorite")) {
-                    FavoriteControl(track.loved, track.id in state.pendingFavorites, tactile { vm.favorite(track) })
+                    FavoriteControl(track.loved, track.id in state.pendingFavorites) { vm.favorite(track) }
                 }
             }
             if (onCast != null) MiniCastButton(casting, onCast)
