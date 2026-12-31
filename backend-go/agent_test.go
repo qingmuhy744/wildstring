@@ -26,7 +26,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, ddl := range []string{schema, serverSettingsSchema, musicSchema, providerReleaseSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentResearchSchema, agentMemorySchema, agentDeliverySchema, agentCoverDraftSchema, agentRunSchema, readerSchema} {
+	for _, ddl := range []string{schema, serverSettingsSchema, rssSchema, musicSchema, providerReleaseSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentResearchSchema, agentMemorySchema, agentDeliverySchema, agentCoverDraftSchema, agentRunSchema, readerSchema} {
 		if _, err = db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}

@@ -302,48 +302,50 @@ func (s *server) embeddingPDFPages(ctx context.Context, library, book, path, sha
 const searchableEmbeddings = `
  FROM book_embeddings d JOIN books b ON b.id=d.book_id JOIN book_libraries l ON l.id=b.library_id
  WHERE ` + displayedBook + ` AND ($3='' OR b.library_id=$3) AND ($4='' OR b.id=$4)
- AND d.kind=$5 AND d.embedding_model=$6 AND d.embedding IS NOT NULL
- AND (d.user_id IS NULL OR (d.user_id=$1 AND EXISTS (
+ AND d.kind=ANY($5) AND d.embedding_model=$6 AND d.embedding IS NOT NULL
+ AND ((d.kind<>'notes' AND d.user_id IS NULL) OR (d.kind='notes' AND d.user_id=$1 AND EXISTS (
  SELECT FROM user_note_settings ns WHERE ns.user_id=$1 AND ns.allow_worker_note_processing)))`
 
-func (s *server) semanticBookMatches(ctx context.Context, u user, libraryID, bookID, kind, query string) ([]object, bool, error) {
-	args := []any{u.ID, u.Profile, libraryID, bookID, kind, embeddingModel}
-	var lib string
-	err := s.db.QueryRow(ctx, `SELECT b.library_id `+searchableEmbeddings+`
+// The same query vector can rank multiple kinds from the same model.
+func (s *server) bookQueryVector(ctx context.Context, u user, libraryID, bookID string, kinds []string, query string) (string, error) {
+	args := []any{u.ID, u.Profile, libraryID, bookID, kinds, embeddingModel}
+	var lib, kind string
+	err := s.db.QueryRow(ctx, `SELECT b.library_id,d.kind `+searchableEmbeddings+`
  AND EXISTS(SELECT FROM worker_book_libraries g JOIN transcription_workers w ON w.id=g.worker_id
  JOIN users actor ON actor.id=w.owner_user_id WHERE g.library_id=b.library_id AND actor.enabled AND actor.profile='owner'
  AND w.revoked_at IS NULL AND w.protocol_version=1 AND w.last_seen_at>=now()-interval '120 seconds'
- AND w.capabilities_json @> $7::jsonb) LIMIT 1`, append(args, object{"job_types": []string{"text_embed"}, "text_embed": true, "embedding_model": embeddingModel, "embedding_dim": embeddingDim})...).Scan(&lib)
+ AND w.capabilities_json @> $7::jsonb) LIMIT 1`, append(args, object{"job_types": []string{"text_embed"}, "text_embed": true, "embedding_model": embeddingModel, "embedding_dim": embeddingDim})...).Scan(&lib, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
+		return "", nil
 	}
 	if err != nil {
-		return nil, false, err
+		return "", err
 	}
-	vector, err := s.queryEmbedding(ctx, u.ID, lib, bookID, kind, query)
-	if err != nil || vector == "" {
-		return nil, false, err
-	}
-	rows, err := s.db.Query(ctx, `SELECT d.location,d.content,b.id,b.library_id,b.title,b.path,
+	return s.queryEmbedding(ctx, u.ID, lib, bookID, kind, query)
+}
+
+func (s *server) semanticBookMatches(ctx context.Context, u user, libraryID, bookID string, kinds []string, query, vector string) ([]object, error) {
+	args := []any{u.ID, u.Profile, libraryID, bookID, kinds, embeddingModel, vector}
+	rows, err := s.db.Query(ctx, `SELECT d.kind,d.location,d.content,b.id,b.library_id,b.title,b.path,
  d.embedding OPERATOR(public.<=>) $7::public.vector AS distance`+searchableEmbeddings+`
- ORDER BY distance LIMIT 50`, append(args, vector)...)
+ ORDER BY distance LIMIT 50`, args...)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer rows.Close()
 	var hits []object
 	for rows.Next() {
 		var loc object
-		var text, id, library, title, path string
+		var kind, text, id, library, title, path string
 		var distance float64
-		if err = rows.Scan(&loc, &text, &id, &library, &title, &path, &distance); err != nil {
-			return nil, false, err
+		if err = rows.Scan(&kind, &loc, &text, &id, &library, &title, &path, &distance); err != nil {
+			return nil, err
 		}
 		if distance >= 1 {
 			continue
 		}
 		loc["match_kind"] = "semantic"
-		if kind == "notes" {
+		if bookID == "" {
 			loc["book_id"], loc["library_id"], loc["book_title"], loc["book_format"] = id, library, title, bookPathFormat(path)
 		}
 		if kind == "audio" {
@@ -353,7 +355,7 @@ func (s *server) semanticBookMatches(ctx context.Context, u user, libraryID, boo
 		}
 		hits = append(hits, loc)
 	}
-	return hits, true, rows.Err()
+	return hits, rows.Err()
 }
 
 func (s *server) queryEmbedding(ctx context.Context, actor, lib, book, kind, query string) (string, error) {

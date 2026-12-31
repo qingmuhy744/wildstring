@@ -175,6 +175,9 @@ export function OAuthAuthorize({
                     </label>
                   ))}
                 </div>
+                {selected.includes('notes:read') && (
+                  <p className="muted">{t('agentSettings.notesDisclosure')}</p>
+                )}
                 {selected.includes('books:text') && (
                   <p className="muted">{t('bookStage.textDisclosure')}</p>
                 )}

@@ -810,6 +810,10 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await section(page, '助手设置');
   await expect(page.getByRole('region', { name: '模型连接管理' })).toHaveCount(0);
   await page.getByRole('button', { name: 'MCP 工具凭据', exact: true }).click();
+  const notes = page.getByLabel('读取个人笔记');
+  await expect(notes).not.toBeChecked();
+  await notes.check();
+  await expect(page.getByText(/外部客户端可搜索你的个人笔记/)).toBeVisible();
   const textScope = page.getByLabel('读取电子书原文');
   await expect(textScope).not.toBeChecked();
   await textScope.check();
@@ -821,6 +825,8 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await expect(page.getByRole('region', { name: 'MCP 工具凭据' })).toContainText(
     'ws_synthetic-once-only-secret',
   );
+  expect(credential.scopes).toEqual(['library:read', 'notes:read']);
+  await expect(notes).not.toBeChecked();
   const setup = page.getByRole('region', { name: '外部 AI 接入配置' });
   await setup.getByLabel('MCP 地址', { exact: true }).fill('https://music.example.test/base/mcp');
   await setup.getByText('用 ws 上传媒体与配置 Agent Skill').click();

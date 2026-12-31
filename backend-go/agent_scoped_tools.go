@@ -119,10 +119,16 @@ func (s *server) agentScopedTool(r *http.Request, u user, name string, raw json.
 	if scope == "" {
 		return nil, failure(404, "agent_tool_not_found")
 	}
-	if err := s.agentRequireScope(r, u, scope); err != nil {
+	scopes, err := s.agentAllowedScopes(r, u)
+	if err != nil {
 		return nil, err
 	}
+	if !containsAgentScope(scopes, scope) {
+		return nil, failure(403, "permission_required")
+	}
 	switch name {
+	case "search_archive":
+		return s.agentSearchArchive(r, u, raw, containsAgentScope(scopes, "notes:read"))
 	case "get_application_policy":
 		var args struct{}
 		if err := decodeScopedArgs(raw, &args); err != nil {

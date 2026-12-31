@@ -553,6 +553,7 @@ export const scopeKeys: Record<string, string> = {
   'lyrics:review': 'lyricsRevision.scope',
   'books:review': 'bookStage.scope',
   'books:text': 'bookStage.textScope',
+  'notes:read': 'agentSettings.scopeNotesRead',
   'media:upload': 'agentSettings.scopeMediaUpload',
   'library:manage': 'agentSettings.scopeLibraryManage',
   'personal:write': 'agentSettings.scopePersonalWrite',
@@ -860,6 +861,7 @@ export function ToolCredentials({ user }: { user: User }) {
         body: JSON.stringify({ name, scopes: selected.filter(permitted), expires_in_days: days }),
       });
       setToken(result.token || '');
+      setSelected(['library:read']);
       setName('');
       await list.reload();
     } catch (reason) {
@@ -947,6 +949,9 @@ export function ToolCredentials({ user }: { user: User }) {
                       </label>
                     ))}
                 </div>
+                {selected.includes('notes:read') && (
+                  <p className="muted">{t('agentSettings.notesDisclosure')}</p>
+                )}
                 {selected.includes('books:text') && (
                   <p className="muted">{t('bookStage.textDisclosure')}</p>
                 )}

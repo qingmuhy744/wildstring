@@ -541,7 +541,9 @@
     "scopeMediaUpload": "Upload media and preview covers",
     "mediaDisclosure": "Editable libraries only. Music and books may be imported immediately. Proposing a cover also requires permission to create drafts.",
     "scopeLibraryManage": "Manage imports, lyrics, analysis and podcast transcripts",
-    "scopeLibraryRead": "Read shared music library",
+    "scopeLibraryRead": "Read the music library and excerpts from lyrics, podcasts, ebooks, and audiobooks",
+    "scopeNotesRead": "Read personal notes",
+    "notesDisclosure": "The external client can search your personal notes and read matching excerpts.",
     "scopeNotificationsRead": "Read my notifications",
     "scopePersonalRead": "Read my playlists and listening history",
     "scopePersonalWrite": "Modify my loudness settings and adjustments",
@@ -923,6 +925,12 @@
     "typePlaylist": "My playlists"
   },
   "assistant": {
+    "archive": {
+      "results": "Archive matches",
+      "playAt": "Play from {{time}}",
+      "playSong": "Play song",
+      "openPage": "Open this page"
+    },
     "timeline": {
       "label": "Run timeline",
       "round": "Round {{round}}/{{total}}",
@@ -951,6 +959,7 @@
         "create_draft": "Create draft",
         "get_application_policy": "Check application policy",
         "get_draft": "Read draft",
+        "search_archive": "Search the archive",
         "search_tracks": "Find songs",
         "search_albums": "Find albums",
         "search_artists": "Find artists",

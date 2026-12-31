@@ -80,6 +80,7 @@ import { AlbumMenu } from './album-menu';
 import { keepNativeContextMenu, menuPoint } from './ui/overlays';
 import { PlaybackSync } from './playback-sync';
 import { PodcastProgressDialog } from './podcast-progress-dialog';
+import { readPodcastTrack } from './podcast-remote';
 import { QueuePanel } from './queue-panel';
 import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
@@ -118,6 +119,7 @@ import type {
   AssistantContext,
   Conversation,
   ReaderChat,
+  ReaderPosition,
   DraftReviewScope,
   NotificationAction,
 } from './agent-api';
@@ -1136,6 +1138,7 @@ export function Library({
     };
   }
   const bookDestination = useRef('');
+  const archivePosition = useRef<ReaderPosition | null>(null);
   const detailToRestore = useRef<string | undefined>(undefined);
   const catalogSession = useRef<number>(
     window.history.state?.catalog?.userId === user.id && window.history.state.catalog.session
@@ -1226,13 +1229,14 @@ export function Library({
       },
     };
     if (bookDestination.current) {
-      // A deep link from recommendations returns directly to that page.
+      const readerPosition = archivePosition.current;
       window.history.pushState(
-        { ...state, workspaceDetail: 'discover' },
+        { ...state, workspaceDetail: readerPosition ? 'assistant' : 'discover', readerPosition },
         '',
         bookDestination.current,
       );
       bookDestination.current = '';
+      archivePosition.current = null;
     } else if (previous) window.history.pushState(state, '', catalogPath);
     else window.history.replaceState({ ...state, workspaceDetail: false }, '');
     if (detailToRestore.current) {
@@ -1943,6 +1947,32 @@ export function Library({
   const renderAssistant = (reader?: ReaderChat) => (
     <AssistantEntry
       {...draftActions}
+      onOpenArchive={async (hit, conversationId, signal) => {
+        if (hit.kind === 'podcast') {
+          const track = await readPodcastTrack(hit.episode_id, signal);
+          await player.playPodcastEpisode(track, { seconds: hit.start_sec });
+        } else if (hit.kind === 'lyrics') {
+          const track = await api<Track>('/tracks/' + encodeURIComponent(hit.track_id), { signal });
+          player.start([track], 0, (hit.start_ms ?? 0) / 1000);
+        } else if (hit.kind === 'audiobook' || hit.format === 'audiobook') {
+          const book = await api<Book>('/books/' + encodeURIComponent(hit.book_id), { signal });
+          bookAudio.open(book, true, hit.chapter_index, {
+            position: Math.round(hit.start_sec * 1000),
+          });
+        } else {
+          bookDestination.current = `/books/${encodeURIComponent(hit.book_id)}/read`;
+          archivePosition.current =
+            hit.format === 'pdf'
+              ? { spine_index: hit.page, block_index: 0, char_offset: 0 }
+              : {
+                  spine_index: hit.spine_index,
+                  block_index: hit.block_index,
+                  char_offset: hit.char_offset,
+                };
+          switchView('books');
+          setAssistantId(conversationId);
+        }
+      }}
       onOpenDrafts={openDrafts}
       initialContext={reader ? undefined : context}
       initialConversationId={reader ? undefined : assistantId}
@@ -2637,17 +2667,11 @@ export function Library({
                   if (next) return player.playNext(track);
                   return player.enqueue(track);
                 }}
-                onPlayTrack={(track, restart) =>
-                  void player.playPodcastEpisode(track, true, restart)
-                }
+                onPlayTrack={(track, restart) => void player.playPodcastEpisode(track, { restart })}
                 onPlaySegment={
                   cast.activeTargetId && !cast.activeDevice?.capabilities.can_seek
                     ? undefined
-                    : (track, start) =>
-                        void player.start([track], 0, start, true, false, false, null, {
-                          podcastLine: 'show',
-                          intent: 'user_select',
-                        })
+                    : (track, seconds) => void player.playPodcastEpisode(track, { seconds })
                 }
                 onPlayQueue={player.playPodcastQueue}
                 onRemoveQueuedEpisode={(id) => {

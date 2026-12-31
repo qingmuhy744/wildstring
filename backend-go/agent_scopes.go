@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-var agentSupportedScopes = []string{"library:read", "lyrics:review", "books:review", "books:text", "personal:read", "drafts:write", "drafts:apply", "tasks:write", "notifications:read", "personal:write", "library:manage", "diagnostics:read", "web:search", "media:upload"}
+var agentSupportedScopes = []string{"library:read", "lyrics:review", "books:review", "books:text", "notes:read", "personal:read", "drafts:write", "drafts:apply", "tasks:write", "notifications:read", "personal:write", "library:manage", "diagnostics:read", "web:search", "media:upload"}
 
 func agentRoleAllows(u user, scope string) bool {
 	switch scope {
 	case "library:read", "personal:read", "drafts:write", "drafts:apply", "notifications:read", "personal:write", "web:search":
 		return true
-	case "books:text":
+	case "books:text", "notes:read":
 		return true
 	case "books:review":
 		return u.editsBooks

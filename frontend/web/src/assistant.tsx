@@ -3,11 +3,13 @@ import { ControlRow, Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
+import { ArchiveCard } from './assistant-archive';
 import { BookNotes } from './assistant-book-notes';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api, ApiError } from './api';
 import { ModalShell } from './ui/overlays';
 import type {
+  ArchiveHit,
   AssistantContext,
   ReaderAskResponse,
   ReaderChat,
@@ -52,6 +54,7 @@ export function Assistant({
   initialContext,
   initialConversationId,
   reader,
+  onOpenArchive,
   onOpenDrafts,
   sessions,
   ...actions
@@ -59,6 +62,7 @@ export function Assistant({
   initialContext?: AssistantContext;
   initialConversationId?: string;
   reader?: ReaderChat;
+  onOpenArchive: (hit: ArchiveHit, conversationId: string, signal: AbortSignal) => Promise<void>;
   onOpenDrafts?: OpenDrafts;
   sessions: ReturnType<typeof useWorkspaceResource<AgentPage<Conversation>>>;
 }) {
@@ -327,7 +331,7 @@ export function Assistant({
   useLayoutEffect(() => {
     const node = messages.current;
     if (!node || !stickToBottom.current) return;
-    if (reader && !running) {
+    if ((reader || conversation?.messages?.at(-1)?.archive_hits?.length) && !running) {
       const latest = node.lastElementChild;
       if (latest) {
         // For long replies the first citation should stay in view.
@@ -1005,6 +1009,19 @@ export function Assistant({
                         {message.content}
                       </p>
                     )}
+                    {message.role === 'assistant' &&
+                      conversation &&
+                      !!message.archive_hits?.length && (
+                        <ul className="archive-hits" aria-label={t('assistant.archive.results')}>
+                          {message.archive_hits.slice(0, 6).map((hit, index) => (
+                            <ArchiveCard
+                              key={index}
+                              hit={hit}
+                              onOpen={(signal) => onOpenArchive(hit, conversation.id, signal)}
+                            />
+                          ))}
+                        </ul>
+                      )}
                     {reader && !message.card && message.passages?.length ? (
                       <nav className="reader-sources" aria-label={t('companion.sources')}>
                         {message.passages.map((point, index) => (

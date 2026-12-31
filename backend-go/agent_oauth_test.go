@@ -84,7 +84,7 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 	redirect := "http://127.0.0.1:17890/callback"
 	authorize := func() string {
 		t.Helper()
-		body := fmt.Sprintf(`{"client_id":%q,"redirect_uri":%q,"response_type":"code","code_challenge":%q,"code_challenge_method":"S256","scope":"library:read personal:read drafts:write media:upload","state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
+		body := fmt.Sprintf(`{"client_id":%q,"redirect_uri":%q,"response_type":"code","code_challenge":%q,"code_challenge_method":"S256","scope":"library:read personal:read drafts:write media:upload notes:read","state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
 		response := call("POST", "/api/v1/oauth/authorize/context", body, "application/json", true, "")
 		if response.Code != 200 || !strings.Contains(response.Body.String(), "library:read") {
 			t.Fatalf("context: %d %s", response.Code, response.Body.String())
@@ -95,6 +95,9 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 		}
 		if json.Unmarshal(response.Body.Bytes(), &rights) != nil || !containsAgentScope(rights.Allowed, "media:upload") || containsAgentScope(rights.Defaults, "media:upload") {
 			t.Fatal("editor must explicitly opt into media uploads")
+		}
+		if !containsAgentScope(rights.Allowed, "notes:read") || containsAgentScope(rights.Defaults, "notes:read") {
+			t.Fatal("notes require separate consent")
 		}
 		decision := fmt.Sprintf(`{"decision":"approve","client_id":%q,"redirect_uri":%q,"code_challenge":%q,"code_challenge_method":"S256","scopes":["library:read","personal:read","drafts:write","media:upload"],"state":"state-123","resource":%q}`, client.ID, redirect, challenge, resource)
 		response = call("POST", "/api/v1/oauth/authorize/decision", decision, "application/json", true, "")
@@ -141,6 +144,14 @@ func TestOAuthPKCEAndRefreshReplay(t *testing.T) {
 	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "application/json", false, issued.Access)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "search_tracks") || !strings.Contains(w.Body.String(), "create_draft") || strings.Contains(w.Body.String(), "apply_draft") {
 		t.Fatalf("access: %d %s", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/v1/agent/tools/search_archive", `{"q":"memo","kinds":["note"]}`, "application/json", false, issued.Access)
+	if w.Code != 403 {
+		t.Fatalf("ungranted OAuth notes access: %d", w.Code)
+	}
+	w = call("POST", "/api/v1/agent/tools/search_archive", `{"q":"memo"}`, "application/json", false, issued.Access)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"notes_included":false`) {
+		t.Fatalf("OAuth search: %d %s", w.Code, w.Body)
 	}
 	w = call("GET", "/api/v1/agent/credentials", "", "", true, "")
 	if strings.Contains(w.Body.String(), issued.Access) || strings.Contains(w.Body.String(), "Synthetic client") {

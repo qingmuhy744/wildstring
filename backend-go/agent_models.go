@@ -30,7 +30,8 @@ ALTER TABLE go_agent_conversations ADD COLUMN IF NOT EXISTS connection_id text;
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'local_fallback';
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS connection_id text;
 ALTER TABLE go_agent_runs ADD COLUMN IF NOT EXISTS error_code text;
-ALTER TABLE go_agent_messages ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE go_agent_messages ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DEFAULT '[]',
+ ADD COLUMN IF NOT EXISTS archive_hits jsonb NOT NULL DEFAULT '[]';
 ` + agentModelRolesSchema
 
 type modelOptions struct {
@@ -477,14 +478,19 @@ func (s *server) agentTestConnection(w http.ResponseWriter, r *http.Request, u u
 	return nil
 }
 
-func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, messages []object, maxCalls int, progress func(object), preview func(string)) (string, []string, []object, error) {
+type agentReferences struct {
+	sources     []object
+	archiveHits []map[string]any
+}
+
+func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, messages []object, maxCalls int, progress func(object), preview func(string)) (string, []string, agentReferences, error) {
 	drafts := []string{}
-	sources := []object{}
+	refs := agentReferences{sources: []object{}, archiveHits: []map[string]any{}}
 	var research *agentResearchState
 	if !c.NativeSearch {
 		settings, err := s.agentChatSearch(r.Context(), u.ID)
 		if err != nil {
-			return "", drafts, sources, err
+			return "", drafts, refs, err
 		}
 		if settings.Enabled {
 			research = &agentResearchState{settings: settings, sources: map[string]object{}}
@@ -495,7 +501,7 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 	for round := 0; round < maxCalls; round++ {
 		refreshed, actorErr := s.agentRunActor(r.Context(), u.ID)
 		if actorErr != nil {
-			return "", drafts, sources, actorErr
+			return "", drafts, refs, actorErr
 		}
 		u = refreshed
 		stepID, _ := agentID()
@@ -510,40 +516,40 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 				step["error_code"] = p.code
 			}
 			progress(step)
-			return "", drafts, sources, err
+			return "", drafts, refs, err
 		}
 		step["status"] = "done"
 		progress(step)
 		if values, ok := reply["_sources"].([]object); ok {
-			sources = appendAgentSources(sources, values)
+			refs.sources = appendAgentSources(refs.sources, values)
 		}
 		calls, _ := reply["tool_calls"].([]any)
 		if len(calls) == 0 || round == maxCalls-1 {
 			content, _ := reply["content"].(string)
 			if strings.TrimSpace(content) == "" || utf8.RuneCountInString(content) > 16000 {
-				return "", drafts, sources, failure(429, "ai_run_budget_exhausted")
+				return "", drafts, refs, failure(429, "ai_run_budget_exhausted")
 			}
-			return content, drafts, sources, nil
+			return content, drafts, refs, nil
 		}
 		if len(calls) > 8 {
-			return "", drafts, sources, failure(422, "agent_invalid_input")
+			return "", drafts, refs, failure(422, "agent_invalid_input")
 		}
 		messages = append(messages, reply)
 		for _, value := range calls {
 			call, ok := value.(map[string]any)
 			if !ok {
-				return "", drafts, sources, failure(502, "ai_response_invalid")
+				return "", drafts, refs, failure(502, "ai_response_invalid")
 			}
 			id, _ := call["id"].(string)
 			function, _ := call["function"].(map[string]any)
 			name, _ := function["name"].(string)
 			raw, _ := function["arguments"].(string)
 			if id == "" {
-				return "", drafts, sources, failure(502, "ai_response_invalid")
+				return "", drafts, refs, failure(502, "ai_response_invalid")
 			}
 			refreshed, actorErr := s.agentRunActor(r.Context(), u.ID)
 			if actorErr != nil {
-				return "", drafts, sources, actorErr
+				return "", drafts, refs, actorErr
 			}
 			u = refreshed
 			toolID, _ := agentID()
@@ -560,7 +566,7 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 			} else if name == "search_web" || name == "fetch_webpage" {
 				var entries []object
 				result, entries, toolErr = s.agentResearchTool(r.Context(), u, research, name, raw)
-				sources = appendAgentSources(sources, entries)
+				refs.sources = appendAgentSources(refs.sources, entries)
 			} else {
 				toolErr = failure(403, "agent_tool_not_available")
 				for _, definition := range agentTools {
@@ -572,13 +578,17 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 				if toolErr == nil {
 					data, err := json.Marshal(result)
 					if err != nil {
-						return "", drafts, sources, err
+						return "", drafts, refs, err
 					}
 					var parsed any
 					if json.Unmarshal(data, &parsed) != nil {
-						return "", drafts, sources, failure(502, "ai_response_invalid")
+						return "", drafts, refs, failure(502, "ai_response_invalid")
 					}
 					observeAgentIDs(parsed, observed)
+					if archive, ok := result.(archiveResult); ok {
+						refs.addArchiveHits(archive.Items)
+						toolStep["count"] = archive.Count
+					}
 				}
 			}
 			if toolErr != nil {
@@ -586,7 +596,7 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 				if errors.As(toolErr, &problem) {
 					result = object{"error": problem.code}
 				} else {
-					return "", drafts, sources, toolErr
+					return "", drafts, refs, toolErr
 				}
 			}
 			if toolErr != nil {
@@ -601,10 +611,10 @@ func (s *server) agentCompleteModel(r *http.Request, u user, c modelConnection, 
 			progress(toolStep)
 			data, err := json.Marshal(result)
 			if err != nil {
-				return "", drafts, sources, err
+				return "", drafts, refs, err
 			}
 			messages = append(messages, object{"role": "tool", "name": name, "tool_call_id": id, "content": string(data)})
 		}
 	}
-	return "", drafts, sources, failure(429, "ai_run_budget_exhausted")
+	return "", drafts, refs, failure(429, "ai_run_budget_exhausted")
 }

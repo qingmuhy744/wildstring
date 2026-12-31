@@ -257,22 +257,36 @@ func (s *server) bookPDFOutline(w http.ResponseWriter, r *http.Request, u user) 
 	return nil
 }
 
-func (s *server) cachedPDFText(ctx context.Context, sha string, input *os.File) ([]string, error) {
-	cachePath := filepath.Join(s.media.Name(), "cache", "pdf-text", sha+".json")
-	if raw, err := os.ReadFile(cachePath); err == nil {
-		var cached []string
-		if json.Unmarshal(raw, &cached) == nil && cached != nil {
-			return cached, nil
-		}
+func (s *server) readPDFTextCache(sha string) []string {
+	var pages []string
+	raw, err := s.media.ReadFile(filepath.Join("cache", "pdf-text", sha+".json"))
+	if err != nil || json.Unmarshal(raw, &pages) != nil {
+		return nil
 	}
+	return pages
+}
+
+func extractPDFText(ctx context.Context, input *os.File) ([]string, error) {
 	out, err := runPDFTool(ctx, input, "pdftotext", "-q", pdfInput, "-")
 	if err != nil {
 		return nil, err
 	}
 	pages := strings.Split(string(out), "\f")
-	if len(pages) > 0 && pages[len(pages)-1] == "" {
+	if pages[len(pages)-1] == "" {
 		pages = pages[:len(pages)-1]
 	}
+	return pages, nil
+}
+
+func (s *server) cachedPDFText(ctx context.Context, sha string, input *os.File) ([]string, error) {
+	if pages := s.readPDFTextCache(sha); pages != nil {
+		return pages, nil
+	}
+	pages, err := extractPDFText(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	cachePath := filepath.Join(s.media.Name(), "cache", "pdf-text", sha+".json")
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err == nil {
 		if encoded, err := json.Marshal(pages); err == nil {
 			tmp := cachePath + ".tmp"

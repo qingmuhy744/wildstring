@@ -175,7 +175,13 @@ func (s *server) bookSearchVectors(r *http.Request, u user, libraryID, kind, ter
 		if strings.TrimSpace(term) == "" {
 			return nil, false, nil
 		}
-		return s.semanticBookMatches(r.Context(), u, libraryID, r.PathValue("book"), kind, term)
+		book, kinds := r.PathValue("book"), []string{kind}
+		vector, err := s.bookQueryVector(r.Context(), u, libraryID, book, kinds, term)
+		if err != nil || vector == "" {
+			return nil, false, err
+		}
+		hits, err := s.semanticBookMatches(r.Context(), u, libraryID, book, kinds, term, vector)
+		return hits, true, err
 	default:
 		return nil, false, failure(http.StatusUnprocessableEntity, "invalid_mode")
 	}
@@ -255,15 +261,34 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		})
 		return nil
 	}
-	needle := strings.ToLower(term)
-	like := escapeSQLLike(term)
-	ctx := r.Context()
-
 	if libraryID != "" {
 		if err := s.allowedBookLibrary(r, u, libraryID); err != nil {
 			return err
 		}
 	}
+
+	items, err := s.keywordBookNotes(r.Context(), u, libraryID, term, 0)
+	if err != nil {
+		return err
+	}
+	items = fuseBookMatches(items, semantic, func(hit object) string { return hit["id"].(string) })
+	total := len(items)
+	start := min(offset, total)
+	end := min(start+limit, total)
+	writeJSON(w, http.StatusOK, object{
+		"items":              items[start:end],
+		"total":              total,
+		"has_more":           end < total,
+		"semantic_available": available,
+	})
+	return nil
+}
+
+// The notes endpoint needs the complete count. Archive search only needs
+// the first candidates from each source for rank fusion.
+func (s *server) keywordBookNotes(ctx context.Context, u user, libraryID, term string, limit int) ([]object, error) {
+	needle := strings.ToLower(term)
+	like := escapeSQLLike(term)
 
 	type scoredItem struct {
 		kindOrder int
@@ -274,20 +299,26 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 
 	// 1 & 2. Text annotations and bookmarks from book_personal_items.
 	rows, err := s.db.Query(ctx, `SELECT p.id, p.book_id, p.kind, p.state,
-			b.title, b.library_id, b.path, b.chapters
+			b.title, b.library_id, b.path, CASE WHEN $5=0 THEN b.chapters END
 		FROM book_personal_items p
 		JOIN books b ON b.id=p.book_id
 		JOIN book_libraries l ON l.id=b.library_id
 		WHERE p.user_id=$1 AND `+displayedBook+` AND ($3='' OR l.id=$3)
 		  AND p.kind IN ('annotations', 'bookmarks')
+          AND ($5=0 OR p.state->>'kind' IS DISTINCT FROM 'audio' OR EXISTS (
+            SELECT FROM (`+bookChapterRows+`) c WHERE NOT c.hidden AND c.chapter_index=(p.state->>'chapter_index')::int))
 		  AND (
 			LOWER(COALESCE(p.state->>'note','')) LIKE $4 ESCAPE '\'
 			OR LOWER(COALESCE(p.state->>'selected_text','')) LIKE $4 ESCAPE '\'
 			OR LOWER(COALESCE(p.state->>'excerpt','')) LIKE $4 ESCAPE '\'
-		  )`,
-		u.ID, u.Profile, libraryID, like)
+		  )
+		ORDER BY CASE WHEN p.kind='bookmarks' THEN 1
+			WHEN LOWER(p.state->>'note') LIKE $4 ESCAPE '\' THEN 0 ELSE 2 END,
+			(p.state->>'updated_at')::float8 DESC NULLS LAST,p.id
+		LIMIT NULLIF($5,0)`,
+		u.ID, u.Profile, libraryID, like, limit)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -295,7 +326,7 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		var state map[string]any
 		var chapters []bookChapter
 		if err := rows.Scan(&itemID, &bookID, &kind, &state, &bookTitle, &libID, &bookPath, &chapters); err != nil {
-			return err
+			return nil, err
 		}
 		if state == nil {
 			continue
@@ -339,9 +370,9 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 					"book_title":    bookTitle,
 					"library_id":    libID,
 					"book_format":   formatVal,
-					"spine_index":   spine,
-					"block_index":   jsonIntPtr(state, "start_block_index"),
-					"char_offset":   jsonIntPtr(state, "start_char_offset"),
+					"spine_index":   state["spine_index"],
+					"block_index":   state["start_block_index"],
+					"char_offset":   state["start_char_offset"],
 					"chapter_title": chTitle,
 					"page":          nil,
 					"sha256":        nil,
@@ -378,9 +409,9 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 					"book_title":    bookTitle,
 					"library_id":    libID,
 					"book_format":   formatVal,
-					"spine_index":   spine,
-					"block_index":   jsonIntPtr(state, "block_index"),
-					"char_offset":   jsonIntPtr(state, "char_offset"),
+					"spine_index":   state["spine_index"],
+					"block_index":   state["block_index"],
+					"char_offset":   state["char_offset"],
 					"chapter_title": chTitle,
 					"page":          pageVal,
 					"sha256":        nil,
@@ -395,7 +426,7 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 3. Synced PDF handwriting notes bound to current edition sha256 and non-empty ink.
@@ -406,14 +437,14 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		JOIN books b ON b.id=n.book_id
 		JOIN book_libraries l ON l.id=b.library_id
 		JOIN book_pdf_ink i ON i.book_id=n.book_id AND i.user_id=n.user_id
-			AND i.sha256=n.sha256 AND i.page=n.page AND i.strokes_json != '[]'::jsonb
+			AND i.sha256=n.sha256 AND i.page=n.page AND i.strokes_json != '[]'::jsonb AND i.version=n.ink_version
 		WHERE n.user_id=$1 AND `+displayedBook+` AND ($3='' OR l.id=$3)
 		  AND lower(right(b.path, 4))='.pdf' AND lower(b.sha256)=lower(n.sha256)
 		  AND LOWER(COALESCE(n.manual_text, n.recognized_text)) LIKE $4 ESCAPE '\'
-		ORDER BY n.updated_at DESC`,
-		u.ID, u.Profile, libraryID, like)
+		ORDER BY n.updated_at DESC,n.book_id,n.page LIMIT NULLIF($5,0)`,
+		u.ID, u.Profile, libraryID, like, limit)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer inkRows.Close()
 	for inkRows.Next() {
@@ -424,7 +455,7 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		var updatedAt float64
 		if err := inkRows.Scan(&bookID, &sha, &page, &lang, &inkVersion,
 			&recognized, &manual, &bboxesRaw, &updatedAt, &bookTitle, &libID); err != nil {
-			return err
+			return nil, err
 		}
 		effective := recognized
 		edited := false
@@ -463,7 +494,7 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		})
 	}
 	if err := inkRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	sort.SliceStable(collected, func(i, j int) bool {
@@ -477,15 +508,5 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 	for i, it := range collected {
 		items[i] = it.doc
 	}
-	items = fuseBookMatches(items, semantic, func(hit object) string { return hit["id"].(string) })
-	total := len(items)
-	start := min(offset, total)
-	end := min(start+limit, total)
-	writeJSON(w, http.StatusOK, object{
-		"items":              items[start:end],
-		"total":              total,
-		"has_more":           end < total,
-		"semantic_available": available,
-	})
-	return nil
+	return items, nil
 }

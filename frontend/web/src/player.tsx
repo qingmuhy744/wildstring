@@ -2220,8 +2220,11 @@ export function usePlayer(userId: string) {
     }
   }
 
-  async function playPodcastEpisode(track: Track, autoplay = true, restart = false) {
-    await start([track], 0, undefined, autoplay, false, restart, null, {
+  async function playPodcastEpisode(
+    track: Track,
+    { restart = false, seconds }: { restart?: boolean; seconds?: number } = {},
+  ) {
+    await start([track], 0, seconds, true, false, restart, null, {
       podcastLine: 'show',
       intent: 'user_select',
     });
