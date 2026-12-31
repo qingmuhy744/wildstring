@@ -368,9 +368,13 @@ func main() {
 
 type actorHandler func(http.ResponseWriter, *http.Request, user) error
 
-// Only explicitly registered media routes may accept an upload credential.
-// An invalid bearer never falls back to a browser session.
 func (s *server) mediaUpload(handler actorHandler) http.HandlerFunc {
+	return s.agentOrSession("media:upload", handler)
+}
+
+// Explicitly scoped routes also accept credentials. An invalid bearer never
+// falls back to a browser session.
+func (s *server) agentOrSession(scope string, handler actorHandler) http.HandlerFunc {
 	session := s.protected(handler)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" {
@@ -380,7 +384,7 @@ func (s *server) mediaUpload(handler actorHandler) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "private, no-store")
 		u, err := s.agentIdentity(r)
 		if err == nil {
-			err = s.agentRequireScope(r, u, "media:upload")
+			err = s.agentRequireScope(r, u, scope)
 		}
 		if err == nil && selectedLibrary(r) == "all" {
 			err = failure(422, "invalid_library_id")

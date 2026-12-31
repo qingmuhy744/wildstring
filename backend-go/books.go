@@ -97,6 +97,7 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/chapters/{spine}", s.protected(s.bookChapter))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/download", s.protected(s.bookDownload))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/search", s.protected(s.searchBookText))
+	mux.HandleFunc("GET /api/v1/books/{book}/ebook/recall", s.agentOrSession("books:text", s.recallBookText))
 	mux.HandleFunc("GET /api/v1/books/{book}/audiobook/transcripts/search", s.protected(s.searchBookTranscripts))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/assets/{asset}", s.protected(s.bookEbookAsset))
 	mux.HandleFunc("GET /api/v1/books/{book}/cover", s.mediaUpload(s.bookCover))

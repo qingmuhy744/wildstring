@@ -14,6 +14,8 @@
 - 回顾只读坐标前文。ws 复用已有鉴权与 JSON 输出。
 - 旧断言涉及 agent_deliveries_test、agent_archive{,_books}_test、agent_test、agent_music_{tools,parity}_test、agent_oauth_test、mcp_stdio_test、book_embeddings_test、worker_protocol_test、ws_test。核对目录预算、旧授权和回退，保留 Web agent-platform、mcp-oauth、podcast-compute 的旧调用。
 
+- 联调补充：Zhi 口令去首尾空白、group_ 走 topic，Worker 可选等待新查询。增加 plugin_test、provider 集成与歌词扫描用例，守住旧同版本冲突和乐观锁，允许确认重编号替换，检查 429 冷却、重扫、同发行版应用和歌手评分。
+
 ## 验收（按 AGENTS.md §3 定级）
 按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
 
