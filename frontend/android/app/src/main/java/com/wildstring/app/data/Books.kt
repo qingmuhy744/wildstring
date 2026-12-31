@@ -141,6 +141,20 @@ data class EbookSearchHit(
     @SerializedName("excerpt") val excerpt: String,
     @SerializedName("match_kind") val matchKind: String = "exact",
 )
+data class EbookRecall(
+    @SerializedName("query") val query: String,
+    @SerializedName("total_before") val totalBefore: Int,
+    @SerializedName("first_mention") val firstMention: EbookMention?,
+    @SerializedName("recent_mentions") val recentMentions: List<EbookMention>,
+)
+data class EbookMention(
+    @SerializedName("spine_index") val spine: Int,
+    @SerializedName("chapter_title") val chapterTitle: String,
+    @SerializedName("block_index") val block: Int,
+    @SerializedName("char_offset") val offset: Int,
+    @SerializedName("match_length") val matchLength: Int,
+    @SerializedName("excerpt") val excerpt: String,
+)
 data class BookTranscriptHit(
     @SerializedName("chapter_index") val chapter: Int,
     @SerializedName("start") val start: Double,
