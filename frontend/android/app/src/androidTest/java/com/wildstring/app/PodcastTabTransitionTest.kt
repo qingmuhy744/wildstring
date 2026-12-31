@@ -423,6 +423,7 @@ class PodcastTabTransitionTest {
             assertEquals(targets[0].width, targets[1].width, 1f)
             assertTrue(dateBounds.bottom <= bounds("podcast-article")!!.top)
             // Enter keyboard input mode before focusing a selectable tab.
+            compose.waitForKeyWindow(notes)
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_TAB)
             compose.waitForIdle()
             notes.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()

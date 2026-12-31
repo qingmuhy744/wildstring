@@ -558,6 +558,7 @@ class NativePlaybackTest {
             }
             compose.waitForIdle()
         }
+        compose.waitForKeyWindow(compose.onNodeWithContentDescription(uiString(R.string.player_collapse)))
         key(KeyEvent.KEYCODE_SPACE)
         compose.waitUntil(10_000) { session.vm.state.value.playing }
         key(KeyEvent.KEYCODE_SPACE)
@@ -586,6 +587,7 @@ class NativePlaybackTest {
         compose.waitUntil(10_000) { !session.vm.state.value.playing }
         key(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("catalog-search") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForKeyWindow(compose.onNodeWithTag("catalog-search"))
         key(KeyEvent.KEYCODE_A)
         key(KeyEvent.KEYCODE_SPACE)
         key(KeyEvent.KEYCODE_B)

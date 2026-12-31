@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import androidx.activity.BackEventCompat
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -114,11 +115,23 @@ class CatalogBrowseLayoutTest {
                 val page = mutableListOf<Float>()
                 val button = mutableListOf<Float>()
                 val rows = mutableListOf(anchor.top)
+                val parts = compose.onAllNodes(
+                    hasTestTag("assistant-toolbar") or hasTestTag("assistant-back") or hasTestTag("catalog-item-5"),
+                    useUnmergedTree = true,
+                )
                 repeat(24) {
                     clock.advanceTimeByFrame()
-                    edge("assistant-toolbar")?.let { page += it }
-                    edge("assistant-back")?.let { button += it }
-                    compose.onAllNodesWithTag("catalog-item-5", true).fetchSemanticsNodes().singleOrNull()?.let { rows += it.positionInRoot.y }
+                    // One semantics pass and one UI-thread read per frame. Separate queries can
+                    // pair the toolbar from the first frame with its button from the second.
+                    val nodes = parts.fetchSemanticsNodes()
+                    compose.runOnUiThread {
+                        for (node in nodes) when (node.config[SemanticsProperties.TestTag]) {
+                            "assistant-toolbar" -> page += node.positionInRoot.x
+                            "assistant-back" -> button += node.positionInRoot.x
+                            "catalog-item-5" -> rows += node.positionInRoot.y
+                        }
+                    }
+                    assertEquals("Toolbar and back button must be present in the same frames", page.size, button.size)
                 }
                 val travel = if (page.isEmpty()) 0f else (page.first() - page.last()) * (if (open) 1 else -1)
                 assertTrue("Assistant switched without a continuous transition: $page", travel > MotionAssertions.MIN_TRAVEL_PX)
