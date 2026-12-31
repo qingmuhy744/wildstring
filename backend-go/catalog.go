@@ -633,14 +633,9 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	defer rows.Close()
-	type group struct {
-		Key    string `json:"key"`
-		Offset *int   `json:"offset"`
-		Count  int    `json:"count"`
-	}
-	groups := make([]group, len(browseKeys))
+	groups := make([]browseGroup, len(browseKeys))
 	for i, k := range browseKeys {
-		groups[i] = group{Key: k}
+		groups[i] = browseGroup{Key: k}
 	}
 	total := 0
 	for rows.Next() {
@@ -649,11 +644,7 @@ func (s *server) browseIndex(w http.ResponseWriter, r *http.Request, u user) err
 			return err
 		}
 		bucket := browseBucketIndex(key)
-		if groups[bucket].Offset == nil {
-			start := total
-			groups[bucket].Offset = &start
-		}
-		groups[bucket].Count++
+		groups[bucket].add(total)
 		total++
 	}
 	if err := rows.Err(); err != nil {

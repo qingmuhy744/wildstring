@@ -85,6 +85,7 @@ func (s *server) registerBooks(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/book-libraries/{library}/rules/preview", s.protected(s.previewBookRules))
 	mux.HandleFunc("PUT /api/v1/book-libraries/{library}/rules", s.protected(s.saveBookRules))
 	mux.HandleFunc("GET /api/v1/books", s.protected(s.books))
+	mux.HandleFunc("GET /api/v1/books/index", s.protected(s.books))
 	mux.HandleFunc("GET /api/v1/books/series", s.protected(s.bookSeries))
 	mux.HandleFunc("POST /api/v1/book-libraries/{library}/audiobooks", s.protected(s.uploadDriveAudiobook))
 	mux.HandleFunc("POST /api/v1/books", s.mediaUpload(s.uploadBook))
@@ -434,6 +435,8 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 	}
 	series := q.Get("series_name")
 	onlySeries := strings.HasSuffix(r.URL.Path, "/books/series")
+	index := strings.HasSuffix(r.URL.Path, "/books/index")
+	byTitle := index || (!onlySeries && q.Get("sort") == "title")
 	group := onlySeries || (q.Get("group_by_series") == "true" && series == "")
 	// Keep the same Unicode case folding for titles and series as the series
 	// summaries. Only fetch sort keys until the page (including grouped series)
@@ -462,12 +465,14 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 	}
 	type bookKey struct {
 		id, title, series string
+		bucket            int
 		volume            *float64
 		stamp             float64
 	}
 	defer rows.Close()
 	keys := []bookKey{}
 	seriesKey := normalize(series)
+	seriesSizes := map[string]int{}
 	for rows.Next() {
 		var key bookKey
 		if err := rows.Scan(&key.id, &key.title, &key.series, &key.volume, &key.stamp); err != nil {
@@ -477,13 +482,29 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 		if (series != "" && key.series != seriesKey) || (onlySeries && key.series == "") {
 			continue
 		}
+		if byTitle && group && key.series != "" {
+			seriesSizes[key.series]++
+		}
 		key.title = normalize(key.title)
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if byTitle {
+		for i := range keys {
+			key := &keys[i]
+			title := key.title
+			if seriesSizes[key.series] > 1 {
+				title = key.series
+			}
+			key.bucket, key.title = bookTitleOrder(title)
+		}
+	}
 	slices.SortFunc(keys, func(a, b bookKey) int {
+		if byTitle {
+			return cmp.Or(cmp.Compare(a.bucket, b.bucket), cmp.Compare(a.title, b.title), cmp.Compare(a.id, b.id))
+		}
 		if series != "" {
 			if a.volume == nil && b.volume != nil {
 				return -1
@@ -501,6 +522,12 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 		}
 		return cmp.Or(cmp.Compare(a.title, b.title), cmp.Compare(a.id, b.id))
 	})
+	var groups []browseGroup
+	if index {
+		for _, letter := range browseKeys[1:] {
+			groups = append(groups, browseGroup{Key: letter})
+		}
+	}
 	positions := map[string]int{}
 	count := 0
 	var ids []string
@@ -514,11 +541,18 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			}
 		}
 		if pos == count {
+			if index {
+				groups[key.bucket].add(pos)
+			}
 			count++
 		}
-		if pos >= offset && pos-offset < limit {
+		if !index && pos >= offset && pos-offset < limit {
 			ids = append(ids, key.id)
 		}
+	}
+	if index {
+		writeJSON(w, 200, object{"kind": "books", "total": count, "groups": groups})
+		return nil
 	}
 	var resume object
 	items := []object{}
