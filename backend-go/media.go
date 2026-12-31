@@ -425,11 +425,32 @@ func coverETagMatch(ifNoneMatch, etag string) bool {
 	return false
 }
 
+func musicCoverSize(raw string, preview bool) (int, error) {
+	if raw == "" {
+		return 320, nil
+	}
+	size, err := strconv.Atoi(raw)
+	switch {
+	case err != nil || size < 64 || size > 768:
+		return 0, failure(422, "invalid_cover_size")
+	case size <= 96:
+		return 96, nil
+	case size <= 320 || preview:
+		return 320, nil
+	default:
+		return 768, nil
+	}
+}
+
 func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
+	id, scope, matchBy := r.PathValue("track"), "", "id=$4"
+	if cover := r.PathValue("cover"); cover != "" {
+		id, scope, matchBy = cover, selectedLibrary(r), "cover_path IS NOT NULL AND music_cover_id(library_id,cover_path)=$4"
+	}
 	var library, path, source string
 	err := s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`)
-		SELECT library_id,coalesce(cover_path,''),coalesce(metadata->>'cover_source','') FROM visible WHERE id=$4`,
-		u.ID, u.Profile, "", r.PathValue("track")).Scan(&library, &path, &source)
+		SELECT library_id,coalesce(cover_path,''),coalesce(metadata->>'cover_source','') FROM visible WHERE `+matchBy+` LIMIT 1`,
+		u.ID, u.Profile, scope, id).Scan(&library, &path, &source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "track_not_found")
 	}
@@ -451,23 +472,9 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 	if path == "" {
 		return failure(404, "cover_not_found")
 	}
-	size := 320
-	if raw := r.URL.Query().Get("size"); raw != "" {
-		size, err = strconv.Atoi(raw)
-		if err != nil || size < 64 || size > 768 {
-			return failure(422, "invalid_cover_size")
-		}
-	}
-	if r.Header.Get("Authorization") != "" {
-		size = min(size, 320)
-	}
-	switch {
-	case size <= 96:
-		size = 96
-	case size <= 320:
-		size = 320
-	default:
-		size = 768
+	size, err := musicCoverSize(r.URL.Query().Get("size"), r.Header.Get("Authorization") != "")
+	if err != nil {
+		return err
 	}
 	storage, release, _, err := s.musicStorageRoot(r.Context(), library)
 	if err != nil {
@@ -498,7 +505,10 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 		}
 	}
 	setPrivateJPEGHeaders(w, etag, coverCacheControl)
-	w.Header().Set("X-Wildstring-Cover-Source", coverSourceValue(source, path))
+	if r.PathValue("track") != "" {
+		// A shared image can have different origins on different tracks.
+		w.Header().Set("X-Wildstring-Cover-Source", coverSourceValue(source, path))
+	}
 	if match {
 		w.WriteHeader(http.StatusNotModified)
 		return nil

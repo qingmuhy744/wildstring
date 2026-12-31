@@ -502,6 +502,7 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/tracks/{track}/playback", s.protected(s.playback))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/lyrics", s.protected(s.lyrics))
 	mux.HandleFunc("GET /api/v1/tracks/{track}/cover", s.mediaUpload(s.cover))
+	mux.HandleFunc("GET /api/v1/covers/{cover}", s.protected(s.cover))
 	mux.HandleFunc("GET /api/v1/albums", s.protected(s.albums))
 	mux.HandleFunc("GET /api/v1/albums/{album}", s.protected(s.album))
 	mux.HandleFunc("GET /api/v1/albums/{album}/tracks", s.protected(s.tracks))

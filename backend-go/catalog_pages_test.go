@@ -44,6 +44,7 @@ func TestPlaylistAndAlbumPages(t *testing.T) {
 	('d','l','d',1,1,'d','','{"album":"Last","album_id":"two","album_sort_key":"b","status":"available","duration_ms":40,"tags":null}'),
 	('h','h','h',1,1,'h','','{"album":"First","album_id":"one","status":"available","duration_ms":50,"tags":["Hidden"]}'),
 	('x','x','x',1,1,'x','','{"album":"First","album_id":"one","status":"available","duration_ms":60,"tags":["Private"]}');
+	UPDATE tracks SET cover_path='same.jpg' WHERE id IN ('a','b','h','x');
 	INSERT INTO user_track_state(user_id,track_id,loved) VALUES ('u','h',true),('u','x',true),('u','c',true),('other','b',true);
 	INSERT INTO playlists(id,user_id,name,kind,definition) VALUES ('p','u','Mix','manual',NULL),('q','u','Empty','manual',NULL),
 	('s','u','Smart','smart','{"all":[{"is":{"loved":true}}]}'),('x','other','Private','manual',NULL);
@@ -74,6 +75,12 @@ func TestPlaylistAndAlbumPages(t *testing.T) {
 		t.Fatal(empty)
 	}
 	albums := readCatalogPage(t, s, s.albums, "/albums", 1)
+	tracks := readCatalogPage(t, s, s.tracks, "/tracks?q=hit", 1)
+	cover := tracks.Items[0]["cover_id"]
+	if cover == nil || albums.Items[0]["cover_id"] != cover || lists.Items[1]["cover_id"] != cover ||
+		lists.Items[0]["cover_id"] == cover || albums.Items[1]["cover_id"] != nil {
+		t.Fatal("cover identity must follow the selected track and remain library-scoped", albums, lists)
+	}
 	if albums.Total != 2 || len(albums.Items) != 2 || albums.Items[0]["id"] != "one" ||
 		!slices.Equal(albums.Items[0]["genres"].([]any), []any{"Jazz", "Pop"}) ||
 		!slices.Equal(albums.Items[0]["tags"].([]any), []any{"A", "B", "C"}) ||

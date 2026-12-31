@@ -293,6 +293,7 @@ func (s *server) saveRecommendationPreferences(w http.ResponseWriter, r *http.Re
 }
 
 const recTrackJSON = `v.metadata || jsonb_build_object('id',v.id,'library_id',v.library_id,'path',v.relative_path,
+ 'cover_id',music_cover_id(v.library_id,v.cover_path),
  'label',coalesce(v.metadata->>'label',''),'catalog_number',coalesce(v.metadata->>'catalog_number',''),
  'loved',v.loved,'play_count',v.play_count,'listened_ms',v.listened_ms,'last_played_at',v.last_played_at)`
 

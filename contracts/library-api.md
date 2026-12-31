@@ -31,7 +31,7 @@
 - `GET /{entry_id}` 补充 `before_snapshot`、`after_snapshot`。简介快照为 `{description}`，封面快照为 `{tracks:[{track_id,filename}]}`。只记录自定义封面发生变化的曲目，`filename` 为内容的 SHA-256，null 表示使用本地默认封面。整张专辑改名迁移时，历史按[简介迁移规则](library-management.md)随专辑转移，未曾填写简介的专辑也可迁移封面历史。
 - `GET /{entry_id}/cover?target=before|after&track_id=…` 返回对应的 JPEG 缩略图。省略曲目 ID 时返回该侧第一张自定义封面，无匹配图返回 404。
 - `POST /{entry_id}/restore` 请求体包含 `target`（`before` 或 `after`，默认 `before`）以及当前版本。简介传 `version`，取自 `GET /api/v1/manage/metadata/albums?album_id=…` 的 `album_metadata_version`。封面传同一响应的 `cover_version`，它由可用成员、各曲目的资料版本和封面哈希生成。版本冲突、快照中的曲目已离开专辑或封面文件缺失、校验失败时返回 409，整次操作回滚。
-- 恢复仅覆盖对应简介或快照列出的曲目封面，刷新便携侧车，返回 `{restored:true,object_kind,album_id}`。实际变更写入新历史，`source=restore` 且 `source_ref` 指向被恢复的记录，可再次恢复该次操作前的内容。原有音频和传统目录封面文件不随历史恢复而改写。
+- 恢复仅覆盖对应简介或快照列出的曲目封面，刷新便携侧车，返回 `{restored:true,object_kind,album_id}`。封面恢复还返回 `updated` 和与[专辑封面写入](library-management.md#批量封面与文件重组织)相同的 `covers` 映射。实际变更写入新历史，`source=restore` 且 `source_ref` 指向被恢复的记录，可再次恢复该次操作前的内容。原有音频和传统目录封面文件不随历史恢复而改写。
 
 ## 名称排序与字母定位
 
@@ -77,7 +77,7 @@
 
 `role` 可选 `artist`、`album_artist`、`vocalist`、`lyricist`、`composer`、`arranger`，不传即原列表接口的全部贡献角色；如果列表选了角色，索引也必须带相同角色。`q` 最长 256 字符。艺人不存在返回 404；不合法 kind／role 返回 422。专辑内曲目和歌单没有名称索引：传入任何 `album_id`，或者对 `kind=artists` 传入 `artist_id`，返回 400 `browse_index_not_supported`。
 
-曲目返回原始展示标签、标题来源、相对路径、时长、格式、采样率、声道、封面存在标记与文件大小，不返回宿主机根目录、锁文件或内部搜索文本。封面与歌词接口见 [本地资源](local-library-assets.md)。
+曲目返回原始展示标签、标题来源、相对路径、时长、格式、采样率、声道、封面存在标记、可空的封面资源标识 `cover_id` 与文件大小，不返回宿主机根目录、锁文件或内部搜索文本。封面与歌词接口见 [本地资源](local-library-assets.md)。
 
 扫描记录含 ID、状态、开始/结束时间、计数与最多 100 个错误明细；`counts.errors` 保留完整错误数量。错误码为 `metadata_invalid`、`file_unreadable`、`file_changed`、`directory_unreadable` 或 `root_unavailable`。
 

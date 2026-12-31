@@ -171,6 +171,15 @@ func TestAgentUploadedCovers(t *testing.T) {
 		}
 	}
 	check(`SELECT t.cover_path IS NOT NULL AND m.version=2 FROM tracks t JOIN music_metadata m ON t.id=m.track_id WHERE t.id='t1'`)
+	coverID := func(track string) string {
+		t.Helper()
+		return remoteText(doc(request("actor", "/api/v1/tracks/"+track, nil, 200))["cover_id"])
+	}
+	single := coverID("t1")
+	if single == "" || coverID("t2") != "" {
+		t.Fatal("a single-track override must not change its album peers")
+	}
+	request("actor", "/api/v1/covers/"+single, nil, 200)
 	revert := func(d object) {
 		t.Helper()
 		result := remoteObject(doc(request("ws_actor", tools+"revert_draft", object{"draft_id": d["id"], "version": 1}, 200))["result"])
@@ -181,6 +190,7 @@ func TestAgentUploadedCovers(t *testing.T) {
 	}
 	revert(draft)
 	check(`SELECT t.cover_path IS NULL AND m.version=3 FROM tracks t JOIN music_metadata m ON t.id=m.track_id WHERE t.id='t1'`)
+	request("actor", "/api/v1/covers/"+single, nil, 404)
 	request("actor", drafts+draftID+"/accept", object{"version": 2, "preview_digest": draft["preview_digest"], "idempotency_key": "apply-02"}, 409)
 	album := create(object{"upload_asset_id": id, "album_id": "a", "library_id": "m"})
 	album["summary"] = false
@@ -223,6 +233,11 @@ func TestAgentUploadedCovers(t *testing.T) {
 			t.Fatal(result)
 		}
 		check(tc.check)
+		if tc.key == "album_id" {
+			if shared := coverID("t1"); shared == "" || shared == single || shared != coverID("t2") {
+				t.Fatal("applying the album cover must publish a new, shared resource")
+			}
+		}
 		if tc.url != "" && !bytes.Equal(request("actor", tc.url, nil, 200), preview) {
 			t.Fatal("wrong cover bytes")
 		}

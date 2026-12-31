@@ -13,7 +13,11 @@
 
 ## 封面
 
-`GET /api/v1/tracks/{id}/cover?size=320` 返回 JPEG 缩略图。size 64–768，归为 96、320、768 三档。没有有效来源返回 404，网页保留占位。
+曲目、专辑、艺人和歌单响应提供可空的 `cover_id`。曲目取自身实际选用的资源，聚合对象取 `cover_track_id` 对应的资源。同一库中引用同一资源的曲目共用一个标识。单曲自定义封面独立于其他曲目，客户端不能用专辑 ID 推断曲目封面。
+
+- `GET /api/v1/covers/{cover_id}?size=320` 使用登录会话。服务端只从当前账号获授权且符合所选库范围的未删除曲目中解析标识。无可见引用或无有效图像返回 404。
+- `GET /api/v1/tracks/{id}/cover?size=320` 保留按曲目读取及来源查询，已有客户端、投放与受权预览继续使用。
+- 两个接口共用 JPEG 缩略图，size 64–768，归为 96、320、768 三档。Web 按相同的标识和尺寸档位复用 URL，只为视口附近的列表行加载图片。`cover_id` 为 null 时保留占位，旧记录缺少该字段时按曲目读取。
 
 导入时，服务端按顺序查找封面。
 
@@ -29,9 +33,11 @@ SQLite 迁移也从音频和同目录图片恢复封面，分碟目录还会检�
 
 缩略图写入同目录临时文件后原子替换。读取损坏的 JPEG 时重新生成。启动及每小时清理超过 30 天未使用的磁盘缩略图，超过 512 MiB 时优先淘汰最旧项。外部来源原图另行回收，保留曲目、封面覆盖、历史版本和审批草案引用的图片，新文件至少保留 24 小时。
 
-曲目、书籍、播客和播客目录的封面请求先校验会话及对应资源的访问权限。成功响应和 `304 Not Modified` 都返回 `ETag`、`Cache-Control: private, max-age=600, stale-while-revalidate=86400`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `X-Content-Type-Options: nosniff`。客户端可在同一凭据和库选择下复用封面 10 分钟，之后 24 小时内可边显示旧图边后台重验。更换封面后客户端可能短暂显示旧图。
+曲目、书籍、播客和播客目录的封面请求先校验会话及对应资源的访问权限。成功响应和 `304 Not Modified` 都返回 `ETag`、`Cache-Control: private, max-age=600, stale-while-revalidate=86400`、`Vary: Cookie, Authorization, X-Wildstring-Library` 与 `X-Content-Type-Options: nosniff`。客户端可在同一凭据和库选择下复用封面 10 分钟，之后 24 小时内可边显示旧图边后台重验。
 
-曲目封面的弱 `ETag` 与缩略图缓存键均按托管路径、文件大小、修改时间和尺寸档位生成。`If-None-Match` 命中时直接返回 304，保留 `X-Wildstring-Cover-Source`，跳过缩略图读取和生成。音频串流（`/stream`）与歌词（`/lyrics`）继续要求认证并返回 `private, no-store`。
+服务端以库和托管资源生成不含路径的 `cover_id`。导入图按内容保存，手动上传每次分配新资源。更换、重传、删除覆盖或撤销后，客户端重新读取资料并立即使用当前标识，无需等待原 URL 的缓存过期。按曲目读取的旧客户端仍受原缓存时限影响。
+
+曲目封面的弱 `ETag` 与缩略图缓存键均按托管路径、文件大小、修改时间和尺寸档位生成。`If-None-Match` 命中时直接返回 304，跳过缩略图读取和生成。同一资源在不同曲目上可能有不同来源，只有按曲目读取才返回 `X-Wildstring-Cover-Source`。音频串流（`/stream`）与歌词（`/lyrics`）继续要求认证并返回 `private, no-store`。
 
 ## 歌词
 
