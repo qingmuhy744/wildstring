@@ -1017,12 +1017,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                 }, shelf = { entry ->
                                     BookshelfScreen(
                                         foreground = entry == page && destination == LibraryLayer.Browser && !queue && feature == null,
-                                        phoneMenu = {
-                                            PhoneShelfMenu(
-                                                onAssistant = if (hasAI) ({ selectTab("assistant") }) else null,
-                                                unread = unread,
-                                                onNotifications = { feature = "notifications" },
-                                                onSettings = ::openSettings,
+                                        libraryMenu = { scan ->
+                                            LibraryMoreMenu(
+                                                vm, scan,
+                                                onAssistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
+                                                unread = if (rail) 0 else unread,
+                                                onNotifications = if (rail) null else ({ feature = "notifications" }),
+                                                onSettings = if (rail) null else ::openSettings,
                                             )
                                         },
                                         onAsk = if (hasAI) ::askAssistant else null,

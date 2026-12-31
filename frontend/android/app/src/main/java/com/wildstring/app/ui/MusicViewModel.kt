@@ -7,6 +7,7 @@ import com.wildstring.app.R
 import android.content.ComponentName
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -112,6 +113,20 @@ data class MusicState(
 data class SharingState(val data: Sharing? = null, val error: String? = null)
 
 internal fun MusicState.canEditMusic(libraryId: String?) = libraries.find { it.id == libraryId }?.role.mayEdit
+
+internal fun MusicState.musicScanTarget(): LibraryScan? {
+    if (!isMusicRoot || catalogAccessDenied) return null
+    val library = libraries.singleOrNull {
+        it.displayed && it.enabled && (selectedLibraryId == null || it.id == selectedLibraryId)
+    } ?: return null
+    if (library.role != LibraryRole.Manager) return null
+    when (library.storageBackend) {
+        "local" -> Unit
+        "gdrive" -> if (account?.isOwner != true) return null
+        else -> return null
+    }
+    return LibraryScan(ScanKind.Music, library.id, library.name)
+}
 
 internal fun DailyRecommendations.authorizedFor(state: MusicState): DailyRecommendations {
     if (!state.librariesSupported) return this
@@ -414,6 +429,7 @@ class MusicViewModel @Inject constructor(
     internal val bookDirectories = BookDirectories()
     internal var shelf by mutableStateOf(ShelfSnapshot(repository.session.cacheScope()))
         private set
+    internal val runningScans = mutableStateSetOf<LibraryScan>()
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
     internal val handwritingModels = HandwritingModelManager(viewModelScope)
     internal val readerFonts = ReaderFontManager(viewModelScope, context, repository)
@@ -523,6 +539,7 @@ class MusicViewModel @Inject constructor(
             modeBeforePodcast = null
             bookDirectories.clear()
             shelf = ShelfSnapshot(owner)
+            runningScans.clear()
             repository.selectLibrary(null)
             pdfDrafts.changeOwner()
             inkRecognition.changeOwner()
@@ -939,6 +956,49 @@ class MusicViewModel @Inject constructor(
             notify(if (followed) AppLanguage.string(R.string.vm_followed_podcast) else AppLanguage.string(R.string.vm_unfollowed_podcast))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { notify(friendlyError(e)) }
+    }
+
+    internal fun scanLibrary(target: LibraryScan, isCurrent: () -> Boolean) = viewModelScope.launch {
+        val owner = repository.session.cacheScope() ?: return@launch
+        if (!runningScans.add(target)) return@launch
+        val result = try {
+            repository.api().scanLibrary(target, RequestOwner(owner))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            requireOwner(owner)
+            if (isCurrent()) notify(friendlyError(e))
+            return@launch
+        } finally {
+            if (owner == repository.session.cacheScope()) runningScans.remove(target)
+        }
+        requireOwner(owner)
+        if (result == ScanResult.Denied) {
+            // Remove stale management actions even if the permission refresh fails.
+            if (target.kind == ScanKind.Music) {
+                mutable.update { state -> state.copy(libraries = state.libraries.map {
+                    if (it.id == target.id) it.copy(role = null) else it
+                }) }
+                refreshLibraries()
+            } else {
+                shelf.libraries = shelf.libraries?.map { if (it.id == target.id) it.copy(role = null) else it }
+                refreshShelf()
+                refreshSharing()
+            }
+        }
+        if (!isCurrent()) return@launch
+        val message = when (result) {
+            is ScanResult.Books -> AppLanguage.string(R.string.library_scan_summary, target.name,
+                result.added, result.updated, result.errors)
+            ScanResult.Completed -> AppLanguage.string(R.string.library_scan_done, target.name)
+            ScanResult.Partial -> AppLanguage.string(R.string.library_scan_partial, target.name)
+            ScanResult.Failed -> AppLanguage.string(R.string.library_scan_failed, target.name)
+            ScanResult.Busy -> AppLanguage.string(R.string.library_scan_busy, target.name)
+            ScanResult.Denied -> AppLanguage.string(R.string.library_scan_denied, target.name)
+        }
+        notify(message)
+        if (result is ScanResult.Books) refreshShelf()
+        if (result == ScanResult.Completed || result == ScanResult.Partial) load(preserveWindow = true)
     }
 
     fun refreshShelf() {

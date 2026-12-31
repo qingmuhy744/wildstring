@@ -3,6 +3,7 @@ package com.wildstring.app
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -13,7 +14,9 @@ import com.google.gson.JsonParser
 import com.wildstring.app.data.text
 import com.wildstring.app.ui.MusicViewModel
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,6 +41,11 @@ class SharingWorkflowTest {
     @Volatile private var secondVisible = true
     @Volatile private var allHidden = false
     @Volatile private var familyVisible = true
+    @Volatile private var familyRole = "manager"
+    @Volatile private var bookRole = "contributor"
+    @Volatile private var scanStatus = 200
+    private val scans = LinkedBlockingQueue<RecordedRequest>()
+    private val releaseMusicScan = CountDownLatch(1)
     @Volatile private var missing = true
     private val noteScopes = LinkedBlockingQueue<String>()
     private val searches = LinkedBlockingQueue<String>()
@@ -46,14 +54,14 @@ class SharingWorkflowTest {
     private fun playlist() = """{"id":"road","name":"在路上","kind":"manual","version":${if ("road" in removals) 2 else 1},"track_count":0}"""
     private val book = """{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction",
         "has_ebook":true,"role":"contributor","tags":["旅行"]}"""
-    private val books = """{"kind":"book","id":"fiction","name":"家庭文集","storage_mode":"copy","role":"contributor","displayed":true,"require_confirmation":true}"""
+    private val books get() = """{"kind":"book","id":"fiction","name":"家庭文集","storage_mode":"copy","storage_backend":"local","role":"$bookRole","displayed":true,"require_confirmation":true}"""
     private val otherBook = """{"id":"island","title":"岛屿随笔","authors":["周遥"],"library_id":"essays","has_ebook":true}"""
     private val otherShelf = """{"kind":"book","id":"essays","name":"旅行随笔","role":"viewer","displayed":true}"""
     private val familyTrack = """{"id":"home","title":"归途","artists":["林川"],"album":"漫游","library_id":"family","duration_ms":91000}"""
     private val jazzTrack = """{"id":"night","title":"夜色","artists":["周遥"],"album":"晚风","library_id":"jazz","duration_ms":88000}"""
     private fun libraries() = """[
-        {"kind":"music","id":"family","name":"家庭音乐","storage_mode":"copy","role":"manager","displayed":$familyVisible,"require_confirmation":true},
-        {"kind":"music","id":"jazz","name":"爵士收藏 · 现场录音与历年精选合辑","storage_mode":"copy","role":"viewer","displayed":$secondVisible,"require_confirmation":false}
+        {"kind":"music","id":"family","name":"家庭音乐","storage_mode":"copy","storage_backend":"local","enabled":true,"role":"$familyRole","displayed":$familyVisible,"require_confirmation":true},
+        {"kind":"music","id":"jazz","name":"爵士收藏 · 现场录音与历年精选合辑","storage_mode":"copy","storage_backend":"local","enabled":true,"role":"viewer","displayed":$secondVisible,"require_confirmation":false}
     ]"""
     private val show = """{"id":"radio","title":"夜航电台","author":"江月","feed_url":"https://example.invalid/radio",
         "followed":true,"libraries":[{"id":"directory","name":"家庭电台","role":"contributor"}],"description":"沿河的声音","total_episodes":0}"""
@@ -71,6 +79,19 @@ class SharingWorkflowTest {
             }
             if (path.startsWith("books/") && path.contains("/progress")) writes.add(path to JsonObject())
             return when (path) {
+                "manage/library/scan", "book-libraries/fiction/scan" -> {
+                    scans += request
+                    val music = path == "manage/library/scan"
+                    if (music) check(releaseMusicScan.await(30, TimeUnit.SECONDS))
+                    when (scanStatus) {
+                        403 -> {
+                            if (music) familyRole = "viewer" else bookRole = "viewer"
+                            json("""{"detail":"permission_denied"}""").setResponseCode(403)
+                        }
+                        409 -> json("""{"detail":"scan_busy"}""").setResponseCode(409)
+                        else -> json("""{"status":"completed","added_books":2,"updated_books":1,"errors":0}""")
+                    }
+                }
                 "auth/status" -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"alice","username":"alice","profile":"user"}}""")
                 "auth/login" -> json("{}").setHeader("Set-Cookie", "wildstring_session=alice; Path=/; Max-Age=3600")
                 "agent/notifications" -> json("""{"items":[{"id":"notice","title":"有新的投稿待审核","severity":"info","summary":"请先查看原件和本版资料",
@@ -175,6 +196,7 @@ class SharingWorkflowTest {
                 }
                 block(vm)
             } finally {
+                releaseMusicScan.countDown()
                 compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
             }
         }
@@ -308,6 +330,100 @@ class SharingWorkflowTest {
         }
     }
 
+    private fun SemanticsNodeInteraction.tapScanControl() {
+        // Material draws a 40 dp icon button inside its larger interactive bounds.
+        val touch = assertIsDisplayed().assertIsEnabled().assertHasClickAction().fetchSemanticsNode().touchBoundsInRoot
+        val minimum = with(compose.density) { 48.dp.roundToPx() }
+        assertTrue("Scan touch area $touch, expected at least ${minimum}px per edge",
+            touch.width >= minimum && touch.height >= minimum)
+        performTouchInput { click() }
+    }
+
+    @Test fun musicScanUsesOnlyTheSelectedManagerLibrary() = connected { vm ->
+        await("nav-library").performClick()
+        await("catalog-tracks").performClick()
+        fun select(id: String) {
+            await("music-library-filter").performClick()
+            await("music-library-$id").performClick()
+            compose.waitUntil(10_000) { vm.state.value.selectedLibraryId == id && !vm.state.value.loading }
+        }
+        await("music-library-filter")
+        val more = compose.onNodeWithTag("music-more")
+        more.assertDoesNotExist()
+        select("family")
+        await("music-more").tapScanControl()
+        val scan = await("music-library-scan").assertTextEquals(uiString(R.string.library_scan_music, "家庭音乐"))
+        capture("music-scan")
+        scan.tapScanControl()
+        compose.waitUntil(10_000) { scans.isNotEmpty() }
+        more.tapScanControl()
+        await("music-library-scan").assertIsNotEnabled().assertTextEquals(uiString(R.string.library_scanning, "家庭音乐"))
+        androidx.test.espresso.Espresso.pressBack()
+        select("jazz")
+        more.assertDoesNotExist()
+        releaseMusicScan.countDown()
+        compose.waitUntil(10_000) { vm.runningScans.isEmpty() }
+        compose.onNodeWithText(uiString(R.string.library_scan_done, "家庭音乐")).assertDoesNotExist()
+        assertEquals("jazz", vm.state.value.selectedLibraryId)
+        assertEquals("family", scans.single().getHeader("X-Wildstring-Library"))
+
+        select("family")
+        scanStatus = 403
+        await("music-more").tapScanControl()
+        await("music-library-scan").tapScanControl()
+        compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.library_scan_denied, "家庭音乐")).isDisplayed() }
+        more.assertDoesNotExist()
+        assertEquals(2, scans.size)
+    }
+
+    @Test fun shelfScanUsesOnlyTheSelectedLocalManagerLibrary() {
+        bookRole = "manager"
+        connected { vm ->
+            val phone = compose.onNodeWithTag("books-open-filters").isDisplayed()
+            fun select(name: String) {
+                if (phone) await("books-open-filters").performClick()
+                await("books-library-filter").performClick()
+                compose.onNodeWithText(name).performClick()
+                if (phone) await("books-apply-filters").performClick()
+            }
+            fun expectNoScan() {
+                if (phone) {
+                    await("books-more").tapScanControl()
+                    await("books-settings")
+                    compose.onNodeWithTag("books-library-scan").assertDoesNotExist()
+                    androidx.test.espresso.Espresso.pressBack()
+                } else compose.onNodeWithTag("books-more").assertDoesNotExist()
+            }
+            await("book-card-island")
+            expectNoScan()
+            select("旅行随笔")
+            compose.onNodeWithTag("book-card-river").assertDoesNotExist()
+            expectNoScan()
+            select("家庭文集")
+            await("book-card-river")
+            scanStatus = 409
+            await("books-more").tapScanControl()
+            val scan = await("books-library-scan").assertTextEquals(uiString(R.string.library_scan_books, "家庭文集"))
+            capture("books-scan")
+            scan.tapScanControl()
+            compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.library_scan_busy, "家庭文集")).isDisplayed() }
+            assertEquals("/api/v1/book-libraries/fiction/scan", scans.single().path)
+            val revision = vm.state.value.shelfRevision
+            scanStatus = 200
+            await("books-more").tapScanControl()
+            await("books-library-scan").tapScanControl()
+            compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.library_scan_summary, "家庭文集", 2, 1, 0)).isDisplayed() }
+            assertEquals(revision + 1, vm.state.value.shelfRevision)
+            scanStatus = 403
+            await("books-more").tapScanControl()
+            await("books-library-scan").tapScanControl()
+            compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.library_scan_denied, "家庭文集")).isDisplayed() }
+            await("book-card-river")
+            expectNoScan()
+            assertEquals(3, scans.size)
+        }
+    }
+
     @Test fun explicitDestinationAndTemporaryMusicScopeKeepDisplayPreferencesIndependent() = connected { vm ->
         openShelfAction("books-upload-button")
         compose.onNodeWithText(uiString(R.string.select_file)).assertIsNotEnabled()
@@ -368,7 +484,11 @@ class SharingWorkflowTest {
         await("music-library-filter").performClick()
         await("music-library-family").performClick()
         expectTracks("family", "home")
-        compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
+        if (compose.onNodeWithTag("rail-settings").isDisplayed()) await("rail-settings").performClick()
+        else {
+            await("music-more").performClick()
+            await("music-settings").performClick()
+        }
         await("setting-category-content").performClick()
         await("display-music-jazz").assertIsOn().performClick()
         compose.waitUntil(10_000) { !secondVisible && vm.state.value.sharing.data?.spaces?.any { it.id == "jazz" && !it.displayed } == true }

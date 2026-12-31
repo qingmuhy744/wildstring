@@ -26,45 +26,69 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
+import com.wildstring.app.data.LibraryScan
+import com.wildstring.app.data.ScanKind
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.searchFieldColors
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.SearchButton
 import com.wildstring.app.ui.designsystem.PageHeader
+import kotlinx.coroutines.isActive
 
 @Composable
-internal fun PhoneShelfMenu(
-    onAssistant: (() -> Unit)?,
-    unread: Int,
-    onNotifications: () -> Unit,
-    onSettings: () -> Unit,
+internal fun LibraryMoreMenu(
+    vm: MusicViewModel,
+    scan: LibraryScan?,
+    onAssistant: (() -> Unit)? = null,
+    unread: Int = 0,
+    onNotifications: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    if (scan == null && onSettings == null) return
+    val music = scan?.kind == ScanKind.Music
+    val tag = if (music) "music" else "books"
+    val progress = scan?.takeIf { it in vm.runningScans }?.let { stringResource(R.string.library_scanning, it.name) }
+    var expanded by remember(scan) { mutableStateOf(false) }
+    // The server may finish after this library leaves the screen.
+    val pageScope = key(scan) { rememberCoroutineScope() }
+    val feedback = LocalTactileFeedback.current
     val unreadLabel = stringResource(R.string.settings_unread, unread)
     Box {
         IconButton(
             onClick = { expanded = true },
-            modifier = Modifier.testTag("books-more").semantics {
+            modifier = Modifier.testTag("$tag-more").semantics {
                 if (unread > 0) stateDescription = unreadLabel
             },
         ) {
             BadgedBox(badge = { if (unread > 0) Badge() }) {
-                Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+                val icon = when {
+                    progress != null -> Icons.Default.HourglassEmpty
+                    scan != null -> Icons.Default.MoreHoriz
+                    else -> Icons.Default.MoreVert
+                }
+                Icon(icon, progress ?: stringResource(R.string.more_options))
             }
         }
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.widthIn(min = 200.dp)) {
             @Composable
-            fun item(tag: String, label: Int, icon: ImageVector, action: () -> Unit, enabled: Boolean = true) {
+            fun item(tag: String, label: String, icon: ImageVector, action: () -> Unit, enabled: Boolean = true) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(label)) },
+                    text = { Text(label) },
                     leadingIcon = { Icon(icon, null) },
                     modifier = Modifier.testTag(tag),
                     enabled = enabled,
                     onClick = { expanded = false; action() },
                 )
             }
-            if (onAssistant != null) item("nav-assistant", R.string.nav_assistant, Icons.Default.AutoAwesome, onAssistant)
-            DropdownMenuItem(
+            if (scan != null) {
+                val label = progress ?: stringResource(if (music) R.string.library_scan_music else R.string.library_scan_books, scan.name)
+                item("$tag-library-scan", label, Icons.Default.Sync, {
+                    feedback(TactileKind.Tap)
+                    vm.scanLibrary(scan) { pageScope.isActive }
+                }, enabled = progress == null)
+            }
+            if (onAssistant != null) item("nav-assistant", stringResource(R.string.nav_assistant), Icons.Default.AutoAwesome, onAssistant)
+            if (onNotifications != null) DropdownMenuItem(
                 text = { Text(stringResource(R.string.notifications)) },
                 leadingIcon = { Icon(Icons.Default.NotificationsNone, null) },
                 trailingIcon = {
@@ -73,7 +97,7 @@ internal fun PhoneShelfMenu(
                 modifier = Modifier.testTag("open-notifications"),
                 onClick = { expanded = false; onNotifications() },
             )
-            item("books-settings", R.string.settings_title, Icons.Default.Settings, onSettings)
+            if (onSettings != null) item("$tag-settings", stringResource(R.string.settings_title), Icons.Default.Settings, onSettings)
         }
     }
 }
@@ -149,7 +173,7 @@ internal fun ShelfHeader(
     onSearch: () -> Unit,
     onUpload: (() -> Unit)?,
     uploadEnabled: Boolean,
-    phoneMenu: @Composable () -> Unit,
+    menu: @Composable () -> Unit,
 ) {
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     PageHeader(stringResource(R.string.nav_books),
@@ -177,10 +201,8 @@ internal fun ShelfHeader(
                     Text(stringResource(R.string.books_upload), maxLines = 1, softWrap = false)
                 }
             }
-            if (phone) {
-                ProfileButton(vm, vm::openPersonalPage)
-                phoneMenu()
-            }
+            if (phone) ProfileButton(vm, vm::openPersonalPage)
+            menu()
         }
     }
 }
