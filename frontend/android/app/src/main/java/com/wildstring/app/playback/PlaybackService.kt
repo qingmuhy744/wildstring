@@ -60,7 +60,7 @@ fun List<Track>.mediaItems(repository: Repository, heart: HeartBatch? = null): L
     return map { it.mediaItem(repository, podcastNetwork = network, endpoint = endpoint, heart = heart) }
 }
 
-fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().toString(), podcastNetwork: String? = null, endpoint: HttpUrl = repository.requireEndpoint(), heart: HeartBatch? = null): MediaItem {
+fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().toString(), podcastNetwork: String? = null, endpoint: HttpUrl = repository.requireEndpoint(), heart: HeartBatch? = null, searchInsert: Boolean = false): MediaItem {
     val original = repository.originalStream(id, podcastNetwork, endpoint)
     return MediaItem.Builder().setMediaId(entryId).setUri(repository.stream(id, original))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
@@ -68,6 +68,7 @@ fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().
             .setArtworkUri(if (mayHaveCover) Uri.parse(repository.cover(id, endpoint)) else null)
             .setExtras(Bundle().apply {
                 heart?.write(this)
+                if (searchInsert) putBoolean("search_insert", true)
                 putString("profile", repository.session.cacheScope())
                 putString("track_id", id)
                 libraryId?.let { putString("library_id", it) }

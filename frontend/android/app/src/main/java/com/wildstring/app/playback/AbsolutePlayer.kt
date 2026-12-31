@@ -16,6 +16,8 @@ import com.wildstring.app.data.podcastEpisodeId
 /** Exposes a whole-song timeline to both the app and lock-screen controllers. */
 internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolver: PlaybackResolver) : ForwardingSimpleBasePlayer(engine) {
     private var refreshing = false
+    private data class MusicMode(val repeat: Int, val shuffle: Boolean)
+    private var searchMode: MusicMode? = null
     internal var suppressUserSeek = false
     internal var onProgrammaticRestore: ((String) -> Unit)? = null
     var onPlayWhenReadyRequested: ((Boolean) -> Boolean)? = null
@@ -34,9 +36,31 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         if (onPlayWhenReadyRequested?.invoke(playWhenReady) == true) return Futures.immediateVoidFuture()
         return super.handleSetPlayWhenReady(playWhenReady)
     }
+    // An explicit mode change during the insertion takes precedence over the saved choice.
+    private fun restoreSearchMode() {
+        val mode = searchMode ?: return
+        searchMode = null
+        engine.repeatMode = mode.repeat
+        engine.shuffleModeEnabled = mode.shuffle
+    }
+    override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+        restoreSearchMode()
+        return super.handleSetRepeatMode(repeatMode)
+    }
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        restoreSearchMode()
+        return super.handleSetShuffleModeEnabled(shuffleModeEnabled)
+    }
     init {
         engine.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Bypass shuffle and single-repeat for this entry only, including natural completion.
+                if (mediaItem?.mediaMetadata?.extras?.getBoolean("search_insert") != true) restoreSearchMode()
+                else if (engine.shuffleModeEnabled || engine.repeatMode == Player.REPEAT_MODE_ONE) {
+                    searchMode = MusicMode(engine.repeatMode, engine.shuffleModeEnabled)
+                    engine.shuffleModeEnabled = false
+                    if (engine.repeatMode == Player.REPEAT_MODE_ONE) engine.repeatMode = Player.REPEAT_MODE_OFF
+                }
                 if (reason in listOf(Player.MEDIA_ITEM_TRANSITION_REASON_AUTO, Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) &&
                     mediaItem != null && offset(mediaItem) > 0) rebase(engine.currentMediaItemIndex, 0)
             }
@@ -87,7 +111,9 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         val metadata = state.currentMetadata.buildUpon().setDurationMs(total.takeIf { it > 0 }
             ?: state.currentMetadata.durationMs).setDescription(label)
             .setExtras(Bundle(state.currentMetadata.extras ?: Bundle()).apply { putString("playback_label", label) }).build()
-        if (!transcode(item)) return state.buildUpon().setPlaylist(state.timeline, state.currentTracks, metadata).build()
+        val builder = state.buildUpon()
+        searchMode?.let { builder.setRepeatMode(it.repeat).setShuffleModeEnabled(it.shuffle) }
+        if (!transcode(item)) return builder.setPlaylist(state.timeline, state.currentTracks, metadata).build()
         val timeline = object : ForwardingTimeline(state.timeline) {
             override fun getWindow(index: Int, window: Timeline.Window, defaultPositionProjectionUs: Long): Timeline.Window {
                 super.getWindow(index, window, defaultPositionProjectionUs)
@@ -107,7 +133,7 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
                 return period
             }
         }
-        val builder = state.buildUpon().setPlaylist(timeline, state.currentTracks, metadata)
+        builder.setPlaylist(timeline, state.currentTracks, metadata)
             .setContentPositionMs(PositionSupplier { (offset + state.contentPositionMsSupplier.get()).let { if (total > 0) it.coerceAtMost(total) else it } })
             .setContentBufferedPositionMs(PositionSupplier { (offset + state.contentBufferedPositionMsSupplier.get()).let { if (total > 0) it.coerceAtMost(total) else it } })
         if (transcode(item)) builder.setAvailableCommands(state.availableCommands.buildUpon()
@@ -133,6 +159,14 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         if (engine.playbackState == Player.STATE_IDLE || engine.playbackState == Player.STATE_ENDED) engine.prepare()
     }
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (searchMode?.shuffle == true) {
+            val target = when (seekCommand) {
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> engine.previousMediaItemIndex
+                Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> engine.nextMediaItemIndex
+                else -> C.INDEX_UNSET
+            }
+            if (target != C.INDEX_UNSET) return handleSeek(target, C.TIME_UNSET, Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+        }
         // System controllers send SEEK_TO_PREVIOUS, which otherwise restarts a song past three seconds.
         if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS &&
             podcastEpisodeId(engine.currentMediaItem?.mediaMetadata?.extras?.getString("track_id")) == null) {

@@ -10,6 +10,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.cast.DirectDlnaDiscovery
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.MusicPlayMode
 import com.wildstring.app.ui.MusicViewModel
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -652,6 +653,62 @@ class MobileCompletionTest {
                 compose.waitUntil(10000) { vm.state.value.current?.id == "completion-9" && vm.state.value.playing }
                 assertEquals(listOf("completion-9"), vm.state.value.queue.map { it.trackId })
                 assertEquals(Player.REPEAT_MODE_ONE, vm.state.value.repeatMode)
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun searchInsertionReturnsToQueueInShuffle() = checkSearchInsertion(MusicPlayMode.Shuffle)
+    @Test fun searchInsertionReturnsToQueueInRepeatOne() = checkSearchInsertion(MusicPlayMode.RepeatOne)
+
+    private fun checkSearchInsertion(mode: MusicPlayMode) {
+        Fixture(30).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.search("手机") }
+                compose.waitUntil(15000) { vm.state.value.total == 30 && !vm.state.value.loading }
+                compose.runOnIdle { vm.play(vm.state.value.tracks.take(20), 1, autoplay = false) }
+                compose.waitUntil(10000) { vm.state.value.queue.size == 20 }
+                val original = vm.state.value.queue
+                var modeChanged = false
+                val observer = object : Player.Listener {
+                    override fun onRepeatModeChanged(repeatMode: Int) { modeChanged = true }
+                    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { modeChanged = true }
+                }
+                compose.runOnIdle { vm.setPlaybackMode(mode) }
+                compose.waitUntil(5000) { MusicPlayMode.from(vm.state.value.repeatMode, vm.state.value.shuffle) == mode }
+                compose.runOnIdle {
+                    vm.controller!!.addListener(observer)
+                    vm.playCollection("completion-28", 28)
+                }
+                compose.waitUntil(10000) { vm.state.value.current?.id == "completion-28" && vm.state.value.playing }
+                val inserted = vm.state.value.entryId
+                fun replayInserted() {
+                    compose.runOnIdle { vm.playQueue(2) }
+                    compose.waitUntil(5000) { vm.state.value.entryId == inserted && vm.state.value.playing }
+                }
+                fun expectOriginal(index: Int) {
+                    compose.waitUntil(5000) { vm.state.value.entryId != inserted && vm.state.value.playing }
+                    assertEquals(original[index].entryId, vm.state.value.entryId)
+                }
+                compose.runOnIdle { vm.previous() }
+                expectOriginal(1)
+                replayInserted()
+                compose.runOnIdle { vm.next() }
+                expectOriginal(2)
+                replayInserted()
+                compose.runOnIdle { vm.controller!!.seekTo(11500) }
+                expectOriginal(2)
+                assertEquals(mode, MusicPlayMode.from(vm.state.value.repeatMode, vm.state.value.shuffle))
+                replayInserted()
+                compose.runOnIdle {
+                    vm.controller!!.removeListener(observer)
+                    assertFalse("Insertion must not flash a different playback mode", modeChanged)
+                    vm.setPlaybackMode(MusicPlayMode.Sequential)
+                    vm.next()
+                }
+                expectOriginal(2)
+                assertFalse(vm.state.value.shuffle)
+                assertEquals(Player.REPEAT_MODE_OFF, vm.state.value.repeatMode)
             } finally { cleanup(vm) }
         }
     }
