@@ -1,8 +1,8 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.wildstring.app.playback
 
-import android.net.Uri
 import android.os.Bundle
+import androidx.core.net.toUri
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ForwardingTimeline
@@ -145,7 +145,7 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         if (index !in 0 until engine.mediaItemCount) return
         val item = engine.getMediaItemAt(index)
         val current = uri(item)
-        val bitrate = Uri.parse(current).getQueryParameter("bitrate_kbps")?.toIntOrNull() ?: return
+        val bitrate = current.toUri().getQueryParameter("bitrate_kbps")?.toIntOrNull() ?: return
         val target = duration(item).takeIf { it > 0 }?.let { position.coerceIn(0, it - 1) } ?: position.coerceAtLeast(0)
         val next = item.buildUpon().setUri(PlaybackRequest.url(current, bitrate, target)).build()
         engine.replaceMediaItem(index, next)
@@ -186,7 +186,7 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         val items = mediaItems.toMutableList()
         if (index in items.indices && requested(items[index]) && position > 0) {
             val item = items[index]
-            val bitrate = Uri.parse(uri(item)).getQueryParameter("bitrate_kbps")!!.toInt()
+            val bitrate = uri(item).toUri().getQueryParameter("bitrate_kbps")!!.toInt()
             items[index] = item.buildUpon().setUri(PlaybackRequest.url(uri(item), bitrate, position)).build()
             return super.handleSetMediaItems(items, index, 0)
         }

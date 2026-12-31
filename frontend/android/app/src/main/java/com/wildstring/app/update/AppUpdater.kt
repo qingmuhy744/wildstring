@@ -6,9 +6,11 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.BuildConfig
 import com.wildstring.app.R
+import com.wildstring.app.WildStringApplication
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.*
@@ -88,7 +90,7 @@ class AppUpdater internal constructor(
     @Synchronized fun selectChannel(channel: UpdateChannel) {
         val before = mutable.value
         if (before.isBusy || downloading || requested != null) return
-        preferences.edit().putString("channel", channel.name).apply()
+        preferences.edit { putString("channel", channel.name) }
         if (before.channel == channel) return
         val readyVersion = before.release?.version
         if (before.phase == UpdatePhase.Ready && readyVersion != null && UpdatePolicy.accepts(channel, readyVersion)) {
@@ -109,7 +111,7 @@ class AppUpdater internal constructor(
         val cache = cacheFor(before.channel)
         val now = System.currentTimeMillis()
         if (!manual && now - cache.getLong("attempted", 0) in 0 until CHECK_INTERVAL) return
-        cache.edit().putLong("attempted", now).apply()
+        cache.edit { putLong("attempted", now) }
         mutable.value = before.copy(phase = UpdatePhase.Checking, message = null, prompt = false)
         scope.launch {
             try {
@@ -118,7 +120,7 @@ class AppUpdater internal constructor(
                 val body = metadata.body ?: cache.getString("metadata", null) ?: throw UpdateFailure("release_invalid")
                 val release = UpdatePolicy.selectRelease(body, before.channel, BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList())
                 val checkedAt = System.currentTimeMillis()
-                cache.edit().putString("metadata", body).putString("etag", metadata.etag).putLong("checked", checkedAt).apply()
+                cache.edit { putString("metadata", body).putString("etag", metadata.etag).putLong("checked", checkedAt) }
                 val keepReady = before.phase == UpdatePhase.Ready && release != null &&
                     release.apk == before.release?.apk && release.checksums == before.release.checksums
                 if (!keepReady) {
@@ -150,7 +152,7 @@ class AppUpdater internal constructor(
 
     fun dismissPrompt() {
         val state = mutable.value
-        state.release?.let { cacheFor(state.channel).edit().putString("dismissed", it.tag).apply() }
+        state.release?.let { cacheFor(state.channel).edit { putString("dismissed", it.tag) } }
         mutable.value = state.copy(prompt = false)
     }
     @Synchronized fun requestDownload() {
@@ -206,8 +208,7 @@ class AppUpdater internal constructor(
     companion object {
         private const val CHECK_INTERVAL = 12L * 60 * 60 * 1000
         private const val CACHE_TTL = 7L * 24 * 60 * 60 * 1000
-        @Volatile private var instance: AppUpdater? = null
-        fun get(context: Context): AppUpdater = instance ?: synchronized(this) { instance ?: AppUpdater(context.applicationContext).also { instance = it } }
+        fun get(context: Context): AppUpdater = (context.applicationContext as WildStringApplication).updater
     }
 }
 fun updateMessage(error: Exception): String = if (error is java.io.IOException) AppLanguage.string(R.string.app_upd_io_error) else when ((error as? UpdateFailure)?.reason) {

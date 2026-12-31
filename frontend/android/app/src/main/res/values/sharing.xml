@@ -41,7 +41,6 @@
     <string name="sharing_page">Original page %1$d</string>
     <string name="sharing_private_feed">This feed has private parameters. Use a public feed URL.</string>
     <string name="sharing_already">This show is awaiting approval. Check your notifications for updates.</string>
-    <string name="sharing_no_preview">No episode is available to preview. Try again later.</string>
     <string name="sharing_gone">This submission was processed or access changed. Refresh Notifications.</string>
     <string name="content_display">Content visibility</string>
     <string name="content_display_summary">Choose libraries to show in Discover and when browsing</string>

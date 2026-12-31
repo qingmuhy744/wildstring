@@ -2,6 +2,7 @@ package com.wildstring.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import java.security.MessageDigest
 
 /** Local preferences use the stable server/account identity, never a login generation. */
@@ -12,14 +13,14 @@ internal object AccountPreferences {
         val target = context.getSharedPreferences("$legacyName-account-$suffix", Context.MODE_PRIVATE)
         val legacy = context.getSharedPreferences(legacyName, Context.MODE_PRIVATE)
         if (identity != null && !legacy.contains("preferences_legacy_owner")) {
-            val edit = target.edit()
-            keys.forEach { key -> if (!target.contains(key)) when (val value = legacy.all[key]) {
-                is String -> edit.putString(key, value)
-                is Int -> edit.putInt(key, value)
-                is Boolean -> edit.putBoolean(key, value)
-            } }
-            edit.apply()
-            legacy.edit().putString("preferences_legacy_owner", identity).apply()
+            target.edit {
+                keys.forEach { key -> if (!target.contains(key)) when (val value = legacy.all[key]) {
+                    is String -> putString(key, value)
+                    is Int -> putInt(key, value)
+                    is Boolean -> putBoolean(key, value)
+                } }
+            }
+            legacy.edit { putString("preferences_legacy_owner", identity) }
         }
         return target
     }

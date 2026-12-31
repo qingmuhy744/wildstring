@@ -28,7 +28,7 @@ Web 的[展示组件](../../frontend/web/src/ui/presentation.tsx)和 Android 的
 
 ## 品牌与默认封面
 
-落日山脊印由半圆与三条渐细弦波构成。[Web 矢量标识](../../frontend/web/public/favicon.svg)是浏览器图标和[桌面安装图标](../../frontend/web/scripts/build-icons.mjs)的共同来源。浏览器与应用内使用圆角透明外缘，安装图标铺满陶土渐变，由系统裁切。Android 的[自适应图标](../../frontend/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml)与应用内标识使用同一轮廓。主题图标和系统通知使用单色前景。
+落日山脊印由半圆与三条渐细弦波构成。[Web 矢量标识](../../frontend/web/public/favicon.svg)是浏览器图标和[桌面安装图标](../../frontend/web/scripts/build-icons.mjs)的共同来源。浏览器与应用内使用圆角透明外缘，安装图标铺满陶土渐变，由系统裁切。Android 的[自适应图标](../../frontend/android/app/src/main/res/mipmap-anydpi/ic_launcher.xml)与应用内标识使用同一轮廓。主题图标和系统通知使用单色前景。
 
 [Web 封面](../../frontend/web/src/ui/artwork.tsx)和 Android 按实体 ID 的 UTF-16 哈希无符号值分配六组柔光，标题变化不换色。暖炭下使用浅暖细线，暖纸下使用同色系深线。只放一个居中的媒体图形，不重复堆叠标题、首字或系统表情。真实封面和默认封面都在图内沿圆角加半透明细线，保持纯白或纯黑边缘可辨。色调和取色只用于显示，不写回图片或元数据。
 

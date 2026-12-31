@@ -434,10 +434,10 @@ internal fun OriginalTextFollowView(
     anchors: List<TranscriptParagraphAnchor>,
     positionMs: () -> Long,
     onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
     spanRange: List<Int>? = null,
     currentSpine: Int? = null,
     onNextSpine: ((Int) -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val visibleBlocks = remember(blocks) { blocks.filter { it.text.isNotBlank() } }
     val anchorByBlock = remember(anchors) { anchors.associateBy { it.blockIndex } }

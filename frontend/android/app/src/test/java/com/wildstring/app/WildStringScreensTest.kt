@@ -12,6 +12,7 @@ import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.QueueRow
 import com.wildstring.app.ui.WildStringApp
+import com.wildstring.app.update.AppUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.rules.ErrorCollector
@@ -64,7 +65,8 @@ class WildStringScreensTest {
             )
             vm.seek(library.home.positionMs)
         }
-        compose.setContent { WildStringApp(vm) }
+        val updater = AppUpdater(compose.activity.application)
+        compose.setContent { WildStringApp(vm, updater) }
 
         // Act through accessibility so a platform press ripple cannot outlive the test clock.
         fun open(tag: String) = compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)

@@ -41,8 +41,8 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
-    bufferedValue: Float = valueRange.start,
     modifier: Modifier = Modifier,
+    bufferedValue: Float = valueRange.start,
     onValueChange: (Float?) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {

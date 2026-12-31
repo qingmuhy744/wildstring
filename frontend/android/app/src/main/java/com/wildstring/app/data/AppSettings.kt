@@ -2,6 +2,7 @@ package com.wildstring.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import java.security.MessageDigest
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -22,8 +23,8 @@ class AppSettings @Inject constructor(@param:ApplicationContext private val cont
     private var boundAccount: String? = null
     private var initializedBinding = false
     private fun preferences(): Preferences {
-        if (prefs.contains("red_cloth")) prefs.edit().remove("red_cloth").apply()
-        if (devicePrefs.contains("red_icon")) devicePrefs.edit().remove("red_icon").apply()
+        if (prefs.contains("red_cloth")) prefs.edit { remove("red_cloth") }
+        if (devicePrefs.contains("red_icon")) devicePrefs.edit { remove("red_icon") }
         return Preferences(
         prefs.getInt("metadata_mb", 32), prefs.getInt("artwork_mb", 64), prefs.getInt("audio_mb", 256), prefs.getBoolean("haptics", true), prefs.getBoolean("interface_animations", true), prefs.getString("appearance", "system") ?: "system", prefs.getInt("aac_bitrate", 0).takeIf { it in listOf(0, 128, 192, 256, 320) } ?: 0,
         SongListSize.fromStored(runCatching { prefs.getString("song_list_size", null) }.getOrNull()),
@@ -43,12 +44,12 @@ class AppSettings @Inject constructor(@param:ApplicationContext private val cont
         val target = context.getSharedPreferences("account_preferences_$name", Context.MODE_PRIVATE)
         // Claim the old device-wide values only once, for the first existing account.
         if (identity != null && !devicePrefs.contains("preferences_legacy_owner")) {
-            val edit = target.edit()
-            devicePrefs.all.forEach { (key, value) ->
-                if (key != "red_icon" && !target.contains(key)) copyPreference(edit, key, value)
+            target.edit {
+                devicePrefs.all.forEach { (key, value) ->
+                    if (key != "red_icon" && !target.contains(key)) copyPreference(this, key, value)
+                }
             }
-            edit.apply()
-            devicePrefs.edit().putString("preferences_legacy_owner", identity).apply()
+            devicePrefs.edit { putString("preferences_legacy_owner", identity) }
         }
         prefs = target
         boundAccount = identity
@@ -86,7 +87,7 @@ class AppSettings @Inject constructor(@param:ApplicationContext private val cont
     fun catalogSort(owner: String?, context: String, selection: CatalogSort) {
         require(catalogSortChoices(context).any { it.first == selection.sort } && selection.order in listOf("asc", "desc"))
         val key = sortKey(owner, context)
-        prefs.edit().putString(key, selection.sort).putString("$key:order", selection.order).apply()
+        prefs.edit { putString(key, selection.sort).putString("$key:order", selection.order) }
     }
     fun avatarChanged() { avatarMutable.value += 1 }
     fun gainChanged() { gainMutable.value += 1 }
@@ -94,34 +95,34 @@ class AppSettings @Inject constructor(@param:ApplicationContext private val cont
     fun podcastGainDb(podcastId: String): Int = prefs.getInt("podcast-gain:$podcastId", 0).coerceIn(0, 12)
     fun podcastGainDb(podcastId: String, db: Int) {
         require(podcastId.isNotBlank() && db in 0..12)
-        val edit = prefs.edit()
-        if (db == 0) edit.remove("podcast-gain:$podcastId") else edit.putInt("podcast-gain:$podcastId", db)
-        edit.apply()
+        prefs.edit {
+            if (db == 0) remove("podcast-gain:$podcastId") else putInt("podcast-gain:$podcastId", db)
+        }
         gainChanged()
     }
     fun lyricFollowSeconds(seconds: Int) {
         require(seconds in listOf(1, 2, 3, 5, 10))
-        prefs.edit().putInt("lyric_follow_seconds", seconds).apply()
+        prefs.edit { putInt("lyric_follow_seconds", seconds) }
         mutable.value = mutable.value.copy(lyricFollowSeconds = seconds)
     }
     fun lyricSize(size: LyricSize) {
-        prefs.edit().putString("lyric_size", size.key).apply()
+        prefs.edit { putString("lyric_size", size.key) }
         mutable.value = mutable.value.copy(lyricSize = size)
     }
     fun songListSize(size: SongListSize) {
-        prefs.edit().putString("song_list_size", size.key).apply(); mutable.value = mutable.value.copy(songListSize = size)
+        prefs.edit { putString("song_list_size", size.key) }; mutable.value = mutable.value.copy(songListSize = size)
     }
     fun quality(bitrate: Int) {
         require(bitrate in listOf(0, 128, 192, 256, 320))
-        prefs.edit().putInt("aac_bitrate", bitrate).apply(); mutable.value = mutable.value.copy(aacBitrate = bitrate)
+        prefs.edit { putInt("aac_bitrate", bitrate) }; mutable.value = mutable.value.copy(aacBitrate = bitrate)
     }
     fun appearance(mode: String) {
         require(mode in listOf("system", "light", "dark"))
-        prefs.edit().putString("appearance", mode).apply(); mutable.value = mutable.value.copy(appearance = mode)
+        prefs.edit { putString("appearance", mode) }; mutable.value = mutable.value.copy(appearance = mode)
     }
     fun orientation(mode: String) {
         require(mode in listOf("auto", "portrait", "sensor"))
-        prefs.edit().putString("screen_orientation", mode).apply(); mutable.value = mutable.value.copy(orientation = mode)
+        prefs.edit { putString("screen_orientation", mode) }; mutable.value = mutable.value.copy(orientation = mode)
     }
     /** Cache of the account default auto-continue. The server copy is preferences.auto_continue. */
     fun podcastContinuePreference(): PodcastContinuePreference = PodcastContinuePreference(
@@ -130,17 +131,17 @@ class AppSettings @Inject constructor(@param:ApplicationContext private val cont
         autoContinue = prefs.getBoolean("podcast_continue_enabled", true),
     )
     fun podcastContinuePreference(value: PodcastContinuePreference) {
-        prefs.edit()
-            .putString("podcast_continue_order", value.order.stored)
-            .putBoolean("podcast_continue_skip_completed", value.skipCompleted)
-            .putBoolean("podcast_continue_enabled", value.autoContinue)
-            .apply()
+        prefs.edit {
+            putString("podcast_continue_order", value.order.stored)
+            putBoolean("podcast_continue_skip_completed", value.skipCompleted)
+            putBoolean("podcast_continue_enabled", value.autoContinue)
+        }
     }
-    fun haptics(enabled: Boolean) { prefs.edit().putBoolean("haptics", enabled).apply(); mutable.value = mutable.value.copy(haptics = enabled) }
-    fun interfaceAnimations(enabled: Boolean) { prefs.edit().putBoolean("interface_animations", enabled).apply(); mutable.value = mutable.value.copy(interfaceAnimations = enabled) }
+    fun haptics(enabled: Boolean) { prefs.edit { putBoolean("haptics", enabled) }; mutable.value = mutable.value.copy(haptics = enabled) }
+    fun interfaceAnimations(enabled: Boolean) { prefs.edit { putBoolean("interface_animations", enabled) }; mutable.value = mutable.value.copy(interfaceAnimations = enabled) }
     fun limits(metadata: Int, artwork: Int, audio: Int) {
         require(metadata in CacheLimits.metadataMb && artwork in CacheLimits.artworkMb && audio in CacheLimits.audioMb)
-        prefs.edit().putInt("metadata_mb", metadata).putInt("artwork_mb", artwork).putInt("audio_mb", audio).apply()
+        prefs.edit { putInt("metadata_mb", metadata).putInt("artwork_mb", artwork).putInt("audio_mb", audio) }
         mutable.value = mutable.value.copy(metadataMb = metadata, artworkMb = artwork, audioMb = audio)
     }
 }

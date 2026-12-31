@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
+import androidx.core.graphics.withMatrix
 import androidx.ink.brush.InputToolType
 import androidx.ink.geometry.outlinesToPath
 import androidx.ink.strokes.InProgressStroke
@@ -41,12 +42,9 @@ internal fun drawJetStrokePaths(
     if (ink.paths.isEmpty()) return
     paint.color = ink.colorIntArgb
     if (Build.VERSION.SDK_INT >= 28) {
-        val save = canvas.save()
-        canvas.concat(transform)
-        for (path in ink.paths) {
-            canvas.drawPath(path, paint)
+        canvas.withMatrix(transform) {
+            for (path in ink.paths) drawPath(path, paint)
         }
-        canvas.restoreToCount(save)
     } else {
         // Matches Jetpack Ink CanvasPathRenderer: avoid pre-API-28 scaled canvas.drawPath AA artifacts.
         for (path in ink.paths) {

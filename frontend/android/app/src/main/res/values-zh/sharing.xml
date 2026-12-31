@@ -41,7 +41,6 @@
     <string name="sharing_page">原件第 %1$d 页</string>
     <string name="sharing_private_feed">订阅源含有私密参数，请换用公开订阅地址。</string>
     <string name="sharing_already">该节目已提交，请在通知中查看进度。</string>
-    <string name="sharing_no_preview">暂无可试听的样集，请稍后重试。</string>
     <string name="sharing_gone">投稿已处理或权限已变更，请返回通知刷新。</string>
     <string name="content_display">内容显示</string>
     <string name="content_display_summary">选择发现页和日常浏览显示的库</string>

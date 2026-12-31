@@ -1,6 +1,7 @@
 package com.wildstring.app.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.google.gson.Gson
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
@@ -110,7 +111,7 @@ class PodcastProgress @Inject constructor(
     @ApplicationContext context: Context, private val repository: Repository,
 ) {
     private val prefs = context.getSharedPreferences("podcast-progress", Context.MODE_PRIVATE)
-    private val device = prefs.getString("device", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device", it).apply() }
+    private val device = prefs.getString("device", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("device", it) } }
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stateLock = Mutex()
@@ -192,7 +193,7 @@ class PodcastProgress @Inject constructor(
             try {
                 val value = request { repository.api().podcastResumeMode(RequestOwner(owner)) }.resumeMode
                 if (owner == repository.session.cacheScope() && revision == modeRevision && value in listOf("auto", "restart", "ask")) {
-                    prefs.edit().putString("account-mode:${repository.session.storageScope()}", value).apply()
+                    prefs.edit { putString("account-mode:${repository.session.storageScope()}", value) }
                     mutableMode.value = value
                 }
             } catch (error: CancellationException) { throw error }
@@ -207,7 +208,7 @@ class PodcastProgress @Inject constructor(
             try {
                 val saved = request { repository.api().updatePodcastResumeMode(PodcastResumeMode(value), RequestOwner(owner)) }.resumeMode
                 if (owner == repository.session.cacheScope() && revision == modeRevision) {
-                    prefs.edit().putString("account-mode:${repository.session.storageScope()}", saved).apply()
+                    prefs.edit { putString("account-mode:${repository.session.storageScope()}", saved) }
                     mutableMode.value = saved
                 }
             } catch (error: CancellationException) { throw error }

@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -65,7 +67,7 @@ fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().
     return MediaItem.Builder().setMediaId(entryId).setUri(repository.stream(id, original))
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
             .setDurationMs(durationMs.takeIf { it > 0 })
-            .setArtworkUri(if (mayHaveCover) Uri.parse(repository.cover(id, endpoint)) else null)
+            .setArtworkUri(if (mayHaveCover) repository.cover(id, endpoint).toUri() else null)
             .setExtras(Bundle().apply {
                 heart?.write(this)
                 if (searchInsert) putBoolean("search_insert", true)
@@ -826,10 +828,12 @@ class PlaybackService : MediaSessionService() {
                 if (lastSavedQueue == entries) repository.database.queue().insertPosition(position)
                 else repository.database.queue().save(entries, position)
             }
-            playbackContextPrefs.edit().putStringSet(storageOwner, podcastQueueEntries)
-                .putString("heart-anchor:$storageOwner", firstItem?.mediaId.takeIf { heartBatch != null })
-                .putString("heart-library:$storageOwner", heartBatch?.library)
-                .putBoolean("heart-active:$storageOwner", heartBatch?.recommended == true).apply()
+            playbackContextPrefs.edit {
+                putStringSet(storageOwner, podcastQueueEntries)
+                putString("heart-anchor:$storageOwner", firstItem?.mediaId.takeIf { heartBatch != null })
+                putString("heart-library:$storageOwner", heartBatch?.library)
+                putBoolean("heart-active:$storageOwner", heartBatch?.recommended == true)
+            }
             lastSavedQueue = entries
         } }
     }

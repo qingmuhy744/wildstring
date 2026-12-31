@@ -2,6 +2,7 @@
 package com.wildstring.app.playback
 
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -98,7 +99,7 @@ class PlaybackResolver @Inject constructor(private val session: SessionStore, pr
                 val plan = resolve(uri)
                 val base = session.endpoint ?: throw PlaybackResolutionException(AppLanguage.string(R.string.pb_res_not_connected))
                 val target = PlaybackRequest.stream(base, uri.toHttpUrl(), plan.streamUrl)
-                return source.open(spec.withUri(Uri.parse(target.toString())))
+                return source.open(spec.withUri(target.toString().toUri()))
             }
             override fun read(buffer: ByteArray, offset: Int, length: Int) = source.read(buffer, offset, length)
             override fun getUri(): Uri? = source.uri

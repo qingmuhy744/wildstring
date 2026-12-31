@@ -96,7 +96,7 @@ internal fun ArtworkImage(
     shape: Shape = WildStringShapes.cover, contentScale: ContentScale = ContentScale.Crop,
     keepPrevious: Boolean = false, onArtwork: ((Bitmap?) -> Unit)? = null,
 ) {
-    val fallback = ArtworkPlaceholder(artworkId, kind)
+    val fallback = artworkPlaceholder(artworkId, kind)
     // Keep the last image only while the next one is loading and only within the same account.
     val previous = if (keepPrevious) remember(vm.repository.session.cacheScope()) { mutableStateOf<Painter?>(null) } else null
     AsyncImage(
@@ -122,7 +122,7 @@ internal fun BookCoverThumb(
     showAudioBadge: Boolean = true,
 ) {
     val kind = if (book.hasAudiobook) ArtworkKind.Audiobook else ArtworkKind.Book
-    val fallback = ArtworkPlaceholder(book.id, kind)
+    val fallback = artworkPlaceholder(book.id, kind)
     // A grid card owns the frame around both the artwork and its progress bar.
     val frame = if (shape == null) modifier else modifier.artworkFrame(shape)
     if (!book.hasCover) {

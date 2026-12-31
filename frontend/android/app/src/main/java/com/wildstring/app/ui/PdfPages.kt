@@ -13,6 +13,7 @@ import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.graphics.createBitmap
 import com.wildstring.app.data.InkPageSummary
 import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.Api
@@ -204,7 +205,7 @@ internal fun renderPdf(source: File, index: Int, region: PdfRegion? = null, edge
                 val width = ((region?.right ?: 1f) * w - left).roundToInt().coerceAtLeast(1)
                 val height = ((region?.bottom ?: 1f) * h - top).roundToInt().coerceAtLeast(1)
                 require(width.toLong() * height <= 12_000_000)
-                val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val image = createBitmap(width, height)
                 image.eraseColor(Color.WHITE)
                 val matrix = Matrix().apply { setScale(scale, scale); postTranslate(-left, -top) }
                 page.render(image, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

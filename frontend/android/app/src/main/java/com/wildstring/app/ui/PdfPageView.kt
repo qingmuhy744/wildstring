@@ -101,6 +101,7 @@ internal class PdfPageView(
 
     private var selection: InkSelection? = null
     private val polygon = mutableListOf<Offset>()
+    private val outline = Path()
     private var movingFrom: Offset? = null
     private var shift = Offset.Zero
     private var selecting = false
@@ -214,13 +215,16 @@ internal class PdfPageView(
     private var tapY = 0f
     private var tapTime = 0L
     private var pending = false
-    private val confirmTap = Runnable {
+    private val confirmTap = Runnable { if (handleSingleTap()) performClick() }
+
+    /** Only a center tap that hasn't dismissed a selection or pen settings is a page click. */
+    private fun handleSingleTap(): Boolean {
         pending = false
         val turn = pens.gestures.tap(tapX / width)
         when {
             selection != null -> ink.selection = null
             pens.settings && (turn == null || turn == 0) -> pens.settings = false
-            turn == 0 -> performClick()
+            turn == 0 -> return true
             turn != null -> {
                 val top = pens.gestures.screenTop(turn, paper.top, paper.height(), height.toFloat())
                 if (top != null) animatePage(zoom, paper.left, top)
@@ -229,6 +233,7 @@ internal class PdfPageView(
                 }
             }
         }
+        return false
     }
 
     private fun cancelTap() {
@@ -258,7 +263,7 @@ internal class PdfPageView(
         }
     }
 
-    private fun tap(event: MotionEvent) {
+    private fun tap(event: MotionEvent): Boolean {
         val doubleTap = pens.gestures.doubleTap
         val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
         if (pending) {
@@ -274,17 +279,17 @@ internal class PdfPageView(
                     event.x + (paper.left - event.x) * ratio,
                     event.y + (paper.top - event.y) * ratio,
                 )
-                return
+                return false
             }
             confirmTap.run()
         }
         tapX = event.x
         tapY = event.y
         tapTime = event.eventTime
-        if (doubleTap) {
-            pending = true
-            postDelayed(confirmTap, timeout)
-        } else confirmTap.run()
+        if (!doubleTap) return handleSingleTap()
+        pending = true
+        postDelayed(confirmTap, timeout)
+        return false
     }
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -510,7 +515,7 @@ internal class PdfPageView(
                 canvas.drawCircle(it.x, it.y, radius, paint)
             }
             if (polygon.isNotEmpty()) {
-                val outline = Path()
+                outline.rewind()
                 polygon.forEachIndexed { i, point ->
                     val x = paper.left + point.x * paper.width()
                     val y = paper.top + point.y * paper.height()
@@ -940,7 +945,7 @@ internal class PdfPageView(
                 if (moved) {
                     pens.gestures.swipe(dx / densityScale, dy / densityScale, paper.width() > width + 1f)?.let(navigate)
                 } else if (event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
-                    tap(event)
+                    if (tap(event)) performClick()
                 } else cancelTap()
             }
         }

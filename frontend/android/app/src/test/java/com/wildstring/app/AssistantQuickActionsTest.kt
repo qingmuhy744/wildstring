@@ -10,6 +10,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.WildStringApp
+import com.wildstring.app.update.AppUpdater
 import java.util.concurrent.ConcurrentLinkedQueue
 import okio.Buffer
 import org.junit.Assert.*
@@ -75,7 +76,8 @@ class AssistantQuickActionsTest {
             vm.navigate("library")
             vm.openAlbum(album)
         }
-        compose.setContent { WildStringApp(vm) }
+        val updater = AppUpdater(compose.activity.application)
+        compose.setContent { WildStringApp(vm, updater) }
         val quick = compose.onNodeWithTag("assistant-quick")
         compose.waitUntil(10_000) { quick.isDisplayed() }
         quick.performClick()

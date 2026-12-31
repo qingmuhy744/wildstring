@@ -3,6 +3,7 @@ package com.wildstring.app.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.core.content.edit
 import com.google.gson.Gson
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
@@ -64,13 +65,13 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
         session.account?.id, setOf("capacity_gb", "wifi_only", "download_bitrate"))
     var capacityGb: Int
         get() = personalPrefs.getInt("capacity_gb", 4).coerceIn(1, 64)
-        set(value) { require(value in 1..64); personalPrefs.edit().putInt("capacity_gb", value).apply() }
+        set(value) { require(value in 1..64); personalPrefs.edit { putInt("capacity_gb", value) } }
     var wifiOnly: Boolean
         get() = personalPrefs.getBoolean("wifi_only", true)
-        set(value) { personalPrefs.edit().putBoolean("wifi_only", value).apply() }
+        set(value) { personalPrefs.edit { putBoolean("wifi_only", value) } }
     var bitrate: Int
         get() = personalPrefs.getInt("download_bitrate", 0).takeIf { it in PlaybackRequest.bitrates } ?: 0
-        set(value) { require(value in PlaybackRequest.bitrates); personalPrefs.edit().putInt("download_bitrate", value).apply() }
+        set(value) { require(value in PlaybackRequest.bitrates); personalPrefs.edit { putInt("download_bitrate", value) } }
     @Synchronized fun followedPlaylists(): Set<String> = ensureOwner()?.let {
         prefs.getStringSet("playlists:$it", emptySet())?.toSet()
     }.orEmpty()
@@ -78,7 +79,7 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
         val profile = ensureOwner() ?: return
         requireActive(requestScope)
         val ids = followedPlaylists().toMutableSet().apply { if (enabled) add(id) else remove(id) }
-        prefs.edit().putStringSet("playlists:$profile", ids).apply()
+        prefs.edit { putStringSet("playlists:$profile", ids) }
     }
     init {
         synchronized(this) {

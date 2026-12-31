@@ -13,6 +13,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.graphics.scale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -44,7 +45,7 @@ internal fun ArtworkBackdrop(vm: MusicViewModel, url: String?) {
             val result = vm.imageLoader.execute(request)
             value = if (result is SuccessResult) withContext(Dispatchers.Default) {
                 val source = (result.drawable as? BitmapDrawable)?.bitmap ?: result.drawable.toBitmap(96, 96)
-                val small = Bitmap.createScaledBitmap(source, 64, 64, true)
+                val small = source.scale(64, 64)
                 val pixels = IntArray(64 * 64)
                 small.getPixels(pixels, 0, 64, 0, 0, 64, 64)
                 val blurred = Bitmap.createBitmap(ArtworkPixels.blur(pixels, 64, 64), 64, 64, Bitmap.Config.ARGB_8888)
@@ -69,6 +70,6 @@ internal fun ArtworkBackdrop(vm: MusicViewModel, url: String?) {
 
 /** Reuse the decoded cover for the detail glow and square audiobook backing. */
 internal fun Bitmap.artworkSample(): IntArray {
-    val small = Bitmap.createScaledBitmap(this, 32, 32, true)
+    val small = scale(32, 32)
     return IntArray(32 * 32).also { small.getPixels(it, 0, 32, 0, 0, 32, 32) }
 }
