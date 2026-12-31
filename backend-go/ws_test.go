@@ -213,3 +213,72 @@ func TestWSMediaWithRealMCP(t *testing.T) {
 	exec("UPDATE go_agent_credentials SET revoked_at=now()")
 	check("GET", "/tracks/song-w/cover", token, 401)
 }
+
+func TestWSSearchAndNotify(t *testing.T) {
+	s, _ := readerTestServer(t)
+	archiveFixture(t, s)
+	const token = "ws_search_notify"
+	if _, err := s.db.Exec(t.Context(), `INSERT INTO go_agent_credentials(id,user_id,name,token_hash,expires_at,scopes)
+ VALUES('cli','owner','CLI',$1,now()+interval '1 hour',ARRAY['library:read','notifications:read','personal:write']),
+ ('read','owner','Read',$2,now()+interval '1 hour',ARRAY['notifications:read'])`, tokenHash(token), tokenHash("ws_read")); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s.handler(t.TempDir()))
+	defer srv.Close()
+	t.Setenv("WILDSTRING_URL", srv.URL)
+	t.Setenv("WILDSTRING_TOKEN", token)
+	run := func(problem string, args ...string) object {
+		t.Helper()
+		var out, progress bytes.Buffer
+		err := runWS(append([]string{"--json"}, args...), &out, &progress)
+		if (err == nil) != (problem == "") || err != nil && !strings.Contains(err.Error(), problem) || progress.Len() != 0 {
+			t.Fatalf("%v: %v %s", args, err, out.String())
+		}
+		var doc object
+		if json.Unmarshal(out.Bytes(), &doc) != nil || strings.Contains(out.String(), token) {
+			t.Fatal(out.String())
+		}
+		return doc
+	}
+	doc := run("", "search", "tide", "--limit=2", "--kinds", "podcast, lyrics")
+	if items := remoteItems(doc["items"]); len(items) != 2 || remoteObject(items[0])["start_sec"] != 1.25 || remoteObject(items[1])["start_ms"] != float64(1234) {
+		t.Fatal(doc)
+	}
+	run("--limit", "search", "test", "--limit=0")
+	run("403", "search", "test", "--kinds=note")
+	run("403", "notify", "test", "--token=ws_read", "--target", "missing")
+	run("404", "notify", "test", "--target", "missing")
+	if doc := run("", "notify", "test"); doc["total"] != float64(0) {
+		t.Fatal(doc)
+	}
+	var paths []string
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("credential missing")
+		}
+		const base = "/api/v1/agent/notification-targets"
+		path := strings.TrimPrefix(r.URL.RequestURI(), base)
+		paths = append(paths, r.Method+" "+path)
+		switch path {
+		case "?limit=100&offset=0":
+			io.WriteString(w, `{"total":3,"items":[{"id":"disabled","enabled":false},{"id":"first","kind":"zhi","enabled":true}]}`)
+		case "?limit=100&offset=2":
+			io.WriteString(w, `{"total":3,"items":[{"id":"next","kind":"webhook","enabled":true}]}`)
+		case "/first/test":
+			w.WriteHeader(502)
+		case "/next/test":
+			io.WriteString(w, `{"ok":true}`)
+		default:
+			t.Errorf("unexpected %s", path)
+		}
+	}))
+	defer remote.Close()
+	t.Setenv("WILDSTRING_URL", remote.URL)
+	doc = run("1 notification", "notify", "test")
+	if doc["failed"] != float64(1) || doc["total"] != float64(2) || remoteObject(remoteItems(doc["items"])[1])["ok"] != true || strings.Join(paths, " ") != "GET ?limit=100&offset=0 POST /first/test GET ?limit=100&offset=2 POST /next/test" {
+		t.Fatal(paths, doc)
+	}
+	if doc := run("", "notify", "test", "--target=next"); doc["ok"] != true || len(paths) != 5 {
+		t.Fatal(paths, doc)
+	}
+}

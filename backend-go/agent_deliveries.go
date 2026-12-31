@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS go_agent_telegram_targets (
  verified boolean NOT NULL DEFAULT false,version integer NOT NULL DEFAULT 1,verification_hash text,
  verification_expires_at timestamptz,verification_attempts integer NOT NULL DEFAULT 0,deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE go_agent_telegram_targets ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'telegram';
+ALTER TABLE go_agent_telegram_targets ADD COLUMN IF NOT EXISTS summary text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS go_agent_deliveries (
  id text PRIMARY KEY,event_id text NOT NULL REFERENCES go_agent_notifications ON DELETE CASCADE,
  target_id text NOT NULL REFERENCES go_agent_telegram_targets ON DELETE CASCADE,target_version integer NOT NULL,
@@ -46,123 +48,185 @@ type telegramSecret struct {
 	ChatID  string `json:"chat_id"`
 	TopicID *int64 `json:"topic_id"`
 }
-type telegramTarget struct {
-	ID, UserID, Name, SecretRef, ProxyMode string
-	Group, Enabled, Verified               bool
-	Version                                int
-	Created                                time.Time
+type notificationTarget struct {
+	ID, Kind, Name, Summary, SecretRef, ProxyMode string
+	Group, Enabled, Verified                      bool
+	Version                                       int
+	Created                                       time.Time
 }
 
 func (s *server) registerAgentDeliveries(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/agent/telegram-targets", s.protected(s.agentTelegramTargets))
-	mux.HandleFunc("POST /api/v1/agent/telegram-targets", s.protected(s.agentTelegramCreate))
-	mux.HandleFunc("POST /api/v1/agent/telegram-targets/{target}/verify-send", s.protected(s.agentTelegramVerifySend))
-	mux.HandleFunc("POST /api/v1/agent/telegram-targets/{target}/verify", s.protected(s.agentTelegramVerify))
-	mux.HandleFunc("POST /api/v1/agent/telegram-targets/{target}/test", s.protected(s.agentTelegramTest))
-	mux.HandleFunc("PATCH /api/v1/agent/telegram-targets/{target}", s.protected(s.agentTelegramUpdate))
-	mux.HandleFunc("DELETE /api/v1/agent/telegram-targets/{target}", s.protected(s.agentTelegramDelete))
+	const targets = "/api/v1/agent/notification-targets"
+	const legacy = "/api/v1/agent/telegram-targets"
+	mux.HandleFunc("GET "+targets, s.agentOrSession("notifications:read", s.agentNotificationTargets))
+	mux.HandleFunc("POST "+targets+"/{target}/test", s.agentOrSession("personal:write", s.agentNotificationTest))
+	mux.HandleFunc("GET "+legacy, s.protected(s.agentNotificationTargets))
+	mux.HandleFunc("POST "+legacy+"/{target}/test", s.protected(s.agentNotificationTest))
+	for _, path := range []string{targets, legacy} {
+		mux.HandleFunc("POST "+path, s.protected(s.agentNotificationCreate))
+		mux.HandleFunc("POST "+path+"/{target}/verify-send", s.protected(s.agentTelegramVerifySend))
+		mux.HandleFunc("POST "+path+"/{target}/verify", s.protected(s.agentTelegramVerify))
+		mux.HandleFunc("PATCH "+path+"/{target}", s.protected(s.agentNotificationUpdate))
+		mux.HandleFunc("DELETE "+path+"/{target}", s.protected(s.agentNotificationDelete))
+	}
 	mux.HandleFunc("GET /api/v1/agent/deliveries", s.protected(s.agentDeliveries))
 	mux.HandleFunc("POST /api/v1/agent/deliveries/{delivery}/retry", s.protected(s.agentDeliveryRetry))
 }
-func (s *server) agentTelegramTarget(ctx context.Context, db queryable, u user, id string) (telegramTarget, error) {
-	var t telegramTarget
-	err := db.QueryRow(ctx, `SELECT id,user_id,name,secret_ref,proxy_mode,group_chat,enabled,verified,version,created_at FROM go_agent_telegram_targets WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, id, u.ID).Scan(&t.ID, &t.UserID, &t.Name, &t.SecretRef, &t.ProxyMode, &t.Group, &t.Enabled, &t.Verified, &t.Version, &t.Created)
+
+const notificationTargetColumns = `id,kind,name,summary,secret_ref,proxy_mode,group_chat,enabled,verified,version,created_at`
+
+func scanNotificationTarget(row pgx.Row) (notificationTarget, error) {
+	var t notificationTarget
+	err := row.Scan(&t.ID, &t.Kind, &t.Name, &t.Summary, &t.SecretRef, &t.ProxyMode, &t.Group, &t.Enabled, &t.Verified, &t.Version, &t.Created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, failure(404, "telegram_target_not_found")
 	}
 	return t, err
 }
-func telegramTargetDoc(t telegramTarget) object {
-	return object{"id": t.ID, "name": t.Name, "has_token": true, "verified": t.Verified, "enabled": t.Enabled, "version": t.Version, "created_at": t.Created, "proxy_mode": t.ProxyMode}
+
+func loadNotificationTarget(ctx context.Context, db queryable, u user, id string) (notificationTarget, error) {
+	return scanNotificationTarget(db.QueryRow(ctx, `SELECT `+notificationTargetColumns+` FROM go_agent_telegram_targets WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, id, u.ID))
 }
-func (s *server) agentTelegramTargets(w http.ResponseWriter, r *http.Request, u user) error {
+
+func targetDoc(t notificationTarget) object {
+	return object{"id": t.ID, "kind": t.Kind, "name": t.Name, "summary": t.Summary, "has_secret": true, "has_token": true,
+		"verified": t.Verified, "enabled": t.Enabled, "version": t.Version, "created_at": t.Created, "proxy_mode": t.ProxyMode}
+}
+
+func (s *server) agentNotificationTargets(w http.ResponseWriter, r *http.Request, u user) error {
 	limit, offset, err := pageValues(r, 100)
 	if err != nil {
 		return err
 	}
-	var ids []string
+	ctx := r.Context()
 	var total int
-	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT * FROM go_agent_telegram_targets WHERE user_id=$1 AND deleted_at IS NULL),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) SELECT (SELECT count(*) FROM matched),coalesce(array_agg(id ORDER BY created_at DESC,id DESC),'{}') FROM listed`, u.ID, limit, offset).Scan(&total, &ids)
+	const filter = ` FROM go_agent_telegram_targets WHERE user_id=$1 AND deleted_at IS NULL`
+	if err = s.db.QueryRow(ctx, `SELECT count(*)`+filter, u.ID).Scan(&total); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, `SELECT `+notificationTargetColumns+filter+` ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`, u.ID, limit, offset)
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	items := []object{}
-	for _, id := range ids {
-		t, err := s.agentTelegramTarget(r.Context(), s.db, u, id)
+	for rows.Next() {
+		t, err := scanNotificationTarget(rows)
 		if err != nil {
 			return err
 		}
-		items = append(items, telegramTargetDoc(t))
+		items = append(items, targetDoc(t))
+	}
+	if err = rows.Err(); err != nil {
+		return err
 	}
 	writeJSON(w, 200, page(items, total, limit, offset))
 	return nil
 }
-func (s *server) agentTelegramCreate(w http.ResponseWriter, r *http.Request, u user) error {
+
+func (s *server) agentNotificationCreate(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
 		Name      string `json:"name"`
+		Kind      string `json:"kind"`
+		ProxyMode string `json:"proxy_mode"`
+		Enabled   *bool  `json:"enabled"`
 		BotToken  string `json:"bot_token"`
 		ChatID    string `json:"chat_id"`
 		TopicID   *int64 `json:"topic_id"`
-		ProxyMode string `json:"proxy_mode"`
-		Enabled   bool   `json:"enabled"`
+		zhiSecret
+		webhookSecret
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
 	body.Name = strings.TrimSpace(body.Name)
-	body.ChatID = strings.TrimSpace(body.ChatID)
+	if body.Kind == "" {
+		body.Kind = "telegram"
+	}
 	if body.ProxyMode == "" {
 		body.ProxyMode = "inherit"
 	}
-	if body.Name == "" || utf8.RuneCountInString(body.Name) > 100 || !agentTelegramToken.MatchString(body.BotToken) || !agentTelegramChat.MatchString(body.ChatID) || (body.TopicID != nil && *body.TopicID < 1) || (body.ProxyMode != "inherit" && body.ProxyMode != "direct") || body.Enabled {
+	if body.Name == "" || utf8.RuneCountInString(body.Name) > 100 || (body.ProxyMode != "inherit" && body.ProxyMode != "direct") {
 		return failure(422, "agent_invalid_input")
 	}
-	group := strings.HasPrefix(body.ChatID, "-")
-	if group && u.Profile != "owner" {
-		return failure(403, "admin_required")
-	}
-	secret, _ := json.Marshal(telegramSecret{Token: body.BotToken, ChatID: body.ChatID, TopicID: body.TopicID})
-	ref, err := agentStoreSecret(string(secret))
-	if err != nil {
-		return failure(503, "agent_secret_unavailable")
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			agentDeleteSecret(&ref)
+	ctx := r.Context()
+	var secret any
+	var summary string
+	var group bool
+	verified := body.Kind != "telegram"
+	enabled := verified && (body.Enabled == nil || *body.Enabled)
+	switch body.Kind {
+	case "telegram":
+		body.ChatID = strings.TrimSpace(body.ChatID)
+		if !agentTelegramToken.MatchString(body.BotToken) || !agentTelegramChat.MatchString(body.ChatID) || (body.TopicID != nil && *body.TopicID < 1) || (body.Enabled != nil && *body.Enabled) {
+			return failure(422, "agent_invalid_input")
 		}
-	}()
+		group = strings.HasPrefix(body.ChatID, "-")
+		if group && u.Profile != "owner" {
+			return failure(403, "admin_required")
+		}
+		secret = telegramSecret{Token: body.BotToken, ChatID: body.ChatID, TopicID: body.TopicID}
+	case "zhi":
+		host, err := body.zhiSecret.prepare(ctx, u.Profile == "owner")
+		if err != nil {
+			return err
+		}
+		secret, summary = body.zhiSecret, host
+	case "webhook":
+		host, err := body.webhookSecret.prepare(ctx, u.Profile == "owner")
+		if err != nil {
+			return err
+		}
+		secret, summary = body.webhookSecret, host
+	default:
+		return failure(422, "agent_invalid_input")
+	}
 	id, err := agentID()
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO go_agent_telegram_targets(id,user_id,name,secret_ref,proxy_mode,group_chat) VALUES($1,$2,$3,$4,$5,$6)`, id, u.ID, body.Name, ref, body.ProxyMode, group)
+	data, err := json.Marshal(secret)
 	if err != nil {
 		return err
 	}
-	keep = true
-	t, err := s.agentTelegramTarget(r.Context(), s.db, u, id)
+	ref, err := agentStoreSecret(string(data))
 	if err != nil {
+		return failure(503, "agent_secret_unavailable")
+	}
+	t, err := scanNotificationTarget(s.db.QueryRow(ctx, `INSERT INTO go_agent_telegram_targets(id,user_id,kind,name,summary,secret_ref,proxy_mode,group_chat,enabled,verified)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+notificationTargetColumns,
+		id, u.ID, body.Kind, body.Name, summary, ref, body.ProxyMode, group, enabled, verified))
+	if err != nil {
+		agentDeleteSecret(&ref)
 		return err
 	}
-	writeJSON(w, 200, telegramTargetDoc(t))
+	writeJSON(w, 200, targetDoc(t))
 	return nil
 }
 
-type telegramFailure struct {
+type deliveryFailure struct {
 	code       string
 	unknown    bool
 	retryAfter int
 }
 
-func (s *server) agentSendTelegram(ctx context.Context, target telegramTarget, text string) (string, *telegramFailure) {
+func (s *server) agentSendTelegram(ctx context.Context, target notificationTarget, text string) (string, *deliveryFailure) {
 	data, err := os.ReadFile(filepath.Join(agentSecretsDir(), target.SecretRef))
 	if err != nil {
-		return "", &telegramFailure{code: "agent_secret_unavailable"}
+		return "", &deliveryFailure{code: "agent_secret_unavailable"}
 	}
-	var secret telegramSecret
-	if json.Unmarshal(data, &secret) != nil || !agentTelegramToken.MatchString(secret.Token) {
-		return "", &telegramFailure{code: "agent_secret_unavailable"}
+	var secret struct {
+		telegramSecret
+		ImportedToken string `json:"bot_token"` // SQLite imports use the original field name.
+	}
+	if json.Unmarshal(data, &secret) != nil {
+		return "", &deliveryFailure{code: "agent_secret_unavailable"}
+	}
+	if secret.Token == "" {
+		secret.Token = secret.ImportedToken
+	}
+	if !agentTelegramToken.MatchString(secret.Token) {
+		return "", &deliveryFailure{code: "agent_secret_unavailable"}
 	}
 	payload := object{"chat_id": secret.ChatID, "text": text, "disable_web_page_preview": true}
 	if secret.TopicID != nil {
@@ -171,7 +235,7 @@ func (s *server) agentSendTelegram(ctx context.Context, target telegramTarget, t
 	raw, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(agentTelegramEndpoint, "/")+"/bot"+secret.Token+"/sendMessage", bytes.NewReader(raw))
 	if err != nil {
-		return "", &telegramFailure{code: "telegram_request_failed"}
+		return "", &deliveryFailure{code: "telegram_request_failed"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -180,7 +244,7 @@ func (s *server) agentSendTelegram(ctx context.Context, target telegramTarget, t
 	} else {
 		cfg, creds, _, loadErr := s.loadProviders(ctx, s.db, false)
 		if loadErr != nil {
-			return "", &telegramFailure{code: "network_settings_unavailable"}
+			return "", &deliveryFailure{code: "network_settings_unavailable"}
 		}
 		switch cfg.ProxyMode {
 		case "direct":
@@ -188,7 +252,7 @@ func (s *server) agentSendTelegram(ctx context.Context, target telegramTarget, t
 		case "custom":
 			proxy, parseErr := parseProviderProxy(creds.ProxyURL)
 			if parseErr != nil || proxy == nil {
-				return "", &telegramFailure{code: "invalid_proxy_settings"}
+				return "", &deliveryFailure{code: "invalid_proxy_settings"}
 			}
 			transport.Proxy = http.ProxyURL(proxy)
 		default:
@@ -198,12 +262,12 @@ func (s *server) agentSendTelegram(ctx context.Context, target telegramTarget, t
 	client := http.Client{Timeout: 20 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", &telegramFailure{code: "telegram_outcome_unknown", unknown: true}
+		return "", &deliveryFailure{code: "telegram_outcome_unknown", unknown: true}
 	}
 	defer response.Body.Close()
 	data, err = io.ReadAll(io.LimitReader(response.Body, 65537))
 	if err != nil || len(data) > 65536 {
-		return "", &telegramFailure{code: "telegram_outcome_unknown", unknown: true}
+		return "", &deliveryFailure{code: "telegram_outcome_unknown", unknown: true}
 	}
 	var result struct {
 		OK     bool `json:"ok"`
@@ -217,19 +281,19 @@ func (s *server) agentSendTelegram(ctx context.Context, target telegramTarget, t
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if decoder.Decode(&result) != nil {
-		return "", &telegramFailure{code: "telegram_outcome_unknown", unknown: true}
+		return "", &deliveryFailure{code: "telegram_outcome_unknown", unknown: true}
 	}
 	if response.StatusCode == 429 || result.Parameters.RetryAfter > 0 {
-		return "", &telegramFailure{code: "telegram_rate_limited", retryAfter: max(result.Parameters.RetryAfter, 60)}
+		return "", &deliveryFailure{code: "telegram_rate_limited", retryAfter: max(result.Parameters.RetryAfter, 60)}
 	}
 	if response.StatusCode >= 500 {
-		return "", &telegramFailure{code: "telegram_server_error", retryAfter: 60}
+		return "", &deliveryFailure{code: "telegram_server_error", retryAfter: 60}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 || !result.OK {
-		return "", &telegramFailure{code: "telegram_rejected"}
+		return "", &deliveryFailure{code: "telegram_rejected"}
 	}
 	if result.Result.MessageID == "" {
-		return "", &telegramFailure{code: "telegram_outcome_unknown", unknown: true}
+		return "", &deliveryFailure{code: "telegram_outcome_unknown", unknown: true}
 	}
 	return string(result.Result.MessageID), nil
 }
@@ -238,9 +302,12 @@ func (s *server) agentTelegramVerifySend(w http.ResponseWriter, r *http.Request,
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	target, err := s.agentTelegramTarget(r.Context(), s.db, u, r.PathValue("target"))
+	target, err := loadNotificationTarget(r.Context(), s.db, u, r.PathValue("target"))
 	if err != nil {
 		return err
+	}
+	if target.Kind != "telegram" {
+		return failure(409, "notification_verification_not_required")
 	}
 	if target.Group && u.Profile != "owner" {
 		return failure(403, "admin_required")
@@ -270,9 +337,6 @@ func (s *server) agentTelegramVerify(w http.ResponseWriter, r *http.Request, u u
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if len(body.Code) != 6 {
-		return failure(422, "agent_invalid_input")
-	}
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -283,12 +347,19 @@ func (s *server) agentTelegramVerify(w http.ResponseWriter, r *http.Request, u u
 	var expires *time.Time
 	var attempts int
 	var group bool
-	err = tx.QueryRow(ctx, `SELECT verification_hash,verification_expires_at,verification_attempts,group_chat FROM go_agent_telegram_targets WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE`, r.PathValue("target"), u.ID).Scan(&hash, &expires, &attempts, &group)
+	var kind string
+	err = tx.QueryRow(ctx, `SELECT verification_hash,verification_expires_at,verification_attempts,group_chat,kind FROM go_agent_telegram_targets WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL FOR UPDATE`, r.PathValue("target"), u.ID).Scan(&hash, &expires, &attempts, &group, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "telegram_target_not_found")
 	}
 	if err != nil {
 		return err
+	}
+	if kind != "telegram" {
+		return failure(409, "notification_verification_not_required")
+	}
+	if len(body.Code) != 6 {
+		return failure(422, "agent_invalid_input")
 	}
 	if group && u.Profile != "owner" {
 		return failure(403, "admin_required")
@@ -310,21 +381,24 @@ func (s *server) agentTelegramVerify(w http.ResponseWriter, r *http.Request, u u
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	target, err := s.agentTelegramTarget(ctx, s.db, u, r.PathValue("target"))
+	target, err := loadNotificationTarget(ctx, s.db, u, r.PathValue("target"))
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, telegramTargetDoc(target))
+	writeJSON(w, 200, targetDoc(target))
 	return nil
 }
-func (s *server) agentTelegramTest(w http.ResponseWriter, r *http.Request, u user) error {
+func (s *server) agentNotificationTest(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct{}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	target, err := s.agentTelegramTarget(r.Context(), s.db, u, r.PathValue("target"))
+	target, err := loadNotificationTarget(r.Context(), s.db, u, r.PathValue("target"))
 	if err != nil {
 		return err
+	}
+	if !target.Enabled && target.Kind != "telegram" {
+		return failure(409, "notification_target_disabled")
 	}
 	if !target.Verified || !target.Enabled {
 		return failure(409, "telegram_target_unverified")
@@ -332,14 +406,20 @@ func (s *server) agentTelegramTest(w http.ResponseWriter, r *http.Request, u use
 	if target.Group && u.Profile != "owner" {
 		return failure(403, "admin_required")
 	}
-	message, problem := s.agentSendTelegram(r.Context(), target, "WildString notification test: target verified.")
+	id, err := agentID()
+	if err != nil {
+		return err
+	}
+	message, problem := s.agentSendNotification(r.Context(), target, u.Profile == "owner", notificationMessage{
+		ID: id, Event: "notification.test", Severity: "info", Title: "撒野 · 通知测试", Summary: "通知目标已连接。", Created: time.Now(),
+	})
 	if problem != nil {
 		return failure(502, problem.code)
 	}
 	writeJSON(w, 200, object{"ok": true, "message_id": message, "scope": "target_delivery"})
 	return nil
 }
-func (s *server) agentTelegramUpdate(w http.ResponseWriter, r *http.Request, u user) error {
+func (s *server) agentNotificationUpdate(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
 		Enabled bool `json:"enabled"`
 		Version int  `json:"version"`
@@ -353,12 +433,12 @@ func (s *server) agentTelegramUpdate(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	defer tx.Rollback(ctx)
-	target, err := s.agentTelegramTarget(ctx, tx, u, r.PathValue("target"))
+	target, err := loadNotificationTarget(ctx, tx, u, r.PathValue("target"))
 	if err != nil {
 		return err
 	}
 	if target.Version != body.Version {
-		return failure(409, "telegram_target_version_conflict")
+		return failure(409, target.Kind+"_target_version_conflict")
 	}
 	if body.Enabled && !target.Verified {
 		return failure(409, "telegram_target_unverified")
@@ -371,7 +451,7 @@ func (s *server) agentTelegramUpdate(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	if result.RowsAffected() == 0 {
-		return failure(409, "telegram_target_version_conflict")
+		return failure(409, target.Kind+"_target_version_conflict")
 	}
 	if !body.Enabled {
 		if _, err = tx.Exec(ctx, `UPDATE go_agent_deliveries SET status='cancelled',error_code='target_disabled',updated_at=now() WHERE target_id=$1 AND status IN ('queued','retry_wait')`, target.ID); err != nil {
@@ -381,21 +461,21 @@ func (s *server) agentTelegramUpdate(w http.ResponseWriter, r *http.Request, u u
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	target, err = s.agentTelegramTarget(ctx, s.db, u, target.ID)
+	target, err = loadNotificationTarget(ctx, s.db, u, target.ID)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, telegramTargetDoc(target))
+	writeJSON(w, 200, targetDoc(target))
 	return nil
 }
-func (s *server) agentTelegramDelete(w http.ResponseWriter, r *http.Request, u user) error {
+func (s *server) agentNotificationDelete(w http.ResponseWriter, r *http.Request, u user) error {
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	target, err := s.agentTelegramTarget(ctx, tx, u, r.PathValue("target"))
+	target, err := loadNotificationTarget(ctx, tx, u, r.PathValue("target"))
 	if err != nil {
 		return err
 	}
@@ -424,7 +504,7 @@ func agentSeverity(value string) int {
 	}
 }
 func agentDeliveryAllowed(settings agentNotificationSettings, event, severity string) bool {
-	if !settings.TelegramEnabled || agentSeverity(severity) < agentSeverity(settings.MinSeverity) {
+	if !settings.Enabled || agentSeverity(severity) < agentSeverity(settings.MinSeverity) {
 		return false
 	}
 	if len(settings.EventTypes) == 0 {
@@ -493,7 +573,7 @@ func (s *server) agentDeliveries(w http.ResponseWriter, r *http.Request, u user)
 	}
 	var total int
 	var items []json.RawMessage
-	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT d.* FROM go_agent_deliveries d JOIN go_agent_telegram_targets t ON t.id=d.target_id WHERE t.user_id=$1),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(jsonb_build_object('id',id,'event_id',event_id,'target_id',target_id,'status',status,'attempt',attempt,'next_attempt_at',next_attempt_at,'error_code',error_code,'message_id',message_id,'trace_id',event_id) ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM listed`, u.ID, limit, offset).Scan(&total, &items)
+	err = s.db.QueryRow(r.Context(), `WITH matched AS (SELECT d.*,t.kind AS target_kind,t.name AS target_name FROM go_agent_deliveries d JOIN go_agent_telegram_targets t ON t.id=d.target_id WHERE t.user_id=$1),listed AS (SELECT * FROM matched ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3) SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg(jsonb_build_object('id',id,'event_id',event_id,'target_id',target_id,'target_name',target_name,'target_kind',target_kind,'status',status,'attempt',attempt,'next_attempt_at',next_attempt_at,'error_code',error_code,'message_id',message_id,'trace_id',event_id) ORDER BY created_at DESC,id DESC),'[]'::jsonb) FROM listed`, u.ID, limit, offset).Scan(&total, &items)
 	if err != nil {
 		return err
 	}
@@ -538,7 +618,7 @@ func (s *server) agentDeliveryRetry(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 func (s *server) recoverAgentDeliveries(ctx context.Context) error {
-	_, err := s.db.Exec(ctx, `UPDATE go_agent_deliveries SET status='unknown',error_code='telegram_outcome_unknown',updated_at=now() WHERE status='sending'`)
+	_, err := s.db.Exec(ctx, `UPDATE go_agent_deliveries d SET status='unknown',error_code=t.kind||'_outcome_unknown',updated_at=now() FROM go_agent_telegram_targets t WHERE t.id=d.target_id AND d.status='sending'`)
 	return err
 }
 func (s *server) runAgentDeliveries(ctx context.Context) {
@@ -575,16 +655,21 @@ func (s *server) agentSendNextDelivery(ctx context.Context) bool {
 		return false
 	}
 	defer tx.Rollback(ctx)
-	var id, event, title, summary, severity string
-	var t telegramTarget
+	var id string
+	var msg notificationMessage
+	var t notificationTarget
 	var targetVersion int
 	var enabled bool
 	var profile string
 	var raw []byte
-	err = tx.QueryRow(ctx, `SELECT d.id,d.target_version,n.event_type,n.title,n.summary,n.severity,t.id,t.user_id,t.name,t.secret_ref,t.proxy_mode,t.group_chat,t.enabled,t.verified,t.version,t.created_at,u.enabled,u.profile,coalesce(p.settings,'{}'::jsonb) FROM go_agent_deliveries d JOIN go_agent_telegram_targets t ON t.id=d.target_id JOIN users u ON u.id=t.user_id JOIN go_agent_notifications n ON n.id=d.event_id LEFT JOIN go_agent_notification_preferences p ON p.user_id=u.id WHERE d.status IN ('queued','retry_wait') AND d.next_attempt_at<=now() AND t.deleted_at IS NULL ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1`).Scan(&id, &targetVersion, &event, &title, &summary, &severity, &t.ID, &t.UserID, &t.Name, &t.SecretRef, &t.ProxyMode, &t.Group, &t.Enabled, &t.Verified, &t.Version, &t.Created, &enabled, &profile, &raw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false
-	}
+	err = tx.QueryRow(ctx, `SELECT d.id,d.target_version,n.id,n.event_type,n.title,n.summary,n.severity,n.created_at,
+		t.kind,t.secret_ref,t.proxy_mode,t.group_chat,t.enabled,t.verified,t.version,u.enabled,u.profile,coalesce(p.settings,'{}'::jsonb)
+		FROM go_agent_deliveries d JOIN go_agent_telegram_targets t ON t.id=d.target_id JOIN users u ON u.id=t.user_id
+		JOIN go_agent_notifications n ON n.id=d.event_id LEFT JOIN go_agent_notification_preferences p ON p.user_id=u.id
+		WHERE d.status IN ('queued','retry_wait') AND d.next_attempt_at<=now() AND t.deleted_at IS NULL
+		ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1`).Scan(
+		&id, &targetVersion, &msg.ID, &msg.Event, &msg.Title, &msg.Summary, &msg.Severity, &msg.Created,
+		&t.Kind, &t.SecretRef, &t.ProxyMode, &t.Group, &t.Enabled, &t.Verified, &t.Version, &enabled, &profile, &raw)
 	if err != nil {
 		return false
 	}
@@ -592,7 +677,7 @@ func (s *server) agentSendNextDelivery(ctx context.Context) bool {
 	if json.Unmarshal(raw, &settings) != nil {
 		return false
 	}
-	if !enabled || !t.Enabled || !t.Verified || t.Version != targetVersion || ((t.Group || event == "library.task.completed") && profile != "owner") || !agentDeliveryAllowed(settings, event, severity) {
+	if !enabled || !t.Enabled || !t.Verified || t.Version != targetVersion || ((t.Group || msg.Event == "library.task.completed") && profile != "owner") || !agentDeliveryAllowed(settings, msg.Event, msg.Severity) {
 		_, err = tx.Exec(ctx, `UPDATE go_agent_deliveries SET status='cancelled',error_code='delivery_authorization_changed',updated_at=now() WHERE id=$1`, id)
 		if err != nil {
 			return false
@@ -615,7 +700,7 @@ func (s *server) agentSendNextDelivery(ctx context.Context) bool {
 	if err = tx.Commit(ctx); err != nil {
 		return false
 	}
-	message, problem := s.agentSendTelegram(ctx, t, "WildString · "+title+"\n"+summary)
+	message, problem := s.agentSendNotification(ctx, t, profile == "owner", msg)
 	status, code, retry := "sent", "", 0
 	if problem != nil {
 		status, code = "failed", problem.code

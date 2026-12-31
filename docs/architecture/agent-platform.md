@@ -1,6 +1,6 @@
 # Agent、MCP 与通知运行说明
 
-本文说明 WildString 内置 AI 助手、MCP 接入、诊断日志、Telegram 通知及后台升级运维方式。设计边界与演进评审请先看 [MCP 设计规范](mcp-design.md)，现行接口、scope 与工具字段以 [Agent 平台与 MCP 契约](../../contracts/agent-platform.md)为准，整理策略详见[用户选择整理方式](../product/agent-application-policy.md)。
+本文说明 WildString 内置 AI 助手、MCP 接入、诊断日志、站外通知及后台升级运维方式。设计边界与演进评审请先看 [MCP 设计规范](mcp-design.md)，现行接口、scope 与工具字段以 [Agent 平台与 MCP 契约](../../contracts/agent-platform.md)为准，整理策略详见[用户选择整理方式](../product/agent-application-policy.md)。
 
 Go 与 PostgreSQL 为 Web、Android 和 MCP 提供相同的业务数据与权限校验。
 
@@ -35,12 +35,16 @@ Go 服务端内置 `wildstring-go ws`。将该二进制链接为 `ws`，或在�
 ```sh
 export WILDSTRING_URL=https://music.example.org
 ws --json auth status
+ws --json search "潮汐" --kinds podcast,ebook,audiobook,note,lyrics --limit 10
+ws notify test --target TARGET_ID
 ws upload music "./Album" --library MUSIC_ID
 ws upload book ./volume.epub --library BOOK_LIBRARY_ID
 ws upload book ./volume.pdf --library BOOK_LIBRARY_ID --book BOOK_ID
 ws cover preview --track TRACK_ID --out ./current.jpg
 ws cover set --album ALBUM_ID --file ./cover.jpg --library MUSIC_ID
 ```
+
+`ws search` 调用 [search_archive](../../contracts/agent-platform.md#档案检索)，保留时间码和书内坐标。省略 `--kinds` 搜索获准类型，`--limit` 为 1–30。测试本人通知目标需要 `personal:write`，省略 `--target` 时还需 `notifications:read`，会逐页读取并实际测试全部启用目标。部分失败保留各项结果并以非零状态退出。
 
 音乐目录递归匹配同目录同名歌词，按 LRC、LRYC、TXT 的顺序选一份一起提交，不上传无关文本。单独更新侧车可传入具体文件。库管理员可指定 `--artist` 和 `--album`。每首返回实际处理状态，部分失败退出码非零。媒体写入已即时处理；如需另排一次扫描，库管理员可加 `--auto-scan`，还需 `library:manage`。
 
@@ -64,12 +68,18 @@ make mcp-remote-smoke  # 需在环境提供 WILDSTRING_MCP_URL / WILDSTRING_MCP_
 
 响应头 `X-Wildstring-Trace-Id` 贯穿请求、工具执行与后台任务。诊断存储只记录脱敏字段（错误码、异常类型、代码位置、结构化调用栈与异常因果链），严禁写入异常原文、请求正文、歌词、音频、绝对路径、完整 URL、模型对话或凭据秘密；详细截断、留存与临时 `DEBUG` 边界见[日志等级与诊断调用栈](../../contracts/diagnostics.md)。日志不可写时诊断状态降级，不影响既有业务结果与基础播放。
 
-## Telegram
+## 站外通知
 
-Telegram 通知默认关闭。配置 Bot Token、目标（群组需管理员）与可选 Topic 后，须先通过「发送验证信息 → 回填短效验证码」完成目标验证才可启用；结果按事件类型、严重程度与静默时段推送固定摘要，不经模型润色。`429` 按 `retry_after` 退避，超时未决结果标记 `unknown`，须明确确认后再决定是否重试，不保证外部通道恰好一次投递。
+站内通知独立工作。站外订阅默认关闭。按[通知契约](../../contracts/agent-platform.md#站外通知)创建目标，用 `POST /api/v1/agent/notification-targets/{id}/test` 单独测试，再开启 `outbound_enabled`。结果按事件类型、严重程度和静默时段推送固定摘要，不经模型润色。目标的 `inherit` 使用管理中心联网代理，`direct` 直连。只有服务器所有者可用内网接收器。
+
+- Telegram 保留原目标、验证码和旧路径。群组需服务器所有者配置。发送验证信息后回填短效验证码才能启用。
+- 吱和 Webhook 创建后默认可投递。吱的密钥应与接收端一致，未提供密钥时网关能看到明文内容。Webhook 接收端应先对原始请求体验签，再解析 JSON，并按 `event_id` 去重。
+- `GET /api/v1/agent/deliveries` 可按目标名和渠道定位失败。429 与服务端错误退避重试，网络中断和进程重启时结果未决的投递标为 `unknown`。先核对接收端记录，再明确确认是否重试。重复投递可能发生。
+
+升级时沿用原 Telegram 目标表和密钥目录，原目标按 `kind=telegram` 读取。备份时同时保存数据库和密钥目录。旧客户端的 Telegram 开关控制全部站外渠道。
 
 ## 升级与运维
 
 - **升级前备份与回退边界**：停服升级前必须备份 SQLite 数据库、私有配置及密钥目录，并在副本演练；保持原音与导入源目录挂载。每次 schema 升级仅单向兼容新代码，若需回退旧版本镜像必须同时恢复配套数据库备份，不可让旧版本直接读写已迁移的新库。
-- **默认保守开关**：新装或未启用配置时，定时巡检、后台 AI 与 Telegram 均默认关闭；播放器、曲库浏览与本地检索不依赖外部模型。
-- **秘密隔离与真实设备验收**：MCP 令牌在服务端仅存哈希摘要；模型与 Bot 密钥独立存储在权限受限目录，绝不进入公开接口、诊断导出或容器镜像。实际机型（如物理 ColorOS）、用户自选模型与公网反代下的并发表现须单独记录，不以本地合成或模拟器测试替代实机验证。
+- **默认保守开关**：新装或未启用配置时，定时巡检、后台 AI 与站外订阅均默认关闭；播放器、曲库浏览与本地检索不依赖外部模型。
+- **秘密隔离与真实设备验收**：MCP 令牌在服务端仅存哈希摘要；模型与通知目标密钥独立存储在权限受限目录，绝不进入公开接口、诊断导出或容器镜像。实际机型（如物理 ColorOS）、用户自选模型与公网反代下的并发表现须单独记录，不以本地合成或模拟器测试替代实机验证。

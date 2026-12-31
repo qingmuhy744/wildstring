@@ -213,12 +213,19 @@ func (s *server) agentNotificationsReadAll(w http.ResponseWriter, r *http.Reques
 }
 
 type agentNotificationSettings struct {
-	TelegramEnabled bool     `json:"telegram_enabled"`
-	EventTypes      []string `json:"event_types"`
-	MinSeverity     string   `json:"min_severity"`
-	QuietStart      *string  `json:"quiet_start"`
-	QuietEnd        *string  `json:"quiet_end"`
-	Timezone        string   `json:"timezone"`
+	Enabled     bool     `json:"telegram_enabled"`
+	EventTypes  []string `json:"event_types"`
+	MinSeverity string   `json:"min_severity"`
+	QuietStart  *string  `json:"quiet_start"`
+	QuietEnd    *string  `json:"quiet_end"`
+	Timezone    string   `json:"timezone"`
+}
+
+func (settings agentNotificationSettings) doc() any {
+	return struct {
+		agentNotificationSettings
+		OutboundEnabled bool `json:"outbound_enabled"`
+	}{settings, settings.Enabled}
 }
 
 func (s *server) agentNotificationPreferences(w http.ResponseWriter, r *http.Request, u user) error {
@@ -232,14 +239,18 @@ func (s *server) agentNotificationPreferences(w http.ResponseWriter, r *http.Req
 	} else if err != pgx.ErrNoRows {
 		return err
 	}
-	writeJSON(w, 200, settings)
+	writeJSON(w, 200, settings.doc())
 	return nil
 }
 
 var agentClockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 func (s *server) agentSaveNotificationPreferences(w http.ResponseWriter, r *http.Request, u user) error {
-	var body agentNotificationSettings
+	var body struct {
+		agentNotificationSettings
+		TelegramEnabled *bool `json:"telegram_enabled"`
+		OutboundEnabled *bool `json:"outbound_enabled"`
+	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
@@ -252,9 +263,11 @@ func (s *server) agentSaveNotificationPreferences(w http.ResponseWriter, r *http
 	if _, err := time.LoadLocation(body.Timezone); err != nil {
 		return failure(422, "agent_invalid_input")
 	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return err
+	// The existing Web form echoes the full GET result but only edits telegram_enabled.
+	if body.TelegramEnabled != nil && (body.OutboundEnabled == nil || r.Header.Get("X-Wildstring-Client") == "web") {
+		body.Enabled = *body.TelegramEnabled
+	} else if body.OutboundEnabled != nil {
+		body.Enabled = *body.OutboundEnabled
 	}
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
@@ -262,11 +275,11 @@ func (s *server) agentSaveNotificationPreferences(w http.ResponseWriter, r *http
 		return err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO go_agent_notification_preferences(user_id,settings) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings`, u.ID, data)
+	_, err = tx.Exec(ctx, `INSERT INTO go_agent_notification_preferences(user_id,settings) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings`, u.ID, body.agentNotificationSettings)
 	if err != nil {
 		return err
 	}
-	if !body.TelegramEnabled {
+	if !body.Enabled {
 		if _, err = tx.Exec(ctx, `UPDATE go_agent_deliveries SET status='cancelled',error_code='subscription_disabled',updated_at=now() WHERE target_id IN (SELECT id FROM go_agent_telegram_targets WHERE user_id=$1) AND status IN ('queued','retry_wait')`, u.ID); err != nil {
 			return err
 		}
@@ -274,6 +287,6 @@ func (s *server) agentSaveNotificationPreferences(w http.ResponseWriter, r *http
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	writeJSON(w, 200, body)
+	writeJSON(w, 200, body.doc())
 	return nil
 }
