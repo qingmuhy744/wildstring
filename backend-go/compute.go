@@ -82,7 +82,7 @@ func (s *server) computeWorkers(w http.ResponseWriter, r *http.Request, u user) 
 func (s *server) computeAccess(r *http.Request, u user) (string, error) {
 	ctx := r.Context()
 	var track, book, episode, actor string
-	err := s.db.QueryRow(ctx, `SELECT coalesce(track_id,''),coalesce(book_id,''),coalesce(episode_id,''),coalesce(requested_by_user_id,'') FROM compute_jobs WHERE id=$1`, r.PathValue("job_id")).Scan(&track, &book, &episode, &actor)
+	err := s.db.QueryRow(ctx, `SELECT coalesce(track_id,''),coalesce(book_id,''),coalesce(episode_id,''),coalesce(requested_by_user_id,'') FROM compute_jobs WHERE id=$1 AND job_type!='text_embed'`, r.PathValue("job_id")).Scan(&track, &book, &episode, &actor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", failure(404, "job_not_found")
 	}

@@ -1,15 +1,18 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -138,6 +141,83 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 		"queued":  queued,
 		"skipped": len(unique) - queued,
 	})
+	return nil
+}
+
+// Both indexing and search use the latest successful transcript for the
+// current audio and chapter boundaries. The caller authorizes the book.
+func currentBookTranscripts(ctx context.Context, db mediaQuery, bookID string) ([]object, error) {
+	files, err := readBookAudioFiles(ctx, db, bookID)
+	if err != nil {
+		return nil, err
+	}
+	current := make(map[int]chapterSnapshot)
+	for _, chapter := range bookAudioChapters(files) {
+		if !chapter.Hidden {
+			current[chapter.Index] = snapshotChapter(chapter, files[chapter.FileIndex], "")
+		}
+	}
+	rows, err := db.Query(ctx, `SELECT DISTINCT ON (j.chapter_index) j.chapter_index,
+		coalesce(nullif(nullif(j.result_json->'polished','null'),'[]'),j.result_json->'raw')
+		FROM compute_jobs j JOIN jsonb_each($2::jsonb) c ON c.key::int=j.chapter_index
+		WHERE j.book_id=$1 AND j.status='completed' AND j.extra_options_json @> (c.value-'content_mode')
+		ORDER BY j.chapter_index, j.created_at DESC`, bookID, current)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var matches []object
+	for rows.Next() {
+		var chapter int
+		var segments []transcriptSegment
+		if err := rows.Scan(&chapter, &segments); err != nil {
+			return nil, err
+		}
+		for _, seg := range segments {
+			matches = append(matches, object{"chapter_index": chapter, "start": seg.Start, "end": seg.End, "text": seg.Text})
+		}
+	}
+	return matches, rows.Err()
+}
+
+func (s *server) searchBookTranscripts(w http.ResponseWriter, r *http.Request, u user) error {
+	term := strings.TrimSpace(r.URL.Query().Get("q"))
+	if term == "" || utf8.RuneCountInString(term) > 200 {
+		return failure(http.StatusUnprocessableEntity, "invalid_query")
+	}
+	semantic, available, err := s.bookSearchVectors(r, u, "", "audio", term)
+	if err != nil {
+		return err
+	}
+	bookID := r.PathValue("book")
+	var visible bool
+	err = s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM books b JOIN book_libraries l ON l.id=b.library_id
+		WHERE b.id=$3 AND `+visibleBook+`)`, u.ID, u.Profile, bookID).Scan(&visible)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		return failure(http.StatusNotFound, "book_not_found")
+	}
+	segments, err := currentBookTranscripts(r.Context(), s.db, bookID)
+	if err != nil {
+		return err
+	}
+	items := []object{}
+	needle := strings.ToLower(term)
+	for _, seg := range segments {
+		if strings.Contains(strings.ToLower(seg["text"].(string)), needle) {
+			seg["match_kind"] = "exact"
+			items = append(items, seg)
+			if len(items) == 50 {
+				break
+			}
+		}
+	}
+	items = fuseBookMatches(items, semantic, func(hit object) string {
+		return fmt.Sprint(hit["chapter_index"], ":", hit["start"])
+	})
+	writeJSON(w, http.StatusOK, object{"items": items[:min(len(items), 50)], "semantic_available": available})
 	return nil
 }
 

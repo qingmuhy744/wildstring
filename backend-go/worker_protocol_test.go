@@ -346,4 +346,62 @@ func TestWorkerV1AudioTasks(t *testing.T) {
 		sql("DELETE FROM book_audio_files WHERE book_id=$1 AND file_index=0", id)
 		call(s.getBookChapterTranscript, nil, "", 409)
 	})
+	t.Run("mixed node keeps text work separate from audio", func(t *testing.T) {
+		sql("INSERT INTO book_libraries(id,name) VALUES($1,'Synthetic')", id)
+		defer sql("DELETE FROM book_libraries WHERE id=$1", id)
+		sql("INSERT INTO book_library_grants(library_id,user_id) VALUES($1,$2)", id, u.ID)
+		sql(`INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars)
+ VALUES($1,$1,'secret title','[]','book.txt','txt','[{"blocks":[{"text":"secret excerpt","block_index":0}]}]',14)`, id)
+		grant := object{"library_ids": []string{id}}
+		call(s.setWorkerBookLibraries, grant, "", 200)
+		claim([]string{"text_embed"}, 422)
+		caps := object{"job_types": []string{"audiobook", "text_embed"}, "text_embed": true, "embedding_model": embeddingModel, "embedding_dim": embeddingDim}
+		claimText := func() string {
+			w := worker(jobs+"claim", object{"protocol_version": 1, "capabilities": caps}, 200)
+			var payload object
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || payload["job_type"] != "text_embed" {
+				t.Fatal("expected a text job", err)
+			}
+			return payload["job_id"].(string)
+		}
+		doc := claimText()
+		call(s.computeJob, nil, doc, 404)
+		call(s.setWorkerBookLibraries, grant, "", 200) // An unchanged grant must preserve the batch.
+		if state := worker(jobs+doc+"/fail", object{"error_code": "inference_oom", "retryable": true}, 200); !strings.Contains(state.Body.String(), "queued") {
+			t.Fatal(state.Body.String())
+		}
+		sql("UPDATE compute_jobs SET retry_at=NULL WHERE id=$1", doc)
+		claim([]string{"audiobook"}, 204)
+		query := newID("query_")
+		defer sql("DELETE FROM compute_jobs WHERE id=$1", query)
+		sql(`INSERT INTO compute_jobs(id,job_type,requested_by_user_id,extra_options_json)
+ VALUES($1,'text_embed',$2,$3)`, query, u.ID, embeddingRequest{Library: id, Purpose: "query", Kind: "text", Query: "secret query"})
+		if claimText() != query {
+			t.Fatal("background document jumped ahead of a query")
+		}
+		nodes := call(s.listTranscriptionWorkers, nil, "", 200)
+		if queue := remoteObject(nodes["queue"]); queue["text_embed"] != float64(1) || queue["audiobook"] != float64(0) {
+			t.Fatal(queue)
+		}
+		if listed, _ := json.Marshal(nodes); bytes.Contains(listed, []byte("secret query")) {
+			t.Fatal("worker monitor exposed the search query")
+		}
+		worker(jobs+query+"/fail", object{"error_code": "secret query", "error": "secret excerpt"}, 200)
+		if claimText() != doc {
+			t.Fatal("lost the document retry")
+		}
+		listed, _ := json.Marshal(call(s.listTranscriptionWorkers, nil, "", 200))
+		if bytes.Contains(listed, []byte("secret")) || !bytes.Contains(listed, []byte(`"stage":"embedding"`)) {
+			t.Fatal("unexpected embedding job details", string(listed))
+		}
+		if state := worker(jobs+doc+"/fail", object{"error_code": "invalid_text_embed_job"}, 200); !strings.Contains(state.Body.String(), "failed") {
+			t.Fatal("permanent failure retried", state.Body.String())
+		}
+		worker(jobs+"claim", object{"protocol_version": 1, "capabilities": caps}, 204)
+		call(s.revokeTranscriptionWorker, nil, "", 200)
+		var stillGranted bool
+		if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM worker_book_libraries WHERE worker_id=$1)", node).Scan(&stillGranted); err != nil || stillGranted {
+			t.Fatal("grant survived revocation", err)
+		}
+	})
 }

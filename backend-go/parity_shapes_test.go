@@ -271,7 +271,7 @@ func TestParityShapesPostgres(t *testing.T) {
 	// 10. transcription workers CRUD
 	twList := decode(t, "transcription_workers_list", call("GET", "/api/v1/podcasts/transcription-workers", "", cookie, "", 200))
 	assertHasKeys(t, "transcription_workers_list", twList, "workers", "libraries", "book_libraries", "queue")
-	assertHasKeys(t, "transcription_workers_list.queue", twList["queue"].(map[string]any), "transcribe", "audiobook", "voiceprint_only", "lyrics_align", "paused", "retry", "expired", "prefetched")
+	assertHasKeys(t, "transcription_workers_list.queue", twList["queue"].(map[string]any), "transcribe", "audiobook", "voiceprint_only", "lyrics_align", "text_embed", "paused", "retry", "expired", "prefetched")
 
 	twCreate := decode(t, "transcription_worker_create", call("POST", "/api/v1/podcasts/transcription-workers", `{"name":"worker-1"}`, cookie, "", 200))
 	assertHasKeys(t, "transcription_worker_create", twCreate, "token", "worker")

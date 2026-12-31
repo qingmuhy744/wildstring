@@ -167,18 +167,62 @@ func chapterTitleAt(chapters []bookChapter, spine *int) any {
 	return chapters[*spine].Title
 }
 
+func (s *server) bookSearchVectors(r *http.Request, u user, libraryID, kind, term string) ([]object, bool, error) {
+	switch r.URL.Query().Get("mode") {
+	case "keyword":
+		return nil, false, nil
+	case "", "hybrid":
+		if strings.TrimSpace(term) == "" {
+			return nil, false, nil
+		}
+		return s.semanticBookMatches(r.Context(), u, libraryID, r.PathValue("book"), kind, term)
+	default:
+		return nil, false, failure(http.StatusUnprocessableEntity, "invalid_mode")
+	}
+}
+
+// Reciprocal rank fusion. A paragraph or page can have several exact hits:
+// keep every highlight, but credit the best semantic rank only once.
+func fuseBookMatches(exact, semantic []object, location func(object) string) []object {
+	if len(semantic) == 0 {
+		return exact
+	}
+	type match struct {
+		item  object
+		score float64
+	}
+	weight := func(index int) float64 { return 1 / float64(60+index+1) }
+	ranked := make([]match, 0, len(exact)+len(semantic))
+	best := make(map[string]int)
+	for i, item := range exact {
+		key := location(item)
+		if _, exists := best[key]; !exists {
+			best[key] = i
+		}
+		ranked = append(ranked, match{item, weight(i)})
+	}
+	for i, item := range semantic {
+		key := location(item)
+		if index, exists := best[key]; !exists {
+			ranked = append(ranked, match{item, weight(i)})
+		} else if index >= 0 {
+			ranked[index].score += weight(i)
+		}
+		best[key] = -1
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
+	items := make([]object, len(ranked))
+	for i, hit := range ranked {
+		items[i] = hit.item
+	}
+	return items
+}
+
 func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user) error {
 	q := r.URL.Query()
 	rawQ := q.Get("q")
 	if len([]rune(rawQ)) < 1 || len([]rune(rawQ)) > 200 {
 		return failure(http.StatusUnprocessableEntity, "invalid_query")
-	}
-	mode := q.Get("mode")
-	if mode == "" {
-		mode = "hybrid"
-	}
-	if mode != "hybrid" && mode != "keyword" {
-		return failure(http.StatusUnprocessableEntity, "invalid_mode")
 	}
 	limit := 50
 	if raw := q.Get("limit"); raw != "" {
@@ -198,6 +242,10 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 	}
 	libraryID := strings.TrimSpace(q.Get("library_id"))
 	term := strings.TrimSpace(rawQ)
+	semantic, available, err := s.bookSearchVectors(r, u, libraryID, "notes", term)
+	if err != nil {
+		return err
+	}
 	if term == "" {
 		writeJSON(w, http.StatusOK, object{
 			"items":              []object{},
@@ -425,24 +473,19 @@ func (s *server) searchBookNotes(w http.ResponseWriter, r *http.Request, u user)
 		return collected[i].updatedAt > collected[j].updatedAt
 	})
 
-	total := len(collected)
-	start := offset
-	if start > total {
-		start = total
+	items := make([]object, len(collected))
+	for i, it := range collected {
+		items[i] = it.doc
 	}
-	end := start + limit
-	if end > total {
-		end = total
-	}
-	items := make([]object, 0, end-start)
-	for _, it := range collected[start:end] {
-		items = append(items, it.doc)
-	}
+	items = fuseBookMatches(items, semantic, func(hit object) string { return hit["id"].(string) })
+	total := len(items)
+	start := min(offset, total)
+	end := min(start+limit, total)
 	writeJSON(w, http.StatusOK, object{
-		"items":              items,
+		"items":              items[start:end],
 		"total":              total,
-		"has_more":           start+len(items) < total,
-		"semantic_available": false,
+		"has_more":           end < total,
+		"semantic_available": available,
 	})
 	return nil
 }

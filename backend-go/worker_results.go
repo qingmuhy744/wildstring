@@ -3,23 +3,66 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/jackc/pgx/v5"
 	"math"
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
+type embedVector struct {
+	ID        string    `json:"id"`
+	Embedding []float32 `json:"embedding"`
+}
+
 type workerResult struct {
-	Version        int               `json:"protocol_version"`
-	Kind           string            `json:"job_type"`
-	Model          *string           `json:"transcription_model"`
-	EmbeddingModel string            `json:"embedding_model"`
-	Segments       []object          `json:"segments"`
-	Clusters       map[string]object `json:"cluster_embeddings"`
-	Seeds          []object          `json:"cue_seeds"`
-	Lyrics         json.RawMessage   `json:"lyrics_result"`
-	Metrics        object            `json:"metrics"`
+	Version        int     `json:"protocol_version"`
+	Kind           string  `json:"job_type"`
+	Model          *string `json:"transcription_model"`
+	EmbeddingModel string  `json:"embedding_model"`
+	EmbeddingDim   int     `json:"embedding_dim"`
+	Vectors        []struct {
+		ID        string `json:"id"`
+		Embedding []any  `json:"embedding"`
+	} `json:"vectors"`
+	Segments []object          `json:"segments"`
+	Clusters map[string]object `json:"cluster_embeddings"`
+	Seeds    []object          `json:"cue_seeds"`
+	Lyrics   json.RawMessage   `json:"lyrics_result"`
+	Metrics  object            `json:"metrics"`
+}
+
+func (body workerResult) embeddingVectors(items []embedItem) ([]embedVector, error) {
+	if body.EmbeddingModel != embeddingModel || body.EmbeddingDim != embeddingDim {
+		return nil, failure(422, "embedding_model_mismatch")
+	}
+	invalid := failure(422, "invalid_embedding")
+	if len(items) == 0 || len(body.Vectors) != len(items) {
+		return nil, invalid
+	}
+	vectors := make([]embedVector, len(items))
+	for i, v := range body.Vectors {
+		if v.ID != items[i].ID || len(v.Embedding) != embeddingDim {
+			return nil, invalid
+		}
+		// Decoding directly into []float32 silently turns JSON null into zero.
+		values := make([]float32, embeddingDim)
+		var nonzero bool
+		for j, raw := range v.Embedding {
+			n, ok := raw.(float64)
+			if !ok || math.Abs(n) > math.MaxFloat32 || math.IsNaN(n) {
+				return nil, invalid
+			}
+			values[j] = float32(n)
+			nonzero = nonzero || values[j] != 0
+		}
+		if !nonzero {
+			return nil, invalid
+		}
+		vectors[i] = embedVector{ID: v.ID, Embedding: values}
+	}
+	return vectors, nil
 }
 
 func (body workerResult) cleanSegments(mode string, chapter bool) []object {
@@ -179,20 +222,36 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 	if body.Kind != job.Kind {
 		return failure(422, "job_type_mismatch")
 	}
-	_, file, err := s.authorizeWorkerMedia(ctx, tx, &job, node.ID)
-	if err != nil {
-		return err
-	}
-	if file != nil {
-		file.Close()
-	}
 	var output any
 	reply := object{"ok": true}
 	var snap chapterSnapshot
-	if err = json.Unmarshal(job.Options, &snap); err != nil {
-		return err
+	if job.Kind != "text_embed" {
+		_, file, err := s.authorizeWorkerMedia(ctx, tx, &job, node.ID)
+		if err != nil {
+			return err
+		}
+		if file != nil {
+			file.Close()
+		}
+		if err = json.Unmarshal(job.Options, &snap); err != nil {
+			return err
+		}
 	}
 	switch {
+	case job.Kind == "text_embed":
+		items, err := s.embeddingItems(ctx, tx, job, node.ID)
+		if err != nil {
+			return err
+		}
+		vectors, err := body.embeddingVectors(items)
+		if err != nil {
+			return err
+		}
+		if items[0].Purpose == "query" {
+			output = object{"embedding": vectors[0].Embedding}
+		} else if err := s.saveEmbeddings(ctx, tx, job, vectors); err != nil {
+			return err
+		}
 	case job.Book != "":
 		segments := body.cleanSegments(snap.Mode, true)
 		if len(segments) == 0 || len(segments) != len(body.Segments) {
@@ -273,11 +332,33 @@ func (s *server) transcriptionJobFail(w http.ResponseWriter, r *http.Request, no
 		return failure(409, "job_lease_lost")
 	}
 	status := "failed"
-	switch body.Code {
-	case "download_failed", "audio_download_failed", "network_error", "download_timeout", "upload_failed":
-		if body.Retryable && job.Attempts < maxTranscriptionAttempts {
-			status = "queued"
+	retry := body.Retryable && job.Attempts < maxTranscriptionAttempts
+	if job.Kind == "text_embed" {
+		var opts embeddingRequest
+		if err = json.Unmarshal(job.Options, &opts); err != nil {
+			return err
 		}
+		// Errors may quote the input. Keep only known protocol codes.
+		body.Detail = ""
+		switch body.Code {
+		case "invalid_text_embed_job", "unsupported_job_type":
+			retry = false
+		case "network_error", "upload_failed", "inference_oom", "lease_expired":
+		default:
+			body.Code = "worker_internal_error"
+		}
+		// A search falls back to keyword matches before the first retry.
+		retry = retry && opts.Purpose == "document"
+		body.Retryable = retry
+	} else {
+		switch body.Code {
+		case "download_failed", "audio_download_failed", "network_error", "download_timeout", "upload_failed":
+		default:
+			retry = false
+		}
+	}
+	if retry {
+		status = "queued"
 	}
 	_, err = tx.Exec(ctx, `UPDATE compute_jobs SET status=$2,stage=$2,lease_expires_at=NULL,prefetched=false,error_code=$3,error_detail=$4,retryable=$5,fail_idempotency_key=$6,
  retry_at=CASE WHEN $2='queued' THEN now()+interval '30 seconds'*attempt_count END,completed_at=CASE WHEN $2='failed' THEN now() END,version=version+1,updated_at=now() WHERE id=$1`,

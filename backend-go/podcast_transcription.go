@@ -28,9 +28,10 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
  FROM transcription_workers w
  LEFT JOIN LATERAL (
  SELECT jsonb_agg(jsonb_build_object('job_type',job_type,'stage',stage,'progress_chunk',progress_chunk,'total_chunks',total_chunks,
- 'elapsed_sec',elapsed_sec,'switch_chunk',switch_chunk,'content_mode',extra_options_json->'content_mode','audiobook',book_id IS NOT NULL,
+ 'elapsed_sec',elapsed_sec,'switch_chunk',switch_chunk,'content_mode',CASE WHEN job_type!='text_embed' THEN extra_options_json->'content_mode' END,
+ 'audiobook',job_type='transcribe' AND book_id IS NOT NULL,
  'title',title,'role',CASE WHEN prefetched THEN 'prefetched' WHEN idx=1 THEN 'active' ELSE 'suspended' END) ORDER BY idx) AS jobs
- FROM (SELECT j.*,coalesce(t.metadata->>'title',e.metadata->>'title',b.title) AS title,
+ FROM (SELECT j.*,CASE WHEN j.job_type!='text_embed' THEN coalesce(t.metadata->>'title',e.metadata->>'title',b.title) END AS title,
  row_number() OVER(ORDER BY j.prefetched,j.job_type='lyrics_align' DESC,(j.id=w.telemetry->>'active_job_id') DESC,j.started_at) AS idx
  FROM compute_jobs j LEFT JOIN tracks t ON t.id=j.track_id LEFT JOIN podcast_episodes e ON e.id=j.episode_id LEFT JOIN books b ON b.id=j.book_id
  WHERE j.worker_id=w.id AND j.status='running' AND j.lease_expires_at>=now()) a) running ON true
@@ -114,12 +115,15 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 		"audiobook":       0,
 		"voiceprint_only": 0,
 		"lyrics_align":    0,
+		"text_embed":      0,
 		"paused":          0,
 		"retry":           0,
 		"expired":         0,
 		"prefetched":      0,
 	}
-	if qRows, qErr := s.db.Query(r.Context(), `SELECT CASE WHEN coalesce(b.paused,false) THEN 'paused' WHEN j.retry_at IS NOT NULL AND j.retry_at>now() THEN 'retry' WHEN j.book_id IS NOT NULL THEN 'audiobook' ELSE j.job_type END AS bucket, count(*) FROM compute_jobs j LEFT JOIN compute_batches b ON b.id=j.batch_id WHERE j.status='queued' GROUP BY bucket`); qErr == nil {
+	if qRows, qErr := s.db.Query(r.Context(), `SELECT CASE WHEN coalesce(b.paused,false) THEN 'paused' WHEN j.retry_at IS NOT NULL AND j.retry_at>now() THEN 'retry'
+ WHEN j.job_type='transcribe' AND j.book_id IS NOT NULL THEN 'audiobook' ELSE j.job_type END AS bucket, count(*)
+ FROM compute_jobs j LEFT JOIN compute_batches b ON b.id=j.batch_id WHERE j.status='queued' GROUP BY bucket`); qErr == nil {
 		defer qRows.Close()
 		for qRows.Next() {
 			var bucket string
@@ -200,7 +204,8 @@ func (s *server) revokeTranscriptionWorker(w http.ResponseWriter, r *http.Reques
 		return failure(http.StatusForbidden, "transcription_forbidden")
 	}
 	workerID := r.PathValue("worker_id")
-	tag, err := s.db.Exec(r.Context(), `UPDATE transcription_workers SET revoked_at=now(), telemetry=NULL, sampled_at=NULL,hardware_key=NULL,hardware_since=NULL
+	tag, err := s.db.Exec(r.Context(), `WITH removed AS (DELETE FROM worker_book_libraries WHERE worker_id=$1)
+		UPDATE transcription_workers SET revoked_at=now(), telemetry=NULL, sampled_at=NULL,hardware_key=NULL,hardware_since=NULL
 		WHERE id=$1 AND revoked_at IS NULL`, workerID)
 	if err != nil {
 		return err
@@ -279,24 +284,23 @@ func (s *server) setWorkerBookLibraries(w http.ResponseWriter, r *http.Request, 
 	if !exists {
 		return failure(http.StatusNotFound, "worker_not_found")
 	}
+	for i, id := range body.LibraryIDs {
+		body.LibraryIDs[i] = strings.TrimSpace(id)
+	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM unnest($1::text[]) AS t(id)
-        WHERE trim(t.id)<>'' AND NOT EXISTS(SELECT FROM book_libraries l WHERE l.id=trim(t.id)))`, body.LibraryIDs).Scan(&exists); err != nil {
+        WHERE t.id<>'' AND NOT EXISTS(SELECT FROM book_libraries l WHERE l.id=t.id))`, body.LibraryIDs).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
 		return failure(404, "book_library_not_found")
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM worker_book_libraries WHERE worker_id=$1`, workerID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM worker_book_libraries WHERE worker_id=$1
+        AND library_id NOT IN (SELECT unnest($2::text[]))`, workerID, body.LibraryIDs); err != nil {
 		return err
 	}
-	for _, libID := range body.LibraryIDs {
-		libID = strings.TrimSpace(libID)
-		if libID == "" {
-			continue
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO worker_book_libraries(worker_id, library_id) VALUES($1, $2) ON CONFLICT DO NOTHING`, workerID, libID); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(ctx, `INSERT INTO worker_book_libraries(worker_id,library_id)
+        SELECT $1,id FROM unnest($2::text[]) AS t(id) WHERE id<>'' ON CONFLICT DO NOTHING`, workerID, body.LibraryIDs); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err

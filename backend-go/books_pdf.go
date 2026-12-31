@@ -406,18 +406,22 @@ func round5(v float64) float64 {
 }
 
 func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) error {
-	_, sha, pdfPath, _, err := s.resolvePDFDocument(r, u)
-	if err != nil {
-		return err
-	}
 	rawQ := r.URL.Query().Get("q")
 	if len([]rune(rawQ)) < 1 || len([]rune(rawQ)) > 200 {
 		return failure(http.StatusUnprocessableEntity, "invalid_query")
 	}
 	term := strings.TrimSpace(rawQ)
+	semantic, available, err := s.bookSearchVectors(r, u, "", "pdf", term)
+	if err != nil {
+		return err
+	}
+	_, sha, pdfPath, _, err := s.resolvePDFDocument(r, u)
+	if err != nil {
+		return err
+	}
 	if term == "" {
 		w.Header().Set("Cache-Control", "private, no-store")
-		writeJSON(w, http.StatusOK, object{"items": []object{}})
+		writeJSON(w, http.StatusOK, object{"items": []object{}, "semantic_available": false})
 		return nil
 	}
 	input, release, err := s.openPDFSource(r, pdfPath, sha)
@@ -439,12 +443,6 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 			}
 		}
 	}
-	if len(matching) == 0 {
-		w.Header().Set("Cache-Control", "private, no-store")
-		writeJSON(w, http.StatusOK, object{"items": []object{}})
-		return nil
-	}
-
 	items := []object{}
 	for _, pageIdx := range matching {
 		if len(items) >= 100 {
@@ -506,9 +504,10 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 					}
 					excerpt := strings.Join(strings.Fields(full[ctxStart:ctxEnd]), " ")
 					items = append(items, object{
-						"page":    pageIdx,
-						"excerpt": excerpt,
-						"rects":   rects,
+						"match_kind": "exact",
+						"page":       pageIdx,
+						"excerpt":    excerpt,
+						"rects":      rects,
 					})
 					pageHits++
 					searchFrom = startByte + len(needle)
@@ -540,14 +539,16 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 				ce++
 			}
 			items = append(items, object{
-				"page":    pageIdx,
-				"excerpt": strings.Join(strings.Fields(text[cs:ce]), " "),
-				"rects":   [][4]float64{},
+				"match_kind": "exact",
+				"page":       pageIdx,
+				"excerpt":    strings.Join(strings.Fields(text[cs:ce]), " "),
+				"rects":      [][4]float64{},
 			})
 		}
 	}
+	items = fuseBookMatches(items, semantic, func(hit object) string { return fmt.Sprint(hit["page"]) })
 	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, http.StatusOK, object{"items": items})
+	writeJSON(w, http.StatusOK, object{"items": items[:min(len(items), 100)], "semantic_available": available})
 	return nil
 }
 
