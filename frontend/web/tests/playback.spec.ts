@@ -522,7 +522,20 @@ test('全屏展开收起连续播放、切歌、焦点边界与 Esc 返回', asy
   const viewport = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog.getByRole('button', { name: '收起全屏播放' })).toBeInViewport();
-  await expect(dialog.locator('.fullscreen-cover')).toBeInViewport({ ratio: 1 });
+  // IntersectionObserver rounds the scaled cover's area. Require the entire hit target
+  // in the viewport, and check all four painted edges against that larger target.
+  const slot = dialog.locator('.playback-visual');
+  await expect(slot).toBeInViewport({ ratio: 1 });
+  const cover = slot.locator('.fullscreen-cover');
+  await expect(cover).toBeVisible();
+  const frame = (await slot.boundingBox())!;
+  const art = (await cover.boundingBox())!;
+  expect(art.x).toBeGreaterThanOrEqual(frame.x);
+  expect(art.y).toBeGreaterThanOrEqual(frame.y);
+  expect(art.x + art.width).toBeLessThanOrEqual(frame.x + frame.width);
+  expect(art.y + art.height).toBeLessThanOrEqual(frame.y + frame.height);
+  expect(art.width / frame.width).toBeCloseTo(0.94, 4);
+  expect(art.height / frame.height).toBeCloseTo(0.94, 4);
   expect(await dialog.evaluate((node) => node.scrollLeft === 0 && node.scrollTop === 0)).toBe(true);
   await page.setViewportSize(viewport);
   await dialog.getByRole('button', { name: '收起全屏播放' }).click();
