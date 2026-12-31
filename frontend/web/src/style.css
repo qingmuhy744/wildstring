@@ -5690,6 +5690,22 @@ dialog.account-dialog {
   padding: 6px 10px;
   font-size: var(--text-sm);
 }
+.upload-progress-summary {
+  margin: 12px 0 6px;
+  display: grid;
+  gap: 6px;
+}
+.upload-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+.upload-background-hint {
+  margin: 0 0 10px;
+  font-size: var(--text-xs);
+}
 .progress-track {
   height: calc(var(--spacing) * 1.5);
   background: var(--border);
@@ -5708,7 +5724,42 @@ dialog.account-dialog {
 .music-uploader .upload-item-list {
   max-height: 280px;
   overflow-y: auto;
+  margin-top: 8px;
   margin-bottom: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.sidebar-upload-pill {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--text);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-upload-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-upload-pill:hover {
+    background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  }
+}
+.mobile-upload-pill {
+  display: none;
+}
+@media (max-width: 760px) {
+  .mobile-upload-pill {
+    display: flex;
+  }
 }
 .upload-item-row {
   display: flex;

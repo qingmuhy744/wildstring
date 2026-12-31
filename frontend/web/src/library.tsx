@@ -32,6 +32,8 @@ import {
 import { OrganizeIntake, type IntakeLocation } from './organize-intake';
 import { AddMusic } from './music-libraries';
 import { hasRole, Spaces, useSharingResource, type Sharing, type Space } from './sharing';
+import { formatBytes } from './music-uploader';
+import { resetMusicUploadManager, useMusicUploads } from './upload-manager';
 import { MissingTracks } from './missing-tracks';
 import {
   Activity,
@@ -1537,7 +1539,23 @@ export function Library({
     setQuery(draft.trim());
     setRevision((value) => value + 1);
   }
+  const uploads = useMusicUploads();
+  const showUploadPill = uploads.uploading && !(manageOpen && managementTab === 'intake');
+  const uploadPillLabel =
+    uploads.speedBps > 0
+      ? t('musicUploader.miniProgressSpeed', {
+          completed: uploads.completedCount,
+          total: uploads.items.length,
+          percent: uploads.percent,
+          speed: formatBytes(uploads.speedBps),
+        })
+      : t('musicUploader.miniProgress', {
+          completed: uploads.completedCount,
+          total: uploads.items.length,
+          percent: uploads.percent,
+        });
   function logout() {
+    resetMusicUploadManager();
     void onLogout().catch(() => setError(t('library.logoutFailed')));
   }
   function updateList(list: Playlist) {
@@ -2264,6 +2282,18 @@ export function Library({
               </button>
             </div>
             {!accountOpen && <DesktopInstall compact playing={playing} />}
+            {showUploadPill && (
+              <button
+                type="button"
+                className="sidebar-upload-pill tnum"
+                onClick={() => openManagement('intake')}
+                aria-label={uploadPillLabel}
+                title={uploadPillLabel}
+              >
+                <Icon name="upload" />
+                <span>{uploadPillLabel}</span>
+              </button>
+            )}
             <ControlRow className="sidebar-bottom-actions">
               <ThemeToggleCompact />
               <button
@@ -2361,6 +2391,17 @@ export function Library({
                 {t('nav.logout')}
               </button>
             </div>
+            {showUploadPill && (
+              <button
+                type="button"
+                className="sidebar-upload-pill mobile-upload-pill tnum"
+                onClick={() => openManagement('intake')}
+                aria-label={uploadPillLabel}
+              >
+                <Icon name="upload" />
+                <span>{uploadPillLabel}</span>
+              </button>
+            )}
             <Select
               className="mobile-section"
               aria-label={t('nav.browseMode')}

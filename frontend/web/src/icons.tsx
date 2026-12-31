@@ -196,6 +196,11 @@ const paths = {
       <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
     </>
   ),
+  upload: (
+    <>
+      <path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4" />
+    </>
+  ),
   up: <path d="m5 14 7-7 7 7" />,
   down: <path d="m5 10 7 7 7-7" />,
   remove: (

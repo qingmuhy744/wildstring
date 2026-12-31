@@ -125,6 +125,54 @@ export interface ApiOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+export function parseApiError(
+  path: string,
+  status: number,
+  payload: string,
+  getHeader: (name: string) => string | null,
+): ApiError {
+  let body;
+  try {
+    body = JSON.parse(payload);
+  } catch {
+    body = {};
+  }
+  const rawCode = typeof body.detail === 'string' ? body.detail : body.detail?.code || body.code;
+  const code = typeof rawCode === 'string' ? rawCode : undefined;
+  const suppliedTrace =
+    body.trace_id ||
+    body.diagnostic_id ||
+    getHeader('X-Wildstring-Trace-Id') ||
+    getHeader('X-Trace-Id');
+  const traceId = diagnosticId(suppliedTrace);
+  const rawMessage =
+    typeof body.detail === 'string'
+      ? body.detail
+      : typeof body.message === 'string'
+        ? body.message
+        : '';
+  const friendlyRaw = rawMessage && !isCodeLike(rawMessage) ? rawMessage : '';
+  const bookEndpoint = /^\/(?:books|book-libraries)\//.test(path);
+  const messageCode =
+    bookEndpoint && (code === 'scan_busy' || code === 'library_version_conflict')
+      ? `book_${code}`
+      : code;
+  const message =
+    localizedErrorCodeMessage(messageCode) ||
+    (status === 403
+      ? i18n.t('errors.permission_required')
+      : friendlyRaw || i18n.t('api.requestFailed'));
+  const retryHeader = Number(getHeader('Retry-After'));
+  const retryBody = Number(body.detail?.retry_after);
+  const retryAfter =
+    Number.isFinite(retryHeader) && retryHeader > 0
+      ? Math.ceil(retryHeader)
+      : Number.isFinite(retryBody) && retryBody > 0
+        ? Math.ceil(retryBody)
+        : undefined;
+  return new ApiError(status, message, code, traceId, retryAfter, body.detail);
+}
+
 export async function api<T>(
   path: string,
   options: ApiOptions = {},
@@ -216,50 +264,14 @@ export async function api<T>(
 
   if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');
   if (!response.ok) {
-    let body;
-    try {
-      body = JSON.parse(payload);
-    } catch {
-      body = {};
-    }
+    const error = parseApiError(path, response.status, payload, (name) =>
+      response.headers.get(name),
+    );
     if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');
     if (response.status === 401 && path !== '/auth/login') {
       window.dispatchEvent(new Event('wildstring:unauthorized'));
     }
-    const rawCode = typeof body.detail === 'string' ? body.detail : body.detail?.code || body.code;
-    const code = typeof rawCode === 'string' ? rawCode : undefined;
-    const suppliedTrace =
-      body.trace_id ||
-      body.diagnostic_id ||
-      response.headers.get('X-Wildstring-Trace-Id') ||
-      response.headers.get('X-Trace-Id');
-    const traceId = diagnosticId(suppliedTrace);
-    const rawMessage =
-      typeof body.detail === 'string'
-        ? body.detail
-        : typeof body.message === 'string'
-          ? body.message
-          : '';
-    const friendlyRaw = rawMessage && !isCodeLike(rawMessage) ? rawMessage : '';
-    const bookEndpoint = /^\/(?:books|book-libraries)\//.test(path);
-    const messageCode =
-      bookEndpoint && (code === 'scan_busy' || code === 'library_version_conflict')
-        ? `book_${code}`
-        : code;
-    const message =
-      localizedErrorCodeMessage(messageCode) ||
-      (response.status === 403
-        ? i18n.t('errors.permission_required')
-        : friendlyRaw || i18n.t('api.requestFailed'));
-    const retryHeader = Number(response.headers.get('Retry-After'));
-    const retryBody = Number(body.detail?.retry_after);
-    const retryAfter =
-      Number.isFinite(retryHeader) && retryHeader > 0
-        ? Math.ceil(retryHeader)
-        : Number.isFinite(retryBody) && retryBody > 0
-          ? Math.ceil(retryBody)
-          : undefined;
-    throw new ApiError(response.status, message, code, traceId, retryAfter, body.detail);
+    throw error;
   }
   const value = response.status === 204 ? (undefined as T) : JSON.parse(payload);
   if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');

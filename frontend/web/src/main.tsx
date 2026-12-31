@@ -16,6 +16,7 @@ import { OAuthAuthorize } from './oauth-authorize';
 import { ThemeControl } from './theme';
 import { DesktopHelpProvider } from './desktop-help';
 import { clearOfflineAccount, offlineUser, setOfflineAccount } from './offline';
+import { resetMusicUploadManager } from './upload-manager';
 import './style.css';
 import './completion.css';
 import './browse.css';
@@ -261,6 +262,7 @@ function App() {
   }, [revision]);
   useEffect(() => {
     const expired = (event: Event) => {
+      resetMusicUploadManager();
       setNotice(
         event instanceof CustomEvent && typeof event.detail === 'string'
           ? event.detail
