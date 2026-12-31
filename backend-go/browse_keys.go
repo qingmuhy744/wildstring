@@ -155,3 +155,27 @@ func browseBucketIndex(sortKey string) int {
 	}
 	return 27
 }
+
+type browseGroup struct {
+	Key    string `json:"key"`
+	Offset *int   `json:"offset"`
+	Count  int    `json:"count"`
+}
+
+func (g *browseGroup) add(position int) {
+	if g.Offset == nil {
+		g.Offset = &position
+	}
+	g.Count++
+}
+
+// Book rails use A–Z then #, with no separate numeric group.
+func bookTitleOrder(title string) (int, string) {
+	key := transliterateToSortKey(strings.TrimLeftFunc(title, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	}))
+	if len(key) > 0 && key[0] >= 'a' && key[0] <= 'z' {
+		return int(key[0] - 'a'), key
+	}
+	return 26, key
+}
