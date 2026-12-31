@@ -436,8 +436,15 @@ test('共享音频管理支持预览并弹出宽框查看待清理清单', async
       'font-variant-numeric',
       'tabular-nums',
     );
-    for (const selector of ['.podcast-cleanup-candidate-item', '.btn-secondary', '.btn-danger']) {
-      await expect(dialog.locator(selector).first()).toHaveCSS('transition-duration', '0s');
+    await expect(dialog.locator('.podcast-cleanup-candidate-item').first()).toHaveCSS(
+      'transition-duration',
+      '0s',
+    );
+    // Theme and hover colors still change immediately. Only the press scale animates.
+    for (const selector of ['.btn-secondary', '.btn-danger']) {
+      const button = dialog.locator(selector).first();
+      await expect(button).toHaveCSS('transition-property', 'scale');
+      await expect(button).toHaveCSS('transition-duration', '0.12s');
     }
     await page.screenshot({
       path: `../../artifacts/podcast-cleanup-candidates-${theme}-${info.project.name}.png`,
