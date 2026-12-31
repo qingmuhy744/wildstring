@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { chooseOption, login, manageTab, test } from './helpers';
+import { chooseOption, installControlledAccountEvents, login, manageTab, test } from './helpers';
 
 const sources = [
   { id: 'source-a', name: '磁盘 A', path: '/imports/a' },
@@ -17,6 +17,7 @@ async function mockSources(page: Page) {
 }
 
 test('切换来源、浏览子目录、预览与导入保持同一范围，取消不改变选择', async ({ page }, info) => {
+  const stream = await installControlledAccountEvents(page);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await mockSources(page);
@@ -95,6 +96,7 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
     });
   });
   await login(page);
+  await stream('open');
   await manageTab(page, '导入与整理');
   await expect(page.getByRole('region', { name: '导入来源工作台', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: '选择音乐库', exact: true })).toHaveCount(0);
@@ -156,11 +158,14 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
   await page.clock.fastForward(2100);
+  expect(reads).toBe(1);
+  await stream('job.updated', { kind: 'music' });
   await expect.poll(() => reads).toBe(2);
   await visibility(true);
+  status = 'completed';
+  await stream('job.updated', { kind: 'music' });
   await page.clock.fastForward(4100);
   expect(reads).toBe(2);
-  status = 'completed';
   await visibility(false);
   await expect(progress.locator('.job-status')).toHaveText('已完成');
   await page.clock.fastForward(4100);
