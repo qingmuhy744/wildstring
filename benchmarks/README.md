@@ -10,7 +10,7 @@ make bench BENCH_SIZE=small BENCH_CACHE=benchmarks/results/cache \
 make bench-compare BENCH_COMPARE='benchmarks/results/before.json benchmarks/results/after.json'
 ```
 
-- 目标格式为 `名称=镜像[,sqlite|postgres[,worker 数]]`。`python-2w` 默认两个 worker，`go-pg` 默认 PostgreSQL，其余默认 SQLite 单 worker。SQLite 镜像使用 WildString 的 uvicorn 入口。PostgreSQL 目标使用镜像原生入口与 `WILDSTRING_POSTGRES_DSN`。可用 `BENCH_POSTGRES_IMAGE` 覆盖 `postgres:16-alpine`，用 `K6_IMAGE` 覆盖容器版 k6。
+- 目标格式为 `名称=镜像[,sqlite|postgres[,worker 数]]`。`python-2w` 默认两个 worker，`go-pg` 默认 PostgreSQL，其余默认 SQLite 单 worker。SQLite 镜像使用 WildString 的 uvicorn 入口。PostgreSQL 目标使用镜像原生入口与 `WILDSTRING_POSTGRES_DSN`。可用 `BENCH_POSTGRES_IMAGE` 覆盖 `pgvector/pgvector:pg16`，用 `K6_IMAGE` 覆盖容器版 k6。
 - 每个目标使用独立 bridge 网络和全新命名卷，API 只发布随机回环端口。SQLite 预算为 2 CPU、1024 MiB。PostgreSQL 组合预算相同，应用与数据库各 1 CPU，内存分别为 768 和 256 MiB。合成源以只读方式挂载。退出时清理容器、网络、命名卷及临时源目录。
 - `small` 默认 600 首、30 张专辑、20 位艺人，`large` 默认 5000 首。`BENCH_TRACKS` 覆盖轨数。缓存目录专用于合成数据，复用前校验曲库清单和文件摘要。曲库通过建库和导入作业 API 导入。
 - 计时场景开始前运行语义门禁，失败时退出非零。门禁覆盖拼音索引、封面 200/304、64 KiB Range、曲库数量，以及单曲匹配「林声」时返回整张专辑的曲数。混合负载结束后复核曲库总数。用 `uv run --frozen --project scripts python benchmarks/run.py --parity-only --tracks 36` 仅验证接线与语义。

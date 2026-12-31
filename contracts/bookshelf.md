@@ -141,6 +141,23 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 在 Android 阅读器中，手机目录从底部打开，平板沿用侧栏。打开时定位到当前章附近。选择目录项从目标章开头继续阅读，清除先前的临时跳转记录。搜索、标注、对齐和问答引用仍支持返回。当前阅读会话按账号、书目和原文版本缓存最近三章，关书或重新载入时释放。正文显示无需等待离线缓存写入。
 
+### 正文、笔记与逐字稿搜索
+
+以下 GET 接口共用查询参数 `q`（1 至 200 字）和 `mode`。默认 `hybrid`，显式 `keyword` 只查关键词，不向节点发送查询。响应含 `items` 和 `semantic_available`。每条结果的 `match_kind` 为 `exact`（关键词命中）或 `semantic`（仅按语义召回）。
+
+| 范围 | 路径 | 结果与定位 |
+| --- | --- | --- |
+| TXT、EPUB 正文 | `/api/v1/books/{book_id}/ebook/search` | 最多 50 条，用 `spine_index`、`block_index`、`char_offset` 定位摘录 `excerpt`。 |
+| PDF 文字层 | `/api/v1/books/{book_id}/ebook/pdf/{sha256}/search` | 最多 100 条，返回从零开始的 `page`、`excerpt` 和 `rects`。语义命中定位到页，无精确字框时矩形数组为空。 |
+| 个人笔记 | `/api/v1/books/notes/search` | 汇总本人勾选书库的批注、划线、书签与已同步的手写识别文字，优先人工校正。可用 `library_id` 限定单库。合并后按 `offset`、`limit` 分页，默认 50 条，最多 100 条，附 `total` 和 `has_more`。 |
+| 有声书逐字稿 | `/api/v1/books/{book_id}/audiobook/transcripts/search` | 跨章查找与当前音频签名、分章边界一致的最近成功稿件，优先校订层，跳过隐藏章。最多 50 条，返回 `chapter_index`、章内秒数 `start` 和 `end` 及 `text`。 |
+
+服务端按当前账号、已勾选书库和内容版本筛选向量，等待查询向量后重新核对权限。笔记和识别文字另需本人开启 `allow_worker_note_processing`。Web 书架的「笔记」页与 Android 共用该授权，修改时保留识别文字同步偏好。没有本人授权时，笔记内容和笔记查询都不发送给节点。没有可用索引、没有已授权的在线 `text_embed` 节点、等待超时或只查关键词时，`semantic_available` 为 `false`，保留原有关键词检索。
+
+查询向量可用时，服务端按关键词原始次序与向量余弦相似度次序做倒数排名融合（RRF）。每路从第 1 名起按 `1 / (60 + 排名)` 计分，命中同一笔记、正文段落、PDF 页或章内起点时合计，两路同分优先保留关键词次序。同一段落或页的多个精确命中保留各自定位，只有第一条叠加该位置最高的语义分。此时 `semantic_available` 为 `true`，即使没有额外语义命中。
+
+Web 在结果返回后显示本次采用的检索方式，编辑查询或请求失败时清除旧提示。PDF 阅读器里的手写笔记和目录仍按关键词匹配，手写识别文字的语义搜索在书架「笔记」。听书时点击逐字稿搜索结果跳到对应章节和时间，可返回原位置，保持播放或暂停状态。
+
 ### 有声书章节与音轨
 
 Web 的迷你播放器同一时间只显示一种内容，最右侧列表入口按当前类型显示音乐队列、播客待播或本书章节。点击封面展开、收起、查看列表均不切换内容。切换到其他播放内容时保留听书断点。当前为有声书时，本机播放快照只保存书籍标识和播放器设置，刷新后重新核对账号权限与断点，保持暂停。
@@ -204,13 +221,13 @@ Web 和 Android 从详情或阅读器的「目录」入口按需读取 GET /api/
 - 读取 manifest 后，使用其 sha256 和从零开始的页序号访问 GET /api/v1/books/{book_id}/ebook/pdf/{sha256}/{page}/page.jpg，按需呈现原版页面。文件上限 256 MiB，最多 5000 页。需要书库读取权限。
 - 放大时用同路径 GET /detail.png 从原件重绘可见区域。edge 是目标整页长边像素数（1 至 24576）。left、top、right、bottom 是相对左上角的归一化裁切边界。只渲染所选区域，每边最多 4096 像素且最多 1200 万像素。预览和高清图共用页面坐标，高清请求失败仍可看预览。
 - GET /lines 返回按页面坐标归一化的文字行矩形数组，每项为左、上、右、下，不含正文。相邻字框按行合并，扫描件无文字层时返回空数组。两个端点与页面读取共用书库授权和文件版本校验。
-- `GET /api/v1/books/{book_id}/ebook/pdf/{sha256}/search?q=...` 在 PDF 文字层中检索（最多返回匹配的前 50 页、最多 100 条命中、每条最多 32 个归一化高亮矩形），提取结果按 `sha256` 缓存在 `book_cache/pdf-text/`；扫描版 PDF 无文字层时返回空列表。
+- [PDF 文字层搜索](#正文笔记与逐字稿搜索)按 `sha256` 缓存提取结果到 `book_cache/pdf-text/`。关键词取前 50 个匹配页，每条最多 32 个归一化高亮矩形。扫描版 PDF 无文字层时返回空列表。
 - GET /api/v1/books/{book_id}/ebook/pdf/{sha256}/ink-pages 返回当前账号在这一版本中有批注的页，按页码升序列出从零开始的 page、笔迹版本 version 和笔数 count。使用与单页读取相同的授权，不返回其他用户的笔迹或统计。清空笔迹后该页从列表消失，单页版本仍保留。
 - 同一路径下的 GET /ink 和 PUT /ink 分别读取、替换当前账号当前页的笔迹（Schema 87 起采用 `format="google_ink_v1"`）。每个页面初始 version 为 0。提交 `format`、`version` 与 `strokes`，成功返回新的 version；清空 `strokes` 会一并删除该页已同步的识别笔记。版本冲突返回 409，禁止静默覆盖。文件换版后旧 URL 不可读。沿用个人数据读写权限和客户端标头。
 - 每笔包含 `tool`（`pen` 或 `marker`）、`family`（`pressure_pen`、`highlighter`、`marker` 或 `dashed_line`）、24 位 RGB 整数 `color`、以页宽 1/800 为单位的 `size`（0.5 至 40）、`epsilon`、`opacity`（0 至 1），以及 base64 编码的 Google Ink `CodedStrokeInputBatch`（支持 gzip，解压上限 256 KiB）字段 `inputs`。坐标系为页宽 800 单位、页高 `800 * height / width`。每页最多 512 笔、64000 点，单笔最多 4096 点。`GET /ink?include_geometry=1` 额外返回解码后的 800 单位坐标系 `points` 与 `pressures` 供 Web 只读渲染。共享书库不共享个人笔迹。
 - `GET /ink-notes`、`PUT /{page}/ink-note` 与 `DELETE /{page}/ink-note` 读写当前账号在本版的 PDF 识别文字与人工校正。`mode="auto"` 仅在 `sync_recognized_notes=true` 时允许写入，拒绝过期 `ink_version`（409 `ink_note_stale_version`），且不覆盖已有的 `manual_text`。`mode="manual"` 保存或清空 `manual_text`。
 - `GET /api/v1/books/note-settings` 与 `PUT /api/v1/books/note-settings` 分别控制 `sync_recognized_notes`（识别文字同步）与 `allow_worker_note_processing`（外部 Worker 节点处理个人笔记，默认均为 `false`，彼此独立）。
-- `GET /api/v1/books/notes/search?q=...&library_id=...&mode=hybrid|keyword` 在当前账号可见书库范围内跨书检索文字批注、书签与已同步的 PDF 手写笔记（含 `bboxes`）。语义检索尚未部署时返回 `semantic_available: false` 并回退至关键词检索。
+- [跨书笔记搜索](#正文笔记与逐字稿搜索)中的手写结果含当前版本的 `sha256`、`page`、`ink_version` 和可空的 `bboxes`。
 - Android 平板接受手写笔，手指负责浏览。手机和 Web 不接收手写笔输入。手机也可对已有笔迹进行识别和校正。客户端通过独立图层呈现，下载保留原 PDF。跨设备查看可重新打开页面。
 - 平板笔栏可拖动和收起，工具从手柄向有空间的一侧展开。笔栏跨页保持原位及展开状态。点击当前笔或长按任意笔打开参数和试写区，试写支持连续多笔，点清空重置。笔栏底部可管理文具盒。内置圆珠笔、钢笔、签字笔、荧光笔、铅笔、毛笔、马克笔和虚线笔，可复制、命名、排序和控制显示。单笔、文具盒、阅读偏好分别恢复默认并支持撤销。恢复文具盒保留自建笔，重置偏好不清除缓存、进度和笔迹。每支笔在本机独立记录颜色、粗细和透明度，书写笔另有平滑度、压感开关及灵敏度。橡皮擦支持整笔和局部擦除。默认荧光笔横划后停顿 350 毫秒拉直，优先吸附附近文字行，找不到可靠行框时沿起笔高度。大幅偏离可继续自由画。设置可选择自动、停笔、自由模式，独立调整文字吸附开关、吸附距离和停顿时间。
 - 书写笔可选原笔、自然、稳笔、笔锋。开启停笔规整后可识别直线、矩形、椭圆和箭头，保存为普通笔迹。手写笔设置中的悬停笔尖预览默认关闭，可以手动开启。悬停、按住侧键落笔擦除、倾斜和预测取决于系统提供的事件。预测结果只用于当前预览，取消的输入不写入笔迹。

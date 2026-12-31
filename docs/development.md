@@ -6,6 +6,8 @@
 
 ### Go 与 PostgreSQL
 
+本地、CI 和部署统一使用 `pgvector/pgvector:pg16`。旧实例升级前备份数据库，保留原有 PG16 数据卷，检查运行用户对数据目录的权限，再切换数据库镜像并启动服务。自管 PostgreSQL 须预装 pgvector，初始化角色须可在 public 中创建 `vector` 与 `pg_trgm` 扩展。缺少扩展时启动失败。算力节点离线只影响语义召回，关键词搜索仍可用。详见[书籍检索与文本向量](architecture/book-search.md)。
+
 新装请先按[快速开始](../README.md#快速开始)准备 `.env.go`，文件权限设为 `600`。若从 Python 迁移，先读[导入步骤](../backend-go/README.md#从-python-sqlite-迁移)，移除 `WILDSTRING_ADMIN_PASSWORD`，只启动 PostgreSQL，导入前保持 API 关闭。
 
 在私有 Compose 覆盖文件 `.env.go.mounts.yaml` 中将下例的 `/srv/music` 换成宿主机的音乐源目录。只读挂载与托管媒体卷分开，容器用户应有读取源文件的权限。
