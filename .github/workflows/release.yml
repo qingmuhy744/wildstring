@@ -83,6 +83,12 @@ jobs:
     with:
       commit_sha: ${{ needs.source.outputs.commit_sha }}
 
+  verify_desktop:
+    needs: source
+    uses: ./.github/workflows/desktop-tauri.yml
+    with:
+      commit_sha: ${{ needs.source.outputs.commit_sha }}
+
   verify_android:
     needs: source
     uses: ./.github/workflows/android.yml
@@ -196,13 +202,14 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [source, verify, verify_go, verify_cast, verify_android, android]
+    needs: [source, verify, verify_go, verify_cast, verify_desktop, verify_android, android]
     if: >-
       !failure() && !cancelled() &&
       needs.source.result == 'success' &&
       (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
       needs.verify_go.result == 'success' &&
       needs.verify_cast.result == 'success' &&
+      needs.verify_desktop.result == 'success' &&
       needs.verify_android.result == 'success' &&
       needs.android.result == 'success'
     runs-on: ubuntu-latest
@@ -239,6 +246,14 @@ jobs:
         with:
           name: wildstring-cast
           path: artifacts/cast-download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wildstring-linux
+          path: artifacts/linux-download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wildstring-windows
+          path: artifacts/windows-download
       - name: Verify and combine asset checksums
         run: |
           (cd artifacts/web && sha256sum --check SHA256SUMS)
@@ -246,7 +261,10 @@ jobs:
           (cd artifacts/cast-download && sha256sum --check SHA256SUMS)
           cp artifacts/web/*.zip artifacts/android-download/*.apk artifacts/android-download/*mapping.txt artifacts/android-download/android-signing-certificate.sha256 artifacts/release/
           cp artifacts/cast-download/wildstring-cast-linux-* artifacts/release/
-          (cd artifacts/release && sha256sum -- *.apk *.zip android-signing-certificate.sha256 *mapping.txt wildstring-cast-linux-* > SHA256SUMS)
+          shopt -s globstar
+          cp artifacts/linux-download/**/*.deb artifacts/linux-download/**/*.AppImage artifacts/release/
+          cp artifacts/windows-download/**/*.exe artifacts/windows-download/**/*.msi artifacts/release/
+          (cd artifacts/release && sha256sum -- *.apk *.zip *.deb *.AppImage *.exe *.msi android-signing-certificate.sha256 *mapping.txt wildstring-cast-linux-* > SHA256SUMS)
       - name: Image identity
         id: image
         run: |

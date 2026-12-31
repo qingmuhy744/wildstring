@@ -12,6 +12,11 @@ on:
   push:
     branches: [main]
     paths: *desktop-paths
+  workflow_call:
+    inputs:
+      commit_sha:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -36,6 +41,7 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit_sha || github.sha }}
           persist-credentials: false
       - name: Install WebKitGTK, tray and packaging dependencies
         run: |

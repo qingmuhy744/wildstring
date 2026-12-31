@@ -23,6 +23,9 @@ def write_release_versions(root, version):
         ),
         "frontend/web/package.json": json.dumps({"version": version}),
         package_release.ANDROID_CONFIG: f'versionName = "{version}"\nversionCode = buildNumber\n',
+        "desktop/tauri/src-tauri/Cargo.toml": f'[package]\nversion = "{version}"\n',
+        "desktop/tauri/crates/desktop-core/Cargo.toml": f'[package]\nversion = "{version}"\n',
+        "desktop/tauri/src-tauri/tauri.conf.json": "{}",
     }
     for name, content in files.items():
         path = root / name
@@ -54,12 +57,19 @@ def test_web_archive_targets_go_image_and_matches_checksum(monkeypatch, tmp_path
         ("backend-go/main.go", "0.10.0", "0.9.2", "Go server"),
         ("deploy/compose.go.yaml", "wildstring-go:", "wildstring:", "Compose"),
         ("deploy/compose.go.yaml", "v0.10.0", "latest", "Compose"),
+        ("desktop/tauri/src-tauri/Cargo.toml", "0.10.0", "0.9.2", "src-tauri/Cargo.toml"),
+        (
+            "desktop/tauri/crates/desktop-core/Cargo.toml",
+            "0.10.0",
+            "0.9.2",
+            "desktop-core/Cargo.toml",
+        ),
+        ("desktop/tauri/src-tauri/tauri.conf.json", "{}", '{"version":"0.9.2"}', "tauri.conf.json"),
     ],
 )
-def test_release_rejects_wrong_server_or_image(
-    monkeypatch, tmp_path, capsys, file, old, new, error
-):
+def test_release_rejects_mismatched_versions(monkeypatch, tmp_path, capsys, file, old, new, error):
     monkeypatch.setattr(package_release, "ROOT", tmp_path)
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "150")
     write_release_versions(tmp_path, "0.10.0")
     path = tmp_path / file
     path.write_text(path.read_text().replace(old, new))
@@ -67,6 +77,15 @@ def test_release_rejects_wrong_server_or_image(
     with pytest.raises(SystemExit):
         package_release.main()
     assert error in capsys.readouterr().err
+
+
+def test_release_accepts_matching_tauri_version_override(monkeypatch, tmp_path):
+    monkeypatch.setattr(package_release, "ROOT", tmp_path)
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "150")
+    write_release_versions(tmp_path, "1.0.0-rc.1")
+    (tmp_path / "desktop/tauri/src-tauri/tauri.conf.json").write_text('{"version":"1.0.0-rc.1"}')
+    monkeypatch.setattr(sys, "argv", ["package_release.py", "--tag", "v1.0.0-rc.1", "--check-only"])
+    package_release.main()
 
 
 def test_release_compares_static_and_identity_baselines(monkeypatch, tmp_path):
