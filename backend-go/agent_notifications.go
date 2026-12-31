@@ -228,8 +228,12 @@ func (settings agentNotificationSettings) doc() any {
 	}{settings, settings.Enabled}
 }
 
+func defaultNotificationSettings() agentNotificationSettings {
+	return agentNotificationSettings{EventTypes: []string{}, MinSeverity: "info", Timezone: "Asia/Shanghai"}
+}
+
 func (s *server) agentNotificationPreferences(w http.ResponseWriter, r *http.Request, u user) error {
-	settings := agentNotificationSettings{EventTypes: []string{}, MinSeverity: "info", Timezone: "Asia/Shanghai"}
+	settings := defaultNotificationSettings()
 	var data []byte
 	err := s.db.QueryRow(r.Context(), `SELECT settings FROM go_agent_notification_preferences WHERE user_id=$1`, u.ID).Scan(&data)
 	if err == nil {
@@ -251,6 +255,7 @@ func (s *server) agentSaveNotificationPreferences(w http.ResponseWriter, r *http
 		TelegramEnabled *bool `json:"telegram_enabled"`
 		OutboundEnabled *bool `json:"outbound_enabled"`
 	}
+	body.agentNotificationSettings = defaultNotificationSettings()
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}

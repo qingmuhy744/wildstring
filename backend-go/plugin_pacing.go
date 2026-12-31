@@ -77,5 +77,5 @@ func (s *server) reservePluginRequest(ctx context.Context, id string, options pl
 	if _, err = tx.Exec(ctx, "UPDATE go_plugin_pacing SET next_at=greatest(next_at,$2),last_at=$3 WHERE plugin_id=$1", id, clock.Add(interval), clock); err != nil {
 		return nil, err
 	}
-	return object{"wait": 0}, tx.Commit(ctx)
+	return object{"wait": 0.0}, tx.Commit(ctx)
 }
