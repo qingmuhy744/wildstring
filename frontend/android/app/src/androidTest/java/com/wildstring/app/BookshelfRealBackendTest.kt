@@ -307,7 +307,7 @@ class BookshelfRealBackendTest {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isEmpty()
         }
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
-        assertEquals(16f, (compose.onNode(chapter).getBoundsInRoot().top - stage.top).value, 1f)
+        assertEquals(72f, (compose.onNode(chapter).getBoundsInRoot().top - stage.top).value, 1f)
         capture("reader-immersive.png")
         tapReader()
         compose.waitUntil(5_000) {
@@ -345,7 +345,8 @@ class BookshelfRealBackendTest {
             compose.onNodeWithTag("reading-drag").performTouchInput { swipe(center, center - Offset(120f, 0f), 280) }
             assertTrue(panel.fetchSemanticsNode().boundsInRoot.left < before.left - 30f)
             first.performTouchInput { click(Offset(20f, centerY)) }
-            compose.onNodeWithTag("reading-input").assertTextContains("Who opened the window?")
+            compose.onNodeWithTag("reading-input").assertIsNotFocused().assertTextContains("Who opened the window?")
+            compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
             capture("reader-floating.png")
         }
         compose.onNodeWithTag("reading-send").performClick()
