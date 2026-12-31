@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [0.12.3] - 2026-12-31
+
+- **Android 稳定性与防闪烁**：修复 `MusicViewModel`、`PodcastBrowser` 与 `IdleInkPages` 的并发修改闪退风险；Go 播客目录发现与 Android 探索页按 `feedKey` / `feedUrl` 去重，根治重复键闪退；缓存顶部头像版本并修复 Coil 2 硬件/软件位图缓存键不一致导致的切页闪烁；为书封光晕、书架状态、专辑详情、缺失曲目与播客发布者补齐缓存及 30 秒节流，消除切页重闪与重复请求。
+- **Android 次级页视觉分割与按钮容器统一**：`通知设置`、`用量与记忆`、`音乐接续`、`登录设备`、`离线保存`、`回放增益`、`歌单编辑`、`服务器线路`、`投稿审阅` 等次级页统一采用与主设置页一致的暖砂画布（`surfaceContainerLow`）与圆角白卡分组；正文裸露文字按钮统一收进 `Button`、`FilledTonalButton` 或 `OutlinedButton` 容器，补齐 `agent_ws_no_targets` 空态提示（保留 `AlertDialog` 底栏 `TextButton`）。
+- **Web 音乐上传体验与防卡死**：改用 XHR 上报实时字节进度、上传速率与预计剩余时间，区分「上传中」与「入库中…」阶段；管理工作台支持 2 并发、站内切页不中断（侧栏与手机顶栏显示可点回的迷你进度条）、`beforeunload` 离开提醒与退出/失权清理；区分未开始时的「待上传」与队列中的「等待中」；新增零字节预检去重（`POST /api/v1/manage/library/upload/check`）与无进度断流看门狗（上传 45 秒 / 入库 300 秒自动跳过单文件，不阻塞后续队列并支持一键重试失败项）。
+- **Go 服务端流式单次落盘**：`POST /api/v1/manage/library/upload` 改用 `MultipartReader` 流式直写媒体卷临时目录，并在同设备下启用硬链接入库，将大文件写入次数由 3 次降至 1 次；新增只读预检去重接口（仅库管理员可用，不使目录缓存失效）。
+- 升级向后兼容 v0.12.2，无数据库 schema 变更；详情与边界见[发布说明](docs/releases/v0.12.3.md)。
+
 ## [0.12.2] - 2026-12-31
 
 - **Android 登录后闪退根治与恢复**：修复 `PageDisplay` 在同下标替换导航项（登录后 `resetCatalog`、播客原地切换、深度淘汰等）时复用 Compose lambda 导致的 `IllegalArgumentException: Key ... was used multiple times` 闪退；新增连续闪退恢复页（120 秒内连续 2 次触发，可查看/复制/分享日志、继续重试或退出登录）与连接页条件性日志入口；正式版自动采集并附带 API 30+ 脱敏 `ApplicationExitInfo` 退出原因摘要（不含原文与后台 LMK 噪音）。
