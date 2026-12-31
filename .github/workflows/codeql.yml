@@ -96,3 +96,23 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: /language:${{ matrix.language }}
+
+  gate:
+    name: CodeQL Gate
+    needs: [changes, analyze]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify CodeQL selection and analysis passed
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          ANALYZE_RESULT: ${{ needs.analyze.result }}
+          SELECTED: ${{ needs.changes.outputs.codeql }}
+        run: |
+          test "$CHANGES_RESULT" = "success"
+          if [ "$SELECTED" = "[]" ]; then
+            echo "No CodeQL-tracked source changes; analysis skipped."
+            exit 0
+          fi
+          test "$ANALYZE_RESULT" = "success"
