@@ -95,6 +95,7 @@ func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	if queued > 0 {
+		s.workerQueue.notify()
 		s.publishTranscription(ctx, "", batch)
 	}
 	writeJSON(w, 200, object{"queued": queued, "skipped": ready + busy + len(available) - queued, "batch_id": nullIfEmpty(batch)})
@@ -193,6 +194,9 @@ func (s *server) computeBatchAction(w http.ResponseWriter, r *http.Request, u us
 	}
 	if err != nil {
 		return err
+	}
+	if body.Action == "resume" || body.Action == "retry_failed" {
+		s.workerQueue.notify()
 	}
 	return s.computeBatch(w, r, u)
 }

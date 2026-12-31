@@ -42,16 +42,20 @@ var driveSchema string
 //go:embed book_embeddings.sql
 var bookEmbeddingSchema string
 
+//go:embed podcast_embeddings.sql
+var podcastEmbeddingSchema string
+
 var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema + musicSchema +
 	agentSchema + agentMCPSchema + agentOAuthSchema + agentModelSchema + agentDraftSchema + agentRunSchema +
 	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
 	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
 	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema +
-	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema
+	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema + podcastEmbeddingSchema
 
 type server struct {
 	baseCtx           context.Context
 	bgWG              sync.WaitGroup
+	workerQueue       workerQueueSignal
 	driveTransport    http.RoundTripper
 	outbound          outboundTransport
 	db                *pgxpool.Pool

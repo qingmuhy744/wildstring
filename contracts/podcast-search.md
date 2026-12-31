@@ -13,6 +13,14 @@
 
 ## 接口
 
+### 库内内容搜索
+
+`GET /api/v1/podcasts/content-search?q=&limit=&mode=` 搜索当前账号已勾选播客库中的单集标题、Show Notes 和就绪逐字稿。去除首尾空白后，`q` 需为 1–200 个字符。`limit` 默认 25，范围 1–50。`mode` 默认 `hybrid`，传 `keyword` 仅做关键词匹配。请求只读取本服内容，不访问 Apple 目录。
+
+- 响应含 `items` 和 `semantic_available`。每集最多一条，返回 `kind=podcast`、`podcast_id`、`podcast_title`、`episode_id`、`episode_title`、`snippet` 和 `match_kind=exact|semantic`。逐字稿命中保留 `start_sec` 和已知的 `speaker`，优先校订稿。标题与 Show Notes 不附播放位置。
+- 关键词按发布时间倒序，同集优先首条匹配发言。有[授权节点](compute.md#文本向量)在线且有可用索引时，按余弦距离取相似度为正的候选，与关键词结果按单集做倒数排名融合（RRF）。两路各取前 50 条，按每路最佳名次加权，命中同一集时保留关键词摘录和定位。仅语义命中的逐字稿片段定位到同一说话人合并时间窗的第一句。
+- 节点离线、无索引、推理失败或等待约 2.75 秒超时时保留关键词结果，`semantic_available=false`。[档案检索](agent-platform.md#档案检索)中的播客使用相同逻辑。按已确认人物筛选的[跨集发言检索](podcast-people.md#跨集查找发言)继续单独匹配。
+
 ### `GET /api/v1/podcasts/discover?region=&limit=`
 
 - 有添加权限的账号可浏览 Apple Podcasts 的区域热门榜，范围不限于本服节目；`region` 默认取搜索设置的第一个区域，支持区域同搜索设置，`limit` 为 1–50，默认 25。

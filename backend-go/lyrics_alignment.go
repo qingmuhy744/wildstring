@@ -322,6 +322,7 @@ func (s *server) createLyricsAlignment(w http.ResponseWriter, r *http.Request, u
 	if tag.RowsAffected() == 0 {
 		return failure(409, "lyrics_job_active")
 	}
+	s.workerQueue.notify()
 	writeJSON(w, 202, object{"job_id": id, "draft_digest": payload.Snapshot.Digest})
 	return nil
 }

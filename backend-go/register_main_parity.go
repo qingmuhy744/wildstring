@@ -36,6 +36,8 @@ func (s *server) registerMainParity(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/podcasts/transcription-workers/{worker_id}", s.protected(s.revokeTranscriptionWorker))
 	mux.HandleFunc("PUT /api/v1/podcasts/transcription-workers/{worker_id}/book-libraries", s.protected(s.setWorkerBookLibraries))
 	mux.HandleFunc("PUT /api/v1/podcasts/transcription-workers/{worker_id}/libraries", s.protected(s.setWorkerLibraries))
+	mux.HandleFunc("PUT /api/v1/podcasts/transcription-workers/{worker_id}/podcast-libraries", s.protected(s.setWorkerPodcastLibraries))
+	mux.HandleFunc("POST /api/v1/transcription/worker/claim", s.workerEndpoint(s.claimTranscriptionJob))
 	mux.HandleFunc("POST /api/v1/podcasts/transcription-jobs/claim", s.workerEndpoint(s.claimTranscriptionJob))
 	mux.HandleFunc("GET /api/v1/podcasts/transcription-jobs/{job_id}/audio", s.workerEndpoint(s.transcriptionJobAudio))
 	mux.HandleFunc("POST /api/v1/podcasts/transcription-jobs/{job_id}/progress", s.workerEndpoint(s.transcriptionJobProgress))

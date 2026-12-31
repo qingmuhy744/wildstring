@@ -21,6 +21,8 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object(
  'id',w.id,'name',w.name,'token_prefix',w.token_prefix,'capabilities',w.capabilities_json,
+ 'podcast_library_ids',ARRAY(SELECT library_id FROM worker_podcast_libraries WHERE worker_id=w.id AND library_id IS NOT NULL ORDER BY library_id),
+ 'podcast_global',EXISTS(SELECT FROM worker_podcast_libraries WHERE worker_id=w.id AND library_id IS NULL),
  'protocol_version',w.protocol_version,'created_at',w.created_at,'last_seen_at',w.last_seen_at,
  'online',coalesce(w.last_seen_at>=$1,false),'sampled_at',w.sampled_at,
  'telemetry',CASE WHEN w.last_seen_at>=$1 AND w.sampled_at>=$1 THEN w.telemetry-'active_job_id' END,
@@ -204,7 +206,8 @@ func (s *server) revokeTranscriptionWorker(w http.ResponseWriter, r *http.Reques
 		return failure(http.StatusForbidden, "transcription_forbidden")
 	}
 	workerID := r.PathValue("worker_id")
-	tag, err := s.db.Exec(r.Context(), `WITH removed AS (DELETE FROM worker_book_libraries WHERE worker_id=$1)
+	tag, err := s.db.Exec(r.Context(), `WITH removed AS (DELETE FROM worker_book_libraries WHERE worker_id=$1),
+  podcasts AS (DELETE FROM worker_podcast_libraries WHERE worker_id=$1)
 		UPDATE transcription_workers SET revoked_at=now(), telemetry=NULL, sampled_at=NULL,hardware_key=NULL,hardware_since=NULL
 		WHERE id=$1 AND revoked_at IS NULL`, workerID)
 	if err != nil {
@@ -256,6 +259,7 @@ func (s *server) setWorkerLibraries(w http.ResponseWriter, r *http.Request, u us
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.workerQueue.notify()
 	writeJSON(w, http.StatusOK, object{"worker_id": workerID, "library_ids": body.LibraryIDs})
 	return nil
 }
@@ -305,6 +309,7 @@ func (s *server) setWorkerBookLibraries(w http.ResponseWriter, r *http.Request, 
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.workerQueue.notify()
 	writeJSON(w, http.StatusOK, object{"worker_id": workerID, "library_ids": body.LibraryIDs})
 	return nil
 }
@@ -417,6 +422,7 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		if tag.RowsAffected() > 0 {
+			s.workerQueue.notify()
 			s.publishTranscription(r.Context(), jobID, "")
 		}
 	}

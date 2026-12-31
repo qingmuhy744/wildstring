@@ -97,7 +97,7 @@ CREATE OR REPLACE FUNCTION revoke_embedding_library() RETURNS trigger LANGUAGE p
 BEGIN
  UPDATE compute_jobs SET lease_expires_at=now()-interval '1 second'
  WHERE worker_id=OLD.worker_id AND job_type='text_embed' AND status='running'
- AND extra_options_json->>'library_id'=OLD.library_id;
+ AND extra_options_json->>'kind' IS DISTINCT FROM 'podcast' AND extra_options_json->>'library_id'=OLD.library_id;
  IF NOT EXISTS (SELECT FROM worker_book_libraries w JOIN transcription_workers t ON t.id=w.worker_id
                 WHERE w.library_id=OLD.library_id AND t.revoked_at IS NULL) THEN
    UPDATE books SET embedding_dirty=true WHERE library_id=OLD.library_id;

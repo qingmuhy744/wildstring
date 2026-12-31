@@ -11,29 +11,58 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *server) agentArchiveBooks(r *http.Request, u user, q string, kinds map[string]bool, limit int) ([]map[string]any, error) {
-	ctx := r.Context()
-	sources := []struct {
-		kind    string
-		indexes []string
-	}{
-		{"ebook", []string{"text", "pdf"}},
-		{"audiobook", []string{"audio"}},
-		{"note", []string{"notes"}},
-	}
+var archiveBookSources = []struct {
+	kind    string
+	indexes []string
+}{
+	{"ebook", []string{"text", "pdf"}},
+	{"audiobook", []string{"audio"}},
+	{"note", []string{"notes"}},
+}
+
+// The query text needs one encoder round trip regardless of the number
+// of requested media. Only search indexes that have an eligible node.
+func (s *server) archiveVectors(ctx context.Context, u user, q string, kinds map[string]bool) (string, string, error) {
 	var indexes []string
-	for _, source := range sources {
+	for _, source := range archiveBookSources {
 		if kinds[source.kind] {
 			indexes = append(indexes, source.indexes...)
 		}
 	}
-	vector, err := s.bookQueryVector(ctx, u, "", "", indexes, q)
-	if err != nil {
-		return nil, err
+	var library, kind, podcastLibrary string
+	var err error
+	if len(indexes) > 0 {
+		library, kind, err = s.bookQuerySource(ctx, u, "", "", indexes)
+		if err != nil {
+			return "", "", err
+		}
 	}
+	if kinds["podcast"] {
+		podcastLibrary, err = s.podcastQuerySource(ctx, u.ID)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if library == "" {
+		if podcastLibrary == "" {
+			return "", "", nil
+		}
+		vector, err := s.queryEmbedding(ctx, u.ID, podcastLibrary, "", "podcast", q)
+		return "", vector, err
+	}
+	vector, err := s.queryEmbedding(ctx, u.ID, library, "", kind, q)
+	if podcastLibrary != "" {
+		return vector, vector, err
+	}
+	return vector, "", err
+}
+
+func (s *server) agentArchiveBooks(r *http.Request, u user, q string, kinds map[string]bool, limit int, vector string) ([]map[string]any, error) {
+	ctx := r.Context()
+	var err error
 	needle := strings.ToLower(q)
 	var result []map[string]any
-	for _, source := range sources {
+	for _, source := range archiveBookSources {
 		kind := source.kind
 		if !kinds[kind] {
 			continue

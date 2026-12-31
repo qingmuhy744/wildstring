@@ -24,6 +24,7 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 	s.registerPodcastIdentity(mux)
 	mux.HandleFunc("GET /api/v1/podcasts/search-settings", s.protected(s.getDirectorySettings))
 	mux.HandleFunc("PUT /api/v1/podcasts/search-settings", s.protected(s.updateDirectorySettings))
+	mux.HandleFunc("GET /api/v1/podcasts/content-search", s.protected(s.searchPodcastContent))
 	mux.HandleFunc("GET /api/v1/podcasts/search", s.protected(s.searchDirectory))
 	mux.HandleFunc("GET /api/v1/podcasts/people/search", s.protected(s.searchPodcastSpeech))
 	mux.HandleFunc("GET /api/v1/podcasts/discover", s.protected(s.discoverDirectory))

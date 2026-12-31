@@ -22,6 +22,7 @@ type embeddingRequest struct {
 	Purpose string `json:"purpose"`
 	Library string `json:"library_id"`
 	Kind    string `json:"kind,omitempty"`
+	Episode string `json:"episode_id,omitempty"`
 	Query   string `json:"query,omitempty"`
 	Count   int    `json:"count,omitempty"`
 }
@@ -55,7 +56,7 @@ func (s *server) queueEmbeddingDocuments(ctx context.Context, tx pgx.Tx, node st
  ORDER BY d.book_id,d.user_id,d.id LIMIT 16 FOR UPDATE OF d SKIP LOCKED)
  SELECT book_id,library_id,user_id,array_agg(id) FROM batch GROUP BY book_id,library_id,user_id ORDER BY book_id,user_id LIMIT 1`, node).Scan(&book, &library, &actor, &ids)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return queuePodcastDocuments(ctx, tx, node)
 	}
 	if err != nil {
 		return err
@@ -75,21 +76,32 @@ func (s *server) embeddingItems(ctx context.Context, tx pgx.Tx, job workerJob, n
 	if err := json.Unmarshal(job.Options, &opts); err != nil {
 		return nil, err
 	}
-	var allowed bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM worker_book_libraries g JOIN transcription_workers w ON w.id=g.worker_id
+	var err error
+	if opts.Kind != "podcast" {
+		var allowed bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM worker_book_libraries g JOIN transcription_workers w ON w.id=g.worker_id
  WHERE g.worker_id=$1 AND g.library_id=$2 AND w.revoked_at IS NULL)`, node, opts.Library).Scan(&allowed)
-	if err != nil {
-		return nil, err
-	}
-	if !allowed {
-		return nil, failure(403, "worker_not_authorized")
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, failure(403, "worker_not_authorized")
+		}
 	}
 	if opts.Purpose == "query" {
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM book_library_grants g JOIN users u ON u.id=g.user_id AND u.enabled
+		var allowed bool
+		if opts.Kind == "podcast" {
+			err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM podcast_embedding_access a
+   JOIN podcast_library_members g USING(library_id) JOIN users u ON u.id=g.user_id AND u.enabled
+   WHERE a.worker_id=$1 AND a.library_id=$2 AND g.user_id=$3 AND g.displayed)`, node, opts.Library, job.Actor).Scan(&allowed)
+		} else {
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM book_library_grants g JOIN users u ON u.id=g.user_id AND u.enabled
    WHERE g.library_id=$1 AND g.user_id=$2 AND g.displayed
    AND ($3<>'notes' OR EXISTS (SELECT FROM user_note_settings n WHERE n.user_id=g.user_id AND n.allow_worker_note_processing))
    AND ($4='' OR EXISTS (SELECT FROM books b WHERE b.id=$4 AND b.library_id=g.library_id AND b.trashed_at IS NULL)))`,
-			opts.Library, job.Actor, opts.Kind, job.Book).Scan(&allowed); err != nil {
+				opts.Library, job.Actor, opts.Kind, job.Book).Scan(&allowed)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if !allowed {
@@ -97,8 +109,15 @@ func (s *server) embeddingItems(ctx context.Context, tx pgx.Tx, job workerJob, n
 		}
 		return []embedItem{{ID: job.ID, Text: opts.Query, Purpose: "query", Instruction: "Given a web search query, retrieve relevant passages that answer the query"}}, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT d.id,d.content FROM book_embeddings d JOIN books b ON b.id=d.book_id
+	var rows pgx.Rows
+	if opts.Kind == "podcast" {
+		rows, err = tx.Query(ctx, `SELECT d.id,d.content FROM podcast_embeddings d JOIN podcast_episodes e ON e.id=d.episode_id
+   WHERE d.job_id=$1 AND e.id=$2 AND EXISTS (SELECT FROM podcast_embedding_access a
+   WHERE a.worker_id=$3 AND a.library_id=$4 AND a.show_id=e.show_id) ORDER BY d.id`, job.ID, opts.Episode, node, opts.Library)
+	} else {
+		rows, err = tx.Query(ctx, `SELECT d.id,d.content FROM book_embeddings d JOIN books b ON b.id=d.book_id
  WHERE d.job_id=$1 AND d.book_id=$2 AND b.library_id=$3 AND coalesce(d.user_id,'')=$4 AND `+documentAccess+` ORDER BY d.id`, job.ID, job.Book, opts.Library, job.Actor)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +140,16 @@ func (s *server) embeddingItems(ctx context.Context, tx pgx.Tx, job workerJob, n
 }
 
 func (s *server) saveEmbeddings(ctx context.Context, tx pgx.Tx, job workerJob, vectors []embedVector) error {
+	statement := `UPDATE book_embeddings SET embedding=$3::public.vector,job_id=NULL WHERE job_id=$1 AND id=$2`
+	if job.Book == "" {
+		statement = `UPDATE podcast_embeddings SET embedding=$3::public.vector,job_id=NULL WHERE job_id=$1 AND id=$2`
+	}
 	for _, v := range vectors {
 		raw, err := json.Marshal(v.Embedding)
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE book_embeddings SET embedding=$3::public.vector,job_id=NULL WHERE job_id=$1 AND id=$2`, job.ID, v.ID, string(raw))
+		tag, err := tx.Exec(ctx, statement, job.ID, v.ID, string(raw))
 		if err != nil {
 			return err
 		}
@@ -308,20 +331,27 @@ const searchableEmbeddings = `
 
 // The same query vector can rank multiple kinds from the same model.
 func (s *server) bookQueryVector(ctx context.Context, u user, libraryID, bookID string, kinds []string, query string) (string, error) {
+	lib, kind, err := s.bookQuerySource(ctx, u, libraryID, bookID, kinds)
+	if err != nil || lib == "" {
+		return "", err
+	}
+	return s.queryEmbedding(ctx, u.ID, lib, bookID, kind, query)
+}
+
+var encoderCapability = object{"job_types": []string{"text_embed"}, "text_embed": true, "embedding_model": embeddingModel, "embedding_dim": embeddingDim}
+
+func (s *server) bookQuerySource(ctx context.Context, u user, libraryID, bookID string, kinds []string) (string, string, error) {
 	args := []any{u.ID, u.Profile, libraryID, bookID, kinds, embeddingModel}
 	var lib, kind string
 	err := s.db.QueryRow(ctx, `SELECT b.library_id,d.kind `+searchableEmbeddings+`
  AND EXISTS(SELECT FROM worker_book_libraries g JOIN transcription_workers w ON w.id=g.worker_id
  JOIN users actor ON actor.id=w.owner_user_id WHERE g.library_id=b.library_id AND actor.enabled AND actor.profile='owner'
  AND w.revoked_at IS NULL AND w.protocol_version=1 AND w.last_seen_at>=now()-interval '120 seconds'
- AND w.capabilities_json @> $7::jsonb) LIMIT 1`, append(args, object{"job_types": []string{"text_embed"}, "text_embed": true, "embedding_model": embeddingModel, "embedding_dim": embeddingDim})...).Scan(&lib, &kind)
+ AND w.capabilities_json @> $7::jsonb) LIMIT 1`, append(args, encoderCapability)...).Scan(&lib, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", "", nil
 	}
-	if err != nil {
-		return "", err
-	}
-	return s.queryEmbedding(ctx, u.ID, lib, bookID, kind, query)
+	return lib, kind, err
 }
 
 func (s *server) semanticBookMatches(ctx context.Context, u user, libraryID, bookID string, kinds []string, query, vector string) ([]object, error) {
@@ -366,6 +396,7 @@ func (s *server) queryEmbedding(ctx context.Context, actor, lib, book, kind, que
 	if err != nil {
 		return "", err
 	}
+	s.workerQueue.notify()
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()

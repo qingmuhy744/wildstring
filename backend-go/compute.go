@@ -202,5 +202,6 @@ func (s *server) computeRescheduleJob(w http.ResponseWriter, r *http.Request, u 
 	if tag.RowsAffected() == 0 {
 		return failure(409, "job_changed")
 	}
+	s.workerQueue.notify()
 	return s.computeJob(w, r, u)
 }
