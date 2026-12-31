@@ -128,8 +128,16 @@ class BookPlaybackSyncConflictTest {
             onResolved(true)
         }
 
-        override fun addListener(listener: Player.Listener) = Unit
-        override fun removeListener(listener: Player.Listener) = Unit
+        private var listener: Player.Listener? = null
+        override fun addListener(listener: Player.Listener) { this.listener = listener }
+        override fun removeListener(listener: Player.Listener) { if (this.listener === listener) this.listener = null }
+
+        fun fail(error: PlaybackException) {
+            playbackState = Player.STATE_IDLE
+            isPlaying = false
+            playerError = error
+            checkNotNull(listener).onPlayerError(error)
+        }
 
         override fun setMediaItems(items: List<MediaItem>, startIndex: Int, startPositionMs: Long) {
             lastMediaItems = items
@@ -339,12 +347,9 @@ class BookPlaybackSyncConflictTest {
             assertEquals(23_000L, transport.lastStartPositionMs)
             runBlocking {
                 withContext(Dispatchers.Main) {
-                    transport.playbackState = Player.STATE_IDLE
-                    transport.isPlaying = false
-                    transport.playerError = PlaybackException("http://private", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                    transport.fail(PlaybackException("http://private", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
                 }
-                val failed = withTimeout(5_000) { controller.state.first { it.error != null } }
-                assertEquals(fixture.context.getString(R.string.pb_err_book_generic), failed.error)
+                assertEquals(fixture.context.getString(R.string.pb_err_book_generic), controller.state.value.error)
                 assertTrue(transport.playWhenReady)
                 withContext(Dispatchers.Main) { controller.togglePlay() }
             }

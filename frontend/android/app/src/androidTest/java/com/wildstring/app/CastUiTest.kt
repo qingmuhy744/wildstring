@@ -271,8 +271,11 @@ class CastUiTest {
                     assertTrue(vm.cast.state.value.activeState?.positionMs == 3_000L)
                     speaker.unfreezeOnPlay.set(speaker.playCount.get() + 1)
                     toggle.performClick()
-                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.positionMs == 4_000L && !vm.cast.state.value.busy }
-                    assertTrue(fixture.writes.any { it.second.event == "play" })
+                    // The speaker ACK and the progress PUT complete on different coroutines.
+                    compose.waitUntil(10_000) {
+                        vm.cast.state.value.activeState?.positionMs == 4_000L && !vm.cast.state.value.busy &&
+                            fixture.writes.any { it.first == "episode-1" && it.second.event == "play" }
+                    }
                     toggle.performClick()
                     compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" && !vm.cast.state.value.busy }
                     speaker.nextTime = "0:00:05"

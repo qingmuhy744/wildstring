@@ -275,6 +275,9 @@ class BookReaderSelectionTest {
             var indexDir: java.io.File? = null
             try {
                 val login = compose.runOnIdle {
+                    // On a cold emulator ML Kit indexes all language packs on first use.
+                    // Start that device check during fixture setup, before measuring the search UI.
+                    vm.handwritingModels.refresh("zh-Hans")
                     vm.repository.session.invalidate()
                     vm.connect(server.url("/").toString(), "reader", "synthetic-password", true)
                 }
