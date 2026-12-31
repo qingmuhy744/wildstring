@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.withScale
 import com.wildstring.app.R
 import kotlin.math.*
 
@@ -160,12 +161,11 @@ internal fun PenSample(brush: PdfBrush) {
                 outline()
             }
             val canvas = drawContext.canvas.nativeCanvas
-            canvas.save()
-            canvas.scale(w, w)
-            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = brush.color or ((brush.opacity * 255 / 100) shl 24)
-            })
-            canvas.restore()
+            canvas.withScale(w, w) {
+                drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = brush.color or ((brush.opacity * 255 / 100) shl 24)
+                })
+            }
         }
         if (strokes.isEmpty()) Text(stringResource(R.string.pdf_try),
             Modifier.align(Alignment.BottomEnd).padding(6.dp), style = MaterialTheme.typography.labelSmall,

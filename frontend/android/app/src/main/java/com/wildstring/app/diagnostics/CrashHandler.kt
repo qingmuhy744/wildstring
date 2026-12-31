@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import androidx.core.content.edit
 import com.wildstring.app.BuildConfig
 import java.io.File
 import java.text.SimpleDateFormat
@@ -88,11 +89,11 @@ object CrashHandler {
                 val previousCount = store.getInt(KEY_CONSECUTIVE_CRASHES, 0)
                 val previousTimestamp = store.getLong(KEY_LAST_TIMESTAMP, 0L)
                 val nextCount = nextConsecutiveCrashCount(previousCount, previousTimestamp, now.time)
-                store.edit()
-                    .putBoolean(KEY_NEW_CRASH, true)
-                    .putLong(KEY_LAST_TIMESTAMP, now.time)
-                    .putInt(KEY_CONSECUTIVE_CRASHES, nextCount)
-                    .commit()
+                store.edit(commit = true) {
+                    putBoolean(KEY_NEW_CRASH, true)
+                    putLong(KEY_LAST_TIMESTAMP, now.time)
+                    putInt(KEY_CONSECUTIVE_CRASHES, nextCount)
+                }
             }
 
             file
@@ -107,7 +108,7 @@ object CrashHandler {
     }
 
     fun clearNewCrashFlag(context: Context) {
-        runCatching { prefs(context).edit().putBoolean(KEY_NEW_CRASH, false).apply() }
+        runCatching { prefs(context).edit { putBoolean(KEY_NEW_CRASH, false) } }
     }
 
     internal fun nextConsecutiveCrashCount(previousCount: Int, previousCrashAt: Long, nowMs: Long): Int {
@@ -137,11 +138,11 @@ object CrashHandler {
     }
 
     fun clearCrashLoop(context: Context) {
-        runCatching { prefs(context).edit().putInt(KEY_CONSECUTIVE_CRASHES, 0).commit() }
+        runCatching { prefs(context).edit(commit = true) { putInt(KEY_CONSECUTIVE_CRASHES, 0) } }
     }
 
     fun markHealthyStart(context: Context) {
-        runCatching { prefs(context).edit().putInt(KEY_CONSECUTIVE_CRASHES, 0).apply() }
+        runCatching { prefs(context).edit { putInt(KEY_CONSECUTIVE_CRASHES, 0) } }
     }
 
     internal fun exitReasonName(reasonCode: Int): String = when (reasonCode) {
@@ -236,7 +237,7 @@ object CrashHandler {
                 .maxByOrNull { it.timestamp }
             if (target == null) {
                 if (newestSeenTs > lastExitTs) {
-                    store.edit().putLong(KEY_LAST_EXIT_TIMESTAMP, newestSeenTs).apply()
+                    store.edit { putLong(KEY_LAST_EXIT_TIMESTAMP, newestSeenTs) }
                 }
                 return null
             }
@@ -263,14 +264,15 @@ object CrashHandler {
             file.writeText(reportText)
             pruneOldReports(dir)
 
-            val editor = store.edit()
-                .putLong(KEY_LAST_EXIT_TIMESTAMP, maxOf(newestSeenTs, target.timestamp))
-                .putBoolean(KEY_NEW_CRASH, true)
-            if (isCrashLoopExitReason(target.reasonCode)) {
-                val prevCount = store.getInt(KEY_CONSECUTIVE_CRASHES, 0)
-                val nextCount = nextConsecutiveCrashCount(prevCount, lastJavaCrashTs, target.timestamp)
-                editor.putInt(KEY_CONSECUTIVE_CRASHES, nextCount)
-                    .putLong(KEY_LAST_TIMESTAMP, maxOf(lastJavaCrashTs, target.timestamp))
+            val editor = store.edit().apply {
+                putLong(KEY_LAST_EXIT_TIMESTAMP, maxOf(newestSeenTs, target.timestamp))
+                putBoolean(KEY_NEW_CRASH, true)
+                if (isCrashLoopExitReason(target.reasonCode)) {
+                    val prevCount = store.getInt(KEY_CONSECUTIVE_CRASHES, 0)
+                    val nextCount = nextConsecutiveCrashCount(prevCount, lastJavaCrashTs, target.timestamp)
+                    putInt(KEY_CONSECUTIVE_CRASHES, nextCount)
+                    putLong(KEY_LAST_TIMESTAMP, maxOf(lastJavaCrashTs, target.timestamp))
+                }
             }
             editor.commit()
             file

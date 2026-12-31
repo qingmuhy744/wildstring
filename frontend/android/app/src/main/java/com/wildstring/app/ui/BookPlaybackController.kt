@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -1013,7 +1014,7 @@ internal class BookPlaybackController(
     }
 
     fun setSeriesAutoplay(enabled: Boolean) {
-        seriesAutoplayPrefs().edit().putBoolean("series_autoplay", enabled).apply()
+        seriesAutoplayPrefs().edit { putBoolean("series_autoplay", enabled) }
         mutableState.update { it.copy(seriesAutoplay = enabled) }
     }
 

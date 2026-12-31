@@ -45,6 +45,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import com.wildstring.app.R
+import com.wildstring.app.update.AppUpdater
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,6 +69,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
 
 @Composable internal fun SettingsScreen(
     vm: MusicViewModel,
+    updater: AppUpdater,
     wide: Boolean = false,
     initialSection: SettingsSection? = null,
     foreground: Boolean = true,
@@ -522,7 +524,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 }
                 SettingsSection.About -> {
                     SettingsGroup() {
-                        com.wildstring.app.update.UpdateSettings()
+                        com.wildstring.app.update.UpdateSettings(updater)
                         val logging by DiagnosticLog.enabled.collectAsStateWithLifecycle()
                         SettingsAction(stringResource(R.string.developer_options), Icons.Default.Code,
                             subtitle = stringResource(if (logging) R.string.diagnostics_active else R.string.diagnostics_idle),

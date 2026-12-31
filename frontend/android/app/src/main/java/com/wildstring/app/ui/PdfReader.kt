@@ -844,7 +844,7 @@ private class PdfSheet(val ink: PdfInkState, cached: Bitmap?) {
     var lines by mutableStateOf<List<List<Float>>?>(null)
 
     @Composable
-    fun load(pages: PdfPages, index: Int, useLines: Boolean) {
+    fun Load(pages: PdfPages, index: Int, useLines: Boolean) {
         LaunchedEffect(retry) {
             if (ink.ready) return@LaunchedEffect
             inkFailed = false
@@ -900,7 +900,7 @@ private fun ColumnScope.PdfPage(
     val sheet = sheets.getValue(page)
     val bitmap = sheet.image
     for ((index, item) in sheets) key(index) {
-        item.load(pages, index, pad && index == page && !scrolling && pens.snapText && pens.mode != MarkerMode.Free)
+        item.Load(pages, index, pad && index == page && !scrolling && pens.snapText && pens.mode != MarkerMode.Free)
     }
     LaunchedEffect(page, pages.local, bitmap) {
         if (sheets.size == 1 && pages.local && bitmap != null) pages.prefetch(page, direction)

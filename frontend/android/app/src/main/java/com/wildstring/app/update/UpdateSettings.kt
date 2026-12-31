@@ -7,7 +7,6 @@ import androidx.compose.ui.res.stringResource
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -37,6 +36,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.BuildConfig
@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 object UpdateInstaller {
     fun launch(context: Context, apk: File): String {
         if (!context.packageManager.canRequestPackageInstalls()) {
-            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return context.getString(R.string.update_permission)
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
@@ -61,7 +61,7 @@ object UpdateInstaller {
 }
 
 @Composable
-internal fun UpdateSettings(updater: AppUpdater = AppUpdater.get(LocalContext.current)) {
+internal fun UpdateSettings(updater: AppUpdater) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val context = LocalContext.current
     val state by updater.state.collectAsStateWithLifecycle()
@@ -87,7 +87,7 @@ internal fun UpdateSettings(updater: AppUpdater = AppUpdater.get(LocalContext.cu
             }
         },
         repository = {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))) }
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, UpdatePolicy.REPOSITORY.toUri())) }
                 .onFailure { installation = resources.getString(R.string.update_browser_failed) }
         },
         installing = installing,
@@ -214,7 +214,7 @@ internal fun UpdateSettingsDialog(updater: AppUpdater, dismiss: () -> Unit) {
 }
 
 @Composable
-internal fun UpdatePrompt(updater: AppUpdater = AppUpdater.get(LocalContext.current)) {
+internal fun UpdatePrompt(updater: AppUpdater) {
     val state by updater.state.collectAsStateWithLifecycle()
     val release = state.release
     if (state.prompt && release != null) ReleaseDialog(release,

@@ -71,7 +71,7 @@ import kotlinx.coroutines.withContext
             }
         }
         val surface = MaterialTheme.colorScheme.surfaceContainerLow
-        Surface(secondaryWindow().testTag("server-manager"), color = surface) {
+        Surface(Modifier.secondaryWindow().testTag("server-manager"), color = surface) {
             Scaffold(
                 containerColor = surface,
                 topBar = {
@@ -174,7 +174,7 @@ import kotlinx.coroutines.withContext
             }
         }
         val surface = MaterialTheme.colorScheme.surfaceContainerLow
-        Surface(secondaryWindow(), color = surface) {
+        Surface(Modifier.secondaryWindow(), color = surface) {
             Scaffold(
                 containerColor = surface,
                 topBar = {

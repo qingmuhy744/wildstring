@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -2472,7 +2473,7 @@ class MusicViewModel @Inject constructor(
                     val endpoint = repository.session.endpoint
                     val parsed = raw.toHttpUrlOrNull()
                     if (plan != null && endpoint != null && parsed != null) {
-                        runCatching { android.net.Uri.parse(PlaybackRequest.stream(endpoint, parsed, plan.streamUrl).toString()) }.getOrNull()
+                        runCatching { PlaybackRequest.stream(endpoint, parsed, plan.streamUrl).toString().toUri() }.getOrNull()
                     } else null
                 }
             }

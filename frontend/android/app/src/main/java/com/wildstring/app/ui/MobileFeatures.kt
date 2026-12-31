@@ -44,9 +44,9 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
 
 @Composable
 internal fun MobileShortcuts(
+    modifier: Modifier = Modifier,
     discovery: Boolean = false,
     totals: Map<String, String> = emptyMap(),
-    modifier: Modifier = Modifier,
     horizontalPadding: Dp = 20.dp,
     open: (String) -> Unit,
 ) {
@@ -99,11 +99,11 @@ internal fun GuardEditor(dirty: Boolean) {
 }
 
 @Composable
-internal fun secondaryWindow(maxWidth: androidx.compose.ui.unit.Dp = 720.dp): Modifier =
+internal fun Modifier.secondaryWindow(maxWidth: Dp = 720.dp): Modifier =
     if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad)
-        Modifier.safeDrawingPadding().imePadding().padding(24.dp).widthIn(max = maxWidth)
+        safeDrawingPadding().imePadding().padding(24.dp).widthIn(max = maxWidth)
             .fillMaxSize().clip(MaterialTheme.shapes.extraLarge)
-    else Modifier.fillMaxSize()
+    else fillMaxSize()
 
 private val groupedFeatureRoutes = setOf(
     "channels", "research", "devices", "login-devices", "offline",
@@ -181,7 +181,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
             }
         }
         val pageColor = if (route in groupedFeatureRoutes) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
-        Surface(secondaryWindow(limit).testTag("feature-$route"), color = pageColor) {
+        Surface(Modifier.secondaryWindow(limit).testTag("feature-$route"), color = pageColor) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 TopAppBar(
                     title = { Text(title) },

@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.annotation.StringRes
+import androidx.core.content.edit
 import java.io.File
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
@@ -46,7 +47,7 @@ object AppLanguage {
         }
         val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY, "").orEmpty() == target) return false
-        prefs.edit().putString(KEY, target).apply()
+        prefs.edit { putString(KEY, target) }
         activity.recreate()
         return true
     }

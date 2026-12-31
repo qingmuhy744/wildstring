@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.google.gson.Gson
@@ -90,7 +91,7 @@ internal class PdfStickies(val root: String, val api: Api, val owner: RequestOwn
 }
 
 @Composable
-internal fun PdfStickies.SyncAndEdit(canSplit: Boolean, pens: PdfPens, pane: Modifier) {
+internal fun PdfStickies.SyncAndEdit(canSplit: Boolean, pens: PdfPens, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(this, refresh) {
         val job = scope.launch {
@@ -119,7 +120,7 @@ internal fun PdfStickies.SyncAndEdit(canSplit: Boolean, pens: PdfPens, pane: Mod
         onPauseOrDispose { job.cancel() }
     }
     editor?.let { pin ->
-        key(pin.id) { StickyEditor(pin, canSplit, pens, pane) }
+        key(pin.id) { StickyEditor(pin, canSplit, pens, modifier) }
     }
 }
 
@@ -139,7 +140,7 @@ internal fun StickyMarker(pin: PdfPin, paper: () -> Rect, open: () -> Unit) {
 }
 
 @Composable
-private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPens, pane: Modifier) {
+private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPens, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val path = "$root/${pin.page}/stickies/${pin.id}"
     var original by remember { mutableStateOf<PdfSticky?>(null) }
@@ -196,14 +197,14 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
     suspend fun checkpoint(value: PdfSticky) {
         val draft = StickyDraft(pin, value, transcript)
         val encoded = withContext(Dispatchers.Default) { gson.toJson(draft) }
-        local.edit().putString(draftKey, encoded).apply()
+        local.edit { putString(draftKey, encoded) }
     }
     LaunchedEffect(initial, text, strokes, transcript) {
         if (initial == null) return@LaunchedEffect
         if (dirty) {
             delay(350)
             checkpoint(initial.copy(text = text, strokes = strokes))
-        } else local.edit().remove(draftKey).apply()
+        } else local.edit { remove(draftKey) }
     }
     fun replace(next: List<PdfStroke>) {
         strokes = next
@@ -231,13 +232,15 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
         error = null
         scope.launch {
             try {
-                val saved = local.edit().remove(draftKey).remove("index:${pin.id}:${initial.version}")
-                if (delete) api.deletePdfSticky(path, initial.version, owner)
-                else {
-                    val result = api.savePdfSticky(path, initial.copy(text = content, strokes = strokes), owner)
-                    if (transcript.isNotBlank()) saved.putString("index:${pin.id}:${result.get("version").asInt}", transcript)
+                local.edit {
+                    remove(draftKey)
+                    remove("index:${pin.id}:${initial.version}")
+                    if (delete) api.deletePdfSticky(path, initial.version, owner)
+                    else {
+                        val result = api.savePdfSticky(path, initial.copy(text = content, strokes = strokes), owner)
+                        if (transcript.isNotBlank()) putString("index:${pin.id}:${result.get("version").asInt}", transcript)
+                    }
                 }
-                saved.apply()
                 refresh++
                 editor = null
             } catch (e: CancellationException) { throw e }
@@ -384,7 +387,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
     if (split && !fullScreen) {
         BackHandler { close() }
         VerticalDivider()
-        Surface(pane.testTag("sticky-pane"), content = edit)
+        Surface(modifier.testTag("sticky-pane"), content = edit)
     } else {
         Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             // Keep the same Ink view attached while the dialog changes size.
@@ -399,7 +402,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
     if (recognizing) StickyRecognition(strokes, transcript, { recognizing = false }) { result ->
         transcript = result
         if (!dirty) {
-            local.edit().putString("index:${pin.id}:${initial?.version}", result).apply()
+            local.edit { putString("index:${pin.id}:${initial?.version}", result) }
             refresh++
         }
     }
@@ -422,7 +425,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
             confirmButton = {
                 TextButton({
                     if (discard) {
-                        local.edit().remove(draftKey).apply()
+                        local.edit { remove(draftKey) }
                         refresh++
                         editor = null
                     } else { confirmDelete = false; commit(true) }

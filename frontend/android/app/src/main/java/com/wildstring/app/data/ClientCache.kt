@@ -1,6 +1,7 @@
 package com.wildstring.app.data
 
 import android.content.Context
+import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
@@ -42,7 +43,7 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
                 if (previous != null && previous in session.retainedStorageScopes()) {
                     val target = File(root, previous).apply { mkdirs() }
                     old.listFiles()?.forEach { it.renameTo(File(target, it.name)) }
-                    prefs.edit().putLong("revision:$previous", prefs.getLong("catalog_revision", 0)).apply()
+                    prefs.edit { putLong("revision:$previous", prefs.getLong("catalog_revision", 0)) }
                 }
                 old.deleteCacheTree()
             }
@@ -89,7 +90,7 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
         ensureOwner()
     }
     @Synchronized fun invalidateCatalog(expected: String? = session.cacheScope()) {
-        session.withStorageScope(expected) { ensureOwner(); catalogRevision++; prefs.edit().putLong("revision:$owner", catalogRevision).apply() }
+        session.withStorageScope(expected) { ensureOwner(); catalogRevision++; prefs.edit { putLong("revision:$owner", catalogRevision) } }
     }
     @Synchronized fun invalidatePodcast(id: String, expected: String?) {
         session.withStorageScope(expected) { storage ->

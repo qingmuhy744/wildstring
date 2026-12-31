@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
 import com.wildstring.app.data.PdfStroke
 import java.io.File
 import java.io.IOException
@@ -54,13 +55,13 @@ internal fun inkBitmap(strokes: List<PdfStroke>, aspect: Float, maxEdge: Int): B
         }
     }
     if (!hasBounds || bounds.width() <= 0f || bounds.height() <= 0f) {
-        return Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        return createBitmap(16, 16)
     }
     val pad = 4f
     val scale = (maxEdge - pad * 2) / maxOf(bounds.width(), bounds.height())
     val width = (bounds.width() * scale + pad * 2).roundToInt().coerceAtLeast(4)
     val height = (bounds.height() * scale + pad * 2).roundToInt().coerceAtLeast(4)
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(width, height)
     val canvas = Canvas(bitmap)
     val matrix = Matrix().apply {
         setTranslate(-bounds.left, -bounds.top)

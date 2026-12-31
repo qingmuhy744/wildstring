@@ -54,7 +54,7 @@ internal fun SubmissionDialog(
         }
     }
     Dialog(onDismissRequest = leave, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(secondaryWindow(1040.dp).testTag("submission-dialog"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Surface(Modifier.secondaryWindow(1040.dp).testTag("submission-dialog"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp && items.isNotEmpty()
                 Column {

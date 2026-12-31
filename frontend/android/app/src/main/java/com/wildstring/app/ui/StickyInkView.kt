@@ -7,9 +7,11 @@ import android.graphics.RectF
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.graphics.withClip
 import com.wildstring.app.data.PdfStroke
 import kotlin.math.hypot
 import com.wildstring.app.ui.designsystem.PdfColors
@@ -58,6 +60,7 @@ internal class StickyInkView(
         strokeWidth = resources.displayMetrics.density
     }
     private val samples = mutableListOf<InkSample>()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var strokes = emptyList<PdfStroke>()
     private var removing = false
     private val erased = mutableSetOf<Int>()
@@ -92,11 +95,10 @@ internal class StickyInkView(
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(paper, pagePaint)
         if (paper.height() < height || paper.width() < width) canvas.drawRect(paper, edgePaint)
-        val saved = canvas.save()
-        canvas.clipRect(paper)
-        strokes.forEachIndexed { i, stroke -> if (i !in erased) jet.draw(canvas, paper, stroke) }
-        if (samples.isNotEmpty() && (stylus || samples.size > 1)) jet.drawPreview(canvas, paper, pen, samples)
-        canvas.restoreToCount(saved)
+        canvas.withClip(paper) {
+            strokes.forEachIndexed { i, stroke -> if (i !in erased) jet.draw(canvas, paper, stroke) }
+            if (samples.isNotEmpty() && (stylus || samples.size > 1)) jet.drawPreview(canvas, paper, pen, samples)
+        }
     }
 
     private fun cancel() {
@@ -126,6 +128,8 @@ internal class StickyInkView(
         centerX = x
         centerY = y
     }
+
+    override fun performClick(): Boolean = super.performClick()
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
@@ -180,6 +184,11 @@ internal class StickyInkView(
                 applyEdit(strokes + InkCodec.strokeFromSamples(
                     pen.tool, pen.inkFamily(), pen.color, pen.width, pen.opacity / 100f, samples, .5f,
                 ))
+                val first = samples.first()
+                if (!stylus && action == MotionEvent.ACTION_UP &&
+                    event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout() &&
+                    samples.all { hypot((it.x - first.x) * paper.width(), (it.y - first.y) * paper.height()) <= touchSlop }
+                ) performClick()
             }
             samples.clear()
         }

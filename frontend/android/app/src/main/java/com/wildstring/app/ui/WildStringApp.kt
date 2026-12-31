@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.LocalActivity
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -223,7 +224,7 @@ internal fun Modifier.dismissPlayerSwipe(
     )
 }
 @Composable
-fun WildStringApp(model: MusicViewModel) {
+fun WildStringApp(model: MusicViewModel, updater: AppUpdater = AppUpdater.get(LocalContext.current)) {
     val state by model.state.collectAsStateWithLifecycle()
     var servers by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.state.collectAsStateWithLifecycle()
@@ -247,7 +248,7 @@ fun WildStringApp(model: MusicViewModel) {
     SideEffect {
         if (appliedWindowBgDark != dark) {
             appliedWindowBgDark = dark
-            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable((if (dark) darkColors else lightColors).background.toArgb()))
+            window?.setBackgroundDrawable((if (dark) darkColors else lightColors).background.toArgb().toDrawable())
         }
         if (!(state.tab == "books" && state.readingBook)) {
             window?.let { WindowCompat.getInsetsController(it, view).apply {
@@ -278,17 +279,17 @@ fun WildStringApp(model: MusicViewModel) {
                         if (!motion && connected != state.connected) return@Crossfade
                         if (!connected) {
                             val routes by model.repository.session.routes.collectAsStateWithLifecycle()
-                            ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError,
+                            ConnectionScreen(state, model::connect, updater, routes = routes, onEdit = model::clearConnectionError,
                                 connectQr = model::connectQr, cancelQr = model::cancelQr) { servers = true }
                         } else {
                             val indication = ListFeedback(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary)
                             CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication) {
-                                ProvideAssistantModels(model) { LibraryApp(model, state) }
+                                ProvideAssistantModels(model) { LibraryApp(model, state, updater) }
                             }
                         }
                     }
                 }
-                if (state.connected) UpdatePrompt()
+                if (state.connected) UpdatePrompt(updater)
                 LaunchedEffect(state.playing, state.handoff?.pauseEvent()) {
                     if (state.playing && state.current != null && state.handoff != null) model.dismissHandoff()
                 }
@@ -403,8 +404,8 @@ private fun RestoringSession(state: MusicState, retry: () -> Unit, login: () -> 
 internal fun ConnectionScreen(
     state: MusicState,
     connect: (String, String, String, Boolean) -> Unit,
+    updater: AppUpdater,
     routes: List<ServerRoute> = emptyList(),
-    updater: AppUpdater = AppUpdater.get(LocalContext.current),
     onEdit: () -> Unit = {},
     connectQr: (String, Boolean) -> Unit = { _, _ -> },
     cancelQr: () -> Unit = {},
@@ -523,7 +524,7 @@ internal fun ConnectionScreen(
 private enum class OutputPicker { Player, Book }
 
 @Composable
-private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
+private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdater) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val libraryLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -862,7 +863,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val settingsScreen: @Composable (LibraryLayer.Settings) -> Unit = { route ->
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-                SettingsScreen(vm,
+                SettingsScreen(vm, updater,
                     wide = rail && safeWidth >= 840.dp, foreground = settings,
                     initialSection = route.section, bottomBar = {
                     val showBookInSettings = bookState.book != null &&
@@ -1353,6 +1354,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             ) {
                 SettingsScreen(
                     vm = vm,
+                    updater = updater,
                     wide = rail && safeWidth >= 840.dp,
                     initialSection = SettingsSection.Storage,
                     highlightLanguage = lang,
@@ -2493,7 +2495,7 @@ internal fun CastHeaderButton(vm: MusicViewModel, onCast: () -> Unit) {
 
 @Composable
 private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit,
-    onArtist: (String) -> Unit = {}, compact: Boolean = false, queueOpen: Boolean = false, onInfo: (() -> Unit)? = null, phone: Boolean = false, modifier: Modifier = Modifier) {
+    onArtist: (String) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, queueOpen: Boolean = false, onInfo: (() -> Unit)? = null, phone: Boolean = false) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
     val castingMusic = castState.isCasting && state.current?.isPodcast != true
     val effectiveDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration

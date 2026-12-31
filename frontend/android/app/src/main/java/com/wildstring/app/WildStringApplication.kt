@@ -18,12 +18,15 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import com.wildstring.app.data.*
 import com.wildstring.app.diagnostics.CrashHandler
+import com.wildstring.app.update.AppUpdater
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import okhttp3.OkHttpClient
 
 @HiltAndroidApp
 class WildStringApplication : Application() {
+    internal val updater by lazy { AppUpdater(this) }
+
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate() {
         // Compose Foundation 1.12/1.13's BasicTextField size, height-in-lines, and min-size

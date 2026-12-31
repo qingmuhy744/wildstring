@@ -3,7 +3,6 @@ package com.wildstring.app.ui
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.wildstring.app.data.LastfmPreferences
 import com.wildstring.app.data.LastfmStatus
 import com.wildstring.app.ui.designsystem.WildStringShapes
@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!loadFailed && (current?.connected != true || current.needsAuth)) FilledTonalButton(enabled = !busy, shape = WildStringShapes.control, colors = tonalActionColors(), onClick = { busy = true; scope.launch {
                 try {
-                    val target = Uri.parse(vm.repository.api().authorizeLastfm().url)
+                    val target = vm.repository.api().authorizeLastfm().url.toUri()
                     require(target.scheme == "https" && target.host == "www.last.fm")
                     context.startActivity(Intent(Intent.ACTION_VIEW, target))
                     message = resources.getString(R.string.lastfm_authorized_hint)

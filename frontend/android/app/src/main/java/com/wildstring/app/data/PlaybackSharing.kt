@@ -1,6 +1,7 @@
 package com.wildstring.app.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -20,7 +21,7 @@ import java.util.UUID
 @Singleton
 class PlaybackSharing @Inject constructor(@ApplicationContext private val context: Context, private val repository: Repository) {
     private val prefs = context.getSharedPreferences("playback-device", Context.MODE_PRIVATE)
-    val deviceId: String = prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
+    val deviceId: String = prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("id", it) } }
     private val lock = Mutex()
     private var owner: String? = null
     private var supportsPausedHandoff = false
@@ -38,18 +39,18 @@ class PlaybackSharing @Inject constructor(@ApplicationContext private val contex
     fun handoffHeader(event: String) = if (mode.value == "off") "off" else event
     @Volatile private var automaticOwner: String? = null
     @Volatile private var automaticGeneration = 0L
-    fun mode(value: String) { require(value in listOf("off", "ask", "auto")); personalPrefs.edit().putString("sync_mode", value).apply(); mutableMode.value = value; if (value == "off") automaticOwner = null }
+    fun mode(value: String) { require(value in listOf("off", "ask", "auto")); personalPrefs.edit { putString("sync_mode", value) }; mutableMode.value = value; if (value == "off") automaticOwner = null }
     // The transport is paused internally when changing outputs. A real local
     // play will arm automatic publication again, including after returning.
     fun detachLocalOutput() { automaticOwner = null }
     fun localPlaybackStarted() { automaticOwner = repository.session.cacheScope(); automaticGeneration++ }
-    fun seen(version: Int) { repository.session.cacheScope()?.let { prefs.edit().putInt("seen:$it", maxOf(prefs.getInt("seen:$it", 0), version)).apply() } }
+    fun seen(version: Int) { repository.session.cacheScope()?.let { prefs.edit { putInt("seen:$it", maxOf(prefs.getInt("seen:$it", 0), version)) } } }
     fun lastSeen(): Int = repository.session.cacheScope()?.let { prefs.getInt("seen:$it", 0) } ?: 0
     fun lastOfferedPause(kind: String? = null): String? = repository.session.storageScope()?.let { prefs.getString("offered-pause:$it:${kind ?: "music"}", null) }
     fun pauseOffered(snapshot: SharedPlayback) {
         val owner = repository.session.storageScope() ?: return
         val event = snapshot.pauseEvent() ?: return
-        prefs.edit().putString("offered-pause:$owner:${snapshot.longForm?.kind ?: "music"}", event).apply()
+        prefs.edit { putString("offered-pause:$owner:${snapshot.longForm?.kind ?: "music"}", event) }
     }
     suspend fun acceptRemote(version: Int) = lock.withLock { automaticOwner = null; enabled = false; revision = version; seen(version) }
     suspend fun publish(snapshot: SharedPlayback, claim: Boolean = false, claimVersion: Int? = null, force: Boolean = false): SharedPlayback? = lock.withLock {

@@ -5,6 +5,7 @@ import android.icu.lang.UCharacter
 import android.icu.text.Normalizer2
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.core.content.edit
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import java.io.IOException
@@ -73,7 +74,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         return create().also { listeningSession = token to it }
     }
     fun bookDeviceId(): String = bookPrefs.getString("device_id", null)
-        ?: java.util.UUID.randomUUID().toString().also { bookPrefs.edit().putString("device_id", it).apply() }
+        ?: java.util.UUID.randomUUID().toString().also { bookPrefs.edit { putString("device_id", it) } }
     suspend fun clearBookshelfStorage() {
         withContext(Dispatchers.IO) {
             database.books().clearEverything()

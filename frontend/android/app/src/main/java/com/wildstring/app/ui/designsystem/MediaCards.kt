@@ -70,7 +70,7 @@ internal fun Modifier.audioBadge() = drawWithCache {
 
 /** Coil may keep its error painter across theme changes, so read the current brushes when drawing. */
 @Composable
-internal fun ArtworkPlaceholder(id: String, kind: ArtworkKind): Painter {
+internal fun artworkPlaceholder(id: String, kind: ArtworkKind): Painter {
     val palette = WildStringColors.artwork(id, LocalDarkAppearance.current, kind)
     val field by rememberUpdatedState(remember(palette) { ArtworkField(palette) })
     return remember(kind) {

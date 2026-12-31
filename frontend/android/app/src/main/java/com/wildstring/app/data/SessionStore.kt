@@ -1,6 +1,7 @@
 package com.wildstring.app.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -55,28 +56,36 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
     private fun records(): List<ServerConfiguration> = runCatching {
         gson.fromJson<List<ServerConfiguration>>(prefs.getString("servers_v1", "[]"), object : TypeToken<List<ServerConfiguration>>() {}.type)
     }.getOrNull().orEmpty()
+    // KTX edit(commit = true) discards the result. Only publish a session after the write succeeds.
+    private inline fun commitChecked(change: SharedPreferences.Editor.() -> Unit) {
+        check(prefs.edit().apply(change).commit())
+    }
+
     init {
         if (!prefs.contains("servers_v1")) {
             val oldUrl = prefs.getString("server", null)
             val id = UUID.randomUUID().toString()
-            val edit = prefs.edit().putString("servers_v1", gson.toJson(if (oldUrl == null) emptyList() else listOf(ServerConfiguration(id, oldUrl, allowLocalHttp = prefs.getBoolean("local_http", false)))))
-            if (oldUrl != null) {
-                edit.putString("active_server", id)
-                listOf("session_ciphertext", "cache_profile", "account").forEach { key -> prefs.getString(key, null)?.let { edit.putString(field(key, id), it) } }
+            commitChecked {
+                putString("servers_v1", gson.toJson(if (oldUrl == null) emptyList() else listOf(ServerConfiguration(id, oldUrl, allowLocalHttp = prefs.getBoolean("local_http", false)))))
+                if (oldUrl != null) {
+                    putString("active_server", id)
+                    listOf("session_ciphertext", "cache_profile", "account").forEach { key -> prefs.getString(key, null)?.let { putString(field(key, id), it) } }
+                }
             }
             // Commit the complete copy before removing legacy keys; no logout or encryption-key rotation.
-            check(edit.commit())
-            check(prefs.edit().remove("server").remove("local_http").remove("session_ciphertext").remove("cache_profile").remove("account").commit())
-        }
-        // Migrate every retained server atomically before exposing account profiles.
-        val accounts = prefs.edit()
-        records().forEach { server ->
-            prefs.getString(field("account", server.id), null)?.let { legacy ->
-                accounts.putString(field("account_ciphertext", server.id), encrypt(legacy))
-                    .remove(field("account", server.id))
+            commitChecked {
+                remove("server").remove("local_http").remove("session_ciphertext").remove("cache_profile").remove("account")
             }
         }
-        check(accounts.commit())
+        // Migrate every retained server atomically before exposing account profiles.
+        commitChecked {
+            records().forEach { server ->
+                prefs.getString(field("account", server.id), null)?.let { legacy ->
+                    putString(field("account_ciphertext", server.id), encrypt(legacy))
+                        .remove(field("account", server.id))
+                }
+            }
+        }
         publish()
     }
     @Synchronized private fun publish() {
@@ -103,7 +112,7 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
             if (cookie.expiresAt <= System.currentTimeMillis()) { invalidate(); return null }
             validUntil = cookie.expiresAt
         }
-        if (!prefs.contains(field("cache_profile"))) check(prefs.edit().putString(field("cache_profile"), UUID.randomUUID().toString()).commit())
+        if (!prefs.contains(field("cache_profile"))) commitChecked { putString(field("cache_profile"), UUID.randomUUID().toString()) }
         if (profile.value == null) publish(); return profile.value
     }
     private fun readAccount(id: String?): Account? = prefs.getString(field("account_ciphertext", id), null)?.let {
@@ -114,12 +123,14 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
     fun hasSession(id: String): Boolean = prefs.contains(cookieField(id))
     @Synchronized fun bindAccount(account: Account?): Boolean {
         val changed = this.account?.id?.let { it != account?.id } == true
-        val edit = prefs.edit()
-        if (changed) { edit.putString(field("cache_profile"), UUID.randomUUID().toString()); generation = UUID.randomUUID().toString() }
-        edit.remove(field("account"))
-        if (account == null) edit.remove(field("account_ciphertext"))
-        else edit.putString(field("account_ciphertext"), encrypt(gson.toJson(account)))
-        check(edit.commit()); publish(); return changed
+        commitChecked {
+            if (changed) { putString(field("cache_profile"), UUID.randomUUID().toString()); generation = UUID.randomUUID().toString() }
+            remove(field("account"))
+            if (account == null) remove(field("account_ciphertext"))
+            else putString(field("account_ciphertext"), encrypt(gson.toJson(account)))
+        }
+        publish()
+        return changed
     }
     /** Explicit per-server consent for cleartext HTTP; retained name keeps old preferences compatible. */
     val localHttp: Boolean get() = routeRecords().firstOrNull { it.url == activeRouteUrl }?.allowHttp == true
@@ -142,25 +153,35 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
     @Synchronized override fun saveRoute(route: ServerRoute, cookie: String) {
         val previous = routeRecords()
         val routes = if (previous.any { it.url == route.url }) previous.map { if (it.url == route.url) route else it } else previous + route
-        check(prefs.edit().putString(field("routes"), gson.toJson(routes)).putString(cookieField(url = route.url), encrypt(cookie)).commit()); publish()
+        commitChecked {
+            putString(field("routes"), gson.toJson(routes))
+            putString(cookieField(url = route.url), encrypt(cookie))
+        }
+        publish()
     }
     @Synchronized fun editRoutes(routes: List<ServerRoute>) {
         require(routes.isNotEmpty() && routes.any { it.url == activeRouteUrl })
         val removed = routeRecords().filter { old -> routes.none { it.url == old.url } }
-        val edit = prefs.edit().putString(field("routes"), gson.toJson(routes))
-        removed.forEach { edit.remove(cookieField(url = it.url)) }
-        check(edit.commit()); publish()
+        commitChecked {
+            putString(field("routes"), gson.toJson(routes))
+            removed.forEach { remove(cookieField(url = it.url)) }
+        }
+        publish()
     }
-    @Synchronized override fun setRouteMode(address: String?) { check(prefs.edit().putString(field("manual_route"), address).commit()); publish() }
+    @Synchronized override fun setRouteMode(address: String?) {
+        commitChecked { putString(field("manual_route"), address) }
+        publish()
+    }
     @Synchronized override fun selectRoute(route: ServerRoute) {
         require(routeRecords().any { it == route })
-        check(prefs.edit().putString(field("active_route"), route.url).commit())
+        commitChecked { putString(field("active_route"), route.url) }
         validUntil = 0; publish()
     }
     @Synchronized fun clearRouteSessions() {
-        val edit = prefs.edit()
-        routeRecords().forEach { edit.remove(cookieField(url = it.url)) }
-        check(edit.commit()); write(null)
+        commitChecked {
+            routeRecords().forEach { remove(cookieField(url = it.url)) }
+        }
+        write(null)
     }
     @Synchronized fun saveServer(id: String?, raw: String, name: String, allowLocalHttp: Boolean): ServerConfiguration {
         val base = ServerAddress.normalize(raw, allowLocalHttp).toString()
@@ -169,31 +190,37 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
         require(records.none { it.url == base && it.id != id }) { AppLanguage.string(R.string.sess_store_server_already_exists) }
         require(name.trim().length <= 80) { AppLanguage.string(R.string.sess_store_server_name_length) }
         val value = ServerConfiguration(existing?.id ?: UUID.randomUUID().toString(), base, name.trim(), allowLocalHttp, existing?.serverName?.takeIf { existing.url == base }, existing?.instanceId?.takeIf { existing.url == base })
-        val edit = prefs.edit().putString("servers_v1", gson.toJson(if (existing == null) records + value else records.map { if (it.id == id) value else it }))
-        if (existing != null && existing.url != base) {
-            prefs.all.keys.filter { it.startsWith("server:${existing.id}:route_cookie:") }.forEach(edit::remove)
-            listOf("routes", "active_route", "manual_route").forEach { edit.remove(field(it, existing.id)) }
-            listOf("session_ciphertext", "cache_profile", "account", "account_ciphertext").forEach { edit.remove(field(it, existing.id)) }
-            if (id == activeServerId) { validUntil = 0; generation = UUID.randomUUID().toString() }
+        commitChecked {
+            putString("servers_v1", gson.toJson(if (existing == null) records + value else records.map { if (it.id == id) value else it }))
+            if (existing != null && existing.url != base) {
+                prefs.all.keys.filter { it.startsWith("server:${existing.id}:route_cookie:") }.forEach(::remove)
+                listOf("routes", "active_route", "manual_route").forEach { remove(field(it, existing.id)) }
+                listOf("session_ciphertext", "cache_profile", "account", "account_ciphertext").forEach { remove(field(it, existing.id)) }
+                if (id == activeServerId) { validUntil = 0; generation = UUID.randomUUID().toString() }
+            }
         }
-        check(edit.commit()); publish(); return value
+        publish()
+        return value
     }
     @Synchronized fun updateServerInfo(info: ServerInfo) {
         val values = records().map { if (it.id == activeServerId) it.copy(serverName = info.name, instanceId = info.instance_id) else it }
-        check(prefs.edit().putString("servers_v1", gson.toJson(values)).commit()); publish()
+        commitChecked { putString("servers_v1", gson.toJson(values)) }
+        publish()
     }
     @Synchronized fun selectServer(id: String) {
         require(records().any { it.id == id }) { AppLanguage.string(R.string.sess_store_server_not_found) }
         if (id == activeServerId) return
-        check(prefs.edit().putString("active_server", id).commit())
+        commitChecked { putString("active_server", id) }
         generation = UUID.randomUUID().toString(); validUntil = 0; publish()
     }
     @Synchronized fun removeServer(id: String) {
-        val edit = prefs.edit().putString("servers_v1", gson.toJson(records().filterNot { it.id == id }))
-        listOf("session_ciphertext", "cache_profile", "account", "account_ciphertext").forEach { edit.remove(field(it, id)) }
-        prefs.all.keys.filter { it.startsWith("server:$id:") }.forEach(edit::remove)
-        if (activeServerId == id) { edit.remove("active_server"); generation = UUID.randomUUID().toString(); validUntil = 0 }
-        check(edit.commit()); publish()
+        commitChecked {
+            putString("servers_v1", gson.toJson(records().filterNot { it.id == id }))
+            listOf("session_ciphertext", "cache_profile", "account", "account_ciphertext").forEach { remove(field(it, id)) }
+            prefs.all.keys.filter { it.startsWith("server:$id:") }.forEach(::remove)
+            if (activeServerId == id) { remove("active_server"); generation = UUID.randomUUID().toString(); validUntil = 0 }
+        }
+        publish()
     }
     @Synchronized fun configure(raw: String, allowLocalHttp: Boolean) {
         val base = ServerAddress.normalize(raw, allowLocalHttp).toString()
@@ -201,9 +228,10 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
         selectServer((existing ?: saveServer(null, raw, "", allowLocalHttp)).id)
         // A login form authorizes only the address it displays, even if a previous
         // visit selected a fallback route for this logical server.
-        val edit = prefs.edit().putString(field("active_route"), base)
-        if (routeRecords().size > 1) edit.putString(field("manual_route"), base)
-        check(edit.commit())
+        commitChecked {
+            putString(field("active_route"), base)
+            if (routeRecords().size > 1) putString(field("manual_route"), base)
+        }
         validUntil = 0; publish()
     }
     @Synchronized fun requestState(): ServerRequestState? = endpoint?.let { ServerRequestState("$activeServerId:$generation:$it", it) }
@@ -242,17 +270,18 @@ class SessionStore @Inject constructor(@ApplicationContext context: Context) : C
         return runCatching { decrypt(value) }.getOrElse { write(null); null }
     }
     @Synchronized override fun write(value: String?) {
-        val edit = prefs.edit()
-        if (value == null) {
-            edit.remove(cookieField()).remove(field("cache_profile")).remove(field("account")).remove(field("account_ciphertext"))
-            generation = UUID.randomUUID().toString(); validUntil = 0
-        } else {
-            check(activeServerId != null) { AppLanguage.string(R.string.sess_store_select_server_first) }
-            if (!prefs.contains(field("cache_profile"))) edit.putString(field("cache_profile"), UUID.randomUUID().toString())
-            validUntil = endpoint?.let { Cookie.parse(it, value)?.expiresAt } ?: 0
-            edit.putString(cookieField(), encrypt(value))
+        commitChecked {
+            if (value == null) {
+                remove(cookieField()).remove(field("cache_profile")).remove(field("account")).remove(field("account_ciphertext"))
+                generation = UUID.randomUUID().toString(); validUntil = 0
+            } else {
+                check(activeServerId != null) { AppLanguage.string(R.string.sess_store_select_server_first) }
+                if (!prefs.contains(field("cache_profile"))) putString(field("cache_profile"), UUID.randomUUID().toString())
+                validUntil = endpoint?.let { Cookie.parse(it, value)?.expiresAt } ?: 0
+                putString(cookieField(), encrypt(value))
+            }
         }
-        check(edit.commit()); publish()
+        publish()
     }
     @Synchronized fun invalidate() { write(null); invalid.tryEmit(requestState()?.selection.orEmpty()) }
 }
