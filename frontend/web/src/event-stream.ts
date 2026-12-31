@@ -4,7 +4,22 @@ import {
   type TranscriptionEventPayload,
 } from './podcast-transcription';
 
-export const PLAYBACK_CHANGED = 'wildstring:playback-changed';
+// Account signals invalidate REST snapshots. They never carry UI or playback commands.
+export type AccountUpdate =
+  | 'job.music'
+  | 'job.agent'
+  | 'podcast_download.updated'
+  | 'notification.created'
+  | 'handoff.updated';
+
+export const accountUpdates = new EventTarget();
+export let accountStreamOpen = false;
+
+function setOpen(open: boolean) {
+  if (accountStreamOpen === open) return;
+  accountStreamOpen = open;
+  accountUpdates.dispatchEvent(new Event('connection'));
+}
 
 export type AccountEventStatus = 'connecting' | 'open' | 'reconnecting';
 
@@ -52,32 +67,43 @@ export function subscribeAccountEvents(userId: string, handlers: AccountEventHan
     }
   };
 
-  // The event is an invalidation only. Never play or seek from the stream.
-  const onPlayback = () =>
-    window.dispatchEvent(new CustomEvent(PLAYBACK_CHANGED, { detail: userId }));
-  source.addEventListener('playback.changed', onPlayback);
-  source.addEventListener('cast.devices', onDevices);
-  source.addEventListener('cast.state', onState);
-  source.addEventListener('podcast.transcription', onTranscription);
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  source.addEventListener(
+    'job.updated',
+    (event: MessageEvent<string>) => {
+      const kind = safeParseJson<{ kind: string }>(event.data)?.kind;
+      if (kind === 'music' || kind === 'agent')
+        accountUpdates.dispatchEvent(new Event('job.' + kind));
+    },
+    options,
+  );
+  for (const name of ['podcast_download.updated', 'notification.created', 'handoff.updated']) {
+    source.addEventListener(name, () => accountUpdates.dispatchEvent(new Event(name)), options);
+  }
+  source.addEventListener('cast.devices', onDevices, options);
+  source.addEventListener('cast.state', onState, options);
+  source.addEventListener('podcast.transcription', onTranscription, options);
 
   let reconnecting = false;
   source.onopen = () => {
-    if (reconnecting) onPlayback();
+    setOpen(true);
+    if (reconnecting) accountUpdates.dispatchEvent(new Event('reconnected'));
     reconnecting = false;
     handlers.onStatusChange?.('open');
     handlers.onOpen?.();
   };
 
   source.onerror = () => {
+    setOpen(false);
     reconnecting = true;
     handlers.onStatusChange?.('reconnecting');
   };
 
   return () => {
-    source.removeEventListener('playback.changed', onPlayback);
-    source.removeEventListener('cast.devices', onDevices);
-    source.removeEventListener('cast.state', onState);
-    source.removeEventListener('podcast.transcription', onTranscription);
+    source.onopen = source.onerror = null;
+    listeners.abort();
     source.close();
+    setOpen(false);
   };
 }

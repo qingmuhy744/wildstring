@@ -14,7 +14,7 @@ import { musicWindow, sameQueueOrder, type PlaybackMode } from './playback-state
 import type { Player } from './player';
 import i18n from './i18n';
 
-import { PLAYBACK_CHANGED } from './event-stream';
+import { visibleInterval } from './visible-interval';
 import { modeKey, playbackSyncMode, type SyncMode } from './sync-mode';
 import { bookDeviceId, type BookAudioSession, type BookHandoff } from './book-session';
 import { getPodcastQueue, resolveQueuedTracks } from './podcast-remote';
@@ -464,8 +464,7 @@ export function PlaybackSync({
         publish();
     };
     let refreshPending = false;
-    const onPlaybackChanged = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== userId) return;
+    const onPlaybackChanged = () => {
       if (reading) refreshPending = true;
       else void read();
     };
@@ -554,23 +553,18 @@ export function PlaybackSync({
       void read();
     };
     const online = () => void read();
-    const visibility = () => {
-      if (document.visibilityState === 'visible') foreground();
-    };
     const options = () => {
       if (playbackSyncMode(userId) === 'off') {
         offeredPause = null;
         setOffer(null);
       } else void read();
     };
-    window.addEventListener(PLAYBACK_CHANGED, onPlaybackChanged);
+    const stopReading = visibleInterval(onPlaybackChanged, 15000, { topic: 'handoff.updated' });
     window.addEventListener('focus', foreground);
     window.addEventListener('online', online);
     window.addEventListener(optionsEvent, options);
-    document.addEventListener('visibilitychange', visibility);
     const timer = setInterval(() => {
       if (latest.current.playing) publish();
-      else void read();
     }, 15000);
     void read();
     return () => {
@@ -580,11 +574,10 @@ export function PlaybackSync({
       element?.removeEventListener('play', play);
       element?.removeEventListener('pause', pause);
       element?.removeEventListener('seeking', seek);
-      window.removeEventListener(PLAYBACK_CHANGED, onPlaybackChanged);
+      stopReading();
       window.removeEventListener('focus', foreground);
       window.removeEventListener('online', online);
       window.removeEventListener(optionsEvent, options);
-      document.removeEventListener('visibilitychange', visibility);
     };
   }, [userId]);
   return offer ? (

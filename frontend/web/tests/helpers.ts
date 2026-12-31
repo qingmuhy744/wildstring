@@ -18,6 +18,55 @@ export const test = base.extend({
   },
 });
 
+export async function installControlledAccountEvents(page: Page) {
+  await page.addInitScript(() => {
+    class ControlledEventSource extends EventTarget {
+      onopen?: () => void;
+      onerror?: () => void;
+      private openStream = () => this.onopen?.();
+      private dropStream = () => this.onerror?.();
+      private update = (event: Event) => {
+        const { name, data } = (event as CustomEvent).detail;
+        this.dispatchEvent(new MessageEvent(name, { data: JSON.stringify(data) }));
+      };
+      private devices = (event: Event) =>
+        this.dispatchEvent(
+          new MessageEvent('cast.devices', { data: JSON.stringify((event as CustomEvent).detail) }),
+        );
+      private state = (event: Event) =>
+        this.dispatchEvent(
+          new MessageEvent('cast.state', { data: JSON.stringify((event as CustomEvent).detail) }),
+        );
+
+      constructor() {
+        super();
+        window.addEventListener('test-sse-update', this.update);
+        window.addEventListener('test-sse-open', this.openStream);
+        window.addEventListener('test-sse-drop', this.dropStream);
+        window.addEventListener('test-sse-devices', this.devices);
+        window.addEventListener('test-sse-state', this.state);
+      }
+
+      close() {
+        window.removeEventListener('test-sse-update', this.update);
+        window.removeEventListener('test-sse-open', this.openStream);
+        window.removeEventListener('test-sse-drop', this.dropStream);
+        window.removeEventListener('test-sse-devices', this.devices);
+        window.removeEventListener('test-sse-state', this.state);
+      }
+    }
+    Object.defineProperty(window, 'EventSource', { value: ControlledEventSource });
+  });
+  return (name: string, data = {}) =>
+    page.evaluate(
+      ({ name, data }) => {
+        if (name === 'open' || name === 'drop') window.dispatchEvent(new Event('test-sse-' + name));
+        else window.dispatchEvent(new CustomEvent('test-sse-update', { detail: { name, data } }));
+      },
+      { name, data },
+    );
+}
+
 async function openOptions(trigger: Locator) {
   await trigger.click();
   await expect(trigger).toHaveAttribute('aria-controls', /.+/);

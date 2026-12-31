@@ -500,7 +500,7 @@ export function Management({
   const tab = (group.tabs.find((item) => item.value === requestedTab) ?? group.tabs[0]).value;
   const media = mediaTypes.find((type) => type.tabs.some((item) => item.value === tab));
   useVisiblePoll(
-    canPodcastAdmin ? 'downloads:' + downloadScope : null,
+    canPodcastAdmin && tab !== 'downloads' ? 'downloads:' + downloadScope : null,
     downloadPending ? 5000 : media?.value === 'podcast' ? 12000 : null,
     async (signal) => {
       try {
@@ -514,6 +514,7 @@ export function Management({
         if (reason instanceof ApiError && reason.status === 403) setDownloadQueue(null);
       }
     },
+    'podcast_download.updated',
   );
   useEffect(() => {
     writePreference('wildstring:management-tab', tab);
@@ -527,6 +528,8 @@ export function Management({
         : undefined;
   function content(scope?: ManagementScope) {
     const current = scope?.selected;
+    if (tab === 'downloads')
+      return <PodcastDownloadManager library={current} onQueue={setDownloadQueue} />;
     const aggregate = scope && scope.libraries.length > 0 && !current;
     const singleMusic = scopeKind === 'music' && current?.role === 'manager';
     if (scopeKind === 'music' && scope?.libraries.length && !singleMusic) {
@@ -677,8 +680,12 @@ function ManagementContent({
     !focusedJob.unsupported;
   useEffect(() => {
     // useWorkspaceResource already refreshes once on resume.
-    if (watchFocused) return visibleInterval(focusedJob.reload, 2000, { refreshOnResume: false });
-  }, [watchFocused, focusedJob.reload]);
+    if (tab === 'jobs' && focusedJobId)
+      return visibleInterval(focusedJob.reload, watchFocused ? 2000 : null, {
+        topic: 'job.music',
+        refreshOnResume: false,
+      });
+  }, [tab, focusedJobId, watchFocused, focusedJob.reload]);
   const focusedTitle =
     focusedJob.value?.kind === 'reorganize'
       ? t('reorganize.progress')
@@ -768,7 +775,9 @@ function ManagementContent({
   const polling = !loading && (tab === 'jobs' ? jobs?.items.some(jobActive) : active);
   useEffect(() => {
     if (!['overview', 'jobs', 'intake'].includes(tab)) return;
-    return visibleInterval(() => setTick((v) => v + 1), polling ? 2000 : null);
+    return visibleInterval(() => setTick((v) => v + 1), polling ? 2000 : null, {
+      topic: 'job.music',
+    });
   }, [tab, polling]);
   useEffect(() => {
     const controller = new AbortController();
@@ -854,7 +863,6 @@ function ManagementContent({
       {tab === 'identity' && canOwner && <PodcastIdentityAdmin />}
       {tab === 'resources' && canOwner && <PodcastResourceManager />}
       {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
-      {tab === 'downloads' && <PodcastDownloadManager library={scope?.selected} />}
       {tab === 'book-libraries' && (
         <>
           <BookLibraryManager

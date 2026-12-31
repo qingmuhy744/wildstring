@@ -9,6 +9,8 @@ import { hints, stateHelp } from './help-content';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, diagnosticId, isExpectedFailure } from './api';
 import { Icon } from './icons';
+import type { AccountUpdate } from './event-stream';
+import { visibleInterval } from './visible-interval';
 
 export const localDate = (value: string | number | null | undefined) => {
   if (!value) return '—';
@@ -55,7 +57,7 @@ export const formatRevertError = (reason: unknown, t: TFunction): ReactNode => {
   return errorFeedback(reason);
 };
 
-export function useWorkspaceResource<T>(path: string | null, pollMs = 0) {
+export function useWorkspaceResource<T>(path: string | null, pollMs = 0, topic?: AccountUpdate) {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState<ReactNode>('');
   const [unsupported, setUnsupported] = useState(false);
@@ -86,6 +88,7 @@ export function useWorkspaceResource<T>(path: string | null, pollMs = 0) {
       }
     } catch (reason) {
       if (controller.signal.aborted || epoch !== sequence.current) return;
+      if (reason instanceof ApiError && [403, 404].includes(reason.status)) setValue(null);
       if (reason instanceof ApiError && [404, 405, 501].includes(reason.status)) {
         setUnsupported(true);
         unsupportedRef.current = true;
@@ -104,20 +107,24 @@ export function useWorkspaceResource<T>(path: string | null, pollMs = 0) {
     window.addEventListener('online', foreground);
     window.addEventListener('offline', foreground);
     document.addEventListener('visibilitychange', foreground);
-    const timer = pollMs
-      ? setInterval(() => {
-          if (!unsupportedRef.current) void reload();
-        }, pollMs)
-      : undefined;
     return () => {
       ++sequence.current;
       request.current?.abort();
-      clearInterval(timer);
       window.removeEventListener('online', foreground);
       window.removeEventListener('offline', foreground);
       document.removeEventListener('visibilitychange', foreground);
     };
-  }, [reload, pollMs]);
+  }, [reload]);
+  useEffect(() => {
+    if (!path || !pollMs) return;
+    return visibleInterval(
+      () => {
+        if (!unsupportedRef.current) void reload();
+      },
+      pollMs,
+      { topic, refreshOnResume: false },
+    );
+  }, [path, reload, pollMs, topic]);
   return { value, setValue, error, unsupported, loading, reload };
 }
 

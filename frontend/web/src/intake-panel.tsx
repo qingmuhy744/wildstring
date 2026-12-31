@@ -1,9 +1,9 @@
 import { ControlRow } from './ui/controls';
-import { visibleInterval } from './visible-interval';
+import { useVisiblePoll } from './visible-interval';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
+import { api, ApiError } from './api';
 
 type Preferences = {
   enabled: boolean;
@@ -56,8 +56,7 @@ export function IntakePanel({
     error?: boolean;
   }>();
   const [items, setItems] = useState<Items | null>(null);
-  const [offset, setOffset] = useState(0),
-    [tick, setTick] = useState(0);
+  const [offset, setOffset] = useState(0);
   const [readError, setReadError] = useState('');
   const [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
@@ -83,35 +82,27 @@ export function IntakePanel({
       });
     return () => controller.abort();
   }, [showSettings]);
-  useEffect(() => {
-    const controller = new AbortController();
-    let reading = false;
-    async function refresh() {
-      if (reading) return;
-      reading = true;
+  const refresh = useVisiblePoll(
+    `intake:${libraryId}:${offset}:${revision}`,
+    polling ? 2000 : null,
+    async (signal) => {
       try {
         const value = await api<Items>(`/manage/intake/items?limit=20&offset=${offset}`, {
-          signal: controller.signal,
+          signal,
           headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
         });
-        if (!controller.signal.aborted) {
-          setItems(value);
-          setReadError('');
-          onTotalChange?.(value.total);
-        }
+        if (signal.aborted) return;
+        setItems(value);
+        setReadError('');
+        onTotalChange?.(value.total);
       } catch (reason) {
-        if (!controller.signal.aborted) setReadError((reason as Error).message);
-      } finally {
-        reading = false;
+        if (signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 403) setItems(null);
+        setReadError((reason as Error).message);
       }
-    }
-    if (!document.hidden) void refresh();
-    const timer = visibleInterval(() => void refresh(), polling ? 2000 : null);
-    return () => {
-      controller.abort();
-      timer?.();
-    };
-  }, [offset, tick, onTotalChange, libraryId, polling, revision]);
+    },
+    'job.music',
+  );
   function edit(item: Item) {
     const data = { ...item.metadata, ...item.overrides };
     setEditing(item);
@@ -155,7 +146,7 @@ export function IntakePanel({
         body: JSON.stringify(body),
       });
       setEditing(null);
-      setTick((value) => value + 1);
+      refresh();
       setNotice(
         action === 'approve'
           ? t('intakePanel.noticeApprove')
@@ -332,7 +323,7 @@ export function IntakePanel({
             {onOpenSettings && (
               <button onClick={onOpenSettings}>{t('organizeIntake.settings')} ↗</button>
             )}
-            <button disabled={busy} onClick={() => setTick((value) => value + 1)}>
+            <button disabled={busy} onClick={refresh}>
               {t('intakePanel.refreshReview')}
             </button>
           </ControlRow>

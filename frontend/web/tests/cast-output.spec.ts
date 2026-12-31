@@ -9,6 +9,7 @@ import type {
   CastSnapshot,
 } from '../src/cast';
 import {
+  installControlledAccountEvents,
   expectSelectArrow,
   chooseOption,
   captureExperience,
@@ -792,41 +793,6 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
   }
 });
 
-async function installControlledCastEvents(page: Page) {
-  await page.addInitScript(() => {
-    class ControlledEventSource extends EventTarget {
-      onopen?: () => void;
-      onerror?: () => void;
-      private openStream = () => this.onopen?.();
-      private dropStream = () => this.onerror?.();
-      private devices = (event: Event) =>
-        this.dispatchEvent(
-          new MessageEvent('cast.devices', { data: JSON.stringify((event as CustomEvent).detail) }),
-        );
-      private state = (event: Event) =>
-        this.dispatchEvent(
-          new MessageEvent('cast.state', { data: JSON.stringify((event as CustomEvent).detail) }),
-        );
-
-      constructor() {
-        super();
-        window.addEventListener('test-sse-open', this.openStream);
-        window.addEventListener('test-sse-drop', this.dropStream);
-        window.addEventListener('test-sse-devices', this.devices);
-        window.addEventListener('test-sse-state', this.state);
-      }
-
-      close() {
-        window.removeEventListener('test-sse-open', this.openStream);
-        window.removeEventListener('test-sse-drop', this.dropStream);
-        window.removeEventListener('test-sse-devices', this.devices);
-        window.removeEventListener('test-sse-state', this.state);
-      }
-    }
-    Object.defineProperty(window, 'EventSource', { value: ControlledEventSource });
-  });
-}
-
 function castFixtures() {
   const node: CastNode = {
     id: 'sse-node',
@@ -886,7 +852,7 @@ function sendCastState(page: Page, detail: CastPlaybackState) {
 }
 
 test('首次连接和重连补读投放快照，允许切离已经消失的设备', async ({ page }) => {
-  await installControlledCastEvents(page);
+  await installControlledAccountEvents(page);
   const { node, deviceA, deviceB, state: initialState } = castFixtures();
   let snapshot: CastSnapshot = { nodes: [], devices: [], states: {} };
   let restReads = 0;
@@ -1114,7 +1080,7 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
 });
 
 async function openCastFixture(page: Page) {
-  await installControlledCastEvents(page);
+  await installControlledAccountEvents(page);
   const fixtures = castFixtures();
   const { node, deviceA, state } = fixtures;
   await page.route('**/api/v1/cast/devices', (route) =>
@@ -3026,7 +2992,7 @@ test.describe('播客投放书签', () => {
   });
 
   test('P2-04 冷标签页接入他端投放播客恢复元信息且元信息失败时仍可切回本机', async ({ page }) => {
-    await installControlledCastEvents(page);
+    await installControlledAccountEvents(page);
     const { node, deviceA, state } = castFixtures();
     const currentSnapshot: CastSnapshot = {
       nodes: [node],
@@ -3671,7 +3637,7 @@ test.describe('播客投放书签', () => {
     test(`R4 P2-03 冷标签页首次播放前明确定位到 ${seekTo}s 时保留目标不回跳旧书签`, async ({
       page,
     }) => {
-      await installControlledCastEvents(page);
+      await installControlledAccountEvents(page);
       const { node, deviceA, state } = castFixtures();
       const pausedState: CastPlaybackState = {
         ...state,

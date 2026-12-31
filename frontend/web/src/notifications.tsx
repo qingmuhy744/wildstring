@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import { Button, ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -263,13 +264,16 @@ export function useNotifications(userId: string) {
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('online', foreground);
     window.addEventListener('wildstring:notifications-changed', inboxChanged);
-    const timer = setInterval(() => void refresh(), 300000);
+    const stop = visibleInterval(inboxChanged, 300000, {
+      topic: 'notification.created',
+      refreshOnResume: false,
+    });
     return () => {
       mounted.current = false;
       queued.current = null;
       request.current?.abort();
       request.current = null;
-      clearInterval(timer);
+      stop();
       document.removeEventListener('visibilitychange', foreground);
       window.removeEventListener('online', foreground);
       window.removeEventListener('wildstring:notifications-changed', inboxChanged);

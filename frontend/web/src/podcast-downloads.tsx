@@ -1,9 +1,9 @@
-import { visibleInterval } from './visible-interval';
-import { useEffect, useState } from 'react';
+import { useVisiblePoll } from './visible-interval';
+import { useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { type PodcastLibrary, libraryQuery } from './podcast-libraries';
-import { api, localizedErrorCodeMessage } from './api';
+import { api, ApiError, localizedErrorCodeMessage } from './api';
 import { Icon } from './icons';
 import type { DownloadQueueInfo, DownloadTaskItem } from './podcasts';
 type DownloadQueueView = 'active' | 'failed' | 'completed';
@@ -49,7 +49,13 @@ export function localizeTaskError(t: TFunction, error?: string | null): string {
   return localizedErrorCodeMessage(error) || t('podcastDownloads.defaultTaskError');
 }
 
-export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }) {
+export function PodcastDownloadManager({
+  library,
+  onQueue,
+}: {
+  library?: PodcastLibrary;
+  onQueue: (queue: DownloadQueueInfo | null) => void;
+}) {
   const query = library ? libraryQuery(library.id) : '';
   const canManage = library?.role === 'manager';
   const { t } = useTranslation();
@@ -74,16 +80,29 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
       ? t('podcastDownloads.failedCount', { count: queueInfo.failed_count })
       : null;
 
-  const fetchQueue = async () => {
-    try {
-      const q = await api<DownloadQueueInfo>('/podcasts/downloads/queue' + query);
-      setQueueInfo(q);
-      if (q.failed_count > 0) showNotice('');
-      setQueueError(null);
-    } catch (err) {
-      setQueueError(err instanceof Error ? err.message : t('podcastDownloads.loadStatusFailed'));
-    }
-  };
+  const path = '/podcasts/downloads/queue' + query;
+  const fetchQueue = useVisiblePoll(
+    path,
+    2000,
+    async (signal) => {
+      try {
+        const q = await api<DownloadQueueInfo>(path, { signal });
+        if (signal.aborted) return;
+        setQueueInfo(q);
+        onQueue(q);
+        if (q.failed_count > 0) showNotice('');
+        setQueueError(null);
+      } catch (err) {
+        if (signal.aborted) return;
+        if (err instanceof ApiError && err.status === 403) {
+          setQueueInfo(null);
+          onQueue(null);
+        }
+        setQueueError(err instanceof Error ? err.message : t('podcastDownloads.loadStatusFailed'));
+      }
+    },
+    'podcast_download.updated',
+  );
 
   const handleRetryFailed = async () => {
     try {
@@ -92,7 +111,7 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
         method: 'POST',
       });
       showNotice(t('podcastDownloads.requeuedNotice', { count: res.retried_count }));
-      await fetchQueue();
+      fetchQueue();
       if (res.retried_count > 0) setQueueView('active');
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : t('podcastDownloads.retryTasksFailed'));
@@ -104,7 +123,7 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
   const handleClearCompleted = async () => {
     try {
       await api('/podcasts/downloads/clear-completed' + query, { method: 'POST' });
-      await fetchQueue();
+      fetchQueue();
       showNotice(t('podcastDownloads.clearCompletedNotice'));
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : t('podcastDownloads.clearRecordsFailed'));
@@ -116,17 +135,13 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
       await api(`/podcasts/episodes/${encodeURIComponent(task.episode_id)}/download`, {
         method: 'POST',
       });
-      await fetchQueue();
+      fetchQueue();
       setQueueView('active');
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : t('podcastDownloads.redownloadFailed'));
     }
   };
 
-  useEffect(() => {
-    void fetchQueue();
-    return visibleInterval(fetchQueue, 2000);
-  }, []);
   return (
     <section
       className="management-card podcast-download-content"
