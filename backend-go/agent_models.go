@@ -185,7 +185,7 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	id := r.PathValue("connection")
-	c := modelConnection{Timeout: 90, DailyBudget: 100, Enabled: true, modelOptions: modelOptions{Protocol: "chat_completions", Provider: "generic", Reasoning: "low", MaxOutputTokens: 8192, StreamOutput: true}}
+	c := modelConnection{Timeout: 90, DailyBudget: 100, Enabled: true, modelOptions: modelOptions{Protocol: "chat_completions", Provider: "generic", Reasoning: "auto", MaxOutputTokens: 8192, StreamOutput: true}}
 	var old modelConnection
 	var err error
 	if id != "" {
@@ -222,7 +222,7 @@ func (s *server) agentSaveConnection(w http.ResponseWriter, r *http.Request, u u
 	c.Name = strings.TrimSpace(c.Name)
 	c.Model = strings.TrimSpace(c.Model)
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
-	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || c.Model == "" || utf8.RuneCountInString(c.Model) > 200 || len(c.BaseURL) > 2048 || c.Timeout < 1 || c.Timeout > 120 || c.DailyBudget < 0 || c.DailyBudget > 10000 || c.MaxOutputTokens < 128 || c.MaxOutputTokens > 32768 {
+	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || c.Model == "" || utf8.RuneCountInString(c.Model) > 200 || len(c.BaseURL) > 2048 || c.Timeout < 1 || c.Timeout > 120 || c.DailyBudget < 0 || c.DailyBudget > 10000 || c.MaxOutputTokens < 128 || c.MaxOutputTokens > 65536 {
 		return failure(422, "agent_invalid_input")
 	}
 	if c.Protocol != "chat_completions" && c.Protocol != "responses" && c.Protocol != "gemini" {

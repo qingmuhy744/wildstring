@@ -22,10 +22,15 @@ test('主题表单可读，默认连接参数与折叠导航一致', async ({ pa
   }
   await expect(page.getByRole('button', { name: '通知中心', exact: true })).toBeVisible();
   await manageTab(page, 'AI 服务');
+  const advanced = page
+    .getByRole('region', { name: '模型连接管理' })
+    .getByRole('button', { name: '高级设置' });
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+  await advanced.click();
   await expect(page.getByLabel('单次输出 Token 上限')).toHaveValue('8192');
   await expect(page.getByRole('combobox', { name: '推理强度', exact: true })).toHaveAttribute(
     'data-value',
-    'low',
+    'auto',
   );
   await expect(page.getByLabel('超时（秒）', { exact: true })).toHaveValue('90');
   await leaveSettings(page);

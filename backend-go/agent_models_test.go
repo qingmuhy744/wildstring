@@ -9,6 +9,66 @@ import (
 	"testing"
 )
 
+func TestAgentConnectionDefaultsAndLimits(t *testing.T) {
+	_, mux := readerTestServer(t)
+	save := func(method, path, body string, status int) modelConnection {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1/agent/connections"+path, strings.NewReader(body))
+		r.Header.Set("X-Wildstring-Client", "web")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var c modelConnection
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &c) != nil {
+			t.Fatalf("%s %s returned %d %s", method, path, w.Code, w.Body)
+		}
+		return c
+	}
+	c := save("POST", "", `{"name":"Fixture","base_url":"https://example.test","model":"mock"}`, 200)
+	if c.Reasoning != "auto" || c.MaxOutputTokens != 8192 {
+		t.Fatalf("unexpected defaults: %+v", c.modelOptions)
+	}
+	path := "/" + c.ID
+	save("PATCH", path, `{"version":1,"max_output_tokens":127}`, 422)
+	save("PATCH", path, `{"version":1,"max_output_tokens":65537}`, 422)
+	save("PATCH", path, `{"version":1,"max_output_tokens":128,"reasoning_effort":"low"}`, 200)
+	c = save("PATCH", path, `{"version":2,"name":"Renamed"}`, 200)
+	if c.MaxOutputTokens != 128 || c.Reasoning != "low" {
+		t.Fatalf("editing reset an existing connection: %+v", c.modelOptions)
+	}
+	c = save("PATCH", path, `{"version":3,"max_output_tokens":65536}`, 200)
+	if c.MaxOutputTokens != 65536 {
+		t.Fatalf("saved token limit = %d", c.MaxOutputTokens)
+	}
+}
+
+func TestGeminiThinkingBudget(t *testing.T) {
+	for _, tc := range []struct {
+		effort              string
+		limit, budget, want int
+	}{
+		{"auto", 8192, -1, 8192},
+		{"none", 1024, 0, 1024},
+		{"low", 256, 1024, 5120},
+		{"medium", 8192, 8192, 12288},
+		{"high", 8192, 24576, 28672},
+		{"xhigh", 65536, 24576, 65536},
+	} {
+		c := modelConnection{Model: "gemini-2.5-flash", modelOptions: modelOptions{
+			Protocol: "gemini", Provider: "gemini", Reasoning: tc.effort, MaxOutputTokens: tc.limit,
+		}}
+		_, body, err := agentModelRequest(c, nil, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		generation := body["generationConfig"].(object)
+		config, ok := generation["thinkingConfig"].(object)
+		if generation["maxOutputTokens"] != tc.want || ok != (tc.budget >= 0) || (ok && config["thinkingBudget"] != tc.budget) {
+			t.Errorf("%s: unexpected generation config %v", tc.effort, generation)
+		}
+	}
+}
+
 // This provider is local and synthetic; no real model or credentials are used.
 func mockAgentProvider(t *testing.T) *httptest.Server {
 	t.Helper()
