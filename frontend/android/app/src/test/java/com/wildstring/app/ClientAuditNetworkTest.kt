@@ -123,6 +123,31 @@ class ClientAuditNetworkTest {
         }
     }
 
+    @Test fun onlyAlbumRequestsFoldEditionsForBrowsingAndQueuePages() = Fixture().use { fixture ->
+        fixture.respond { request ->
+            val url = request.requestUrl!!
+            json("""{"items":[],"total":0,"limit":${url.queryParameter("limit")},"offset":0}""")
+        }
+        runBlocking {
+            val album = CatalogQuery(kind = "tracks", collection = "albums", collectionId = "a")
+            for (query in listOf(album, album.copy(collection = "artists", collectionId = "b", albumFilter = "a"),
+                CatalogQuery(kind = "tracks", albumFilter = "a"))) {
+                fixture.repository.catalog(query)
+                fixture.repository.collectionTracks(query)
+                for (limit in listOf("50", "200")) {
+                    val url = fixture.server.takeRequest().requestUrl!!
+                    assertEquals(limit, url.queryParameter("limit"))
+                    assertEquals("1", url.queryParameter("fold_editions"))
+                    if (query.albumFilter != null) assertEquals("a", url.queryParameter("album_id"))
+                }
+            }
+            for (collection in listOf(null, "artists", "playlists")) {
+                fixture.repository.tracks(collection = collection, collectionId = collection?.let { "b" })
+                assertNull(fixture.server.takeRequest().requestUrl!!.queryParameter("fold_editions"))
+            }
+        }
+    }
+
     @Test fun dailyScopeAlbumCountDraftIdentityAndConflictCodes() = Fixture().use { fixture ->
         val track = Track("a", "A", emptyList(), null, 20L, libraryId = "a")
         val daily = DailyRecommendations(items = listOf(RecommendationItem(track), RecommendationItem(track.copy(libraryId = "b"))))
@@ -132,6 +157,7 @@ class ClientAuditNetworkTest {
         val album = Album("alpha", "Album", listOf("Artist"), 7, null, libraryId = "a")
         assertEquals(2, state.albumCount(album))
         assertEquals(7, state.copy(albumFilter = null).albumCount(album))
+        assertEquals(2, state.copy(albumFilter = null, collection = "albums", hasContent = true).albumCount(album))
         val before = jsonBody("album_title" to "Album", "album_id" to "alpha", "artists" to jsonStrings(listOf("A", "B")))
         val payload = jsonBody("album_id" to "beta")
         assertEquals("Album · A / B · alpha", albumDraftTarget(before, payload))

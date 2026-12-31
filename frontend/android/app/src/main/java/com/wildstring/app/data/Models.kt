@@ -1,9 +1,14 @@
 package com.wildstring.app.data
 
 import androidx.annotation.StringRes
+import com.google.gson.JsonDeserializationContext
+import com.google.gson.JsonDeserializer
+import com.google.gson.JsonElement
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
+import java.lang.reflect.Type
 
 data class DiscSummary(val number: Int, @SerializedName("track_count") val trackCount: Int,
     @SerializedName("duration_ms") val durationMs: Long, val offset: Int)
@@ -57,6 +62,16 @@ data class LoginDevice(
     val id: String, val device: String, val current: Boolean, val transport: String,
     val created_at: String, val last_seen_at: String, val expires_at: String,
 )
+// The no-arg constructor handles missing keys. Explicit nulls also occur in older caches.
+private class EmptyIfNull : JsonDeserializer<List<*>> {
+    override fun deserialize(json: JsonElement, type: Type, context: JsonDeserializationContext): List<*> =
+        if (json.isJsonNull) emptyList<Any>() else context.deserialize(json, type)
+}
+
+data class TrackSplitGroup(
+    @SerializedName("mother_track") val motherTrack: Track,
+    @SerializedName("child_ids") val childIds: List<String>,
+)
 data class Track(
     val id: String, val title: String, val artists: List<String>, val album: String?,
     @SerializedName("duration_ms") val durationMs: Long,
@@ -83,6 +98,14 @@ data class Track(
     @SerializedName("catalog_number") val catalogNumber: String? = null,
     val description: String = "",
     val bookClip: BookCastClip? = null,
+    val version: String? = null,
+    @SerializedName("part_number") val partNumber: Int? = null,
+    @SerializedName("split_source_id") val splitSourceId: String? = null,
+    @JsonAdapter(EmptyIfNull::class, nullSafe = false)
+    @SerializedName("split_children") val splitChildren: List<String> = emptyList(),
+    @JsonAdapter(EmptyIfNull::class, nullSafe = false)
+    val alternates: List<Track> = emptyList(),
+    @SerializedName("split_group") val splitGroup: TrackSplitGroup? = null,
 ) {
     // Gson uses this constructor for cached and network tracks with absent fields.
     @androidx.annotation.Keep

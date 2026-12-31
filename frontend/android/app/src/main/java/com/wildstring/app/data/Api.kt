@@ -6,6 +6,24 @@ import com.google.gson.annotations.SerializedName
 import retrofit2.http.*
 
 interface Api {
+    @POST("api/v1/manage/tracks/{track}/split/analyze")
+    suspend fun analyzeSplit(
+        @Path("track") track: String, @Header("X-Wildstring-Library") library: String,
+        @Tag owner: RequestOwner, @Body body: JsonObject,
+    ): SplitAnalysis
+
+    @POST("api/v1/manage/tracks/{track}/split")
+    suspend fun splitTrack(
+        @Path("track") track: String, @Header("X-Wildstring-Library") library: String,
+        @Tag owner: RequestOwner, @Body body: JsonObject,
+    ): SplitResult
+
+    @POST("api/v1/manage/tracks/{track}/unsplit")
+    suspend fun unsplitTrack(
+        @Path("track") track: String, @Header("X-Wildstring-Library") library: String,
+        @Tag owner: RequestOwner, @Body body: JsonObject = JsonObject(),
+    ): UnsplitResult
+
     @GET("api/v1/sharing") suspend fun sharing(@Tag owner: RequestOwner): Sharing
     @GET("api/v1/sharing/submissions/{id}") suspend fun submission(
         @Path("id") id: String, @Tag owner: RequestOwner,

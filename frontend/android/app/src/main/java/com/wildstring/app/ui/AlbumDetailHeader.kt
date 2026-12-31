@@ -28,7 +28,7 @@ import retrofit2.HttpException
 import com.wildstring.app.ui.designsystem.DetailHeroShell
 
 internal fun MusicState.albumCount(album: Album?): Int =
-    if (albumFilter != null) total else album?.trackCount ?: total
+    if (albumFilter != null || (collection == "albums" && hasContent)) total else album?.trackCount ?: total
 
 internal class AlbumDetailState(initial: Album? = null) {
     var album by mutableStateOf(initial)
