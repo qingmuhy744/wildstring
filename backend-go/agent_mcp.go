@@ -257,6 +257,7 @@ func (s *server) agentCapabilitiesHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type agentArguments struct {
+	personal           bool
 	Fields             []string `json:"fields"`
 	Q                  string   `json:"q"`
 	LibraryID          string   `json:"library_id"`
@@ -343,9 +344,15 @@ const agentTrackProjection = `jsonb_build_object('id',id,'library_id',library_id
  'artists',metadata->'artists','album_id',metadata->>'album_id','album',metadata->>'album',
  'album_artists',metadata->'album_artists','track_number',metadata->'track_number','disc_number',metadata->'disc_number',
  'duration_ms',metadata->'duration_ms','format',metadata->'format','has_cover',metadata->'has_cover',
- 'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at,
  'tags',metadata->'tags','genres',metadata->'genres','label',metadata->'label','catalog_number',metadata->'catalog_number',
  'composers',metadata->'composers','lyricists',metadata->'lyricists','arrangers',metadata->'arrangers','vocalists',metadata->'vocalists')`
+
+func (a agentArguments) trackProjection() string {
+	if a.personal {
+		return agentTrackProjection + ` || jsonb_build_object('loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
+	}
+	return agentTrackProjection
+}
 
 func (s *server) agentTool(r *http.Request, u user, name string, args agentArguments) (any, error) {
 	if name == "list_metadata_values" {
@@ -380,7 +387,7 @@ func (s *server) agentTool(r *http.Request, u user, name string, args agentArgum
  AND ($5<>'' OR $7='' OR EXISTS(SELECT 1 FROM track_artists ta WHERE ta.track_id=matched.id AND ta.role=$7))
  AND ($13::boolean IS NULL OR (NOT coalesce((metadata->>'has_cover')::boolean,false))=$13)
  AND ($14::boolean IS NULL OR (nullif(metadata->>'release_date','') IS NULL)=$14)),
- listed AS (SELECT id,sort_key,`+agentTrackProjection+` AS doc FROM filtered ORDER BY sort_key COLLATE "C",id LIMIT $15 OFFSET $16)
+ listed AS (SELECT id,sort_key,`+args.trackProjection()+` AS doc FROM filtered ORDER BY sort_key COLLATE "C",id LIMIT $15 OFFSET $16)
  SELECT (SELECT count(*) FROM filtered),coalesce(jsonb_agg(doc ORDER BY sort_key COLLATE "C",id),'[]'::jsonb) FROM listed`, append(params, args.MissingCover, args.MissingReleaseDate, limit, args.Offset)...).Scan(&total, &items)
 		if err != nil {
 			return nil, err
@@ -392,7 +399,7 @@ func (s *server) agentTool(r *http.Request, u user, name string, args agentArgum
 		}
 		ctx := r.Context()
 		var doc object
-		err := s.db.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`) SELECT `+agentTrackProjection+` ||
+		err := s.db.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`) SELECT `+args.trackProjection()+` ||
  jsonb_build_object('has_lyrics',coalesce(jsonb_array_length(nullif(lyrics->'lines','null'::jsonb)),0)>0)
  FROM visible WHERE id=$4`, append(values, args.TrackID)...).Scan(&doc)
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -74,3 +74,11 @@
 - [双传输回归](../../backend-go/agent_archive_test.go)在相同所有者角色和完整工具授权下用 JSON-RPC ID 1 请求 `tools/list`。基线 `d1aed04c` 与新目录的 stdio 和 Streamable HTTP 响应均从 70 项、67,208 字节增至 71 项、67,893 字节，**增加 685 字节**。实测公开 `inputSchema` 紧凑编码为 346 字节，随测试输出，字段定义见 [Schema](../../backend-go/agent_mcp_schemas.json)。
 - 两条传输均验证跨库过滤、重复挂载去重、未授权笔记默认跳过与显式拒绝、无结果和输入修复。空白 `q` 的 422 `agent_invalid_input` 返回 `issues[0].field="q"`，回包 388 字节。31 条长简介取 30 条时 `truncated=true`，回包 51,277 字节。此工具不接受目标 ID，不涉及写版本或摘要冲突。不可见对象不进入候选。
 - 关键词最坏需要扫描授权范围的文本、逐字稿和歌词。电子书按块在数据库匹配，有声书用一条查询跨书核对签名和分段。未缓存的本地 PDF 还需逐份解析，听书书签按候选查当前章节。每类至多保留请求数加一条参与最终合并，单条摘录上限 240 个码点。书籍和获准笔记共享一次有时限的 Worker 查询，各自从 HNSW 索引取至多 50 条候选再做 RRF。离线或超时保留关键词命中，查询任务随请求清理。
+
+## 分页阅读准入记录
+
+已知曲目 ID 时，`get_track` 不含歌词，`get_lyrics_quality` 只给首尾，合成的 11 行歌词中间一行无法取得。普通播客成员也无法依靠管理者的待审列表读逐字稿。书目整理摘要缺少正文与个人笔记。按第 4 节，复用 `get_podcast_transcript`、`get_personal_library` 和 `search_archive`，按三种授权增加[分页入口](../../contracts/agent-platform.md#分页阅读)。一个已知 ID 一次取一页，未知节目可依次查节目、单集和说明或逐字稿。无新 Prompt、Resource 或草案类型。
+
+- [目录实测](../../backend-go/agent_archive_test.go)使用同一所有者和完整授权，JSON-RPC ID 为 1。基线 `fc9cc074` 的 stdio 与 Streamable HTTP `tools/list` 均为 71 项、67,893 字节。新目录均为 74 项、69,925 字节，增加 2,032 字节。双传输测试限制目录在 70,000 字节内。公开 `inputSchema` 紧凑编码中，`get_media_text` 352 字节、`get_book_text` 422 字节、`get_book_notes` 253 字节，完整结构随测试输出。三项均为 `readOnlyHint=true`、`destructiveHint=false`、`idempotentHint=true`、`openWorldHint=false`。
+- [双传输实测](../../backend-go/agent_reading_test.go)中，只读成员用 `get_media_text` 传 `{"kind":"lyrics","id":"song","offset":5,"limit":1}`，一次取到中间歌词与 1234 毫秒时间戳，含独立译文层分页信息，回包 4,343 字节。请求 101 行得到 422 和 `issues[0].field="limit"`，456 字节。不可见曲目返回 `track_not_found`，104 字节。4,004 字符的单集说明分两页可读，首 4,000 个码点的回包 24,437 字节。未授予 `books:text` 时即使允许剧透也返回 `permission_required`，108 字节。两种传输另验逐字稿版本冲突、失权、隐藏库、未授权进度、个人笔记隔离及跨载体防剧透。
+- 新入口只处理已有内容，不启动转写、模型、联网或原件下载。列表计数和排序随对应可见集合增长，正文按单章、单集或单曲取页。数据库可能解压整份书籍 JSON，逐字稿和歌词按单个对象解码。本地 PDF 未缓存时需临时解析整份文件。档案检索对各类有界候选一次批量读取进度，再过滤越界结果。检索与阅读都沿用真实库成员资格，正文与笔记分开授权，未授予 `personal:read` 时隐藏具体断点。

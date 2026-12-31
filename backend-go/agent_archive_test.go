@@ -54,6 +54,26 @@ func archiveFixture(t *testing.T, s *server) {
  FROM generate_series(1,31) i`)
 }
 
+func agentReadingRPC(t *testing.T, srv *httptest.Server, token string, stdio bool) func(string, object) []byte {
+	t.Helper()
+	return func(method string, params object) []byte {
+		t.Helper()
+		data, _ := json.Marshal(object{"jsonrpc": "2.0", "method": method, "params": params, "id": 1})
+		if stdio {
+			var out bytes.Buffer
+			if err := mcpStdio(bytes.NewReader(data), &out); err != nil {
+				t.Fatal(err)
+			}
+			return out.Bytes()
+		}
+		r := httptest.NewRequest("POST", "/mcp", bytes.NewReader(data))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		srv.Config.Handler.ServeHTTP(w, r)
+		return w.Body.Bytes()
+	}
+}
+
 func TestArchiveMCP(t *testing.T) {
 	s, _ := readerTestServer(t)
 	archiveFixture(t, s)
@@ -69,39 +89,28 @@ func TestArchiveMCP(t *testing.T) {
 		if _, err := s.db.Exec(t.Context(), "UPDATE go_agent_credentials SET scopes=$1", agentSupportedScopes); err != nil {
 			t.Fatal(err)
 		}
-		rpc := func(method string, params object) []byte {
-			t.Helper()
-			data, _ := json.Marshal(object{"jsonrpc": "2.0", "method": method, "params": params, "id": 1})
-			if stdio {
-				var out bytes.Buffer
-				if err := mcpStdio(bytes.NewReader(data), &out); err != nil {
-					t.Fatal(err)
-				}
-				return out.Bytes()
-			}
-			r := httptest.NewRequest("POST", "/mcp", bytes.NewReader(data))
-			r.Header.Set("Authorization", "Bearer "+token)
-			w := httptest.NewRecorder()
-			srv.Config.Handler.ServeHTTP(w, r)
-			return w.Body.Bytes()
-		}
+		rpc := agentReadingRPC(t, srv, token, stdio)
 		data := rpc("tools/list", object{})
 		var catalog struct{ Result struct{ Tools []object } }
 		if err := json.Unmarshal(data, &catalog); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("stdio=%t tools=%d bytes=%d", stdio, len(catalog.Result.Tools), len(data))
-		if len(catalog.Result.Tools) != 71 {
+		if len(data) > 70000 {
+			t.Fatalf("tools/list exceeded 70000 bytes: %d", len(data))
+		}
+		if len(catalog.Result.Tools) != 74 {
 			t.Fatalf("catalog size = %d", len(catalog.Result.Tools))
 		}
 		for _, tool := range catalog.Result.Tools {
-			if tool["name"] == "search_archive" {
+			switch tool["name"] {
+			case "search_archive", "get_media_text", "get_book_text", "get_book_notes", "get_podcast_transcript", "get_personal_library":
 				annotations := tool["annotations"].(map[string]any)
 				if annotations["readOnlyHint"] != true || annotations["destructiveHint"] != false || annotations["idempotentHint"] != true || annotations["openWorldHint"] != false {
 					t.Fatal(annotations)
 				}
 				schema, _ := json.Marshal(tool["inputSchema"])
-				t.Logf("archive schema %d bytes: %s", len(schema), schema)
+				t.Logf("%s schema %d bytes: %s", tool["name"], len(schema), schema)
 			}
 		}
 		// Measure the old task with the candidate IDs already known.
@@ -182,7 +191,7 @@ func TestArchiveMCP(t *testing.T) {
 		if _, err := s.db.Exec(t.Context(), "UPDATE go_agent_credentials SET scopes=ARRAY['library:read']"); err != nil {
 			t.Fatal(err)
 		}
-		if got := search(object{"q": "tide"}); got.Count != 6 || got.NotesIncluded {
+		if got := search(object{"q": "tide"}); got.Count != 4 || got.NotesIncluded {
 			t.Fatal(got)
 		}
 		if got := search(object{"q": "tide", "limit": 1}); got.Count != 1 || !got.Truncated {
@@ -208,18 +217,33 @@ func TestArchiveChatReferences(t *testing.T) {
 		data, _ := io.ReadAll(r.Body)
 		message := object{"role": "assistant"}
 		if bytes.Contains(data, []byte(`"role":"tool"`)) {
+			if bytes.Contains(data, []byte("agent_tool_not_available")) || bytes.Contains(data, []byte("permission_required")) || !bytes.Contains(data, []byte("favorites-owner")) {
+				t.Error("cookie chat could not read personal library")
+			}
 			if !bytes.Contains(data, []byte("private tide memo")) {
 				t.Error("cookie chat missed personal note")
 			}
 			message["content"] = "Found it"
 		} else {
-			if !bytes.Contains(data, []byte(`"name":"search_archive"`)) {
-				t.Error("archive tool missing from model catalog")
+			for _, name := range []string{"search_archive", "get_media_text", "get_podcast_transcript", "get_personal_library", "get_playlist", "get_book_text", "get_book_notes"} {
+				if !bytes.Contains(data, []byte(`"name":"`+name+`"`)) {
+					t.Errorf("%s missing from model catalog", name)
+				}
 			}
 			calls := []object{}
 			for i, q := range []string{"tide", "tide", "bulk"} {
 				args, _ := json.Marshal(object{"q": q, "limit": 5})
 				calls = append(calls, object{"id": string(rune('a' + i)), "type": "function", "function": object{"name": "search_archive", "arguments": string(args)}})
+			}
+			for name, args := range map[string]object{
+				"get_playlist":         {"playlist_id": "favorites-owner"},
+				"get_personal_library": {"kind": "book_progress"},
+				"get_book_text":        {"kind": "ebook", "book_id": "book", "index": 0},
+				"get_book_notes":       {"book_id": "book"},
+				"get_media_text":       {"kind": "podcasts"},
+			} {
+				raw, _ := json.Marshal(args)
+				calls = append(calls, object{"id": name, "type": "function", "function": object{"name": name, "arguments": string(raw)}})
 			}
 			message["tool_calls"] = calls
 		}
