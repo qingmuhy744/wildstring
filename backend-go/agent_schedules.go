@@ -163,7 +163,7 @@ func (s *server) runAgentScheduler(ctx context.Context) {
 }
 func (s *server) agentDueSchedules(ctx context.Context) {
 	for n := 0; n < 20; n++ {
-		tx, err := s.db.Begin(ctx)
+		tx, err := s.beginEvents(ctx)
 		if err != nil {
 			return
 		}
@@ -212,6 +212,7 @@ func (s *server) agentDueSchedules(ctx context.Context) {
 					if genErr == nil {
 						_, err = tx.Exec(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,severity) VALUES($1,$2,'inspection.failed','曲库巡检需要处理','计划任务未运行，请检查账号、曲库和模型授权。','warning')`, notice, userID)
 						if err == nil {
+							tx.inboxes[userID] = true
 							err = agentQueueDeliveries(ctx, tx, userID, notice, "inspection.failed", "warning")
 						}
 					}
@@ -226,6 +227,7 @@ func (s *server) agentDueSchedules(ctx context.Context) {
 			return
 		}
 		if taskID != "" {
+			s.publishAgentJob(ctx, taskID)
 			s.spawn(func(ctx context.Context) { s.agentProcessTask(ctx, taskID) })
 		}
 	}

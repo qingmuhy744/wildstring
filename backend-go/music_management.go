@@ -324,6 +324,9 @@ func (s *server) createMusicJob(w http.ResponseWriter, r *http.Request, u user) 
 	id := importID(lib, u.ID, time.Now().UTC().Format(time.RFC3339Nano))
 	var doc json.RawMessage
 	err := s.db.QueryRow(r.Context(), `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path,reorganize) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+musicJobDoc, id, lib, u.ID, body.Kind, body.Full, body.SourceID, body.Path, body.Reorganize).Scan(&doc)
+	if err == nil {
+		s.publishMusicJob(r.Context(), id)
+	}
 	var pgerr *pgconn.PgError
 	if errors.As(err, &pgerr) && pgerr.Code == "23505" {
 		err = s.db.QueryRow(r.Context(), `SELECT `+musicJobDoc+` FROM music_jobs WHERE library_id=$1 AND status IN ('queued','running') AND kind=$2 AND full_scan=$3 AND source_id=$4 AND source_path=$5 AND reorganize IS NOT DISTINCT FROM $6`, lib, body.Kind, body.Full, body.SourceID, body.Path, body.Reorganize).Scan(&doc)
@@ -397,6 +400,8 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 	if err != nil {
 		return err
 	}
+	s.publishMusicJob(ctx, id)
+	progress := jobProgress(func() { s.publishMusicJob(ctx, id) })
 	defer func() {
 		if retErr != nil && ctx.Err() == nil {
 			retErr = errors.Join(retErr, s.finishMusicJob(ctx, id, kind, "failed", nil))
@@ -435,7 +440,10 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 	var allowed bool
 	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM libraries l JOIN users u ON u.id=$2 WHERE l.id=$1 AND l.enabled AND u.enabled AND (EXISTS(SELECT 1 FROM user_library_access a WHERE a.user_id=u.id AND a.library_id=l.id AND a.role='manager')))`, lib, userID).Scan(&allowed)
 	if err != nil || !allowed {
-		_, _ = s.db.Exec(ctx, "UPDATE music_jobs SET status='failed',error='library_access_required',finished_at=now() WHERE id=$1", id)
+		if _, updateErr := s.db.Exec(ctx, "UPDATE music_jobs SET status='failed',error='library_access_required',finished_at=now() WHERE id=$1", id); updateErr != nil {
+			return updateErr
+		}
+		s.publishMusicJob(ctx, id)
 		return err
 	}
 	if kind == "reorganize" {
@@ -520,6 +528,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 					counts["skipped"]++
 					return nil
 				}
+				progress()
 				info, err := entry.Info()
 				if err != nil {
 					addError(name, err)
@@ -749,6 +758,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 					return nil
 				}
 				counts["added"]++
+				progress()
 				return nil
 			})
 			if err != nil {
@@ -766,6 +776,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 			if ctx.Err() != nil {
 				break
 			}
+			progress()
 			counts["visited"]++
 			file, e := storage.Open(track.path)
 			if e != nil {
@@ -830,7 +841,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 }
 
 func (s *server) finishMusicJob(ctx context.Context, id, kind, status string, result object) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -840,6 +851,7 @@ func (s *server) finishMusicJob(ctx context.Context, id, kind, status string, re
 	if err != nil || updated.RowsAffected() == 0 {
 		return err
 	}
+	tx.musicJob = id
 	if err := notifyMusicJob(ctx, tx, id, kind, status); err != nil {
 		return err
 	}

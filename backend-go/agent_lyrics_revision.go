@@ -154,7 +154,7 @@ func (s *server) createLyricRevision(r *http.Request, u user, raw json.RawMessag
 		id = importID("lyrics_revision", u.ID, body.Key)
 	}
 	digest := alignmentDigest(body.Payload)
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, err
 	}

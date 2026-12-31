@@ -50,7 +50,7 @@ func (s *server) saveDownloadPreferences(w http.ResponseWriter, r *http.Request,
 	}
 	ctx := r.Context()
 	show := r.PathValue("show")
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (s *server) saveDownloadPreferences(w http.ResponseWriter, r *http.Request,
 	return s.downloadPreferences(w, r, u)
 }
 
-func reconcilePodcastDownloads(ctx context.Context, tx pgx.Tx, show, actor string) error {
+func reconcilePodcastDownloads(ctx context.Context, tx *eventTx, show, actor string) error {
 	_, err := tx.Exec(ctx, `DELETE FROM podcast_automatic_saves a USING podcast_episodes e
 		WHERE e.id=a.episode_id AND e.show_id=$1 AND ($2='' OR a.user_id=$2)`, show, actor)
 	if err != nil {
@@ -124,12 +124,15 @@ func reconcilePodcastDownloads(ctx context.Context, tx pgx.Tx, show, actor strin
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status) SELECT e.id,'queued'
+	queued, err := tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status) SELECT e.id,'queued'
 		FROM podcast_episodes e WHERE e.show_id=$1 AND e.relative_path='' AND e.upstream_audio<>'' AND EXISTS(
 			SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id)
 		ON CONFLICT DO NOTHING`, show)
 	if err != nil {
 		return err
+	}
+	if queued.RowsAffected() > 0 {
+		tx.downloadShow = show
 	}
 	return syncPodcastResourceState(ctx, tx, "", show)
 }
@@ -163,6 +166,9 @@ func (s *server) saveAllEpisodes(w http.ResponseWriter, r *http.Request, u user)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if queued.RowsAffected() > 0 {
+		s.publishDownloads(ctx, id, nil)
 	}
 	writeJSON(w, 200, object{"id": id, "status": "queued", "queued_episodes": queued.RowsAffected()})
 	return nil

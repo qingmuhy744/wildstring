@@ -324,7 +324,7 @@ func (s *server) agentStoreCoverDraft(ctx context.Context, u user, d agentCoverD
 	}
 	rawEvidence, _ := json.Marshal(evidence)
 	digest := coverPreviewDigest(cmp.Or(d.SuggestionID, d.UploadAssetID), d.CandidateDigest, d.SourceVersion, d.ImageSHA, d.Targets)
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +442,7 @@ func sameOptionalString(a, b *string) bool {
 	}
 	return *a == *b
 }
-func (s *server) agentApplyCover(ctx context.Context, tx pgx.Tx, draft agentCoverDraft, candidate providerCoverSuggestion, metadataUpdated map[string]bool, notificationRead bool) error {
+func (s *server) agentApplyCover(ctx context.Context, tx *eventTx, draft agentCoverDraft, candidate providerCoverSuggestion, metadataUpdated map[string]bool, notificationRead bool) error {
 	first := draft.Targets[0]
 	path := draft.ImagePath
 	result := object{"application_mode": "manual"}
@@ -553,7 +553,7 @@ func (s *server) agentAcceptCoverDraft(w http.ResponseWriter, r *http.Request, u
 		return failure(422, "agent_invalid_input")
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -634,7 +634,7 @@ func (s *server) agentRevertCoverDraft(w http.ResponseWriter, r *http.Request, u
 		return err
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -660,7 +660,7 @@ func (s *server) agentRevertCoverDraft(w http.ResponseWriter, r *http.Request, u
 	return nil
 }
 
-func (s *server) agentRevertCoverOne(ctx context.Context, tx pgx.Tx, r *http.Request, u user, draft agentCoverDraft, expectedVersion int, alias map[string]agentRevertAlias) error {
+func (s *server) agentRevertCoverOne(ctx context.Context, tx *eventTx, r *http.Request, u user, draft agentCoverDraft, expectedVersion int, alias map[string]agentRevertAlias) error {
 	var err error
 	if draft.Status == "reverted" {
 		return failure(409, "draft_already_reverted")
@@ -779,7 +779,7 @@ func (s *server) agentRejectCoverDraft(w http.ResponseWriter, r *http.Request, u
 		return err
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

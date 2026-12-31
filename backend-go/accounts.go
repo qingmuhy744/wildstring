@@ -224,6 +224,7 @@ func (s *server) changeUser(w http.ResponseWriter, r *http.Request, u user, vers
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.getCastHub().publish(id, "", nil)
 	if hash != "" {
 		w.WriteHeader(204)
 	} else {

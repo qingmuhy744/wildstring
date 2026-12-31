@@ -67,7 +67,7 @@ func (s *server) updatePodcastPlaybackSettings(w http.ResponseWriter, r *http.Re
 	return nil
 }
 
-func queuePodcastPlaybackCache(ctx context.Context, tx pgx.Tx, episode, user, network string) error {
+func queuePodcastPlaybackCache(ctx context.Context, tx *eventTx, episode, user, network string) error {
 	prefs, err := readPodcastPlaybackPrefs(ctx, tx, user)
 	if err != nil {
 		return err
@@ -90,8 +90,11 @@ func queuePodcastPlaybackCache(ctx context.Context, tx pgx.Tx, episode, user, ne
 	if _, err := tx.Exec(ctx, `INSERT INTO podcast_playback_cache SELECT $1,id FROM podcast_episodes WHERE id=ANY($2) ON CONFLICT DO NOTHING`, user, ids); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status)
+	queued, err := tx.Exec(ctx, `INSERT INTO podcast_download_jobs(episode_id,status)
 		SELECT id,'queued' FROM podcast_episodes e WHERE e.id=ANY($1) AND e.relative_path='' AND e.upstream_audio<>''
 		ON CONFLICT DO NOTHING`, ids)
+	if queued.RowsAffected() > 0 {
+		tx.downloadEpisodes = ids
+	}
 	return err
 }

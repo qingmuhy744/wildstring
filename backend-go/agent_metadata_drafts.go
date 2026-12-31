@@ -244,7 +244,7 @@ func (s *server) previewAgentMetadata(r *http.Request, tx pgx.Tx, u user, kind s
 	return payload, before, alignmentDigest([]any{before, payload}), nil
 }
 
-func (s *server) agentApplyMetadataDraft(ctx context.Context, tx pgx.Tx, r *http.Request, u user, kind string, raw, beforeRaw []byte) ([]string, []byte, error) {
+func (s *server) agentApplyMetadataDraft(ctx context.Context, tx *eventTx, r *http.Request, u user, kind string, raw, beforeRaw []byte) ([]string, []byte, error) {
 	if err := agentReviewPermission(u); err != nil {
 		return nil, nil, err
 	}
@@ -342,7 +342,7 @@ func (snapshot agentMetadataSnapshot) trackIDs() []string {
 	return ids
 }
 
-func (s *server) agentRevertMetadata(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
+func (s *server) agentRevertMetadata(ctx context.Context, tx *eventTx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	if err := agentReviewPermission(u); err != nil {
 		return err
 	}

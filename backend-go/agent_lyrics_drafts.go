@@ -63,7 +63,7 @@ func (s *server) agentCreateLyricDraft(r *http.Request, u user, raw json.RawMess
 		r = agentToolLibrary(r, input.LibraryID)
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -151,7 +151,7 @@ func (s *server) agentApplyLyricDraft(ctx context.Context, tx pgx.Tx, r *http.Re
 	return snapshot.TrackID, data, err
 }
 
-func (s *server) agentRevertLyric(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
+func (s *server) agentRevertLyric(ctx context.Context, tx *eventTx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	var snapshot agentLyricSnapshot
 	if err := json.Unmarshal(row.Raw, &snapshot); err != nil {
 		return err

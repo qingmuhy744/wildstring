@@ -185,7 +185,7 @@ func (change bookTranscriptReview) apply(s *server, r *http.Request, tx pgx.Tx, 
 	return json.Marshal(undo)
 }
 
-func restoreBookReview(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
+func restoreBookReview(ctx context.Context, tx *eventTx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	if !agentRoleAllows(u, "books:review") {
 		return failure(403, "permission_required")
 	}

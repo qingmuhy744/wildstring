@@ -30,17 +30,34 @@ func (s *server) podcastTaskLibraries(r *http.Request, u user) ([]string, error)
 	return ids, err
 }
 
+// A program can be mounted in multiple libraries. Notify managers of the
+// programs actually changed by a bulk retry or clear, including shared mounts.
+func (s *server) updatePodcastDownloads(ctx context.Context, query string, args ...any) (int, error) {
+	rows, err := s.db.Query(ctx, query+" RETURNING episode_id", args...)
+	if err != nil {
+		return 0, err
+	}
+	episodes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	if len(episodes) > 0 {
+		s.publishDownloads(ctx, "", episodes)
+	}
+	return len(episodes), nil
+}
+
 func (s *server) retryPodcastDownloads(w http.ResponseWriter, r *http.Request, u user) error {
 	ids, err := s.podcastTaskLibraries(r, u)
 	if err != nil {
 		return err
 	}
-	result, err := s.db.Exec(r.Context(), `UPDATE podcast_download_jobs SET status='queued',queued_at=now(),error=NULL WHERE status='failed'
+	count, err := s.updatePodcastDownloads(r.Context(), `UPDATE podcast_download_jobs SET status='queued',queued_at=now(),error=NULL WHERE status='failed'
  AND episode_id IN (SELECT e.id FROM podcast_episodes e JOIN podcast_library_shows p ON e.show_id=p.show_id WHERE p.library_id=ANY($1))`, ids)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"status": "ok", "retried_count": result.RowsAffected()})
+	writeJSON(w, 200, object{"status": "ok", "retried_count": count})
 	return nil
 }
 
@@ -49,7 +66,7 @@ func (s *server) clearPodcastDownloads(w http.ResponseWriter, r *http.Request, u
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `DELETE FROM podcast_download_history WHERE episode_id IN
+	if _, err := s.updatePodcastDownloads(r.Context(), `DELETE FROM podcast_download_history WHERE episode_id IN
  (SELECT e.id FROM podcast_episodes e JOIN podcast_library_shows p ON e.show_id=p.show_id WHERE p.library_id=ANY($1))`, ids); err != nil {
 		return err
 	}

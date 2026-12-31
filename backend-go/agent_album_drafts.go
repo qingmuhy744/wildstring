@@ -75,7 +75,7 @@ type albumDraftUndo struct {
 	Tracks  []string         `json:"track_ids"`
 }
 
-func revertDraftAlbum(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
+func revertDraftAlbum(ctx context.Context, tx *eventTx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	var undo albumDraftUndo
 	if err := json.Unmarshal(row.Raw, &undo); err != nil {
 		return err

@@ -466,7 +466,7 @@ func (s *server) agentRejectDraft(w http.ResponseWriter, r *http.Request, u user
 		return err
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -544,7 +544,7 @@ func (s *server) agentAcceptDraft(w http.ResponseWriter, r *http.Request, u user
 		return failure(422, "agent_invalid_input")
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

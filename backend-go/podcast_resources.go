@@ -429,7 +429,7 @@ func (s *server) podcastStorage(w http.ResponseWriter, r *http.Request, u user) 
 }
 
 func (s *server) acquirePodcastMedia(ctx context.Context, r *http.Request, u user, id string) (*os.File, func(), podcastOrigin, string, error) {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, nil, podcastOrigin{}, "", err
 	}

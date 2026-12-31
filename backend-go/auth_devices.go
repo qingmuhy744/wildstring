@@ -65,6 +65,9 @@ func (s *server) revokeLoginDevices(w http.ResponseWriter, r *http.Request, u us
 	if id != "" && result.RowsAffected() == 0 {
 		return failure(404, "device_not_found")
 	}
+	if result.RowsAffected() > 0 {
+		s.getCastHub().publish(u.ID, "", nil)
+	}
 	w.WriteHeader(204)
 	return nil
 }

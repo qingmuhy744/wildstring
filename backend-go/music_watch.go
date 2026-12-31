@@ -184,9 +184,12 @@ func (s *server) scanMusicWatches(ctx context.Context) error {
 				return err
 			}
 			id := importID(item.id, file.name, time.Now().UTC().Format(time.RFC3339Nano))
-			_, err = s.db.Exec(ctx, `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path) VALUES($1,$2,$3,'import',false,$4,$5) ON CONFLICT DO NOTHING`, id, item.library, owner, item.id, file.name)
+			created, err := s.db.Exec(ctx, `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path) VALUES($1,$2,$3,'import',false,$4,$5) ON CONFLICT DO NOTHING`, id, item.library, owner, item.id, file.name)
 			if err != nil {
 				return err
+			}
+			if created.RowsAffected() > 0 {
+				s.publishMusicJob(ctx, id)
 			}
 			break
 		}

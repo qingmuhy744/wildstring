@@ -60,7 +60,7 @@ func (s *server) queueMusic(w http.ResponseWriter, r *http.Request, u user, libr
 			_ = s.media.RemoveAll(dir)
 		}
 	}()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

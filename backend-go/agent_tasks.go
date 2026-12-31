@@ -206,6 +206,7 @@ func (s *server) agentSubmitTask(w http.ResponseWriter, r *http.Request, u user)
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.publishAgentJob(r.Context(), id)
 	s.spawn(func(ctx context.Context) { s.agentProcessTask(ctx, id) })
 	return s.agentTaskResponse(w, r, u, id)
 }
@@ -313,6 +314,7 @@ func (s *server) agentCancelTask(w http.ResponseWriter, r *http.Request, u user)
 	if result.RowsAffected() == 0 {
 		return failure(409, "agent_task_not_cancellable")
 	}
+	s.publishAgentJob(r.Context(), r.PathValue("task"))
 	return s.agentGetTask(w, r, u)
 }
 func (s *server) agentResumeTask(w http.ResponseWriter, r *http.Request, u user) error {
@@ -334,6 +336,7 @@ func (s *server) agentResumeTask(w http.ResponseWriter, r *http.Request, u user)
 	if result.RowsAffected() == 0 {
 		return failure(409, "agent_task_not_resumable")
 	}
+	s.publishAgentJob(r.Context(), id)
 	s.spawn(func(ctx context.Context) { s.agentProcessTask(ctx, id) })
 	return s.agentTaskResponse(w, r, u, id)
 }

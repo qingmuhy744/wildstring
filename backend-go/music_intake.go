@@ -298,6 +298,7 @@ func (s *server) retryMusicIntake(w http.ResponseWriter, r *http.Request, u user
 		if err = tx.Commit(r.Context()); err != nil {
 			return err
 		}
+		s.publishMusicJob(r.Context(), job)
 		row.Review.State = "approved"
 		row.Review.Version++
 		writeJSON(w, 200, musicReviewDoc(*row.Review))
@@ -321,6 +322,7 @@ func (s *server) retryMusicIntake(w http.ResponseWriter, r *http.Request, u user
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
+	s.publishMusicJob(r.Context(), id)
 	row.Status = "retry"
 	row.Version++
 	writeJSON(w, 200, musicIntakeDoc(row))

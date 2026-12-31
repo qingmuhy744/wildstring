@@ -286,6 +286,7 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
+	s.publishAgentJob(ctx, id)
 	var p struct {
 		agentInspection
 		ManualAI          bool           `json:"_manual_ai_authorized"`
@@ -311,6 +312,7 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 		s.agentFinishTask(id, "failed", "inspection_failed", nil)
 		return
 	}
+	progress := jobProgress(func() { s.publishAgentJob(ctx, id) })
 	for i := checkpoint; i < len(ids); i++ {
 		var status string
 		if err = s.db.QueryRow(ctx, `SELECT status FROM go_agent_tasks WHERE id=$1`, id).Scan(&status); err != nil {
@@ -390,7 +392,7 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 		if e = tx.Commit(ctx); e != nil {
 			return
 		}
-
+		progress()
 	}
 	analyses := []object{}
 	if p.UseAI && counts["issues"] > 0 {
@@ -436,7 +438,9 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 		}
 
 		evidence, _ := json.Marshal(sample)
-		_, _ = s.db.Exec(ctx, `UPDATE go_agent_tasks SET stage='model_call',updated_at=now() WHERE id=$1 AND status='running'`, id)
+		if updated, err := s.db.Exec(ctx, `UPDATE go_agent_tasks SET stage='model_call',updated_at=now() WHERE id=$1 AND status='running'`, id); err == nil && updated.RowsAffected() > 0 {
+			s.publishAgentJob(ctx, id)
+		}
 		if !manual {
 			ctx = context.WithValue(ctx, agentBackgroundKey{}, true)
 		}
@@ -467,7 +471,7 @@ func (s *server) agentProcessTask(ctx context.Context, id string) {
 func (s *server) agentFinishTask(id, status, code string, analyses []object) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return
 	}
@@ -496,9 +500,12 @@ func (s *server) agentFinishTask(id, status, code string, analyses []object) {
 		if _, err = tx.Exec(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,severity,task_id) VALUES($1,$2,'inspection.completed',$3,$4,$5,$6)`, notification, userID, title, summary, severity, id); err != nil {
 			return
 		}
+		tx.inboxes[userID] = true
 		if err = agentQueueDeliveries(ctx, tx, userID, notification, "inspection.completed", severity); err != nil {
 			return
 		}
 	}
-	_ = tx.Commit(ctx)
+	if tx.Commit(ctx) == nil {
+		s.publishAgentJob(ctx, id)
+	}
 }

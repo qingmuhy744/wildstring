@@ -278,7 +278,11 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if token := requestSessionToken(r); token != "" {
-		if _, err := s.db.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", tokenHash(token)); err != nil {
+		var id string
+		err := s.db.QueryRow(r.Context(), "DELETE FROM sessions WHERE token_hash=$1 RETURNING user_id", tokenHash(token)).Scan(&id)
+		if err == nil {
+			s.getCastHub().publish(id, "", nil)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, err)
 			return
 		}
@@ -342,6 +346,7 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, u user) 
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.getCastHub().publish(u.ID, "", nil)
 	s.setCookie(w, r, "", -1)
 	w.WriteHeader(204)
 	return nil

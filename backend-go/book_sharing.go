@@ -130,7 +130,7 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 			rollback()
 		}
 	}()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

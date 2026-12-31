@@ -21,7 +21,7 @@ func (s *server) submissionDecision(w http.ResponseWriter, r *http.Request, u us
 		return failure(422, "invalid_submission")
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return err
 	}

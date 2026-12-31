@@ -65,7 +65,7 @@ func (s *server) agentCreateLyricBatch(r *http.Request, u user, raw json.RawMess
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEvents(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -232,7 +232,7 @@ func (s *server) agentApplyLyricBatch(ctx context.Context, tx pgx.Tx, r *http.Re
 	encoded, err := json.Marshal(snapshots)
 	return ids, encoded, err
 }
-func (s *server) agentRevertLyricBatch(ctx context.Context, tx pgx.Tx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
+func (s *server) agentRevertLyricBatch(ctx context.Context, tx *eventTx, u user, row agentRevertRow, alias map[string]agentRevertAlias) error {
 	if err := musicEditor(u); err != nil {
 		return err
 	}

@@ -105,7 +105,7 @@ func (s *server) agentCreateBookDraft(r *http.Request, u user, raw json.RawMessa
 		sum := sha256.Sum256(encoded)
 		preview = hex.EncodeToString(sum[:])
 	}
-	tx, err := s.db.Begin(r.Context())
+	tx, err := s.beginEvents(r.Context())
 	if err != nil {
 		return nil, "", err
 	}
@@ -549,7 +549,7 @@ func (s *server) agentBookTransition(w http.ResponseWriter, r *http.Request, u u
 	if action == "reject" {
 		status = "rejected"
 	}
-	tx, err := s.db.Begin(r.Context())
+	tx, err := s.beginEvents(r.Context())
 	if err != nil {
 		return err
 	}
@@ -585,7 +585,7 @@ func (s *server) agentBookAcceptDraft(w http.ResponseWriter, r *http.Request, u 
 	var payload, before object
 	var version int
 	var key, previewDigest *string
-	tx, err := s.db.Begin(r.Context())
+	tx, err := s.beginEvents(r.Context())
 	if err != nil {
 		return err
 	}
