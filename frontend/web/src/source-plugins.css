@@ -443,9 +443,11 @@
   border-color: transparent;
   background: var(--workspace-selected);
 }
-.lyric-candidate-actions .lyric-use:hover:not(:disabled) {
-  color: var(--on-accent);
-  background: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .lyric-candidate-actions .lyric-use:hover:not(:disabled) {
+    color: var(--on-accent);
+    background: var(--accent);
+  }
 }
 .lyric-candidate-actions button[aria-busy='true'] {
   opacity: 1;
@@ -569,9 +571,13 @@ button.candidate-lyric-content {
   border: 0;
   color: inherit;
 }
-.candidate-lyric-row.active,
-button.candidate-lyric-content:hover {
+.candidate-lyric-row.active {
   background: var(--workspace-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  button.candidate-lyric-content:hover {
+    background: var(--workspace-selected);
+  }
 }
 .candidate-lyric-row.active {
   border-inline-start-color: var(--accent);

@@ -113,9 +113,13 @@
 .worker-live {
   color: var(--success);
 }
-.worker-monitor .worker-toggle:hover,
 .worker-monitor .worker-toggle[aria-expanded='true'] {
   background: var(--bg-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .worker-monitor .worker-toggle:hover {
+    background: var(--bg-hover);
+  }
 }
 .worker-monitor .worker-toggle[aria-expanded='true'] .ui-icon {
   transform: rotate(90deg);

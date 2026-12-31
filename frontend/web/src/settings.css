@@ -151,8 +151,10 @@
   cursor: pointer;
   width: fit-content;
 }
-.personal-settings .avatar-file-picker:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .personal-settings .avatar-file-picker:hover {
+    background: var(--bg-hover);
+  }
 }
 .personal-settings .avatar-file-picker:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -717,8 +719,10 @@
   border-radius: var(--radius-md);
   border: 1px solid transparent;
 }
-.theme-previews label:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .theme-previews label:hover {
+    background: var(--bg-hover);
+  }
 }
 .theme-previews label:has(:checked) {
   border-color: var(--accent);

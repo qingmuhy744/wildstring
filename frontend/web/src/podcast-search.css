@@ -170,10 +170,15 @@
   cursor: pointer;
 }
 
-.podcast-search-card:hover,
 .podcast-search-card.active {
   background: var(--podcast-panel-hover, var(--bg-hover));
   border-color: var(--border);
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-search-card:hover {
+    background: var(--podcast-panel-hover, var(--bg-hover));
+    border-color: var(--border);
+  }
 }
 
 .podcast-search-card:focus-visible {
@@ -524,9 +529,14 @@ a.podcasts-action-btn {
   line-height: 1.7;
 }
 
-.podcast-search-list .podcast-search-card:not(.active):not(:hover) {
+.podcast-search-list .podcast-search-card:not(.active) {
   background: var(--surface);
   border-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-search-list .podcast-search-card:not(.active):hover {
+    background: var(--bg-hover);
+  }
 }
 .podcast-search-list .podcast-search-card.active {
   border-color: transparent;

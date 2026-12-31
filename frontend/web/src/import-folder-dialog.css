@@ -120,8 +120,10 @@
   background: transparent;
   border-radius: 0;
 }
-button.import-folder-entry:hover {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  button.import-folder-entry:hover {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
 }
 .import-folder-entry > svg {
   flex-shrink: 0;

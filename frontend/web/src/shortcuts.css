@@ -145,8 +145,10 @@
   background: var(--nav-active);
   box-shadow: inset 3px 0 var(--accent);
 }
-.command-result:not([aria-selected='true']):hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .command-result:not([aria-selected='true']):hover {
+    background: var(--bg-hover);
+  }
 }
 .command-result > div:first-child {
   flex: 1;

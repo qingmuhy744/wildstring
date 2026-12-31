@@ -94,8 +94,10 @@
   box-shadow: 0 1px 3px rgb(32 32 32 / 8%);
   font-weight: 600;
 }
-.song-views button[aria-pressed='false']:hover {
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .song-views button[aria-pressed='false']:hover {
+    color: var(--accent-text);
+  }
 }
 .song-views .ui-icon,
 .song-hint .ui-icon {
@@ -241,8 +243,10 @@ dialog.metadata-editor .song-fields .song-field[data-edited='true'] :is(input, t
 .song-section summary::-webkit-details-marker {
   display: none;
 }
-.song-section summary:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .song-section summary:hover {
+    background: var(--surface-subtle);
+  }
 }
 .song-section summary .ui-icon,
 .song-section summary span,

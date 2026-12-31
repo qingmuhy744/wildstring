@@ -46,8 +46,10 @@
   cursor: pointer;
 }
 
-.podcast-back-btn:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-back-btn:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .podcasts-actions {
@@ -80,18 +82,19 @@
   cursor: pointer;
 }
 
-.podcasts-action-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-action-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .podcasts-action-btn.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
 }
 
 .podcasts-action-btn.primary {
   background: var(--accent);
   border-color: var(--accent-text);
   color: var(--on-accent);
-}
-
-.podcasts-action-btn.primary:hover {
-  filter: brightness(1.1);
 }
 
 /* Grid & Cards */
@@ -140,7 +143,7 @@
   font-weight: 700;
   padding: 0.2rem 0.5rem;
   border-radius: var(--radius-sm);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--surface);
 }
 
 .podcast-card-body {
@@ -237,10 +240,12 @@
   font-weight: 600;
 }
 
-.podcasts-page .podcast-card-action:hover:not(:disabled) {
-  background: var(--podcast-panel-hover);
-  color: var(--podcast-ink);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--podcast-line));
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page .podcast-card-action:hover:not(:disabled) {
+    background: var(--podcast-panel-hover);
+    color: var(--podcast-ink);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--podcast-line));
+  }
 }
 
 /* Empty State */
@@ -377,8 +382,10 @@
   transform: translateX(1px);
 }
 
-.podcast-meta-actions .podcast-show-play:hover {
-  background: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-meta-actions .podcast-show-play:hover {
+    background: var(--accent-hover);
+  }
 }
 
 .podcast-meta-actions button[aria-expanded='true'] {
@@ -444,10 +451,12 @@
   min-height: 28px;
 }
 
-.podcast-meta-summary > button:hover {
-  background: transparent;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (hover: hover) and (pointer: fine) {
+  .podcast-meta-summary > button:hover {
+    background: transparent;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 /* Episodes Section */
@@ -559,18 +568,21 @@
   cursor: pointer;
 }
 
-.podcast-sort-control:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+@media (hover: hover) and (pointer: fine) {
+  .podcast-sort-control:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  }
 }
 
-.podcast-sort-direction:hover {
-  background: var(--bg-hover);
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-sort-direction:hover {
+    background: var(--bg-hover);
+    color: var(--accent-text);
+  }
 }
 
 .podcast-sort-control:focus-within {
   border-color: var(--accent-text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .podcast-sort-control :focus-visible {
@@ -593,9 +605,11 @@
   user-select: none;
 }
 
-.podcast-toolbar-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-toolbar-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border);
+  }
 }
 
 .podcast-toolbar-btn.active {
@@ -622,8 +636,10 @@
   border-radius: var(--radius-md);
 }
 
-.podcast-episode-row:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-episode-row:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .episode-play-btn {
@@ -646,9 +662,11 @@
   height: calc(var(--spacing) * 4.5);
   margin-left: 2px;
 }
-.podcasts-page .episode-play-btn:enabled:hover {
-  background: var(--accent-hover);
-  color: var(--on-accent);
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page .episode-play-btn:enabled:hover {
+    background: var(--accent-hover);
+    color: var(--on-accent);
+  }
 }
 
 .podcast-episode-row.completed .episode-play-btn {
@@ -670,10 +688,15 @@
   color: var(--podcast-subtle);
 }
 
-.podcast-episode-row .row-menu-trigger:hover,
 .podcast-episode-row .row-menu-trigger[aria-expanded='true'] {
   background: var(--podcast-accent-soft);
   color: var(--accent-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-episode-row .row-menu-trigger:hover {
+    background: var(--podcast-accent-soft);
+    color: var(--accent-text);
+  }
 }
 
 .episode-scope-row {
@@ -903,18 +926,26 @@
   cursor: pointer;
 }
 
-.podcast-context-menu .podcast-context-item:is(:hover, [data-highlighted]) {
+.podcast-context-menu .podcast-context-item[data-highlighted] {
   background: var(--podcast-panel-hover);
   color: var(--podcast-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-context-menu .podcast-context-item:hover {
+    background: var(--podcast-panel-hover);
+    color: var(--podcast-ink);
+  }
 }
 
 .podcast-context-menu .podcast-context-item.danger {
   color: var(--danger);
 }
 
-.podcast-context-menu .podcast-context-item.danger:hover {
-  background: var(--danger-container);
-  color: var(--on-danger-container);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-context-menu .podcast-context-item.danger:hover {
+    background: var(--danger-container);
+    color: var(--on-danger-container);
+  }
 }
 
 /* Settings Modal & Storage Box */
@@ -966,8 +997,10 @@
   border-radius: calc(var(--radius-sm) - 2px);
 }
 
-.podcast-radio-label:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-radio-label:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .podcast-checkbox-label {
@@ -980,8 +1013,10 @@
   cursor: pointer;
 }
 
-.podcast-checkbox-label:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-checkbox-label:hover {
+    background: var(--bg-hover);
+  }
 }
 
 .podcast-clean-btn {
@@ -996,9 +1031,11 @@
   margin-top: 0.25rem;
 }
 
-.podcast-clean-btn:enabled:hover {
-  background: var(--danger-container);
-  color: var(--on-danger-container);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-clean-btn:enabled:hover {
+    background: var(--danger-container);
+    color: var(--on-danger-container);
+  }
 }
 
 /* Episode row download actions */
@@ -1039,9 +1076,11 @@
   border-radius: calc(var(--radius-sm) - 4px);
 }
 
-.podcast-card-menu-btn:hover {
-  color: var(--podcast-ink);
-  background: var(--podcast-panel-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-card-menu-btn:hover {
+    color: var(--podcast-ink);
+    background: var(--podcast-panel-hover);
+  }
 }
 
 .queue-list-container {
@@ -1129,7 +1168,6 @@
 }
 
 .episode-title-button {
-  -webkit-tap-highlight-color: transparent;
   display: block;
   width: 100%;
   padding: 0;
@@ -1140,12 +1178,21 @@
   cursor: pointer;
 }
 
-.podcast-episode-row .episode-title-button:is(:hover, :active) {
+.podcast-episode-row .episode-title-button:active {
   /* The row already provides the background for this full-width target. */
   background: transparent;
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-episode-row .episode-title-button:hover {
+    /* The row already provides the background for this full-width target. */
+    background: transparent;
+    color: var(--accent-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 .podcast-meta-desc p,
@@ -1342,9 +1389,11 @@
   color: var(--podcast-ink);
 }
 
-.podcasts-page .podcasts-action-btn:hover {
-  background: var(--podcast-panel-hover);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--podcast-line));
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page .podcasts-action-btn:hover {
+    background: var(--podcast-panel-hover);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--podcast-line));
+  }
 }
 
 .podcasts-page .podcasts-action-btn.primary {
@@ -1371,10 +1420,12 @@
   color: var(--podcast-subtle);
 }
 
-.podcasts-page .podcast-episode-row.completed .episode-play-btn:enabled:hover {
-  border-color: var(--accent-text);
-  color: var(--accent-text);
-  background: var(--podcast-panel);
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page .podcast-episode-row.completed .episode-play-btn:enabled:hover {
+    border-color: var(--accent-text);
+    color: var(--accent-text);
+    background: var(--podcast-panel);
+  }
 }
 .podcasts-page .podcast-episode-row.completed .episode-title {
   color: var(--podcast-subtle);
@@ -1404,8 +1455,10 @@
   color: var(--podcast-ink);
 }
 
-.podcasts-page :is(.podcast-card, .podcast-episode-row):hover {
-  background: var(--podcast-panel-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page :is(.podcast-card, .podcast-episode-row):hover {
+    background: var(--podcast-panel-hover);
+  }
 }
 
 .podcasts-page :is(.podcast-search-input, .podcast-select) {
@@ -1491,13 +1544,21 @@
   font-size: 0.85rem;
 }
 
-.download-views button[aria-pressed='true'],
-.download-views button[aria-pressed='true']:hover {
+.download-views button[aria-pressed='true'] {
   background: var(--podcast-panel-raised);
   border-color: var(--podcast-line);
   color: var(--podcast-ink);
   box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
   font-weight: 600;
+}
+@media (hover: hover) and (pointer: fine) {
+  .download-views button[aria-pressed='true']:hover {
+    background: var(--podcast-panel-raised);
+    border-color: var(--podcast-line);
+    color: var(--podcast-ink);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+    font-weight: 600;
+  }
 }
 
 .download-views button span {
@@ -1536,8 +1597,10 @@
   background: var(--podcast-panel-raised);
 }
 
-.podcast-download-content .queue-task-card:hover {
-  background: var(--podcast-panel-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-download-content .queue-task-card:hover {
+    background: var(--podcast-panel-hover);
+  }
 }
 
 .podcast-download-content .queue-task-card.downloading {
@@ -1621,9 +1684,16 @@
   text-decoration: none;
 }
 
-:is(.storage-copy-btn, .ep-download-btn, .queue-clear-btn, .queue-retry-single-btn):enabled:hover {
-  background: var(--podcast-panel-hover, var(--bg-hover));
-  color: var(--podcast-ink, var(--text));
+@media (hover: hover) and (pointer: fine) {
+  :is(
+      .storage-copy-btn,
+      .ep-download-btn,
+      .queue-clear-btn,
+      .queue-retry-single-btn
+    ):enabled:hover {
+    background: var(--podcast-panel-hover, var(--bg-hover));
+    color: var(--podcast-ink, var(--text));
+  }
 }
 
 .download-records-note {
@@ -1685,9 +1755,11 @@
   color: var(--modal-ink);
 }
 
-.podcasts-page .podcast-checkbox-label:hover,
-.podcasts-page .podcast-radio-label:hover {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page .podcast-checkbox-label:hover,
+  .podcasts-page .podcast-radio-label:hover {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
 }
 
 .podcasts-page .podcast-checkbox-label input,
@@ -1704,8 +1776,10 @@
   color: var(--modal-ink);
 }
 
-.podcasts-page .modal-cancel-btn:hover {
-  background: var(--podcast-panel-hover);
+@media (hover: hover) and (pointer: fine) {
+  .podcasts-page .modal-cancel-btn:hover {
+    background: var(--podcast-panel-hover);
+  }
 }
 
 .podcasts-page .modal-submit-btn {
@@ -2061,10 +2135,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-.podcast-timecode:hover,
 .podcast-timecode:focus-visible {
   border-bottom-style: solid;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-timecode:hover {
+    border-bottom-style: solid;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
 }
 
 .podcast-publisher-affiliation {
@@ -2337,8 +2416,10 @@
   border: 1px solid var(--podcast-line);
 }
 
-.podcast-cleanup-candidate-item:hover {
-  border-color: var(--podcast-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-cleanup-candidate-item:hover {
+    border-color: var(--podcast-subtle);
+  }
 }
 
 .candidate-info {
@@ -2459,8 +2540,10 @@
   cursor: pointer;
 }
 
-.podcast-cleanup-dialog-actions .btn-secondary:hover:not(:disabled) {
-  border-color: var(--podcast-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-cleanup-dialog-actions .btn-secondary:hover:not(:disabled) {
+    border-color: var(--podcast-subtle);
+  }
 }
 
 .podcast-cleanup-dialog-actions .btn-danger {
@@ -2474,9 +2557,11 @@
   cursor: pointer;
 }
 
-.podcast-cleanup-dialog-actions .btn-danger:hover:not(:disabled) {
-  border-color: var(--danger);
-  background: var(--danger-container);
+@media (hover: hover) and (pointer: fine) {
+  .podcast-cleanup-dialog-actions .btn-danger:hover:not(:disabled) {
+    border-color: var(--danger);
+    background: var(--danger-container);
+  }
 }
 
 .podcast-cleanup-dialog-actions .btn-danger:disabled {
@@ -2742,9 +2827,11 @@
   background: transparent;
   color: var(--podcast-subtle);
 }
-.episode-row-actions > button:hover:enabled {
-  background: var(--podcast-panel-hover);
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .episode-row-actions > button:hover:enabled {
+    background: var(--podcast-panel-hover);
+    color: var(--accent-text);
+  }
 }
 .episode-row-actions > [aria-pressed='true'],
 .episode-row-actions > .active:disabled {
@@ -2857,8 +2944,10 @@
   cursor: pointer;
 }
 
-.podcast-inbox-bulk-actions button:hover:not(:disabled) {
-  background: var(--podcast-panel-hover, var(--surface-subtle));
+@media (hover: hover) and (pointer: fine) {
+  .podcast-inbox-bulk-actions button:hover:not(:disabled) {
+    background: var(--podcast-panel-hover, var(--surface-subtle));
+  }
 }
 
 .podcast-inbox-bulk-actions button:disabled {
@@ -2996,10 +3085,15 @@
   background: var(--surface-subtle);
   color: var(--text);
 }
-.podcast-detail-view .podcast-episode-row .episode-play-btn[aria-current='true'],
-.podcast-detail-view .episode-play-btn:enabled:hover {
+.podcast-detail-view .podcast-episode-row .episode-play-btn[aria-current='true'] {
   background: var(--accent);
   color: var(--on-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .podcast-detail-view .episode-play-btn:enabled:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
 }
 /* Transcript cues update aria-current on each line. Keep row highlighting local. */
 .podcast-detail-view .podcast-episode-row.current-episode {

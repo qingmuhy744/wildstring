@@ -351,8 +351,10 @@
   color: var(--muted);
   text-decoration: none;
 }
-.external-source-link:hover {
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .external-source-link:hover {
+    color: var(--accent-text);
+  }
 }
 .external-suggestion-actions button[aria-pressed='true'] {
   background: var(--workspace-selected);
@@ -661,9 +663,11 @@
   color: var(--muted);
   background: transparent;
 }
-.candidate-actions button:enabled:hover {
-  color: var(--accent-text);
-  background: var(--surface);
+@media (hover: hover) and (pointer: fine) {
+  .candidate-actions button:enabled:hover {
+    color: var(--accent-text);
+    background: var(--surface);
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .candidate-track:not(:hover, :focus-within) .candidate-actions {
@@ -937,9 +941,14 @@
   background: var(--row-active);
 }
 .home-section
-  button:is(:hover, :focus-visible, :active, [aria-pressed='true'])
+  button:is(:focus-visible, :active, [aria-pressed='true'])
   :is(strong, .playback-glyph, .ui-icon) {
   color: var(--accent-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .home-section button:hover :is(strong, .playback-glyph, .ui-icon) {
+    color: var(--accent-text);
+  }
 }
 .home-section strong,
 .home-section small {
