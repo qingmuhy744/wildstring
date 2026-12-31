@@ -28,6 +28,7 @@ internal const val LOCAL_MUSIC_CONTROLLER = "wildstring.local_music_controller"
 class CastSessionBinding @Inject constructor() {
     internal val coordinator = MutableStateFlow<CastCoordinator?>(null)
     internal var handsetPlayer: Player? = null
+    internal var queueFill: kotlinx.coroutines.Job? = null
 
     internal val isHandsetPlaybackActive: Boolean
         get() = handsetPlayer?.let { it.isPlaying || (it.playWhenReady && it.playbackState == Player.STATE_BUFFERING) } == true

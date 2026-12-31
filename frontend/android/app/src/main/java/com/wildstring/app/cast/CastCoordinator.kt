@@ -2888,7 +2888,7 @@ class CastCoordinator(
         } else false
     }
 
-    private fun maybeAdvanceMixedMusicEnd() {
+    internal fun maybeAdvanceMixedMusicEnd() {
         val current = mutable.value
         val target = current.activeTarget ?: return
         val playback = current.activeState ?: return
@@ -2904,8 +2904,8 @@ class CastCoordinator(
         if (active.index < 0 || active.tracks.getOrNull(active.index)?.id != trackId) return
         val nextIndex = active.index + 1
         val nextTrack = active.tracks.getOrNull(nextIndex) ?: return
-        val windowEnd = current.activeQueue?.let { it.windowOffset + it.windowSize } ?: Int.MAX_VALUE
-        if (!nextTrack.isPodcast && nextIndex < windowEnd) return
+        val sent = current.activeQueue?.reported(playback) ?: return
+        if (!nextTrack.isPodcast && sent.index + 1 < sent.windowOffset + sent.windowSize) return
         musicEndHandled = true
         if (onShouldStopAfterTrack(active.entryIds.getOrNull(active.index))) return
         step(1, automatic = true)

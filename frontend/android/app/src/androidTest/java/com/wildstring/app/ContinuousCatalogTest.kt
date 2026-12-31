@@ -220,7 +220,7 @@ class ContinuousCatalogTest {
                 assertTrue("Play blocked on offline index", android.os.SystemClock.elapsedRealtime() - start < 3000)
                 release.countDown()
                 compose.waitUntil(10_000) { vm.state.value.current?.id == "song-160" }
-                assertEquals(97, vm.state.value.queue.size)
+                assertEquals(100, vm.state.value.queue.size)
             } finally {
                 release.countDown(); holder.join(5000)
                 compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() }
@@ -270,7 +270,7 @@ class ContinuousCatalogTest {
                     vm.addToQueue(songs[100]) { results += it }
                 }
                 compose.waitUntil(15_000) { compose.runOnIdle { results.size == 2 } }
-                assertEquals(listOf(true, false), results)
+                assertEquals(listOf(true, true), results)
                 assertEquals(100, compose.runOnIdle { vm.controller!!.mediaItemCount })
                 val lockedAgain = CountDownLatch(1)
                 val releaseAgain = CountDownLatch(1)
