@@ -406,7 +406,11 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			warnings = append(warnings, "source_plugin_invalid_response")
 			continue
 		}
-		for _, candidate := range candidates[:min(3, len(candidates))] {
+		fetches := 0
+		for _, candidate := range candidates[:min(8, len(candidates))] {
+			if fetches == 3 {
+				break
+			}
 			var song struct {
 				ID       string   `json:"id"`
 				Title    string   `json:"title"`
@@ -444,6 +448,7 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 				(upstream.Scheme != "http" && upstream.Scheme != "https") {
 				song.URL = ""
 			}
+			fetches++
 			lyrics, err := s.callPlugin(ctx, p, "lyrics", candidate)
 			if err != nil {
 				if providerRequestError(err).Code == pluginRateLimited {

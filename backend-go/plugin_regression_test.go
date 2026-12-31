@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -60,15 +61,30 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
  INSERT INTO go_lyric_items(id,batch_id,track_id,title,position) VALUES('item','batch','song','Song',1)`)
 	const rate = "source_plugin_rate_limited"
 	failAt, calls := "search", 0
-	registerNativePlugin("fixture", func(_ context.Context, method string, _ any, _, _ map[string]string) (json.RawMessage, error) {
+	var fetched []string
+	registerNativePlugin("fixture", func(_ context.Context, method string, value any, _, _ map[string]string) (json.RawMessage, error) {
 		calls++
 		if method == failAt {
 			return nil, failure(502, rate)
 		}
 		switch method {
 		case "search":
-			return json.RawMessage(`[{"id":"song","title":"Song","artists":["Tester"],"duration_ms":60000}]`), nil
+			return json.RawMessage(`[
+				{"id":"studio","title":"Song","artists":["Tester"],"duration_ms":66001},
+				{"id":"other","title":"Other","artists":["Tester"]},
+				{"id":"cover","title":"Song","artists":["Other"]},
+				{"id":"live","title":"Song","artists":["Tester"],"duration_ms":60000},
+				{"id":"long","title":"Song","artists":["Tester"],"duration_ms":66000},
+				{"id":"short","title":"Song","artists":["Tester"],"duration_ms":53999},
+				{"id":"mix","title":"Song","artists":["Tester"]},
+				{"id":"remaster","title":"Song","artists":["Tester"]},
+				{"id":"outside","title":"Song","artists":["Tester"]}]`), nil
 		case "lyrics":
+			var song struct{ ID string }
+			if err := json.Unmarshal(value.(json.RawMessage), &song); err != nil {
+				return nil, err
+			}
+			fetched = append(fetched, song.ID)
 			return json.RawMessage(`{"format":"lrc","original":"[00:01.00]Line"}`), nil
 		case "metadata":
 			return json.RawMessage(`[{"id":"song","source_url":"https://catalog.example/album","cover_url":"https://catalog.example/cover","release_id":"edition","duration_ms":60000,"fields":{"title":"Song","artists":["Tester"],"album":"Album"}}]`), nil
@@ -106,8 +122,8 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 	exec("UPDATE go_plugin_pacing SET cooldown_until='epoch'")
 	failAt = ""
 	scan("ready", true)
-	if calls != 5 {
-		t.Fatalf("expected a fresh lookup after cooldown, calls=%d", calls)
+	if calls != 7 || !slices.Equal(fetched, []string{"live", "long", "mix"}) {
+		t.Fatalf("expected three filtered lookups after cooldown, calls=%d ids=%v", calls, fetched)
 	}
 	exec(`INSERT INTO music_provider_jobs(id,track_id,metadata_version,options) VALUES('job','song',1,'{"mode":"all"}');
  INSERT INTO music_album_release_locks(library_id,album_id,provider,release_id,source_url) VALUES('lib','album','fixture','other','')`)
