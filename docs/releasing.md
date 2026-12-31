@@ -56,8 +56,8 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 2. 通过 PR 合并进入 main，等待 **CI**、**Go PostgreSQL**、**CodeQL** 与适用的 **Android APK** 在待发布 SHA 上通过，核对告警和审阅意见。
 3. 涉及 Android、后端接口或设备夹具的改动，可以在打标签前用 `gh workflow run android.yml --ref main -f run_emulator=true` 先跑设备回归。核对运行的 `headSha` 与候选 SHA，并检查四个分片结果。
 4. 在已验证的提交创建并推送 `vX.Y.Z` 标签。
-5. **Release** 核对标签、各端版本、构建号和 main 祖先关系，复用同一 SHA 已通过的主线 **CI**，执行 **Go PostgreSQL** 工作流，并按 [发版验证范围](../scripts/release_verify_scope.py) 选择 Android 设备回归，安装并启动固定签名的 R8 APK。
-6. 验证通过后发布 Web ZIP、Android APK 以及 Go 和 Python 镜像。**Sync stable channels** 从已发布的稳定版本中选择最高版本，更新 GitHub 最新版本与 GHCR `latest`。**Release summary** 记录各渠道状态、首轮失败作业、设备验证 SHA 和用例重试信息。
+5. **Release** 核对标签、各端版本、构建号和 main 祖先关系，复用同一 SHA 已通过的主线 **CI**，执行 **Go PostgreSQL** 与[投放桥构建](../.github/workflows/cast.yml)，并按 [发版验证范围](../scripts/release_verify_scope.py) 选择 Android 设备回归，安装并启动固定签名的 R8 APK。
+6. 验证通过后发布 Web ZIP、Android APK、投放桥静态程序、Go 服务端与投放桥镜像。**Sync stable channels** 从已发布的稳定版本中选择最高版本，更新 GitHub 最新版本与 GHCR `latest`。**Release summary** 记录各渠道状态、首轮失败作业、设备验证 SHA 和用例重试信息。
 
 工作流也支持手动重试：选择对应标签作为运行 ref，并填入同一 tag。工作流提交必须与标签一致，避免用另一提交的检查代替发布验证。只保存 Release 草稿或直接在网页发布 Release 不会触发构建。发布步骤失败时应先检查日志，再重跑同一标签；不移动已有发布标签。
 
@@ -69,12 +69,13 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 - `wildstring-X.Y.Z-{arm64-v8a,armeabi-v7a,x86_64,x86}-release.apk`：同签名、同构建号的按架构分包（体积更小，新版内置更新器会自动匹配当前设备架构，缺失时回退至通用包）。
 - `wildstring-X.Y.Z-mapping.txt`：对应正式包的 R8 混淆映射，用于还原崩溃堆栈。
 - `wildstring-web-vX.Y.Z.zip`：Web 静态文件、LICENSE 与使用说明；运行时需要后端。
-- `SHA256SUMS`：APK、R8 mapping、Web ZIP 与公开签名指纹文件的 SHA-256。
+- `wildstring-cast-linux-{amd64-musl,arm64-musl,armv7-musleabihf}` 为三种静态投放桥程序。镜像复用同一批已校验的 amd64 和 arm64 产物。
+- `SHA256SUMS` 覆盖 APK、R8 mapping、Web ZIP、投放桥程序与公开签名指纹文件。
 - `android-signing-certificate.sha256`：Android 发布签名的公开证书指纹。
 - `ghcr.io/qingmuhy744/wildstring-go:vX.Y.Z` 含 Go 服务端、Web 与 FFmpeg，新装配合独立的 PostgreSQL 使用。
-- `ghcr.io/qingmuhy744/wildstring:vX.Y.Z` 保留 Python 服务端、Web 与 FFmpeg，供 SQLite 实例原地升级。原仓库的 `latest` 继续指向 Python 镜像。
+- `ghcr.io/qingmuhy744/wildstring-cast:vX.Y.Z` 为独立投放桥，见[部署说明](development.md#可选的局域网投放桥)。
 
-两个镜像均构建 linux/amd64 和 linux/arm64，分别发布版本标签和提交标签。Release 正文记录两个容器的 manifest 摘要。首次推送后需要核对 GHCR 包可见性和匿名拉取；GitHub Release 可下载不代表镜像一定公开。不自动更新远程服务器。
+两个镜像均构建 linux/amd64 和 linux/arm64 并发布版本标签。稳定渠道只更新 Go 镜像的 `latest`。Release 正文记录两个容器的 manifest 摘要。首次推送后需要核对 GHCR 包可见性和匿名拉取；GitHub Release 可下载不代表镜像一定公开。不自动更新远程服务器。
 
 ## 下载与验证
 

@@ -1,0 +1,18 @@
+name: wildstring-cast
+services:
+  cast:
+    image: ${WILDSTRING_CAST_IMAGE:-wildstring-cast:local}
+    # SSDP and mDNS multicast need the LAN interface on the Linux host.
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    volumes:
+      - type: bind
+        source: ${WILDSTRING_CAST_CONFIG:-/etc/wildstring-cast/config.toml}
+        target: /etc/wildstring-cast/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp/wildstring-cast-cache:size=64m,mode=0700,uid=65532,gid=65532,noexec,nosuid,nodev

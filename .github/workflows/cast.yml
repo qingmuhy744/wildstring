@@ -1,0 +1,63 @@
+name: Cast Bridge
+
+on:
+  pull_request:
+    paths: &cast-paths
+      - cast-bridge/**
+      - deploy/Dockerfile.cast
+      - deploy/compose.cast.yaml
+  push:
+    branches: [main]
+    paths: *cast-paths
+  workflow_call:
+    inputs:
+      commit_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+          persist-credentials: false
+      - name: Check the Rust workspace
+        working-directory: cast-bridge
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          cargo fmt --check
+          cargo test --locked --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build static Linux binaries
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cross"
+          source "$RUNNER_TEMP/cross/bin/activate"
+          pip install --only-binary=:all: cargo-zigbuild==0.24.1 ziglang==0.17.1
+          cast-bridge/build-musl.sh
+          (cd cast-bridge/target/dist && sha256sum --check SHA256SUMS)
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - name: Smoke-test images without LAN access
+        run: |
+          docker compose -f deploy/compose.cast.yaml config --quiet
+          for arch in amd64 arm64; do
+            docker buildx build --load --platform "linux/$arch" -t "wildstring-cast:$arch" \
+              -f deploy/Dockerfile.cast cast-bridge/target/dist
+            docker run --rm --platform "linux/$arch" --network none --read-only \
+              --cap-drop ALL "wildstring-cast:$arch" version
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wildstring-cast
+          path: cast-bridge/target/dist/
+          if-no-files-found: error
+          retention-days: 14

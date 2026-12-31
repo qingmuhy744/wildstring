@@ -193,6 +193,26 @@ adb connect 127.0.0.1:15567
 
 开发实例由 `make docker-up docker-smoke` 构建并检查。`make env` 只在首次创建本地 `.env` 时生成数据库密码。自行复制示例时必须填写密码。为首次新装配置 `WILDSTRING_ADMIN_PASSWORD`，迁移时移除该变量。`make docker-test` 使用独立测试数据库。`make docker-down` 保留数据卷。
 
+### 可选的局域网投放桥
+
+在音箱所在的局域网内单独运行 [wildstring-cast](../contracts/cast-bridge.md)。[投放桥 CI](../.github/workflows/cast.yml) 仅在 PR 或 main 推送涉及 `cast-bridge/`、[Dockerfile](../deploy/Dockerfile.cast)、[Compose](../deploy/compose.cast.yaml) 时自动运行，检查 Rust 并构建静态文件和镜像。发版时 [Release](../.github/workflows/release.yml) 单独调用同一工作流，在校验通过后上传二进制、`SHA256SUMS` 和同标签的双架构镜像。
+
+在 Linux 上准备 rustup、Rust 1.100.1、Python 3、binutils 和 Docker Buildx。以下[脚本](../cast-bridge/build-musl.sh) 为当前 Rust 工具链添加三个 musl 目标，在 `cast-bridge/target/dist/` 生成 amd64、arm64、armv7 硬浮点程序和校验文件。OpenWrt 可直接按[安装说明](../cast-bridge/openwrt/README.md)使用对应程序。单独下载 Release 附件时，将二进制和 `SHA256SUMS` 放在同一目录，运行 `sha256sum --check --ignore-missing SHA256SUMS` 并确认目标文件通过。
+
+```sh
+python3 -m venv cast-bridge/target/tools
+. cast-bridge/target/tools/bin/activate
+pip install --only-binary=:all: cargo-zigbuild==0.24.1 ziglang==0.17.1
+cast-bridge/build-musl.sh
+(cd cast-bridge/target/dist && sha256sum --check SHA256SUMS)
+docker buildx build --load -t wildstring-cast:local -f deploy/Dockerfile.cast cast-bridge/target/dist
+docker run --rm --network none wildstring-cast:local version
+```
+
+Linux amd64 或 arm64 容器默认使用本地镜像。使用已发布版本时，将 `WILDSTRING_CAST_IMAGE` 设为 `ghcr.io/qingmuhy744/wildstring-cast:<发布标签>`。镜像只包含静态程序，TLS 根证书已编入程序。Compose 使用主机网络接收 SSDP 和 mDNS 组播，根文件系统只读，`/tmp/wildstring-cast-cache` 使用 64 MiB 的 tmpfs。
+
+在设置中创建个人节点。将 `pair` 生成的配置放在宿主机的 `/etc/wildstring-cast/config.toml`，也可用 `WILDSTRING_CAST_CONFIG` 指定文件的绝对路径。配置应归容器用户 `65532:65532` 所有，权限为 `0600`。多网卡主机请在配置中将 `interface` 设为音箱所在的局域网接口。用 `docker compose -f deploy/compose.cast.yaml up -d` 启动，停用时将 `up -d` 改为 `down`。
+
 ### Docker 增量拉取
 
 [运行镜像](../deploy/Dockerfile.go)分离构建依赖、Web 和服务端层。用 `make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring-go PREVIOUS=<上版> CURRENT=<目标版>` 比较相同镜像仓库的压缩层。只替换 Web 时目标为 3 MB，包含 Go 二进制时为 12 MB。脚本按相同架构已有层的摘要去重，使用镜像末尾的 Go、Web 两个独立复制层判定类型。首次拆分系统和媒体包层、更新 Debian 或构建缓存失效时可能需要下载更多。
