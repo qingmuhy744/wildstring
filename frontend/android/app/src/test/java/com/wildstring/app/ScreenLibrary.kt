@@ -93,6 +93,15 @@ internal class ScreenLibrary(private val beforeRequest: (String) -> Unit = {}) {
         val data = response?.invoke(path, request) ?: when (path) {
             "auth/status" -> AuthStatus(configured = true, authenticated = true, user = account)
             "auth/avatar/info" -> emptyMap<String, String>()
+            "agent/drafts" -> mapOf("total" to 3, "items" to listOf(
+                mapOf("id" to "coast", "kind" to "metadata", "status" to "pending", "version" to 2,
+                    "title" to "岸边来信 · 补齐现场录音资料",
+                    "before" to mapOf("title" to "岸边来信", "artists" to listOf("林屿"), "date" to "2023"),
+                    "payload" to mapOf("overrides" to mapOf("title" to "岸边来信（现场）", "artists" to listOf("林屿", "陈乐"), "date" to "2023-04-12")),
+                    "evidence" to listOf(mapOf("source" to "录音手册", "summary" to "演出曲目表列出了现场嘉宾与录制日期。"))),
+                mapOf("id" to "morning", "kind" to "album_metadata", "status" to "pending", "version" to 1, "title" to "白露 · 核对专辑简介"),
+                mapOf("id" to "forest", "kind" to "metadata", "status" to "pending", "version" to 1, "title" to "山间小路 · 确认发行日期"),
+            ))
             "agent/access" -> mapOf("enabled" to false)
             "libraries" -> listOf(MusicLibrary("music", "唱片", role = LibraryRole.Viewer, displayed = true))
             "sharing" -> Sharing(listOf(

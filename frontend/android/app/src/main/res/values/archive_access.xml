@@ -1,0 +1,4 @@
+<resources>
+    <string name="nav_workbench">Workbench</string>
+    <string name="archive_access_denied">Access to this item has changed or it is no longer available.</string>
+</resources>

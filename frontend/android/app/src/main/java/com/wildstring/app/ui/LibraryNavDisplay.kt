@@ -87,8 +87,10 @@ internal fun LibraryScreenDisplay(
     assistant: @Composable () -> Unit,
     browser: @Composable () -> Unit,
     assistantOnRail: Boolean = false,
+    workbench: @Composable () -> Unit = {},
 ) {
     val showSettings by rememberUpdatedState(settings)
+    val showWorkbench by rememberUpdatedState(workbench)
     val showAssistant by rememberUpdatedState(assistant)
     val showBrowser by rememberUpdatedState(browser)
     // The chat draft and its history position live across explicit exits and reopens.
@@ -98,6 +100,7 @@ internal fun LibraryScreenDisplay(
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
         entryProvider = entryProvider {
             entry(LibraryLayer.Browser, contentKey = "browser") { showBrowser() }
+            entry(LibraryLayer.Workbench, contentKey = "workbench") { showWorkbench() }
             entry(LibraryLayer.Assistant, contentKey = "assistant") {
                 chat.SaveableStateProvider("workspace") { showAssistant() }
             }
@@ -111,8 +114,8 @@ internal fun LibraryScreenDisplay(
     }
     // A rail shortcut opens without a push. Keep this choice for the whole visit:
     // resizing an open chat must not mount a second provider for the workspace.
-    val assistantOpen = LibraryLayer.Assistant in navigation.layers
-    val railShortcut = remember(assistantOpen) { assistantOpen && assistantOnRail }
+    val shortcut = navigation.layers.firstOrNull { it == LibraryLayer.Assistant || it == LibraryLayer.Workbench }
+    val railShortcut = remember(shortcut) { shortcut?.takeIf { assistantOnRail } }
     key(railShortcut) {
         PageDisplay(entries, motion, navigation.layers.last() is LibraryLayer.Screen, onBack, listOf(settingsStrategy))
     }

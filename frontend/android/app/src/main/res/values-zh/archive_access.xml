@@ -1,0 +1,4 @@
+<resources>
+    <string name="nav_workbench">整理台</string>
+    <string name="archive_access_denied">内容已移除或访问权限已变更，请重新查找。</string>
+</resources>

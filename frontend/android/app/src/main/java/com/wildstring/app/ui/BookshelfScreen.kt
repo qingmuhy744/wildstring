@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -92,6 +93,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -220,7 +222,10 @@ internal fun BookshelfScreen(
     var librariesFailed by remember(owner) { mutableStateOf(false) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var readerId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
-    var initialSpine by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
+    var initialAnchor by rememberSaveable(owner, stateSaver = Saver<ArchiveAnchor?, IntArray>(
+        save = { it?.let { target -> intArrayOf(target.spine, target.block, target.offset) } },
+        restore = { ArchiveAnchor(it[0], it[1], it[2]) },
+    )) { mutableStateOf<ArchiveAnchor?>(null) }
     var shelfError by remember(owner) { mutableStateOf<Int?>(null) }
     val error = shelfError != null
     val accessDenied = shelfError == R.string.books_read_denied
@@ -318,7 +323,11 @@ internal fun BookshelfScreen(
 
     // A shortcut opens the reader without selecting a detail page underneath it.
     val activeId = readerId ?: selectedId
-    val catalogSelection = remember(books, activeId) { activeId?.let { id -> books?.find { it.id == id } } }
+    // An authorized archive result can be outside the libraries displayed on the shelf.
+    val directBook = if (initialAnchor != null && selectedId == null && !accessDenied) {
+        readerId?.let(shelf.bookDetails::get)
+    } else null
+    val catalogSelection = remember(books, activeId) { activeId?.let { id -> books?.find { it.id == id } } } ?: directBook
     var detail by remember(owner, selectedId) { mutableStateOf(selectedId?.let(shelf.bookDetails::get)) }
     val selected = catalogSelection?.let { summary ->
         detail?.takeIf { it.id == summary.id }?.let {
@@ -342,38 +351,40 @@ internal fun BookshelfScreen(
         }
     }
 
-    fun openReader(bookId: String, spine: Int?) {
+    fun openReader(bookId: String, target: ArchiveAnchor?) {
         actionError = null
         readerId = bookId
-        initialSpine = spine
+        initialAnchor = target
         vm.setReadingBook(true)
         DiagnosticLog.record("reader", "enter")
     }
 
     fun exitReader() {
         readerId = null
-        initialSpine = null
+        initialAnchor = null
         vm.setReadingBook(false)
         DiagnosticLog.record("reader", "exit")
         if (selectedId == null) onCloseDetail()
         reload++
     }
 
-    LaunchedEffect(vmState.focusedBookId) {
+    LaunchedEffect(vmState.focusedBookId, vmState.focusedAnchor) {
         val target = vmState.focusedBookId ?: return@LaunchedEffect
         if (vmState.readingBook) {
             selectedId = null
-            openReader(target, null)
+            openReader(target, vmState.focusedAnchor)
         } else {
             selectedId = target
             readerId = null
-            initialSpine = null
+            initialAnchor = null
         }
         vm.consumeFocusedBook()
     }
 
     val isActivelyReading = selected != null && readerId != null
-    LaunchedEffect(isActivelyReading) { vm.setReadingBook(isActivelyReading) }
+    LaunchedEffect(isActivelyReading, vmState.focusedBookId) {
+        if (vmState.focusedBookId == null) vm.setReadingBook(isActivelyReading)
+    }
     DisposableEffect(Unit) { onDispose { vm.setReadingBook(false) } }
 
     val selectEbook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -540,7 +551,7 @@ internal fun BookshelfScreen(
 
     fun closeDetail() {
         selectedId = null
-        initialSpine = null
+        initialAnchor = null
         actionError = null
         vm.setReadingBook(false)
         onCloseDetail()
@@ -627,7 +638,7 @@ internal fun BookshelfScreen(
                         coverRevision = coverRev,
                         onBack = ::closeDetail,
                         onRead = { spineIndex ->
-                            openReader(book.id, spineIndex)
+                            openReader(book.id, spineIndex?.let { ArchiveAnchor(it) })
                         },
                         onListen = { target ->
                             vm.bookPlayback.open(book, targetChapterIndex = target?.chapter, targetPositionMs = target?.positionMs ?: 0L)
@@ -825,7 +836,7 @@ internal fun BookshelfScreen(
                             items(localNoteHits, key = { "local-${it.bookId}-${it.sha256}-${it.page}" }) { hit ->
                                 Surface(
                                     Modifier.fillMaxWidth().testTag("books-local-note-hit-${hit.bookId}-${hit.page}").clickable {
-                                        openReader(hit.bookId, hit.page)
+                                        openReader(hit.bookId, ArchiveAnchor(hit.page))
                                     },
                                     shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -852,7 +863,9 @@ internal fun BookshelfScreen(
                                 }
                                 Surface(
                                     Modifier.fillMaxWidth().testTag("books-note-hit-${hit.id}").clickable {
-                                        openReader(hit.bookId, hit.page ?: hit.spineIndex ?: 0)
+                                        openReader(hit.bookId, ArchiveAnchor(
+                                            hit.page ?: hit.spineIndex ?: 0, hit.blockIndex ?: 0, hit.charOffset ?: 0,
+                                        ))
                                     },
                                     shape = WildStringShapes.card,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -999,7 +1012,7 @@ internal fun BookshelfScreen(
                                                         }
                                                     },
                                                     onResumeRead = { target ->
-                                                        openReader(target.id, if (target.readingProgress?.completed == true) 0 else null)
+                                                        openReader(target.id, if (target.readingProgress?.completed == true) ArchiveAnchor(0) else null)
                                                     },
                                                 )
                                             }
@@ -1032,7 +1045,7 @@ internal fun BookshelfScreen(
                                                     cardTag = "book-card-${item.id}",
                                                     onClick = {
                                                         selectedId = item.id
-                                                        initialSpine = null
+                                                        initialAnchor = null
                                                         actionError = null
                                                     },
                                                     resumeBook = item,
@@ -1045,7 +1058,7 @@ internal fun BookshelfScreen(
                                                         else vm.bookPlayback.open(target, autoplay = true)
                                                     },
                                                     onResumeRead = { target ->
-                                                        openReader(target.id, if (target.readingProgress?.completed == true) 0 else null)
+                                                        openReader(target.id, if (target.readingProgress?.completed == true) ArchiveAnchor(0) else null)
                                                     },
                                                 )
                                             }
@@ -1061,11 +1074,11 @@ internal fun BookshelfScreen(
         }
     }
     }
-    if (book != null && readerId != null) {
+    if (book != null && readerId != null) key(book.id, initialAnchor) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             if (book.ebookSummary?.format == "pdf") {
                 androidx.compose.runtime.key(repository.session.cacheScope(), book.id) {
-                    PdfReader(vm, book, checkNotNull(directory), initialSpine, foreground, openHandwritingModels = openHandwritingModels) {
+                    PdfReader(vm, book, checkNotNull(directory), initialAnchor?.spine, foreground, openHandwritingModels = openHandwritingModels) {
                         exitReader()
                     }
                 }
@@ -1076,7 +1089,7 @@ internal fun BookshelfScreen(
                     directory = checkNotNull(directory),
                     book = book,
                     images = coverLoader,
-                    initialSpine = initialSpine,
+                    initialAnchor = initialAnchor,
                     suppressSystemBars = suppressSystemBars,
                     onExpandAudioPlayer = onExpandBookPlayer,
                     onBack = { exitReader() },
@@ -1366,7 +1379,7 @@ private fun BookDetailScreen(
                     onClick = { actionsOpen = true },
                     enabled = !managing,
                     modifier = Modifier.testTag("book-progress-actions"),
-                ) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.books_progress_actions)) }
+                ) { Icon(Icons.Default.MoreVert, stringResource(R.string.books_progress_actions)) }
                 DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.books_info)) },
@@ -1417,6 +1430,7 @@ private fun BookDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = WildStringShapes.panel,
                 color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(WildStringSizes.hairline, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 DetailHeroShell(
                     Modifier.padding(16.dp), artworkId = book.id,
@@ -1589,7 +1603,7 @@ private fun BookDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = WildStringShapes.panel,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(WildStringSizes.hairline, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (textContents && book.hasAudiobook) {
@@ -1613,7 +1627,7 @@ private fun BookDetailScreen(
                                         Box(
                                             Modifier
                                                 .weight(1f)
-                                                .heightIn(min = 42.dp)
+                                                .heightIn(min = WildStringSizes.touchTarget)
                                                 .clip(WildStringShapes.segment)
                                                 .background(if (selectedTab) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                                                 .semantics { selected = selectedTab }
@@ -1985,7 +1999,10 @@ private fun BookEditDialog(
     @Composable
     fun EditorFields() {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (canUpload && !canEdit) CoverPicker()
+            if (canUpload && !canEdit) {
+                BookEditHeading(R.string.book_edit_basic)
+                CoverPicker()
+            }
             if (canEdit) {
                 if (snapshot == null) {
                     if (metadataError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -2036,11 +2053,7 @@ private fun BookEditDialog(
 
                 HorizontalDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        stringResource(R.string.books_metadata_search),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    BookEditHeading(R.string.books_metadata_search)
                     val sourceSelector: @Composable (Modifier) -> Unit = { selectorModifier ->
                         if (availableSources.isEmpty()) {
                             Text(
@@ -2105,7 +2118,7 @@ private fun BookEditDialog(
                             FilledTonalButton(
                                 enabled = !busy && selectedSources.isNotEmpty(),
                                 shape = WildStringShapes.control,
-                                modifier = Modifier.widthIn(min = 132.dp).heightIn(min = 46.dp).testTag("books-metadata-search-btn"),
+                                modifier = Modifier.widthIn(min = 132.dp).heightIn(min = WildStringSizes.touchTarget).testTag("books-metadata-search-btn"),
                                 onClick = runMetadataSearch,
                             ) {
                                 Icon(Icons.Default.Search, null, Modifier.size(18.dp))
@@ -2118,7 +2131,7 @@ private fun BookEditDialog(
                         FilledTonalButton(
                             enabled = !busy && selectedSources.isNotEmpty(),
                             shape = WildStringShapes.control,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("books-metadata-search-btn"),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = WildStringSizes.touchTarget).testTag("books-metadata-search-btn"),
                             onClick = runMetadataSearch,
                         ) {
                             Icon(Icons.Default.Search, null, Modifier.size(18.dp))
@@ -2178,8 +2191,13 @@ private fun BookEditDialog(
                 }
             }
 
-            if (canUpload && !book.hasEbook) {
+            val offerAttachment = canUpload && !book.hasEbook
+            val offerSplit = canManage && book.hasEbook && book.hasAudiobook
+            if (offerAttachment || offerSplit || (canManage && pairable.isNotEmpty())) {
                 HorizontalDivider()
+                BookEditHeading(R.string.book_edit_formats)
+            }
+            if (offerAttachment) {
                 if (canAttachEbook) {
                     OutlinedButton(
                         enabled = !uploading && !busy,
@@ -2196,8 +2214,7 @@ private fun BookEditDialog(
                 }
             }
             if (canManage) {
-                if (book.hasEbook && book.hasAudiobook) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                if (offerSplit) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2236,7 +2253,6 @@ private fun BookEditDialog(
                         ) { Text(stringResource(R.string.books_split_formats)) }
                     }
                 } else if (pairable.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Text(stringResource(R.string.books_carrier_pair_label), style = MaterialTheme.typography.labelLarge)
                     Row(
                         Modifier.fillMaxWidth(),
@@ -2342,9 +2358,9 @@ private fun BookEditDialog(
                     Text(stringResource(R.string.books_edit_book), Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium)
                     if (canEdit && comparison == null) {
-                        TextButton(
+                        FilledTonalButton(
                             enabled = !busy && !uploading && retryMetadata == null && changes != null && changes.size() > 0,
-                            modifier = Modifier.testTag("books-edit-save"),
+                            modifier = Modifier.heightIn(min = WildStringSizes.touchTarget).testTag("books-edit-save"),
                             onClick = {
                                 if (snapshot != null && changes != null) runMetadata {
                                     finishSave(saveBookMetadata(snapshot, changes, ::readMetadata, ::patchMetadata))
@@ -2479,6 +2495,11 @@ private val bookMetadataFields = mapOf(
 )
 
 @Composable
+private fun BookEditHeading(label: Int, modifier: Modifier = Modifier) {
+    Text(stringResource(label), modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+}
+
+@Composable
 private fun BookMetadataEditor(
     cover: (@Composable () -> Unit)?,
     snapshot: BookMetadataSnapshot,
@@ -2511,7 +2532,8 @@ private fun BookMetadataEditor(
     }
 
     val showNarrator = audio || !original["narrators"].isNullOrBlank()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+        BookEditHeading(R.string.book_edit_basic)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             cover?.invoke()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2525,8 +2547,14 @@ private fun BookMetadataEditor(
             field("series_index", Modifier.weight(1f))
         }
         field("description")
-        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { selected = expanded }) {
-            Text(stringResource(R.string.books_more_fields))
+        HorizontalDivider(Modifier.padding(top = WildStringSpacing.related))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = WildStringSizes.touchTarget)
+                .semantics { selected = expanded }
+                .clickable(role = Role.Button) { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BookEditHeading(R.string.books_more_fields, Modifier.weight(1f))
             Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
         }
         if (expanded) {
@@ -2664,10 +2692,14 @@ internal fun BookChoicePill(
     }
 }
 
-private data class ReaderAnchor(val spine: Int, val block: Int, val offset: Int, val title: String)
-private data class ReaderJump(val previous: ReaderAnchor, val destination: String, val aligned: Boolean)
+private data class ReaderViewport(val index: Int, val pixels: Int, val width: Int)
+private data class ReaderAnchor(
+    val spine: Int, val block: Int, val offset: Int, val title: String, val viewport: ReaderViewport? = null,
+)
+private data class ReaderJump(val previous: ReaderAnchor, val destination: String, val aligned: Boolean, val recall: Boolean = false)
+private data class RecallRequest(val query: String, val before: ArchiveAnchor, val origin: ReaderAnchor)
 
-private enum class PanelMode { CONTENTS, NOTES, MARKS, ANNOTATIONS, SEARCH, RECAP }
+private enum class PanelMode { CONTENTS, NOTES, MARKS, ANNOTATIONS, SEARCH, RECAP, RECALL }
 
 @Composable
 private fun BookReading(
@@ -2676,7 +2708,7 @@ private fun BookReading(
     vm: MusicViewModel,
     book: BookSummary,
     images: ImageLoader,
-    initialSpine: Int?,
+    initialAnchor: ArchiveAnchor?,
     suppressSystemBars: Boolean = false,
     onExpandAudioPlayer: () -> Unit = {},
     onBack: () -> Unit,
@@ -2702,9 +2734,9 @@ private fun BookReading(
     }
     val scope = rememberCoroutineScope()
     var manifest by remember(book.id) { mutableStateOf<BookManifest?>(null) }
-    var spine by rememberSaveable(book.id, initialSpine) { mutableIntStateOf(initialSpine ?: 0) }
+    var spine by rememberSaveable(book.id) { mutableIntStateOf(initialAnchor?.spine ?: 0) }
     var recordOpening by remember(book.id) { mutableStateOf(false) }
-    var pendingInitialSpine by remember(book.id, initialSpine) { mutableStateOf(initialSpine) }
+    var pendingInitialAnchor by remember(book.id) { mutableStateOf(initialAnchor) }
     var reloadReader by remember(book.id) { mutableIntStateOf(0) }
     val recentChapters = remember(owner, book.id, manifest?.cacheKey, reloadReader) {
         android.util.LruCache<Int, BookChapterContent>(3)
@@ -2748,7 +2780,10 @@ private fun BookReading(
     var showPanel by remember(book.id) { mutableStateOf(false) }
     var pinPanel by rememberSaveable(book.id) { mutableStateOf(false) }
     var previousJump by remember(book.id) { mutableStateOf<ReaderJump?>(null) }
-    var offerAlignment by remember(book.id) { mutableStateOf(initialSpine == null) }
+    var recall by remember(book.id, owner, manifest?.cacheKey) { mutableStateOf<RecallRequest?>(null) }
+    val scrollList = rememberLazyListState()
+    var restoreViewport by remember(book.id) { mutableStateOf<ReaderViewport?>(null) }
+    var offerAlignment by remember(book.id) { mutableStateOf(initialAnchor == null) }
     var pendingAlignment by remember(book.id) { mutableStateOf<BookAlignment?>(null) }
     var panelMode by remember(book.id) { mutableStateOf(PanelMode.CONTENTS) }
     var notesLoading by remember(book.id, owner) { mutableStateOf(true) }
@@ -2843,8 +2878,9 @@ private fun BookReading(
 
     fun chapterTitle(index: Int) = manifest?.chapters?.getOrNull(index)?.title ?: book.title
 
-    fun moveTo(target: Int, block: Int = 0, offset: Int = 0) {
+    fun moveTo(target: Int, block: Int = 0, offset: Int = 0, viewport: ReaderViewport? = null) {
         clearSelection()
+        restoreViewport = if (paged) null else viewport
         pendingAlignment = null
         offerAlignment = false
         spine = target
@@ -2918,12 +2954,12 @@ private fun BookReading(
             if (progress.version > 0) {
                 paged = progress.mode == "paginated"
             }
-            val explicitTarget = pendingInitialSpine
+            val explicitTarget = pendingInitialAnchor
             if (explicitTarget != null) {
-                pendingInitialSpine = null
-                spine = explicitTarget
-                anchor = 0
-                charOffset = 0
+                pendingInitialAnchor = null
+                spine = explicitTarget.spine
+                anchor = explicitTarget.block
+                charOffset = explicitTarget.offset
                 recordOpening = true
             } else if (progress.version > 0) {
                 spine = progress.spine
@@ -2931,6 +2967,8 @@ private fun BookReading(
                 charOffset = progress.offset
             } else {
                 spine = data.readingOrder().firstOrNull() ?: 0
+                anchor = 0
+                charOffset = 0
                 recordOpening = true
             }
             manifest = data
@@ -3038,7 +3076,7 @@ private fun BookReading(
             blocks = content.blocks
             if (recordOpening && content.blocks.isNotEmpty()) {
                 recordOpening = false
-                savePosition(content.blocks.first().index)
+                savePosition(anchor, charOffset)
             }
         } catch (cause: CancellationException) {
             throw cause
@@ -3110,8 +3148,9 @@ private fun BookReading(
                     if (immersive) R.string.books_exit_fullscreen else R.string.books_fullscreen,
                 )
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val canPin = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
-                    val pinned = canPin && pinPanel
+                    val recalling = panelMode == PanelMode.RECALL
+                    val canPin = wideWorkspace()
+                    val pinned = canPin && (pinPanel || recalling)
                     val readingWidth = if (canPin) minOf(760.dp, maxWidth - pinnedPanelWidth) else 760.dp
                     val margin = typography.margin.dp
                     val audioBarOpen = book.hasAudiobook && showAudioBar
@@ -3184,7 +3223,7 @@ private fun BookReading(
 
                         val chapter = blocks
                         val back = previousJump
-                        if (back != null) {
+                        if (back != null && !back.recall) {
                             ReaderJumpNotice(
                                 message = stringResource(R.string.books_jump_destination, back.destination),
                                 action = stringResource(if (back.aligned) R.string.books_align_return else R.string.books_jump_return),
@@ -3304,8 +3343,7 @@ private fun BookReading(
                                             val atEnd = page == pages.lastIndex
                                             val piece = if (atEnd) pages[page].lastOrNull() else pages[page].firstOrNull()
                                             piece?.let {
-                                                val text = it.block.text
-                                                savePosition(it.block.index, if (atEnd) text.codePointCount(0, text.length) else it.offset, lastReadable && atEnd)
+                                                savePosition(it.block.index, if (atEnd) it.endOffset else it.offset, lastReadable && atEnd)
                                             }
                                         }
                                     }
@@ -3367,7 +3405,7 @@ private fun BookReading(
                                         }
                                     }
                                 } else {
-                                    val list = rememberLazyListState(initialFirstVisibleItemIndex = anchor.coerceIn(chapter.indices))
+                                    val list = scrollList
                                     fun textLayout(block: BookBlock) = measurer.measure(
                                         block.readerText(),
                                         typography.style(block, customFont = customFont),
@@ -3385,7 +3423,10 @@ private fun BookReading(
                                             val layout = textLayout(block)
                                             layout.getLineTop(layout.getLineForOffset(position)).toInt()
                                         } else 0
-                                        list.scrollToItem(index, top)
+                                        // Preserve a partial line when returning at the same width. Reflow uses the text anchor.
+                                        val viewport = restoreViewport?.takeIf { it.width == width }
+                                        list.scrollToItem(viewport?.index ?: index, viewport?.pixels ?: top)
+                                        restoreViewport = null
                                         snapshotFlow {
                                             if (list.isScrollInProgress) null
                                             else {
@@ -3515,6 +3556,25 @@ private fun BookReading(
                                         }
                                     }
                                 }
+                            }
+                        }
+                        back?.takeIf { it.recall }?.previous?.let { origin ->
+                            if (chapter.isNullOrEmpty()) Spacer(Modifier.weight(1f))
+                            FilledTonalButton(
+                                onClick = {
+                                    previousJump = null
+                                    showPanel = false
+                                    moveTo(origin.spine, origin.block, origin.offset, origin.viewport)
+                                },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    .padding(bottom = if (audioBarOpen && !immersive) 88.dp else WildStringSpacing.section)
+                                    .heightIn(min = WildStringSizes.touchTarget)
+                                    .testTag("book-recall-return"),
+                                shape = WildStringShapes.pill,
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(WildStringSpacing.related))
+                                Text(stringResource(R.string.book_recall_return))
                             }
                         }
                     }
@@ -3701,7 +3761,7 @@ private fun BookReading(
                                             .semantics { selected = showTools },
                                     ) {
                                         Icon(
-                                            Icons.Default.MoreHoriz,
+                                            Icons.Default.MoreVert,
                                             stringResource(R.string.books_tools),
                                             tint = if (showTools) MaterialTheme.colorScheme.primary else ink,
                                         )
@@ -3744,6 +3804,7 @@ private fun BookReading(
                 }
 
                 val panelTitle = when (panelMode) {
+                    PanelMode.RECALL -> stringResource(R.string.book_recall)
                     PanelMode.RECAP -> stringResource(R.string.book_ask_ai)
                     PanelMode.CONTENTS -> stringResource(R.string.books_contents)
                     PanelMode.NOTES -> stringResource(R.string.books_notes)
@@ -3756,9 +3817,10 @@ private fun BookReading(
                     showPanel, canPin || tabletCompanion, animateReaderUi, panelTitle,
                     close = { showPanel = false },
                     pinned = pinned,
-                    bottomSheet = panelMode == PanelMode.CONTENTS,
+                    bottomSheet = panelMode != PanelMode.RECAP,
+                    halfSheet = recalling,
                     companion = panelMode == PanelMode.RECAP,
-                    onPin = if (canPin) ({ pinPanel = !pinPanel }) else null,
+                    onPin = if (canPin && !recalling) ({ pinPanel = !pinPanel }) else null,
                 ) {
                     Column {
                         if (panelMode in listOf(PanelMode.NOTES, PanelMode.MARKS, PanelMode.ANNOTATIONS)) {
@@ -3771,6 +3833,13 @@ private fun BookReading(
                             }
                         }
                         when (panelMode) {
+                            PanelMode.RECALL -> recall?.let { request ->
+                                BookRecallContent(repository, book.id, request.query, request.before) { mention ->
+                                    previousJump = ReaderJump(request.origin, mention.chapterTitle, aligned = false, recall = true)
+                                    showPanel = false
+                                    moveTo(mention.spine, mention.block, mention.offset)
+                                }
+                            }
                             PanelMode.RECAP -> readingQuestion?.let { question ->
                                 key(question.book) {
                                     ReadingCompanion(vm, question, question.allows(spine, anchor, charOffset),
@@ -3949,6 +4018,7 @@ private fun BookReading(
                     }
                 }
 
+                val selectionBarWidth = maxWidth - WildStringSpacing.group * 2
                 val menu = selectionMenu
                 val selectedRange = if (menu == null) null else bookSelection(selectionState.selectedTexts)
                 val coordinates = readerCoordinates
@@ -3980,17 +4050,36 @@ private fun BookReading(
                         properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
                     ) {
                         Surface(
-                            Modifier.testTag("book-selection-toolbar"),
+                            Modifier.widthIn(max = selectionBarWidth).testTag("book-selection-toolbar"),
                             shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = {
                                     context.getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText(book.title, selectedRange.text))
                                     clearSelection()
                                 }) { Icon(Icons.Default.ContentCopy, stringResource(R.string.books_copy_selection)) }
+                                selectedRange.recallQuery()?.let { query ->
+                                    IconButton(
+                                        onClick = {
+                                            val viewport = if (paged) null else ReaderViewport(
+                                                scrollList.firstVisibleItemIndex, scrollList.firstVisibleItemScrollOffset,
+                                                scrollList.layoutInfo.viewportSize.width,
+                                            )
+                                            recall = RecallRequest(
+                                                query, ArchiveAnchor(spine, selectedRange.block, selectedRange.start),
+                                                ReaderAnchor(spine, anchor, charOffset, chapterTitle(spine), viewport),
+                                            )
+                                            clearSelection()
+                                            showTools = false
+                                            panelMode = PanelMode.RECALL
+                                            showPanel = true
+                                        },
+                                        modifier = Modifier.testTag("book-recall-selection"),
+                                    ) { Icon(Icons.Default.History, stringResource(R.string.book_recall)) }
+                                }
                                 AnnotationColors(chosen = null) { saveAnnotation(selectedRange, it) }
                                 if (hasAI) IconButton({ askReader(selectedRange) }, Modifier.testTag("book-ask-selection")) {
                                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
@@ -4252,7 +4341,9 @@ internal data class PagePiece(
     val offset: Int,
     val imageHeight: Int = 0,
     val startUtf: Int = 0,
-)
+) {
+    val endOffset: Int get() = offset + block.text.codePointCount(0, block.text.length)
+}
 
 internal fun computeBookImageHeight(
     columnWidthPx: Int,

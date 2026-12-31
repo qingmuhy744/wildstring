@@ -84,7 +84,7 @@ internal fun ReaderJumpNotice(
     }
 }
 
-internal val pinnedPanelWidth = 320.dp
+internal val pinnedPanelWidth = 360.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,6 +96,7 @@ internal fun BoxScope.BookReaderPanel(
     close: () -> Unit,
     pinned: Boolean = false,
     bottomSheet: Boolean = false,
+    halfSheet: Boolean = false,
     companion: Boolean = false,
     onPin: (() -> Unit)? = null,
     content: @Composable () -> Unit,
@@ -118,7 +119,9 @@ internal fun BoxScope.BookReaderPanel(
                 },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
-                Column(Modifier.fillMaxWidth().heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .78f).padding(horizontal = 16.dp)
+                val height = if (halfSheet) Modifier.fillMaxHeight(.5f)
+                    else Modifier.heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .78f)
+                Column(Modifier.fillMaxWidth().then(height).padding(horizontal = 16.dp)
                     .semantics { paneTitle = title }.testTag("book-reader-panel")) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

@@ -461,38 +461,48 @@ internal fun ConnectionScreen(
                     }
                 }
             }
-            if (routes.size > 1) {
-                Text(stringResource(R.string.ws_app_choose_saved_route), style = MaterialTheme.typography.bodySmall)
-                routes.forEach { route -> TextButton({ server = route.url; missingAddress = false; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
-            }
-            OutlinedTextField(server, { server = it; missingAddress = false; localHttp = false; onEdit() },
-                Modifier.fillMaxWidth().focusRequester(serverFocus).bringIntoViewRequester(serverBounds), isError = missingAddress,
-                supportingText = if (missingAddress) { { Text(stringResource(R.string.qr_server_required)) } } else null,
-                label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
-            OutlinedTextField(username, { username = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.account)) }, singleLine = true, enabled = !state.connecting)
-            OutlinedTextField(password, { password = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
-            Row(Modifier.fillMaxWidth().clickable(enabled = !state.connecting) { localHttp = !localHttp }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(localHttp, { localHttp = it }, enabled = !state.connecting)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.server_allow_http), fontSize = 13.sp)
-            }
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = { submit(false) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
-                if (state.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-                else Text(stringResource(R.string.connect_sign_in))
+            Surface(Modifier.fillMaxWidth().testTag("connection-routes"), color = MaterialTheme.colorScheme.surface,
+                shape = WildStringShapes.panel) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (routes.size > 1) {
+                        Text(stringResource(R.string.ws_app_choose_saved_route), style = MaterialTheme.typography.bodySmall)
+                        routes.forEach { route -> OutlinedButton({ server = route.url; missingAddress = false; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
+                    }
+                    OutlinedTextField(server, { server = it; missingAddress = false; localHttp = false; onEdit() },
+                        Modifier.fillMaxWidth().focusRequester(serverFocus).bringIntoViewRequester(serverBounds), isError = missingAddress,
+                        supportingText = if (missingAddress) { { Text(stringResource(R.string.qr_server_required)) } } else null,
+                        label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !state.connecting) { localHttp = !localHttp }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(localHttp, { localHttp = it }, enabled = !state.connecting)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.server_allow_http), fontSize = 13.sp)
+                    }
+                }
             }
             val supportsQr = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-            if (supportsQr) {
-                OutlinedButton({
-                    if (server.isBlank()) {
-                        missingAddress = true
-                        serverFocus.requestFocus()
-                        scope.launch { serverBounds.bringIntoView() }
-                    } else submit(true)
-                }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting) {
-                    Icon(Icons.Default.QrCode, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.qr_login))
+            Surface(Modifier.fillMaxWidth().testTag("connection-account"), color = MaterialTheme.colorScheme.surface,
+                shape = WildStringShapes.panel) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(username, { username = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.account)) }, singleLine = true, enabled = !state.connecting)
+                    OutlinedTextField(password, { password = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button(onClick = { submit(false) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
+                        if (state.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                        else Text(stringResource(R.string.connect_sign_in))
+                    }
+                    if (supportsQr) {
+                        OutlinedButton({
+                            if (server.isBlank()) {
+                                missingAddress = true
+                                serverFocus.requestFocus()
+                                scope.launch { serverBounds.bringIntoView() }
+                            } else submit(true)
+                        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting) {
+                            Icon(Icons.Default.QrCode, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.qr_login))
+                        }
+                    }
                 }
             }
             val connectionHint = when {
@@ -724,17 +734,25 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
         )
     val tabReselections = remember { MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     var focusSearch by remember { mutableStateOf(false) }
-    val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val wideWorkspace = wideWorkspace()
+    val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad || wideWorkspace
+    val showWorkbench = wideWorkspace && state.canUseWorkbench()
+    LaunchedEffect(showWorkbench, page) {
+        if (!showWorkbench) navigation.layers.remove(LibraryLayer.Workbench)
+    }
     val focusManager = LocalFocusManager.current
     fun selectTab(tab: String) {
-        if (tab == "assistant") {
+        val shortcut = navigation.screen == LibraryLayer.Assistant || navigation.screen == LibraryLayer.Workbench
+        if (tab == "assistant" || tab == "workbench") {
+            val next = if (tab == "assistant") LibraryLayer.Assistant else LibraryLayer.Workbench
+            if (next == navigation.screen) return
             vm.cancelCollectionPlayback()
             focusManager.clearFocus()
-            if (!assistantOpen) navigation.layers.add(LibraryLayer.Assistant)
+            if (shortcut) navigation.layers[navigation.layers.lastIndex] = next else navigation.layers.add(next)
             return
         }
         val current = vm.state.value.tab
-        if (navigation.screen == LibraryLayer.Assistant) {
+        if (shortcut) {
             navigation.pop()
             if (tab == current) return
         }
@@ -896,8 +914,21 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                 }, back = vm::back)
             }
         }
-        val contentScreen: @Composable (Boolean) -> Unit = { assistant ->
-            val readingBook = !assistant && state.tab == "books" && state.readingBook
+        val searchEditor: @Composable (MusicState, Modifier) -> Unit = { current, modifier ->
+            val requester = remember { FocusRequester() }
+            LaunchedEffect(focusSearch) {
+                if (focusSearch) {
+                    requester.requestFocus()
+                    focusSearch = false
+                }
+            }
+            CatalogSearch(current.query, modifier = modifier.focusRequester(requester),
+                horizontalPadding = if (rail) 0.dp else 16.dp, search = vm::search)
+        }
+        val contentScreen: @Composable (LibraryLayer.Screen) -> Unit = { screen ->
+            val assistant = screen == LibraryLayer.Assistant
+            val workbench = screen == LibraryLayer.Workbench
+            val readingBook = screen == LibraryLayer.Browser && state.tab == "books" && state.readingBook
             Box(
                 Modifier.fillMaxSize().then(
                     if (readingBook) Modifier
@@ -950,11 +981,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                         }
                     },
                 ) { padding ->
-                    Row(Modifier.fillMaxSize().padding(padding)) {
+                    // The keyboard covers the mini-player. Only subtract the remaining inset from the workbench.
+                    val inputInsets = if (workbench) Modifier.consumeWindowInsets(padding).imePadding() else Modifier
+                    Row(Modifier.fillMaxSize().padding(padding).then(inputInsets)) {
                         if (rail && !readingBook) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
                             Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(top = 20.dp, bottom = 16.dp).size(36.dp), tint = Color.Unspecified)
-                                RailItems(if (assistant) "assistant" else state.tab, ::selectTab)
+                                RailItems(if (assistant || workbench) "" else state.tab, ::selectTab)
                                 Spacer(Modifier.height(WildStringSpacing.group))
                                 Spacer(Modifier.weight(1f))
                                 Column(
@@ -962,6 +995,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
+                                    if (showWorkbench) NavigationRailItem(
+                                        selected = workbench, onClick = { selectTab("workbench") },
+                                        modifier = Modifier.testTag("nav-workbench"),
+                                        icon = { Icon(Icons.AutoMirrored.Filled.FactCheck, null) },
+                                        label = { Text(stringResource(R.string.nav_workbench), maxLines = 1) },
+                                    )
                                     if (hasAI) IconToggleButton(
                                         checked = assistant, onCheckedChange = { selectTab("assistant") },
                                         modifier = Modifier.testTag("nav-assistant"),
@@ -974,7 +1013,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                         }
                                     }
                                     ProfileButton(vm) {
-                                        if (assistant) navigation.pop()
+                                        if (assistant || workbench) navigation.pop()
                                         vm.openPersonalPage()
                                     }
                                     IconButton(::openSettings, Modifier.testTag("rail-settings")) {
@@ -984,7 +1023,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                             }
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
-                            if (assistant) {
+                            if (workbench) {
+                                if (showWorkbench) PadWorkbench(vm)
+                            } else if (assistant) {
                                 MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
                                     onNotifications = if (rail) null else ({ feature = "notifications" }),
                                     onSettings = if (rail) null else ::openSettings,
@@ -1004,6 +1045,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                             unread = unread,
                                             notifications = if (rail) null else ({ feature = "notifications" }),
                                             openSearch = findMusic.takeIf { state.isMusicRoot },
+                                            homeSearch = if (rail && state.tab == "search" && state.collection == null && state.kind != "recent") {
+                                                { searchEditor(state, Modifier.weight(2f)) }
+                                            } else null,
                                             assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
                                             personal = if (!rail && state.tab != "profile") vm::openPersonalPage else null,
                                             showSettings = !rail,
@@ -1116,19 +1160,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                             return@BrowseShell
                                         }
                                         // Keep the editor outside query-keyed pages and discover/result branches.
-                                        if (state.tab == "search" && state.collection == null && state.kind != "recent") {
-                                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                                val requester = remember { FocusRequester() }
-                                                LaunchedEffect(focusSearch) {
-                                                    if (focusSearch) {
-                                                        requester.requestFocus()
-                                                        focusSearch = false
-                                                    }
-                                                }
-                                                CatalogSearch(state.query, modifier = Modifier.focusRequester(requester)
-                                                    .then(if (rail) Modifier.widthIn(max = 1040.dp) else Modifier),
-                                                    horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
-                                            }
+                                        if (!rail && state.tab == "search" && state.collection == null && state.kind != "recent") {
+                                            searchEditor(state, Modifier)
                                         }
                                         // Keep the role strip out of the query-keyed grid and its variable alphabet gutter.
                                         if (state.kind == "artists" && state.collection == null && !state.catalogAccessDenied) {
@@ -1291,8 +1324,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                 CompositionLocalProvider(LocalWaveformMotion provides (baseVisible && motionAllowed)) {
                     LibraryScreenDisplay(navigation, motionAllowed, vm::back,
                         settings = settingsScreen,
-                        assistant = { contentScreen(true) },
-                        browser = { contentScreen(false) },
+                        assistant = { contentScreen(LibraryLayer.Assistant) },
+                        workbench = { contentScreen(LibraryLayer.Workbench) },
+                        browser = { contentScreen(LibraryLayer.Browser) },
                         assistantOnRail = rail,
                     )
                 }
@@ -2293,7 +2327,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     val dismissArtwork = remember { { artworkPreview = false } }
     val thresholdTick = { feedback(TactileKind.Tap) }
     Box(playerModifier) {
-        ArtworkBackdrop(vm, track)
+        ArtworkBackdrop(vm, track, lyrics = lyrics || wide)
         Column(Modifier.testTag(if (wide) "player-tablet" else if (landscape) "player-landscape" else "player-phone")
             .fillMaxSize().safeDrawingPadding().padding(horizontal = if (wide) 24.dp else 20.dp)) {
             val header: @Composable () -> Unit = {
@@ -2322,7 +2356,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     PlayerMoreButton(onAdd)
                 }
             }
-            if (!wide) header()
+            header()
             val openQueueOnSwipeUp = { if (!queue) onQueue() }
             if (landscape) Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag("player-visual-stage")
@@ -2354,7 +2388,6 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         Modifier.weight(1f).fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        header()
                         Column(
                             Modifier.weight(1f).widthIn(max = PlayerColumnMaxWidth).fillMaxWidth(),
                             verticalArrangement = Arrangement.Center,
@@ -2497,9 +2530,9 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.current_song_info), onClick = onInfo)
         // Reserve two lines even for a short title so adjacent tracks share a cover and seek position.
         val titleHeight = if (compact) 48.dp else with(LocalDensity.current) { 64.sp.toDp() }
-        Row(Modifier.fillMaxWidth().heightIn(min = titleHeight), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = titleHeight), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f).heightIn(min = 48.dp).then(titleAction).padding(end = 8.dp),
-                contentAlignment = Alignment.CenterStart) {
+                contentAlignment = Alignment.BottomStart) {
                 Text(track.title, fontSize = if (compact) 20.sp else 23.sp, lineHeight = if (compact) 24.sp else 28.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.playerElement("title"))
@@ -2517,7 +2550,7 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                             Modifier.testTag("player-artists").heightIn(min = 48.dp)
                                 .clickable(enabled = artists.isNotEmpty(), role = Role.Button) {
                                     if (artists.size == 1) onArtist(artists.single()) else choosing = true
-                                },
+                                }.padding(bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(if (artists.isEmpty()) stringResource(R.string.unknown_artist) else artists.joinToString(" / "),
@@ -2531,13 +2564,13 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                             }
                         }
                     }
-                    Text(" · ", color = Muted, fontSize = 13.sp, maxLines = 1)
+                    Text(" · ", Modifier.padding(bottom = 12.dp), color = Muted, fontSize = 13.sp, maxLines = 1)
                     Row(
                         modifier = Modifier
                             .clip(WildStringShapes.inlineLink)
                             .heightIn(min = 48.dp)
                             .clickable(role = Role.Button) { onAlbum() }
-                            .testTag("player-album"),
+                            .testTag("player-album").padding(bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(track.album ?: stringResource(R.string.unknown_album), color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2576,7 +2609,7 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                     Modifier.testTag("playback-quality-button")
                         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.settings_quality),
                             onClick = tactile { qualityDialog = true })
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(bottom = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(state.playbackQuality, color = Muted, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1,
@@ -2711,7 +2744,7 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                     if (!motionAllowed) {
                         playPauseIcon(effectivePlaying)
                     } else {
-                        Crossfade(effectivePlaying, animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(), label = "play-pause", content = playPauseIcon)
+                        Crossfade(effectivePlaying, animationSpec = WildStringMotion.transport, label = "play-pause", content = playPauseIcon)
                     }
                 }
             }

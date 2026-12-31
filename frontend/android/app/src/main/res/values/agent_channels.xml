@@ -1,0 +1,35 @@
+<resources>
+    <string name="archive_open_page">Open this page</string>
+    <string name="archive_play_track">Play song</string>
+    <string name="archive_play_episode">Play episode</string>
+    <string name="archive_play_at">Play from %1$s</string>
+    <string name="push_channels">External push channels</string>
+    <string name="agent_ws_no_targets">No channels yet. In-app notifications are still available.</string>
+    <string name="push_pending">Pending verification</string>
+    <string name="push_enabled">Enabled</string>
+    <string name="push_disabled">Disabled</string>
+    <string name="push_test_sent">Test submitted. Check delivery history for the result.</string>
+    <string name="push_verify">Send code</string>
+    <string name="push_test">Test</string>
+    <string name="push_more">More actions for %1$s</string>
+    <string name="push_refresh_history">Refresh delivery history</string>
+    <string name="push_no_deliveries">No external deliveries yet.</string>
+    <string name="push_unknown_retry">Check the destination first. Retrying may deliver the same message twice.</string>
+    <string name="push_sent">Delivered</string>
+    <string name="push_add_channel">Add push channel</string>
+    <string name="push_server">Server URL</string>
+    <string name="push_key">Device key or topic</string>
+    <string name="push_aes">AES key (optional)</string>
+    <string name="push_url">Webhook URL</string>
+    <string name="push_secret">HMAC secret (optional)</string>
+    <string name="push_bearer">Bearer token (optional)</string>
+    <string name="push_zhi_hint">Enter a key to enable AES-256-GCM zero-knowledge encryption. Zhi needs no verification code.</string>
+    <string name="push_direct">Direct connection</string>
+    <string name="push_subscriptions">Notification subscriptions</string>
+    <string name="push_outbound">Enable external notifications</string>
+    <string name="push_minimum">Minimum severity</string>
+    <string name="push_save_subscription">Save subscriptions</string>
+    <string name="push_quiet">Quiet hours</string>
+    <string name="push_quiet_error">Enter a time zone and both times in HH:mm format, or leave both times blank.</string>
+    <string name="push_save_quiet">Save quiet hours</string>
+</resources>

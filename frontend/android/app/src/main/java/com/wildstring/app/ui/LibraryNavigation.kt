@@ -47,6 +47,7 @@ internal sealed interface LibraryLayer : NavKey {
     sealed interface Screen : LibraryLayer
     object Browser : Screen
     object Assistant : Screen
+    object Workbench : Screen
     data class Settings(val section: SettingsSection? = null) : Screen
     class Player(val feature: String? = null) : LibraryLayer
     class BookPlayer(chapters: Boolean) : LibraryLayer {

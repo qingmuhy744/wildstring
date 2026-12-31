@@ -19,6 +19,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.ui.ArchiveAnchor
+import com.wildstring.app.ui.openArchiveHit
 import com.wildstring.app.ui.ModelPackState
 import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.NoteIndex
@@ -121,6 +123,134 @@ class BookReaderSelectionTest {
                 androidx.test.espresso.Espresso.pressBack()
                 compose.waitUntil(10_000) { vm.state.value.kind == "discover" && resume.isDisplayed() }
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } }
+        }
+    }
+
+    @Test fun recallUsesSelectionAndReturnsToOriginalPosition() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val locations = LinkedBlockingQueue<ArchiveAnchor>()
+        val queries = LinkedBlockingQueue<String>()
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        val origin = ArchiveAnchor(3, 1, 5)
+        MockWebServer().use { server ->
+            // The archive can resolve an authorized book outside the displayed shelf.
+            val library = fixture(withProgress = true, shelf = """{"items":[],"total":0}""")
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val url = checkNotNull(request.requestUrl)
+                    val path = url.encodedPath
+                    fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                    return when {
+                        path.endsWith("/river/reading-progress") && request.method == "PUT" -> {
+                            val saved = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                            locations.add(ArchiveAnchor(saved["spine_index"].asInt, saved["block_index"].asInt, saved["char_offset"].asInt))
+                            json(saved.toString())
+                        }
+                        path.endsWith("/river/ebook/chapters/3") -> json("""{"title":"第一章 旧桥","blocks":[
+                            {"block_index":0,"tag":"h1","text":"第一章 旧桥"},
+                            {"block_index":1,"tag":"p","text":"They crossed the River again."},
+                            {"block_index":2,"tag":"p","text":"$line"},
+                            {"block_index":3,"tag":"p","text":"${next.repeat(80)}"}]}""")
+                        path.endsWith("/river/ebook/recall") -> {
+                            queries.add(url.encodedQuery!!)
+                            if (url.queryParameter("q") == "light") {
+                                json("""{"query":"light","total_before":0,"first_mention":null,"recent_mentions":[]}""")
+                            } else {
+                                json("""{"query":"River","total_before":5,
+                                    "first_mention":{"spine_index":0,"chapter_title":"序章 · ${"离开故乡的那一天".repeat(9)}",
+                                    "block_index":0,"char_offset":11,"match_length":5,"excerpt":"Before the river"},
+                                    "recent_mentions":[{"spine_index":3,"chapter_title":"第一章 旧桥",
+                                    "block_index":1,"char_offset":17,"match_length":5,"excerpt":"They crossed the River again. ${next.repeat(16)}"}]}""")
+                            }
+                        }
+                        else -> library.dispatch(request)
+                    }
+                }
+            }
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
+                compose.runOnIdle {
+                    vm.openArchiveHit(JsonObject().apply {
+                        addProperty("kind", "ebook")
+                        addProperty("book_id", "river")
+                        addProperty("spine_index", origin.spine)
+                        addProperty("block_index", origin.block)
+                        addProperty("char_offset", origin.offset)
+                    })
+                }
+                compose.waitUntil(15_000) { body.isDisplayed() }
+                assertEquals(origin, locations.poll(5, TimeUnit.SECONDS))
+                val originalTop = body.fetchSemanticsNode().boundsInRoot.top
+                val recall = compose.onNodeWithTag("book-recall-selection")
+                selectWord()
+                recall.assertIsDisplayed()
+                auditShot("reader-recall-selection", settle = true)
+                recall.performClick()
+                val panel = compose.onNodeWithTag("book-reader-panel")
+                val stage = compose.onNodeWithTag("book-reader-stage")
+                val first = compose.onNodeWithTag("book-recall-first")
+                compose.waitUntil(10_000) { first.isDisplayed() }
+                assertEquals("q=River&spine_index=3&block_index=2&char_offset=0", queries.poll(5, TimeUnit.SECONDS))
+                compose.onNodeWithText(uiString(R.string.book_recall_first)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.book_recall_recent)).assertExists()
+                val config = compose.activity.resources.configuration
+                val bounds = panel.getBoundsInRoot()
+                if (config.screenWidthDp >= 840) {
+                    assertTrue(stage.getBoundsInRoot().right <= bounds.left)
+                    val width = bounds.right - bounds.left
+                    assertTrue(width >= 336.dp && width <= 420.dp)
+                } else {
+                    val height = (bounds.bottom - bounds.top).value
+                    assertTrue("Panel height $height", height / config.screenHeightDp in 0.35f..0.6f)
+                }
+                auditShot("reader-recall", settle = true)
+                first.performClick()
+                val back = compose.onNodeWithTag("book-recall-return")
+                compose.waitUntil(10_000) { !panel.isDisplayed() && compose.onNodeWithText("Before the river").isDisplayed() }
+                assertEquals(ArchiveAnchor(0, 0, 11), locations.poll(5, TimeUnit.SECONDS))
+                auditShot("reader-recall-jump", settle = true)
+                back.performClick()
+                compose.waitUntil(10_000) { body.isDisplayed() && !back.isDisplayed() }
+                assertEquals(origin, locations.poll(5, TimeUnit.SECONDS))
+                assertEquals(originalTop, body.fetchSemanticsNode().boundsInRoot.top, 1f)
+                auditShot("reader-recall-return", settle = true)
+
+                selectWord()
+                recall.performClick()
+                val recent = compose.onNodeWithTag("book-recall-recent-0")
+                compose.waitUntil(10_000) { recent.isDisplayed() || first.isDisplayed() }
+                recent.performScrollTo().performClick()
+                assertEquals(ArchiveAnchor(3, 1, 17), locations.poll(5, TimeUnit.SECONDS))
+                back.performClick()
+                assertEquals(origin, locations.poll(5, TimeUnit.SECONDS))
+                val word = body.layout().getBoundingBox(8).center
+                body.performTouchInput { longClick(word) }
+                compose.waitUntil(5_000) { recall.isDisplayed() }
+                recall.performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.book_recall_empty)).isDisplayed() }
+                assertEquals("q=light&spine_index=3&block_index=2&char_offset=6", queries.last())
+                first.assertDoesNotExist()
+                recent.assertDoesNotExist()
+                auditShot("reader-recall-empty", settle = true)
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5_000) { !panel.isDisplayed() }
+                // Interrupt the next requests before inspecting their results. Closing never changes the reading anchor.
+                repeat(3) {
+                    selectWord()
+                    recall.performClick()
+                    compose.waitUntil(5_000) { panel.isDisplayed() }
+                    compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+                    compose.waitUntil(5_000) { !panel.isDisplayed() }
+                }
+                back.assertDoesNotExist()
+                body.assertIsDisplayed()
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+            }
         }
     }
 

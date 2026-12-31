@@ -463,6 +463,41 @@ class RecommendationExperienceTest {
         }
     }
 
+    @Test fun aiDiscoveryRetainsThePromptAndSelectedSongs() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                open(uiString(R.string.home_find_music))
+                val prompt = "选一首最近没听过的歌"
+                val panel = compose.onNodeWithTag("ai-discovery")
+                compose.onNodeWithTag("ai-discovery-prompt").performTextReplacement(prompt)
+                compose.onNodeWithText(uiString(R.string.rec_panel_ai_generate_candidates)).performScrollTo().performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-discovery-result").fetchSemanticsNodes().isNotEmpty() }
+                val request = JsonParser.parseString(fixture.requests.single { it.first.startsWith("POST /api/v1/ai/discover?") }.second).asJsonObject
+                assertEquals(prompt, request.text("prompt"))
+                assertEquals("local", request.text("connection_id"))
+                val row = hasText("真实本库歌曲") and isToggleable() and hasAnyAncestor(hasTestTag("ai-discovery"))
+                panel.performScrollToNode(row)
+                compose.onNode(row).assertIsOn().performClick().assertIsOff()
+                val preview = hasText(uiString(R.string.rec_panel_preview_candidates))
+                panel.performScrollToNode(preview)
+                compose.onNode(preview).assertIsNotEnabled()
+                compose.onNodeWithText(uiString(R.string.rec_panel_confirm_save_playlist)).assertIsNotEnabled()
+                panel.performScrollToNode(row)
+                compose.onNode(row).performClick().assertIsOn()
+                panel.performScrollToNode(preview)
+                compose.onNode(preview).assertIsEnabled()
+                panel.performScrollToIndex(0)
+                compose.onNodeWithTag("ai-discovery-prompt").assertTextContains(prompt)
+                auditShot("ai-discovery", settle = true)
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system") }
+                cleanup(vm)
+            }
+        }
+    }
     @Test fun dailyPreferencesShareConnectionsAndRankingsOnlyExposePlayableAggregate() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {

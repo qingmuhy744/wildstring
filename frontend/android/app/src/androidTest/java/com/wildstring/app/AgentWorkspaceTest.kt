@@ -50,6 +50,13 @@ class AgentWorkspaceTest {
         @Volatile var history = "[]"
         @Volatile var rejectHistoryDelete = false
         @Volatile var rejectMessage = false
+        @Volatile var archiveHits: String? = null
+        @Volatile var deliveries = "[]"
+        private val targets = linkedMapOf<String, JsonObject>()
+        private var preferences = JsonParser.parseString("""
+            {"outbound_enabled":false,"telegram_enabled":true,"event_types":["draft.pending"],"min_severity":"info",
+             "quiet_start":null,"quiet_end":null,"timezone":"Asia/Shanghai"}
+        """).asJsonObject
         @Volatile var memoryContent = ""
         var memoryVersion = 1
         @Volatile var searchEnabled = false
@@ -86,6 +93,35 @@ class AgentWorkspaceTest {
                         searchEnabled = body.flag("search_enabled")
                     }
                     return@synchronized json("""{"enabled":$aiEnabled,"daily_limit":10,"timezone":"Asia/Shanghai","used_today":${10-remaining},"remaining":$remaining,"background_allowed":false,"search_available":$aiEnabled,"search_enabled":$searchEnabled}""")
+                }
+                if (path == "/api/v1/agent/notification-preferences") {
+                    if (request.method == "PUT") preferences = body
+                    return@synchronized json(preferences.toString())
+                }
+                if (path == "/api/v1/agent/deliveries") return@synchronized json("""{"items":$deliveries}""")
+                if (path == "/api/v1/agent/deliveries/d1/retry") {
+                    deliveries = "[]"
+                    return@synchronized json("{}")
+                }
+                if (path == "/api/v1/agent/notification-targets") {
+                    if (request.method == "POST") {
+                        val kind = body.text("kind")
+                        targets[kind] = jsonBody("id" to kind, "kind" to kind, "name" to body.text("name"),
+                            "verified" to false, "enabled" to true, "version" to 4,
+                            "secret" to "hidden-server-secret", "webhook_url" to "https://hidden.example.test")
+                        return@synchronized json(targets.getValue(kind).toString())
+                    }
+                    return@synchronized json("""{"items":${targets.values},"total":${targets.size}}""")
+                }
+                if (path.startsWith("/api/v1/agent/notification-targets/")) {
+                    val id = path.substringAfter("/notification-targets/").substringBefore('/')
+                    val target = targets.getValue(id)
+                    when {
+                        path.endsWith("/verify") -> target.addProperty("verified", true)
+                        request.method == "DELETE" -> targets.remove(id)
+                        request.method == "PATCH" -> target.addProperty("enabled", body.flag("enabled"))
+                    }
+                    return@synchronized json("{}")
                 }
                 if (path == "/api/v1/agent/assistant-preferences") return@synchronized json("""{"retention_days":30,"context_summary":true,"long_term_memory":true}""")
                 if (path == "/api/v1/agent/memories" || path == "/api/v1/agent/memories/memory-one") {
@@ -130,6 +166,9 @@ class AgentWorkspaceTest {
                 if (path == "/api/v1/agent/conversations" && request.method == "POST") return@synchronized json("""{"id":"conversation-one","title":"新对话","messages":[],"runs":[]}""")
                 if (rejectMessage && (path.endsWith("/conversation-one/messages") || path.endsWith("/conversation-one"))) {
                     return@synchronized json("{}").setResponseCode(503)
+                }
+                if (path.endsWith("/conversation-one/messages") && archiveHits != null) {
+                    return@synchronized json("""{"id":"conversation-one","messages":[{"id":"reply","role":"assistant","content":"匹配到以下内容。","archive_hits":$archiveHits}],"runs":[]}""")
                 }
                 if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":${body.get("content")}},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
                 if (path == "/api/v1/agent/drafts") return@synchronized json("""{"items":[${draft()}],"total":1,"limit":100,"offset":0}""")
@@ -315,6 +354,15 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("agent-memory-delete-confirm").performClick()
             compose.waitUntil(15_000) { fixture.memoryContent.isEmpty() }
             assertTrue(fixture.requests.any { it.first == "PATCH /api/v1/agent/memories/memory-one" && it.second.number("version") >= 2 })
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("agent-memory-delete-confirm").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("agent-research").performScrollToNode(hasTestTag("agent-retention-days"))
+            val days = compose.onNodeWithTag("agent-retention-days")
+            days.assertTextContains("30").performTextReplacement("366")
+            compose.onNodeWithTag("agent-retention-save").assertIsNotEnabled()
+            days.performTextReplacement("14")
+            compose.onNodeWithTag("agent-retention-save").performScrollTo().assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { fixture.requests.any { it.first == "PUT /api/v1/agent/assistant-preferences" } }
+            assertEquals(jsonBody("retention_days" to 14), fixture.requests.single { it.first == "PUT /api/v1/agent/assistant-preferences" }.second)
         } catch (error: Throwable) {
             println("Research fixture requests: ${fixture.requests.map { it.first }}")
             println("Research original failure: ${error.stackTraceToString()}")
@@ -1013,6 +1061,222 @@ class AgentWorkspaceTest {
             compose.waitUntil(15_000) { fixture.status == "reverted" }
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_draft_status_reverted)).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/revert") && it.second.number("version") == 1L })
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
+    }
+
+    @Test fun assistantArchiveCardsPlayOnlyAccessibleTracks() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.archiveHits = """[
+                {"kind":"podcast","podcast_id":"p","podcast_title":"在路上","episode_id":"e","episode_title":"冬天","speaker":"林岸","start_sec":65.25,"snippet":"城郊、车站和雪。"},
+                {"kind":"audiobook","book_id":"b","book_title":"雪夜","chapter_index":1,"chapter_title":"归途","start_sec":75,"snippet":"暮色渐深。"},
+                {"kind":"note","format":"pdf","book_id":"b","book_title":"漠河","page":9,"snippet":"第九页的笔记。"},
+                {"kind":"podcast","podcast_id":"p","podcast_title":"在路上","episode_id":"other","episode_title":"初雪","snippet":"冬日来信。"},
+                {"kind":"lyrics","track_id":"denied","title":"暂不可用","artist":"林岸","album_id":"a","snippet":"旧记录。"},
+                {"kind":"lyrics","track_id":"song-a","title":"合成歌曲甲","artist":"合成艺人","album_id":"a","start_ms":3750,"snippet":"匹配到一条歌词。"}
+            ]"""
+            connect(vm, fixture)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            compose.runOnIdle { vm.settings.appearance(theme) }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("agent-chat-input").performTextReplacement("回顾冬天")
+            compose.onNodeWithTag("agent-chat-send").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("archive-open-podcast-0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("在路上 · 冬天 · 林岸").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("archive-open-podcast-0").assertTextContains(uiString(R.string.archive_play_at, "01:05"))
+            compose.onNodeWithTag("archive-open-audiobook-1").assertTextContains(uiString(R.string.archive_play_at, "01:15"))
+            compose.onNodeWithTag("archive-open-note-2").assertTextContains(uiString(R.string.archive_open_page))
+            compose.onNodeWithTag("archive-open-podcast-3").assertTextContains(uiString(R.string.archive_play_episode))
+            auditShot("assistant-archive", settle = true)
+            val queue = vm.state.value.queue
+            compose.onNodeWithTag("archive-open-lyrics-4").performScrollTo().performClick()
+            compose.waitUntil(10_000) { vm.state.value.mutationMessage == uiString(R.string.archive_access_denied) }
+            assertTrue(fixture.requests.any { it.first == "GET /api/v1/tracks/denied" })
+            assertEquals(queue, vm.state.value.queue)
+            compose.onNodeWithTag("archive-open-lyrics-5").performScrollTo().performClick()
+            compose.waitUntil(15_000) {
+                compose.runOnIdle {
+                    vm.state.value.current?.id == "song-a" &&
+                        vm.controller?.let { it.isPlaying && it.currentPosition in 3750..5999 } == true
+                }
+            }
+            assertTrue(fixture.requests.any { it.first == "GET /api/v1/tracks/song-a" })
+            assertFalse(fixture.requests.any { it.first.contains("denied/stream") })
+        } finally {
+            compose.runOnIdle {
+                vm.controller?.pause()
+                vm.controller?.clearMediaItems()
+                vm.settings.appearance("system")
+                vm.repository.session.invalidate()
+            }
+        } }
+    }
+
+    private fun openChannels(vm: MusicViewModel, fixture: Fixture) {
+        connect(vm, fixture)
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        compose.runOnIdle { vm.settings.appearance(theme) }
+        openPreferences()
+        compose.onNodeWithText(uiString(R.string.settings_notifications)).performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_no_targets)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun channelControl(tag: String): SemanticsNodeInteraction {
+        compose.onNodeWithTag("agent-channels").performScrollToNode(hasTestTag(tag))
+        return compose.onNodeWithTag(tag).performScrollTo()
+    }
+
+    @Test fun notificationTargetsProtectCredentialsAndVerifyTelegram() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            openChannels(vm, fixture)
+            assertFalse(fixture.requests.any { it.first.endsWith("/telegram-targets") })
+            auditShot("channels-empty", settle = true)
+            val base = "/api/v1/agent/notification-targets"
+            fun input(field: String, value: String) {
+                compose.onNodeWithTag("channel-$field").performScrollTo()
+                    .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)).performTextReplacement(value)
+            }
+            fun awaitReady(tag: String) {
+                compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            }
+            fun create(kind: String): JsonObject {
+                compose.onNodeWithTag("channel-create").assertIsEnabled().performClick()
+                awaitReady("channel-test-$kind")
+                return fixture.requests.single { it.first == "POST $base" && it.second.text("kind") == kind }.second
+            }
+            compose.onNodeWithTag("channel-add").performClick()
+            compose.onNodeWithTag("channel-server_url").assertTextContains("https://push.qingmuhy.com")
+            compose.onNodeWithTag("channel-create").assertIsNotEnabled()
+            auditShot("channel-zhi", settle = true)
+            compose.onNodeWithTag("channel-name").performTextReplacement("随身听")
+            input("target_key", "synthetic-topic")
+            input("aes_key", "synthetic-encryption")
+            val zhi = create("zhi")
+            assertTrue(zhi.flag("enabled"))
+            assertEquals("随身听", zhi.text("name"))
+            compose.onNodeWithText("吱 Zhi · ${uiString(R.string.push_enabled)}").assertExists()
+            assertEquals("synthetic-topic", zhi.text("target_key"))
+            assertEquals("synthetic-encryption", zhi.text("aes_key"))
+            compose.onNodeWithTag("channel-test-zhi").performClick()
+            compose.waitUntil(10_000) { fixture.requests.any { it.first == "POST $base/zhi/test" } }
+            awaitReady("channel-add")
+            compose.onNodeWithTag("channel-add").performClick()
+            input("target_key", "never-forward-this-key")
+            compose.onNodeWithTag("channel-kind-webhook").performScrollTo().performClick()
+            compose.onNodeWithTag("channel-name").performTextReplacement("家庭服务器")
+            val url = "https://example.test/" + "path".repeat(500)
+            input("webhook_url", url)
+            input("secret", "synthetic-signature")
+            input("bearer_token", "synthetic-bearer")
+            compose.onNodeWithTag("channel-direct").performScrollTo().performClick()
+            compose.onNodeWithTag("channel-create").assertIsDisplayed()
+            auditShot("channel-webhook", settle = true)
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val originalFlags = automation.serviceInfo.flags
+            try {
+                automation.serviceInfo = automation.serviceInfo.apply {
+                    flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                }
+                val keyboard = automation.windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                if (keyboard != null) {
+                    val bounds = android.graphics.Rect().also(keyboard::getBoundsInScreen)
+                    val save = compose.onNodeWithTag("channel-create").fetchSemanticsNode()
+                    assertTrue("Save action must stay above the keyboard", save.positionOnScreen.y + save.boundsInRoot.height <= bounds.top)
+                }
+            } finally { automation.serviceInfo = automation.serviceInfo.apply { flags = originalFlags } }
+            val webhook = create("webhook")
+            assertFalse(webhook.has("target_key"))
+            assertEquals(url, webhook.text("webhook_url"))
+            assertEquals("direct", webhook.text("proxy_mode"))
+            compose.onNodeWithText("Webhook · ${uiString(R.string.push_enabled)}").assertExists()
+            compose.onNodeWithTag("channel-test-webhook").performClick()
+            compose.waitUntil(10_000) { fixture.requests.any { it.first == "POST $base/webhook/test" } }
+            assertFalse(fixture.requests.any { it.first.endsWith("/verify-send") })
+            awaitReady("channel-add")
+            compose.onNodeWithTag("channel-add").performClick()
+            compose.onNodeWithTag("channel-kind-telegram").performScrollTo().performClick()
+            compose.onNodeWithTag("channel-name").performTextReplacement("私人消息")
+            input("bot_token", "synthetic-bot")
+            input("chat_id", "-1234")
+            input("topic_id", "9")
+            assertEquals(9L, create("telegram").number("topic_id"))
+            compose.onNodeWithText(uiString(R.string.push_pending), substring = true).assertExists()
+            compose.onNodeWithTag("channel-test-telegram").performScrollTo().performClick()
+            awaitReady("channel-code")
+            compose.onNodeWithTag("channel-code").performTextReplacement("584218")
+            compose.onNodeWithText(uiString(R.string.agent_ws_verify_and_enable)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("channel-code").fetchSemanticsNodes().isEmpty() }
+            assertTrue(fixture.requests.any { it.first == "POST $base/telegram/verify-send" })
+            assertEquals("584218", fixture.requests.single { it.first == "POST $base/telegram/verify" }.second.text("code"))
+            awaitReady("channel-more-zhi")
+            compose.onNodeWithText("Telegram · ${uiString(R.string.push_enabled)}").assertExists()
+            compose.onNodeWithTag("channel-more-zhi").performClick()
+            compose.onNodeWithText(uiString(R.string.agent_ws_disable)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.push_disabled), substring = true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(jsonBody("enabled" to false, "version" to 4), fixture.requests.single { it.first == "PATCH $base/zhi" }.second)
+            for (secret in listOf("hidden-server-secret", "hidden.example", "synthetic-", "never-forward-this-key")) {
+                compose.onNodeWithText(secret, substring = true).assertDoesNotExist()
+            }
+            auditShot("channels-configured", settle = true)
+            compose.onNodeWithTag("channel-more-webhook").performClick()
+            compose.onNodeWithText(uiString(R.string.delete)).performClick()
+            compose.onNodeWithTag("channel-delete-confirm").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("channel-test-webhook").fetchSemanticsNodes().isEmpty() }
+            assertTrue(fixture.requests.any { it.first == "DELETE $base/webhook" })
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
+    }
+
+    @Test fun notificationPreferencesSaveIndependentlyAndRetryDelivery() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.deliveries = """[{"id":"d1","target_name":"东岸","target_kind":"webhook","created_at":"2026-11-01T11:52:00Z","status":"unknown","error_code":"channel_timeout","attempt":2}]"""
+            openChannels(vm, fixture)
+            channelControl("channel-outbound").assertIsOff().performClick()
+            channelControl("channel-level-warning").performClick()
+            channelControl("channel-event-task.failed").assertIsOff().performClick()
+            channelControl("channel-start").performTextReplacement("22:00")
+            compose.waitForIdle()
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 5_000)
+            channelControl("channel-save-quiet").assertIsNotEnabled()
+            channelControl("channel-save-subscription").performClick()
+            fun writes() = fixture.requests.filter { it.first == "PUT /api/v1/agent/notification-preferences" }.map { it.second }
+            compose.waitUntil(10_000) { writes().size == 1 }
+            val subscription = writes().single()
+            assertTrue(subscription.flag("outbound_enabled") && subscription.flag("telegram_enabled"))
+            assertEquals("warning", subscription.text("min_severity"))
+            assertEquals(jsonStrings(listOf("draft.pending", "task.failed")), subscription["event_types"])
+            assertTrue(subscription["quiet_start"].isJsonNull)
+            channelControl("channel-outbound").assertIsOn()
+            auditShot("channel-subscription", settle = true)
+            channelControl("channel-start").assertTextContains("22:00")
+            channelControl("channel-end").performTextReplacement("07:00")
+            compose.waitForIdle()
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 5_000)
+            channelControl("channel-save-quiet").assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { writes().size == 2 }
+            val quiet = writes().last()
+            assertEquals("22:00", quiet.text("quiet_start"))
+            assertEquals("07:00", quiet.text("quiet_end"))
+            assertEquals(subscription["event_types"], quiet["event_types"])
+            assertTrue(quiet.flag("outbound_enabled") && quiet.flag("telegram_enabled"))
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("channel-save-quiet") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            channelControl("channel-start").assertIsDisplayed()
+            auditShot("channel-quiet", settle = true)
+            channelControl("delivery-retry-d1").assertIsDisplayed()
+            compose.onNodeWithText("东岸").assertExists()
+            compose.onNodeWithText("Webhook", substring = true).assertExists()
+            compose.onNodeWithText("channel_timeout").assertExists()
+            auditShot("channel-deliveries", settle = true)
+            compose.onNodeWithTag("delivery-retry-d1").performClick()
+            compose.onNodeWithText(uiString(R.string.push_unknown_retry)).assertIsDisplayed()
+            assertFalse(fixture.requests.any { it.first.endsWith("/retry") })
+            compose.onNodeWithText(uiString(R.string.agent_ws_confirm_retry)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.push_no_deliveries)).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(fixture.requests.single { it.first == "POST /api/v1/agent/deliveries/d1/retry" }.second.flag("acknowledge_unknown"))
         } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
     }
 }

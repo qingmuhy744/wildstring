@@ -1,0 +1,12 @@
+<resources>
+    <string name="book_recall">Earlier mentions</string>
+    <string name="book_recall_first">First appearance</string>
+    <string name="book_recall_recent">Recent mentions</string>
+    <string name="book_recall_count">Earlier mentions · %1$d</string>
+    <string name="book_recall_empty">No mentions before this passage.</string>
+    <string name="book_recall_return">Back to where I was reading</string>
+    <string name="book_edit_basic">Basic details</string>
+    <string name="book_edit_formats">Manage formats</string>
+    <string name="reader_paper_heading">Paper color</string>
+    <string name="reader_layout_heading">Page layout</string>
+</resources>
