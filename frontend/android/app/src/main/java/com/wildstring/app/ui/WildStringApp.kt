@@ -1550,13 +1550,8 @@ private fun AlbumActionsSheet(
     val scope = rememberCoroutineScope()
     val albumQuery = CatalogQuery(tab = "library", kind = "tracks", title = album.title, collection = "albums", collectionId = album.id, sort = "title", libraryId = accountState.selectedLibraryId)
     suspend fun tracks(): List<Track> = vm.repository.collectionTracks(albumQuery)
-    fun withPlaybackPage(apply: suspend (Page<Track>) -> Boolean) {
-        scope.launch {
-            action.run {
-                val page = vm.repository.playbackPage(albumQuery, 0, MUSIC_QUEUE_LIMIT)
-                if (apply(page)) onDismiss()
-            }
-        }
+    fun albumAction(apply: suspend () -> Boolean) {
+        scope.launch { action.run { if (apply()) onDismiss() } }
     }
     val dark = LocalDarkAppearance.current
     ModalBottomSheet(
@@ -1578,13 +1573,13 @@ private fun AlbumActionsSheet(
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState(), overscrollEffect = null)) {
             ActionStatus(action)
             SongAction(stringResource(R.string.album_play), Icons.Default.PlayArrow, onClick = tactile {
-                withPlaybackPage(vm::playAlbumTracks)
+                albumAction { vm.playAlbumTracks(albumQuery) }
             })
             SongAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, onClick = tactile {
-                withPlaybackPage { page -> vm.enqueueAlbumTracks(page, next = true).also { if (it) vm.notify(resources.getString(R.string.queued_next)) } }
+                albumAction { vm.enqueueAlbumTracks(albumQuery, next = true).also { if (it) vm.notify(resources.getString(R.string.queued_next)) } }
             })
             SongAction(stringResource(R.string.queue_add), Icons.AutoMirrored.Filled.QueueMusic, onClick = tactile {
-                withPlaybackPage { page -> vm.enqueueAlbumTracks(page).also { if (it) vm.notify(resources.getString(R.string.queued_added)) } }
+                albumAction { vm.enqueueAlbumTracks(albumQuery).also { if (it) vm.notify(resources.getString(R.string.queued_added)) } }
             })
             SongAction(stringResource(R.string.album_save_offline), Icons.Default.Download, onClick = tactile {
                 scope.launch { action.run { vm.download(tracks()); onDismiss() } }

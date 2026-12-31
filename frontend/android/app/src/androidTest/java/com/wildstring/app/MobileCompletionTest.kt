@@ -314,6 +314,78 @@ class MobileCompletionTest {
     }
     private fun cleanup(vm: MusicViewModel) { compose.runOnIdle { vm.sleep.cancel(); vm.repository.session.invalidate(); vm.controller?.stop(); vm.controller?.clearMediaItems() } }
 
+    @Test fun visibleSongPlaysBeforeWindowArrivesAndFillingPreservesPausedEntry() {
+        Fixture(257).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                fixture.holdCollection.set(true)
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                compose.waitUntil(15000) { vm.state.value.total == 257 && !vm.state.value.loading }
+                compose.runOnIdle { vm.syncMode("ask"); vm.playCollection("completion-5", 5) }
+                compose.waitUntil(5000) { fixture.requests.any { it.contains("limit=100") } }
+                compose.waitUntil(5000) { vm.state.value.current?.id == "completion-5" && vm.state.value.playing }
+                assertEquals((0..5).map { "completion-$it" }, vm.state.value.queue.take(6).map { it.trackId })
+                val entry = compose.runOnIdle {
+                    vm.next()
+                    val c = vm.controller!!
+                    c.pause()
+                    c.seekTo(2000)
+                    c.repeatMode = Player.REPEAT_MODE_ONE
+                    vm.navigate("search")
+                    c.currentMediaItem!!.mediaId
+                }
+                fixture.releaseCollection.countDown()
+                compose.waitUntil(10000) { vm.state.value.queue.size == 100 }
+                compose.runOnIdle {
+                    val c = vm.controller!!
+                    assertEquals(entry, c.currentMediaItem!!.mediaId)
+                    assertEquals("completion-6", vm.state.value.current?.id)
+                    assertEquals(2000L, c.currentPosition)
+                    assertEquals(Player.REPEAT_MODE_ONE, c.repeatMode)
+                    assertFalse(c.playWhenReady)
+                }
+                compose.waitUntil(10000) {
+                    val snapshot = gson.fromJson(fixture.snapshot, SharedPlayback::class.java)
+                    snapshot.trackIds.size == 100 && snapshot.index == 6 && snapshot.positionMs == 2000L &&
+                        snapshot.mode == "repeat_one" && snapshot.playbackState == "paused"
+                }
+            } finally { fixture.releaseCollection.countDown(); cleanup(vm) }
+        }
+    }
+
+    @Test fun naturalEndOfVisiblePageWaitsForTheMissingNextTrack() {
+        Fixture(257).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                fixture.holdCollection.set(true)
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                compose.waitUntil(15000) { vm.state.value.total == 257 && !vm.state.value.loading }
+                compose.runOnIdle { vm.playCollection("completion-49", 49) }
+                compose.waitUntil(10000) { vm.state.value.playing && fixture.requests.any { it.contains("limit=100") } }
+                compose.runOnIdle { vm.controller!!.seekTo(11500) }
+                compose.waitUntil(10000) { compose.runOnIdle { vm.controller!!.playbackState == Player.STATE_ENDED } }
+                fixture.releaseCollection.countDown()
+                compose.waitUntil(10000) { vm.state.value.current?.id == "completion-50" && vm.state.value.playing }
+                assertFalse(fixture.requests.any { it.contains("/recommendations/daily/cached") })
+            } finally { fixture.releaseCollection.countDown(); cleanup(vm) }
+        }
+    }
+
+    @Test fun failedBackgroundPageKeepsPlayingTheVisibleSelection() {
+        Fixture(257).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                compose.waitUntil(15000) { vm.state.value.total == 257 && !vm.state.value.loading }
+                fixture.failPage.set(true)
+                compose.runOnIdle { vm.playCollection("completion-5", 5) }
+                compose.waitUntil(10000) { vm.state.value.playing && vm.state.value.mutationMessage != null }
+                assertEquals("completion-5", vm.state.value.current?.id)
+                assertEquals((0 until 50).map { "completion-$it" }, vm.state.value.queue.map { it.trackId })
+            } finally { cleanup(vm) }
+        }
+    }
+
     @Test fun boundedCollectionFailurePreservesPausedQueue() {
         Fixture(257).use { fixture -> val vm = connect(fixture)
             try {
@@ -345,14 +417,13 @@ class MobileCompletionTest {
                 fixture.holdCollection.set(true)
                 compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
                 compose.waitUntil(15000) { vm.state.value.total == 500 && !vm.state.value.loading }
-                compose.onNodeWithTag("track-title-1", useUnmergedTree = true).performTouchInput { click() }
-                compose.waitUntil(5000) { vm.state.value.preparingTrackId == "completion-1" }
-                compose.onNodeWithContentDescription(uiString(R.string.preparing), useUnmergedTree = true).assertIsDisplayed()
-                if (InstrumentationRegistry.getArguments().getString("capturePreparing") == "true") capture("catalog-preparing.png")
+                compose.runOnIdle { vm.playCollection("completion-1", 1) }
+                compose.waitUntil(5000) { vm.state.value.current?.id == "completion-1" }
                 compose.onNodeWithTag("track-title-2", useUnmergedTree = true).performTouchInput { click() }
-                compose.waitUntil(5000) { vm.state.value.preparingTrackId == "completion-2" }
+                compose.waitUntil(5000) { vm.state.value.current?.id == "completion-2" && vm.state.value.playing }
                 fixture.releaseCollection.countDown()
-                compose.waitUntil(20000) { vm.state.value.current?.id == "completion-2" && vm.state.value.playing }
+                compose.waitUntil(10000) { vm.state.value.queue.size == 100 }
+                assertEquals("completion-2", vm.state.value.current?.id)
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 // A manually inserted duplicate and a removed entry must survive the next selection.
                 val addition = compose.runOnIdle {
@@ -403,7 +474,8 @@ class MobileCompletionTest {
                     vm.controller!!.currentMediaItem!!.mediaId
                 }
                 compose.waitUntil(15000) { vm.state.value.total == 201 && !vm.state.value.loading }
-                compose.onNodeWithTag("track-title-1", useUnmergedTree = true).performTouchInput { click() }
+                // An unloaded row still needs the page before committing playback.
+                compose.runOnIdle { vm.playCollection("completion-150", 150) }
                 compose.waitUntil(5000) { fixture.requests.any { it.contains("limit=100") } }
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 fixture.releaseCollection.countDown()
@@ -417,7 +489,7 @@ class MobileCompletionTest {
 
     @Test fun deepCatalogSelectionContinuesIntoCachedHeartBatchAtNaturalEnd() {
         Fixture(20000).use { fixture ->
-            fixture.dailyTracks.apply { clear(); addAll(listOf(9999, 7001, 14001)) }
+            fixture.dailyTracks.apply { clear(); addAll(listOf(19999, 7001, 14001)) }
             val vm = connect(fixture)
             try {
                 compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
@@ -426,10 +498,23 @@ class MobileCompletionTest {
                 compose.runOnIdle { vm.playCollection("completion-9999", 9999) }
                 compose.waitUntil(15000) { vm.state.value.current?.id == "completion-9999" && vm.state.value.playing }
                 val original = compose.runOnIdle { vm.state.value.queue.map { it.trackId } }
-                assertEquals((9999 until 10099).map { "completion-$it" }, original)
-                assertTrue(fixture.requests.any { it.contains("offset=9999") && it.contains("limit=100") })
+                assertEquals((9974 until 10074).map { "completion-$it" }, original)
+                assertTrue(fixture.requests.any { it.contains("offset=9974") && it.contains("limit=100") })
                 assertFalse(fixture.requests.any { it.contains("limit=200") })
-                compose.runOnIdle { vm.controller!!.seekTo(99, 11500) }
+                val forward = vm.state.value.queue[95]
+                compose.runOnIdle { vm.controller!!.seekTo(95, 1000) }
+                compose.waitUntil(10000) { vm.state.value.queue.first().trackId == "completion-10044" }
+                assertEquals(forward.entryId, vm.state.value.entryId)
+                assertEquals((10044 until 10144).map { "completion-$it" }, vm.state.value.queue.map { it.trackId })
+                val backward = vm.state.value.queue[4]
+                compose.runOnIdle { vm.controller!!.seekTo(4, 1000) }
+                compose.waitUntil(10000) { vm.state.value.queue.first().trackId == "completion-9974" }
+                assertEquals(backward.entryId, vm.state.value.entryId)
+                assertEquals(original, vm.state.value.queue.map { it.trackId })
+                assertFalse(fixture.requests.any { it.contains("/recommendations/daily/cached") })
+                compose.runOnIdle { vm.playCollection("completion-19999", 19999) }
+                compose.waitUntil(15000) { vm.state.value.current?.id == "completion-19999" && vm.state.value.playing }
+                compose.runOnIdle { vm.controller!!.seekTo(11500) }
                 compose.waitUntil(20000) { vm.state.value.heartBatch?.recommended == true && vm.state.value.playing }
                 assertEquals(true, vm.state.value.heartBatch?.recommended)
                 assertEquals(setOf("completion-7001", "completion-14001"), vm.state.value.queue.map { it.trackId }.toSet())
@@ -487,7 +572,8 @@ class MobileCompletionTest {
                 compose.waitUntil(15000) { vm.state.value.total == 101 && !vm.state.value.loading }
                 compose.runOnIdle { vm.playCollection("completion-100", 100) }
                 compose.waitUntil(15000) { vm.state.value.current?.id == "completion-100" && vm.state.value.playing }
-                assertEquals(1, vm.state.value.queue.size)
+                assertEquals(100, vm.state.value.queue.size)
+                assertEquals("completion-1", vm.state.value.queue.first().trackId)
                 compose.runOnIdle { vm.controller!!.seekTo(11500) }
                 compose.waitUntil(15000) { fixture.requests.any { it.contains("/recommendations/daily/cached") } }
                 compose.waitUntil(15000) { compose.runOnIdle { vm.controller!!.playbackState == Player.STATE_ENDED } }
@@ -504,14 +590,22 @@ class MobileCompletionTest {
                 compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
                 compose.waitUntil(15000) { vm.state.value.total == 100 && !vm.state.value.loading }
                 compose.runOnIdle { vm.playCollection("completion-1", 1) }
-                compose.waitUntil(15000) { vm.state.value.current?.id == "completion-1" && vm.state.value.playing }
+                compose.waitUntil(15000) { vm.state.value.current?.id == "completion-1" && vm.state.value.playing && vm.state.value.queue.size == 100 }
                 assertNull(vm.state.value.heartBatch)
-                assertEquals(100, vm.state.value.queue.size)
+                val current = vm.state.value.entryId
+                val original = vm.state.value.queue
                 var result: Boolean? = null
-                compose.runOnIdle { vm.addToQueue(vm.state.value.tracks.first()) { result = it } }
+                compose.runOnIdle { vm.addToQueue(List(101) { vm.state.value.tracks.first() }) { result = it } }
                 compose.waitUntil(10_000) { compose.runOnIdle { result != null } }
                 assertEquals(false, result)
-                assertEquals(100, vm.state.value.queue.size)
+                assertEquals(original, vm.state.value.queue)
+                result = null
+                compose.runOnIdle { vm.addToQueue(vm.state.value.tracks.first()) { result = it } }
+                compose.waitUntil(10_000) { compose.runOnIdle { result != null } }
+                assertEquals(true, result)
+                assertEquals(current, vm.state.value.entryId)
+                assertEquals(original.dropLast(1), vm.state.value.queue.dropLast(1))
+                val manual = vm.state.value.queue.last().entryId
                 val removed = compose.runOnIdle {
                     val c = vm.controller!!
                     vm.removeQueueEntry(c.getMediaItemAt(0).mediaId)!!
@@ -521,7 +615,72 @@ class MobileCompletionTest {
                 compose.waitUntil(10_000) { compose.runOnIdle { result != null } }
                 assertEquals(true, result)
                 compose.runOnIdle { vm.restoreQueueEntry(removed.first, removed.second); assertEquals(100, vm.controller!!.mediaItemCount) }
+                assertTrue(vm.state.value.queue.any { it.entryId == manual })
+                assertEquals(current, vm.state.value.entryId)
             } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun searchPlaysSingleOrInsertsAfterCurrentAndReturnsToQueue() {
+        Fixture(257).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.search("手机") }
+                compose.waitUntil(15000) { vm.state.value.total == 257 && !vm.state.value.loading }
+                compose.runOnIdle { vm.playCollection("completion-8", 8) }
+                compose.waitUntil(10000) { vm.state.value.current?.id == "completion-8" && vm.state.value.playing }
+                assertEquals(listOf("completion-8"), vm.state.value.queue.map { it.trackId })
+                compose.runOnIdle { vm.play(vm.state.value.tracks.take(4), 1, autoplay = false) }
+                compose.waitUntil(10000) { vm.state.value.queue.size == 4 }
+                val original = vm.state.value.queue.map { it.entryId }
+                compose.runOnIdle { vm.playCollection("completion-8", 8) }
+                compose.waitUntil(10000) { vm.state.value.current?.id == "completion-8" && vm.state.value.playing }
+                assertEquals(original, vm.state.value.queue.filterIndexed { i, _ -> i != 2 }.map { it.entryId })
+                compose.runOnIdle { vm.previous() }
+                compose.waitUntil(5000) { vm.state.value.entryId == original[1] }
+                compose.runOnIdle { vm.next(); vm.controller!!.seekTo(11500) }
+                compose.waitUntil(10000) { vm.state.value.entryId == original[2] && vm.state.value.playing }
+                val episode = PodcastEpisode("ep", "series", "guid", "节目", audioUrl = "https://example.invalid/test.mp3", durationSeconds = 12)
+                    .toTrack(PodcastSummary("series", "合成节目", feedUrl = "https://example.invalid/feed"))
+                compose.runOnIdle {
+                    vm.controller!!.repeatMode = Player.REPEAT_MODE_ONE
+                    vm.play(listOf(episode), autoplay = false)
+                }
+                compose.waitUntil(10000) { vm.state.value.current?.isPodcast == true }
+                assertEquals(Player.REPEAT_MODE_OFF, vm.state.value.repeatMode)
+                compose.runOnIdle { vm.playCollection("completion-9", 9) }
+                compose.waitUntil(10000) { vm.state.value.current?.id == "completion-9" && vm.state.value.playing }
+                assertEquals(listOf("completion-9"), vm.state.value.queue.map { it.trackId })
+                assertEquals(Player.REPEAT_MODE_ONE, vm.state.value.repeatMode)
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun manualInsertionCancelsFillAndSurvivesTheNextWindow() {
+        Fixture(257).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                fixture.holdCollection.set(true)
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                compose.waitUntil(15000) { vm.state.value.total == 257 && !vm.state.value.loading }
+                compose.runOnIdle {
+                    vm.controller!!.repeatMode = Player.REPEAT_MODE_ALL
+                    vm.controller!!.shuffleModeEnabled = true
+                    vm.playCollection("completion-5", 5)
+                }
+                compose.waitUntil(10000) { vm.state.value.playing && fixture.requests.any { it.contains("limit=100") } }
+                assertTrue(vm.state.value.shuffle)
+                assertEquals(Player.REPEAT_MODE_ALL, vm.state.value.repeatMode)
+                val add = compose.runOnIdle { vm.addToQueue(vm.state.value.tracks[0], next = true) }
+                compose.waitUntil(10000) { add.isCompleted && vm.state.value.queue.size == 51 }
+                val manual = vm.state.value.queue[6].entryId
+                fixture.releaseCollection.countDown()
+                compose.runOnIdle { vm.playQueue(48) }
+                compose.waitUntil(10000) { vm.state.value.queue.size == 100 }
+                assertTrue(vm.state.value.queue.any { it.entryId == manual })
+                assertEquals("completion-47", vm.state.value.current?.id)
+                assertTrue(vm.state.value.shuffle)
+            } finally { fixture.releaseCollection.countDown(); cleanup(vm) }
         }
     }
 
@@ -922,11 +1081,14 @@ class MobileCompletionTest {
                 assertTrue(runCatching { runBlocking { vm.acceptHandoff() } }.exceptionOrNull() is retrofit2.HttpException)
                 assertTrue(vm.state.value.queue.isEmpty())
                 fixture.headCode.set(200)
+                compose.runOnIdle { vm.controller!!.repeatMode = Player.REPEAT_MODE_ALL; vm.controller!!.shuffleModeEnabled = true }
                 compose.onNodeWithText(uiString(R.string.load)).performClick()
                 compose.waitUntil(10_000) { vm.state.value.handoff == null && vm.state.value.queue.size == 2 }
                 compose.runOnIdle {
                     assertEquals("ep", vm.state.value.current?.podcastEpisodeId)
                     assertTrue(vm.followsPodcastQueue)
+                    assertFalse(vm.controller!!.shuffleModeEnabled)
+                    assertEquals(Player.REPEAT_MODE_OFF, vm.controller!!.repeatMode)
                     assertFalse(vm.controller!!.playWhenReady)
                     assertEquals(3000L, vm.controller!!.currentPosition)
                 }

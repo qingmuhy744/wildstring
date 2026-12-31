@@ -815,6 +815,45 @@ class CastPodcastRegressionTest {
     }
 
     @Test
+    fun delayedMusicWindowContinuesOnceFromTheLastEntrySentToTheSpeaker() = RegressionFixture().use { fixture ->
+        runBlocking {
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(listOf(node), listOf(deviceA))))
+                    "/api/v1/cast/commands" -> {
+                        commands.trySend(fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java))
+                        json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val tracks = List(5) { Track("t-$it", "Track $it", listOf("Artist"), null, 180_000L) }
+            val ids = List(5) { "entry-$it" }
+            var live = CastQueue(tracks.take(3), 2, ids.take(3))
+            val cast = CastCoordinator(fixture.context, fixture.repository, this, liveQueueProvider = { live }) {}
+            try {
+                cast.selectBridgeDevice(deviceA, live.tracks, live.index, 0L, live.entryIds).join()
+                assertEquals(2, withTimeout(5000) { commands.receive() }.startIndex)
+                val playing = CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "playing", "t-2", 5_000L, 180_000L, queueIndex = 2)
+                fun report(state: CastPlaybackState) = cast.applyBridgeSnapshot(CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to state)))
+                report(playing)
+                report(playing.copy(state = "stopped", stopReason = "ended"))
+                assertTrue(commands.tryReceive().isFailure)
+                live = CastQueue(tracks.drop(2), 0, ids.drop(2))
+                repeat(2) { cast.maybeAdvanceMixedMusicEnd() }
+                val next = withTimeout(5000) { commands.receive() }
+                assertEquals("play_queue", next.action)
+                assertEquals("t-3", next.trackIds?.get(next.startIndex!!))
+                withTimeout(5000) { cast.state.first { !it.busy && it.activeQueue?.index == 1 } }
+                assertTrue(commands.tryReceive().isFailure)
+            } finally {
+                cast.close()
+            }
+        }
+    }
+
+    @Test
     fun fullQueueCrosses100ItemCommandWindowBoundary() = RegressionFixture().use { fixture ->
         runBlocking {
             val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)

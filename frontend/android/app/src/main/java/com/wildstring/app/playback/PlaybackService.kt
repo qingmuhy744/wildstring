@@ -626,7 +626,18 @@ class PlaybackService : MediaSessionService() {
                     clock.sample(SystemClock.elapsedRealtime(), player.currentPosition, false)
                     checkpointPodcast("ended", true)
                     completeFeedback(); report()
-                    if (player.currentMediaItem.heartBatch() != null) heart.ended() else advancePodcast(completedRead = false)
+                    val entry = player.currentMediaItem
+                    val fill = castSession.queueFill
+                    if (fill?.isActive == true) scope.launch {
+                        fill.join()
+                        if (player.currentMediaItem?.mediaId != entry?.mediaId || player.playbackState != Player.STATE_ENDED || !player.playWhenReady) return@launch
+                        val timer = sleep.state.value
+                        if (timer.entryId == entry?.mediaId || timer.expired(SystemClock.elapsedRealtime())) {
+                            player.pause()
+                            sleep.cancel()
+                        } else if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                        else heart.ended()
+                    } else if (entry.heartBatch() != null) heart.ended() else advancePodcast(completedRead = false)
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -679,7 +690,7 @@ class PlaybackService : MediaSessionService() {
                     val item = player.getMediaItemAt(index)
                     QueueEntry(item.mediaId, item.mediaMetadata.extras?.getString("track_id") ?: "", index)
                 }.filter { it.trackId.isNotBlank() }
-                persist()
+                persist(force = !player.playWhenReady && castSession.queueFill?.isActive == true)
             }
         })
         scope.launch {

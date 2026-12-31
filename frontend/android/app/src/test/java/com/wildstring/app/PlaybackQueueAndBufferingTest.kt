@@ -5,6 +5,9 @@ import com.wildstring.app.data.formatTime
 import com.wildstring.app.playback.estimateBufferedMs
 import com.wildstring.app.playback.legacyCacheKeyString
 import com.wildstring.app.playback.normalizedCacheKeyString
+import com.wildstring.app.ui.QueueRow
+import com.wildstring.app.ui.musicQueueRemovals
+import com.wildstring.app.ui.musicWindow
 import com.wildstring.app.ui.shouldRemoveQueueItemForLibraries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +16,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackQueueAndBufferingTest {
+    @Test fun automaticWindowKeepsHistoryAndReservesRoomForManualSongs() {
+        assertEquals(0..99, musicWindow(257, 5))
+        assertEquals(157..256, musicWindow(257, 256))
+        assertEquals(135..234, musicWindow(257, 160))
+        assertEquals(86..185, musicWindow(257, 160, backward = true))
+        assertEquals(136..233, musicWindow(257, 160, capacity = 98))
+    }
+
+    @Test fun fullQueueTrimsDistantAutomaticEntriesWithoutTouchingCurrentOrManualDuplicates() {
+        val queue = List(100) { QueueRow("entry-$it", "same-song", "Song", "Artist", it) }
+        val automatic = queue.dropLast(1).map { it.entryId }.toSet()
+        assertEquals(listOf(98, 0, 97), musicQueueRemovals(queue, 49, automatic, 3))
+        assertEquals(listOf(0, 1), musicQueueRemovals(queue, 90, automatic, 2))
+        assertEquals(null, musicQueueRemovals(queue, 49, automatic, 99))
+        assertEquals(null, musicQueueRemovals(queue, 0, emptySet(), 1))
+    }
+
     @Test fun formatTimeUsesHoursWhenOneHourOrLonger() {
         assertEquals("0:00", formatTime(0L))
         assertEquals("1:05", formatTime(65_000L))
