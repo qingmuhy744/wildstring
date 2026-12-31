@@ -463,6 +463,18 @@ test('慢歌单不阻塞歌曲，提前回车只插播一次，上一首和下�
       .evaluate((el: HTMLAudioElement) => (el.currentTime = el.duration - 0.1));
     await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
     await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true');
+    // A mode explicitly chosen on the inserted song supersedes the one-off return.
+    await rows.nth(1).locator('.track-title').click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '播放模式：顺序播放' }).click();
+    await page.getByRole('button', { name: '播放模式：列表循环' }).click();
+    await page.locator('audio').evaluate(async (el: HTMLAudioElement) => {
+      const ended = new Promise((done) => el.addEventListener('ended', done, { once: true }));
+      el.currentTime = el.duration - 0.1;
+      await ended;
+    });
+    await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+    await expect(rows.nth(1)).toHaveAttribute('aria-current', 'true');
   } finally {
     release();
   }
