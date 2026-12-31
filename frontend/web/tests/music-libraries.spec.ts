@@ -112,6 +112,16 @@ test('管理中心按媒体记住范围，汇总可浏览，写入须选库', as
     await expect(books).toHaveAttribute('data-value', shelves[0]);
     await leaveSettings(page);
     await expect(page.getByRole('table', { name: '歌曲列表' })).not.toContainText('跨库测试曲');
+    await section(page, '书架');
+    const filter = page.getByRole('combobox', { name: '筛选书库' });
+    await chooseOption(filter, shelves[0]);
+    const search = page.getByRole('searchbox', { name: '查找书籍' });
+    await search.fill('散文');
+    await expect(page.locator('.bookshelf-grid')).toContainText('散文集');
+    await section(page, '主页');
+    await section(page, '书架');
+    await expect(filter).toHaveAttribute('data-value', shelves[0]);
+    await expect(search).toHaveValue('散文');
   } finally {
     await display(true);
     for (const shelf of shelves)
@@ -188,6 +198,10 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
   }
 
   await section(page, '歌曲');
+  const filter = page.getByRole('combobox', { name: '筛选音乐库' });
+  await expect(filter).toHaveAttribute('data-value', classical.id);
+  await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(2);
+  await chooseOption(filter, '');
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(4);
   await section(page, '歌单');
   await page

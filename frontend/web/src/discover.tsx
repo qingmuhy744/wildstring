@@ -324,9 +324,9 @@ type DiscoverProps = HomeProps & {
 };
 
 // Retain edits while navigating within this library, never persist prompts or track data to disk.
-export function Discover({ active, ...props }: DiscoverProps & { active: boolean }) {
+export function Discover(props: DiscoverProps) {
   const draft = useDiscoveryDraft();
-  return active ? <DiscoveryPage {...props} draft={draft} /> : null;
+  return <DiscoveryPage {...props} draft={draft} />;
 }
 
 function useDiscoveryDraft() {
@@ -482,6 +482,9 @@ function DiscoveryPage({
     if (!hasMusic) return;
     const controller = new AbortController();
     setError('');
+    // Retain the search and results across visits, but never reuse stale model consent.
+    setPreferences(null);
+    setDraftPreferences(null);
     void api<Preferences>('/recommendations/preferences', { signal: controller.signal })
       .then(async (settings) => {
         if (controller.signal.aborted) return;
@@ -494,7 +497,11 @@ function DiscoveryPage({
         }
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) showFailure(reason, t('discover.messages.loadError'));
+        if (controller.signal.aborted) return;
+        // A new visit must not offer the previous day's batch while it is regenerating.
+        if (reason instanceof ApiError && reason.code === 'recommendation_generation_in_progress')
+          setDaily(null);
+        showFailure(reason, t('discover.messages.loadError'));
       });
     return () => controller.abort();
   }, [refresh, hasMusic]);

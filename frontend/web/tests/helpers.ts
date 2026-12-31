@@ -108,18 +108,23 @@ export async function section(page: Page, name: string) {
   const music = ['歌曲', '专辑', '艺人', '歌单', '我喜欢'].includes(name);
   const footprint = ['最近收听', '收听统计', '离线保存'].includes(name);
   const entry = workbench ? '整理台' : music ? '音乐' : footprint ? '个人足迹' : name;
-  const mobileSection = page.locator('.ws-select.mobile-section');
-  if (await mobileSection.isVisible()) {
-    await chooseOption(mobileSection, { label: entry });
-  } else {
-    await page
-      .locator('.sidebar')
-      .getByRole('button', { name: new RegExp(`^${entry}(?: |$)`) })
-      .click();
-  }
+  const openEntry = async () => {
+    const mobileSection = page.locator('.ws-select.mobile-section');
+    if (await mobileSection.isVisible()) {
+      await chooseOption(mobileSection, { label: entry });
+    } else {
+      await page
+        .locator('.sidebar')
+        .getByRole('button', { name: new RegExp(`^${entry}(?: |$)`) })
+        .click();
+    }
+  };
+  await openEntry();
   if (music || workbench) {
     const tab = name === '我喜欢' ? '歌单' : name;
     const tabs = page.getByRole('tablist', { name: music ? '音乐视图' : '整理台', exact: true });
+    // A specific segment request must leave a restored album/artist detail first.
+    if (music && !(await tabs.isVisible())) await openEntry();
     await tabs.getByRole('tab', { name: tab, exact: true }).click();
     if (name === '我喜欢')
       await page.getByRole('button', { name: '打开歌单 我喜欢', exact: true }).click();

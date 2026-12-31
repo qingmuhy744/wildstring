@@ -178,7 +178,9 @@ test('任务中 403 和 404 独立提示，批整理结果直达本批', async (
   await page.getByRole('dialog').getByRole('button', { name: 'AI 整理', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '审阅本次 3 份草案' }).click();
   await expect(page.getByText('第 2 / 3 份')).toBeVisible();
-  await expect(page.getByText('核对系列与署名')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: '任务审阅' }).getByText('核对系列与署名'),
+  ).toBeVisible();
   await expect(page.getByText(/不存在或无权查看/)).toHaveCount(2);
   await button(page, '拒绝并继续').click();
   await expect(page.getByText('已处理 1 · 暂留 0')).toBeVisible();

@@ -603,9 +603,20 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     [cancelDetail, episodeQuery, t],
   );
 
+  const loadedEpisodes = useRef('');
+  const openEpisodes = useEffectEvent((id: string) => {
+    const query = id + '?' + episodeQuery;
+    const retained = loadedEpisodes.current === query && selectedDetail?.podcast.id === id;
+    loadedEpisodes.current = query;
+    if (!retained) setSelection(null);
+    void loadDetail(
+      id,
+      undefined,
+      retained ? selectedDetail.episodes.length || undefined : undefined,
+    );
+  });
   useEffect(() => {
-    setSelection(null);
-    if (detailTarget) void loadDetail(detailTarget);
+    if (detailTarget) openEpisodes(detailTarget);
     return cancelDetail;
   }, [detailTarget, loadDetail, cancelDetail]);
 
@@ -707,14 +718,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     const restore = () => {
       const params = new URLSearchParams(location.search);
       if (params.has('view') && params.get('view') !== 'podcasts') return;
-      clearShow();
       const show = params.get('show');
       const publisher = params.get('publisher');
+      clearShow();
       if (publisher) void loadPublisher(publisher);
       else clearPublisher();
       setDetailTarget(show);
     };
-    restore();
+    // React reconnects effects when a tab becomes visible. Its existing target
+    // already has a fresh request above. Clearing it here would cancel that request.
+    if (!detailTarget || new URLSearchParams(location.search).get('show') !== detailTarget)
+      restore();
     window.addEventListener('popstate', restore);
     window.addEventListener(workspaceLocationChanged, restore);
     return () => {

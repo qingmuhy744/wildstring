@@ -805,7 +805,15 @@ export function Bookshelf({
     };
   }
 
+  const shelfQuery = buildBooksQuery(0);
+  const loadedQuery = useRef('');
   useEffect(() => {
+    // Returning to an unchanged tab keeps all loaded pages, including the scroll anchor.
+    if (loadedQuery.current === shelfQuery && loadedRevision.current === revision) {
+      setLoadingMore(false);
+      return;
+    }
+    loadedQuery.current = '';
     loadMoreController.current?.abort();
     loadMoreController.current = null;
     const request = new AbortController();
@@ -815,6 +823,7 @@ export function Bookshelf({
     void fetchShelf(0, request.signal)
       .then((nextBooks) => {
         if (request.signal.aborted) return;
+        loadedQuery.current = shelfQuery;
         setBooks(nextBooks.items);
         setSeriesTotal(nextBooks.total ?? nextBooks.items.length);
         setGroupedResume(nextBooks.resume_book);
@@ -833,7 +842,7 @@ export function Bookshelf({
         }
       });
     return () => request.abort();
-  }, [libraryId, debouncedFilter, format, status, revision, groupBySeries, seriesNameFilter]);
+  }, [shelfQuery, revision]);
 
   useEffect(() => {
     if (returnFocusDetail.current && !reading && selected) {
