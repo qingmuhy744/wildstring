@@ -12,14 +12,14 @@
 
 ## 导入与扫描任务
 
-- `POST /jobs`：提交 `{kind: "import"|"scan", full: false|true}`，返回 202 和任务。导入复制新文件并扫描，扫描只检查托管库，`full` 要求重新读取全部标签。文件重排也使用这一接口，见[批量重排](#批量重排托管文件)。
+- `POST /jobs`：提交 `{kind: "import"|"scan", full: false|true}`，返回 202 和任务。导入复制新文件并扫描，扫描只检查托管库，`full` 要求重新读取全部标签。[批量重排](#批量重排托管文件)与[音频标签写回](#显式写回托管副本标签)也使用这一接口。
 - 音乐库管理卡片的快捷菜单和详情页可为有来源的启用本地库提交扫描。请求通过 `X-Wildstring-Library` 指定目标库。创建库不提交扫描任务。
 - `GET /jobs?limit=20&offset=0`、`GET /jobs/{id}`：分页任务历史和单项状态。包含关联导入/扫描记录、当前计数与最多 100 条逐文件错误；不伪造全库处理百分比。
 - 状态为 `queued`、`running`、`completed`、`completed_with_errors`、`failed`、`interrupted`。网页任务历史从本功能启用后开始记录；既有 CLI 扫描可在“最近扫描”查看。
 
 任务保存在 PostgreSQL 的 `music_jobs` 中。每个音乐库最多有一个排队或执行中的任务。同库提交相同的任务类型、重扫范围、来源与路径时返回已有任务，其他请求返回 409。后台按创建时间领取任务，并核对发起人的库权限。
 
-Web 管理中心进入概览、导入与整理或任务记录时读取一次，回到前台、提交任务或手动刷新时重新检查。概览和导入页在有 `active_job` 时轮询，任务记录和单项进度仅在对应任务排队或执行时轮询。标签页隐藏时暂停。其他会话新建的任务可在切回页面或刷新时发现。
+Web 管理中心进入概览、导入与整理或任务记录时读取一次，回到前台、提交任务或手动刷新时重新检查。[账号事件](cast-bridge.md)中的 `job.updated` 触发对应任务补读。连接中断时仅在任务活动且页面可见时恢复定时查询，重连后补读。
 
 关闭网页不停止任务。服务重启后继续处理排队任务，之前仍为执行中的记录标为 `interrupted`，可重新提交。实现见[曲库管理](../backend-go/music_management.go)。
 
@@ -34,7 +34,7 @@ Web 管理中心进入概览、导入与整理或任务记录时读取一次，�
 
 Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保存响应丢失时，只读核对最新值并保留草稿。覆盖键的存在与否区分手填同值与恢复文件值。文件观测值变化后恢复文件值需要确认。独立字段无重叠时最多按最新版本自动合并一次，保留未编辑的覆盖键。有序多值字段整体比较。专辑与专辑艺人、碟号与总碟数、曲号与总曲数分别成组确认。选择服务器值时，同一草稿中无冲突的修改继续保存。重新载入最新值需要明确放弃草稿。
 
-首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲和批量重组织，音频内嵌标签写回仍未实现。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
+首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲和批量重组织，写入音频标签须[另行预览确认](#显式写回托管副本标签)。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
 
 ### 单曲历史版本
 
@@ -64,6 +64,16 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 - Web 上传时通过表单、删除时通过查询参数传入已确认的 `expected_membership`。写事务内若指纹失配，返回 409 `album_membership_changed`，封面记录、版本和侧车保持原值。Web 保留草稿并只读核对，用户重新确认最新范围后才再次写入。省略指纹时沿用原写入规则。
 - `GET /tracks/{track_id}/file-info`（以及面向普通有权限曲库访客的 `GET /api/v1/tracks/{track_id}/file-info`）：读取源文件名（`source_filename`）、当前托管库相对路径（`path`）、建议路径（`suggested_path`）、对齐状态（`in_sync`、`file_exists`）及格式大小信息；宿主机物理路径字段（`absolute_path`、`full_path`、`library_root`、`source_path`）仅对 `owner` 返回真实值，普通账号统一返回 `null`。
 - `POST /tracks/{track_id}/reorganize-file`：显式重组织单曲托管文件，核对文件版本并移动音频及同名附属文件，保留曲目 ID 并更新路径映射；路径不变时返回 `already_organized`。
+
+### 显式写回托管副本标签
+
+管理中心的「音乐库与导入 → 歌曲信息」使用 `X-Wildstring-Library` 指定一个启用的本地独立副本库。仅该库管理员（含所有者）可操作。`GET /overview` 中 `deployment.source_readonly` 始终为真，`metadata_writeback` 仅在选中本地 `copy` 库时为真。无权限返回 403，不可见的库或曲目返回 404。网盘库和 `gdrive/` 曲目返回 409 `remote_storage_read_only`，硬链接库返回 409 `managed_copy_required`。
+
+1. `POST /api/v1/manage/tag-writeback/preview` 只读预览。指定 `scope` 为 `library`、`album`（搭配 `album_id`）或 `tracks`（搭配 `track_ids`，去重前 1–500 个）。仅处理该库中可用、未移入回收站的歌曲。显式 ID 必须全部命中。无效组合返回 422 `invalid_writeback_scope`。
+2. 默认只写非空文字资料。`include_cover`、`include_lyrics` 默认均为假，选中才嵌入当前有效封面或歌词，缺失时保留原内容。见[格式范围](../docs/architecture/metadata-field-mapping.md#6-写回与验证)。
+3. 响应包含 `counts`（`total`、`changed`、`unchanged`、`unsupported`、`conflicts`、`errors`）、逐曲 `items`（`id`、`title`、`path`、`status`、变化的 `fields` 与可选原因 `code`）和 SHA-256 `preview_token`。令牌绑定库、范围、选项、歌曲、路径、大小、修改时间、有效资料及版本、所选封面与歌词和差异。预览后外部编辑或变更选项须重新预览。
+4. 明确确认后向 `POST /api/v1/manage/jobs` 提交 `{"kind":"tag_writeback","tag_writeback":{"scope":"tracks","track_ids":["a"],"preview_token":"…"}}`，内层保留预览时全部选项。过期返回 409 `tag_preview_changed`，通过则返回 202。与同库其他任务互斥。
+5. `GET /api/v1/manage/jobs/{id}` 查看进度与逐曲结果。执行前再核对权限和预览，过期令牌使任务失败。执行中 `result.counts` 以 `written` 代替 `changed`，结束后 `result.items` 区分 `written`、`unchanged`、`unsupported`、`conflict`、`failed`。单曲冲突或失败会使任务以 `completed_with_errors` 结束。已成功的曲目保留结果，重试先重新预览。
 
 ### 批量重排托管文件
 
