@@ -1,5 +1,6 @@
 package com.wildstring.app.diagnostics
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -10,6 +11,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 data class CrashReport(
     val file: File,
@@ -18,13 +20,26 @@ data class CrashReport(
     val content: String,
 )
 
+internal data class ProcessExitRecord(
+    val timestamp: Long,
+    val reasonCode: Int,
+    val status: Int,
+    val importance: Int,
+    val pssKb: Long,
+    val rssKb: Long,
+)
+
 object CrashHandler {
     private const val TAG = "WildStringCrash"
     private const val PREFS_NAME = "wildstring_crash"
     private const val KEY_NEW_CRASH = "new_crash"
     private const val KEY_LAST_TIMESTAMP = "last_crash_timestamp"
     private const val KEY_CONSECUTIVE_CRASHES = "consecutive_crashes"
+    private const val KEY_LAST_EXIT_TIMESTAMP = "last_exit_timestamp"
     private const val CRASH_DIR_NAME = "crash_reports"
+    private const val PROCESS_EXIT_DEDUP_WINDOW_MS = 15_000L
+    private const val PROCESS_EXIT_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+    internal const val IMPORTANCE_VISIBLE_THRESHOLD = ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
     internal const val CRASH_LOOP_WINDOW_MS = 120_000L
     internal const val CRASH_LOOP_THRESHOLD = 2
     const val MAX_REPORTS = 10
@@ -127,6 +142,142 @@ object CrashHandler {
 
     fun markHealthyStart(context: Context) {
         runCatching { prefs(context).edit().putInt(KEY_CONSECUTIVE_CRASHES, 0).apply() }
+    }
+
+    internal fun exitReasonName(reasonCode: Int): String = when (reasonCode) {
+        0 -> "UNKNOWN"
+        1 -> "EXIT_SELF"
+        2 -> "SIGNALED"
+        3 -> "LOW_MEMORY"
+        4 -> "CRASH"
+        5 -> "CRASH_NATIVE"
+        6 -> "ANR"
+        7 -> "INITIALIZATION_FAILURE"
+        8 -> "PERMISSION_CHANGE"
+        9 -> "EXCESSIVE_RESOURCE_USAGE"
+        10 -> "USER_REQUESTED"
+        11 -> "USER_STOPPED"
+        12 -> "DEPENDENCY_DIED"
+        13 -> "OTHER"
+        14 -> "FREEZER"
+        15 -> "PACKAGE_STATE_CHANGE"
+        16 -> "PACKAGE_UPDATED"
+        else -> "CODE_$reasonCode"
+    }
+
+    internal fun exitImportanceName(importance: Int): String = when {
+        importance <= 100 -> "FOREGROUND"
+        importance <= 125 -> "FOREGROUND_SERVICE"
+        importance <= 200 -> "VISIBLE"
+        importance <= 230 -> "PERCEPTIBLE"
+        importance <= 300 -> "SERVICE"
+        importance <= 400 -> "CACHED"
+        else -> "GONE"
+    }
+
+    internal fun formatExitRecord(record: ProcessExitRecord, locale: Locale = Locale.US): String {
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", locale).format(Date(record.timestamp))
+        return "$time reason=${exitReasonName(record.reasonCode)} status=${record.status} " +
+            "importance=${exitImportanceName(record.importance)}(${record.importance}) " +
+            "pss=${record.pssKb / 1024L}MB rss=${record.rssKb / 1024L}MB"
+    }
+
+    internal fun isActionableFatalExit(record: ProcessExitRecord): Boolean = when (record.reasonCode) {
+        4, 5, 6, 7 -> true
+        3, 9 -> record.importance in 1..IMPORTANCE_VISIBLE_THRESHOLD
+        else -> false
+    }
+
+    internal fun isCrashLoopExitReason(reasonCode: Int): Boolean = reasonCode in setOf(4, 5, 7)
+
+    internal fun shouldCaptureProcessExit(
+        record: ProcessExitRecord,
+        lastCapturedExitAt: Long,
+        lastJavaCrashAt: Long,
+        nowMs: Long,
+    ): Boolean {
+        if (!isActionableFatalExit(record)) return false
+        if (record.timestamp <= 0L || record.timestamp <= lastCapturedExitAt) return false
+        if (nowMs < record.timestamp || nowMs - record.timestamp > PROCESS_EXIT_MAX_AGE_MS) return false
+        if (record.reasonCode == 4 && lastJavaCrashAt > 0L && abs(record.timestamp - lastJavaCrashAt) <= PROCESS_EXIT_DEDUP_WINDOW_MS) {
+            return false
+        }
+        return true
+    }
+
+    private fun readHistoricalProcessExits(context: Context, maxNum: Int = 5): List<ProcessExitRecord> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return runCatching {
+            val manager = context.getSystemService(ActivityManager::class.java) ?: return emptyList()
+            manager.getHistoricalProcessExitReasons(context.packageName, 0, maxNum).map { info ->
+                ProcessExitRecord(
+                    timestamp = info.timestamp,
+                    reasonCode = info.reason,
+                    status = info.status,
+                    importance = info.importance,
+                    pssKb = info.pss,
+                    rssKb = info.rss,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun captureUncapturedProcessExit(context: Context, nowMs: Long = System.currentTimeMillis()): File? {
+        return try {
+            val exits = readHistoricalProcessExits(context, maxNum = 5)
+            if (exits.isEmpty()) return null
+
+            val store = prefs(context)
+            val lastExitTs = store.getLong(KEY_LAST_EXIT_TIMESTAMP, 0L)
+            val lastJavaCrashTs = store.getLong(KEY_LAST_TIMESTAMP, 0L)
+            val newestSeenTs = exits.maxOf { it.timestamp }
+            val target = exits
+                .filter { shouldCaptureProcessExit(it, lastExitTs, lastJavaCrashTs, nowMs) }
+                .maxByOrNull { it.timestamp }
+            if (target == null) {
+                if (newestSeenTs > lastExitTs) {
+                    store.edit().putLong(KEY_LAST_EXIT_TIMESTAMP, newestSeenTs).apply()
+                }
+                return null
+            }
+
+            val dir = getCrashDir(context)
+            if (!dir.exists()) dir.mkdirs()
+
+            val timeString = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(target.timestamp))
+            val file = File(dir, "crash_exit_$timeString.log")
+            val reportText = formatProcessExitReport(
+                packageName = context.packageName,
+                versionName = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                buildType = BuildConfig.BUILD_TYPE,
+                gitSha = BuildConfig.GIT_SHA,
+                commitTime = BuildConfig.COMMIT_TIME,
+                buildDirty = BuildConfig.BUILD_DIRTY,
+                device = "${Build.MANUFACTURER} ${Build.MODEL} (${Build.PRODUCT})",
+                os = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                abis = Build.SUPPORTED_ABIS.joinToString(", "),
+                record = target,
+                recentExits = exits,
+            )
+            file.writeText(reportText)
+            pruneOldReports(dir)
+
+            val editor = store.edit()
+                .putLong(KEY_LAST_EXIT_TIMESTAMP, maxOf(newestSeenTs, target.timestamp))
+                .putBoolean(KEY_NEW_CRASH, true)
+            if (isCrashLoopExitReason(target.reasonCode)) {
+                val prevCount = store.getInt(KEY_CONSECUTIVE_CRASHES, 0)
+                val nextCount = nextConsecutiveCrashCount(prevCount, lastJavaCrashTs, target.timestamp)
+                editor.putInt(KEY_CONSECUTIVE_CRASHES, nextCount)
+                    .putLong(KEY_LAST_TIMESTAMP, maxOf(lastJavaCrashTs, target.timestamp))
+            }
+            editor.commit()
+            file
+        } catch (e: Throwable) {
+            logError("Error capturing process exit", e)
+            null
+        }
     }
 
     fun getCrashDir(context: Context): File {
@@ -237,6 +388,7 @@ object CrashHandler {
             maxMb = maxMemory,
             throwable = throwable,
             timestamp = timestamp,
+            recentExits = readHistoricalProcessExits(context, maxNum = 5),
         )
     }
 
@@ -259,6 +411,7 @@ object CrashHandler {
         maxMb: Long,
         throwable: Throwable,
         timestamp: Date,
+        recentExits: List<ProcessExitRecord> = emptyList(),
     ): String {
         val displayTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.getDefault()).format(timestamp)
 
@@ -289,6 +442,59 @@ object CrashHandler {
                 }
             }
             appendLine()
+            if (recentExits.isNotEmpty()) {
+                appendLine("=== Recent Process Exits (API 30+) ===")
+                recentExits.forEachIndexed { index, exit ->
+                    appendLine("#${index + 1} ${formatExitRecord(exit)}")
+                }
+                appendLine()
+            }
+            appendLine("=== End of Report ===")
+        }
+    }
+
+    internal fun formatProcessExitReport(
+        packageName: String,
+        versionName: String,
+        versionCode: Int,
+        buildType: String,
+        gitSha: String,
+        commitTime: String,
+        buildDirty: Boolean,
+        device: String,
+        os: String,
+        abis: String,
+        record: ProcessExitRecord,
+        recentExits: List<ProcessExitRecord> = emptyList(),
+    ): String {
+        val displayTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.getDefault()).format(Date(record.timestamp))
+
+        return buildString {
+            appendLine("=== WildString Crash Report ===")
+            appendLine("Time: $displayTime")
+            appendLine("Package: $packageName")
+            appendLine("Version: $versionName ($versionCode)")
+            appendLine("Build Type: $buildType")
+            appendLine("Commit Hash: $gitSha")
+            appendLine("Commit Time (UTC): $commitTime")
+            appendLine("Build Dirty: $buildDirty")
+            appendLine("Device: $device")
+            appendLine("Android: $os")
+            appendLine("ABIs: $abis")
+            appendLine()
+            appendLine("=== Exception ===")
+            appendLine("Type: android.app.ApplicationExitInfo.${exitReasonName(record.reasonCode)}")
+            appendLine()
+            appendLine("=== Process Exit (API 30+) ===")
+            appendLine(formatExitRecord(record))
+            appendLine()
+            if (recentExits.isNotEmpty()) {
+                appendLine("=== Recent Process Exits (API 30+) ===")
+                recentExits.forEachIndexed { index, exit ->
+                    appendLine("#${index + 1} ${formatExitRecord(exit)}")
+                }
+                appendLine()
+            }
             appendLine("=== End of Report ===")
         }
     }
