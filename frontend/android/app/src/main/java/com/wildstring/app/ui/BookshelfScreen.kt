@@ -2775,7 +2775,6 @@ private fun BookReading(
     val topInset = 56.dp
     var showTools by remember(book.id) { mutableStateOf(false) }
     var immersive by rememberSaveable(book.id) { mutableStateOf(false) }
-    val toolbarInset = if (immersive) 0.dp else topInset
     val topProgress = readerRevealProgress(!immersive, animateReaderUi, "book-reader-chrome")
     var showPanel by remember(book.id) { mutableStateOf(false) }
     var pinPanel by rememberSaveable(book.id) { mutableStateOf(false) }
@@ -3136,12 +3135,16 @@ private fun BookReading(
                     .onGloballyPositioned { readerCoordinates = it },
             ) {
                 val readerFocus = androidx.compose.ui.platform.LocalFocusManager.current
-                val handleStageTap: (Boolean) -> Unit = { hadSelectionBeforeTap ->
-                    clearSelection()
-                    if (showPanel && panelMode == PanelMode.RECAP) {
-                        readerFocus.clearFocus()
-                    } else if (!hadSelectionBeforeTap) {
-                        if (showTools) showTools = false else immersive = !immersive
+                fun stageTap(turnPage: ((Int) -> Unit)? = null): (Boolean, Float) -> Unit = { hadSelectionAtDown, xFraction ->
+                    when {
+                        hadSelectionAtDown -> clearSelection()
+                        showPanel && panelMode == PanelMode.RECAP -> readerFocus.clearFocus()
+                        showTools -> showTools = false
+                        turnPage != null && (xFraction < 0.28f || xFraction > 0.72f) -> {
+                            immersive = true
+                            turnPage(if (xFraction < 0.28f) -1 else 1)
+                        }
+                        else -> immersive = !immersive
                     }
                 }
                 val toggleImmersiveLabel = stringResource(
@@ -3173,9 +3176,8 @@ private fun BookReading(
                                 )
                             }
                             .testTag("book-reader-stage")
-                            // Measure the final viewport once. Only move the text during the toolbar transition.
-                            .padding(top = 16.dp + toolbarInset)
-                            .offset { IntOffset(0, (topInset.toPx() * topProgress.value).roundToInt() - toolbarInset.roundToPx()) },
+                            // The toolbar animates in the margin without changing the reading viewport.
+                            .padding(top = 16.dp + topInset),
                     ) {
                         if (syncConflict) {
                             Row(
@@ -3195,7 +3197,7 @@ private fun BookReading(
                             }
                         }
 
-                        if (audioBarOpen && !immersive && isThisBookAudio && bookPlaybackState.syncConflict) {
+                        if (audioBarOpen && isThisBookAudio && bookPlaybackState.syncConflict) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -3272,14 +3274,14 @@ private fun BookReading(
                                 if (paged) {
                                     val gap = with(density) { spacing.roundToPx() }
                                     val chromeType = MaterialTheme.typography
-                                    val footerSpacePx = if (immersive) with(density) {
+                                    val footerSpacePx = if (!audioBarOpen) with(density) {
                                         chromeType.labelSmall.lineHeight.roundToPx() + 16.dp.roundToPx()
                                     } else with(density) {
                                         // Compose measures the two text lines and their padding separately.
                                         val textHeight = kotlin.math.ceil(chromeType.labelLarge.lineHeight.toPx()).toInt() +
                                             kotlin.math.ceil(chromeType.bodySmall.lineHeight.toPx()).toInt() +
                                             2 * 4.dp.roundToPx() + 1.dp.roundToPx()
-                                        2.dp.roundToPx() + 2 * 6.dp.roundToPx() + maxOf(48.dp.roundToPx(), textHeight) + 8.dp.roundToPx()
+                                        10.dp.roundToPx() + 2 * 6.dp.roundToPx() + maxOf(48.dp.roundToPx(), textHeight)
                                     }
                                     val pageHeight = (height - footerSpacePx).coerceAtLeast(1)
                                     val pages = remember(chapter, typography, customFont, width, pageHeight, gap, measurer, imageSizes, density.density) {
@@ -3347,15 +3349,17 @@ private fun BookReading(
                                             }
                                         }
                                     }
-                                    ReaderTextArea(selectionState, selectionMenuProvider, keysEnabled, turn = { step ->
+                                    // A local function reference compares equal across chapters despite different neighbors.
+                                    val turnPage: (Int) -> Unit = { step ->
                                         val target = pager.currentPage + step
                                         when {
                                             target in pages.indices -> scope.launch { pager.scrollToPage(target) }
                                             step > 0 -> nextSpine?.let { advanceFromEnd(it) }
                                             else -> previousSpine?.let { moveTo(it) }
                                         }
-                                    }) {
-                                        Column(Modifier.fillMaxSize().readerTap(hasSelection, handleStageTap)) {
+                                    }
+                                    ReaderTextArea(selectionState, selectionMenuProvider, keysEnabled, turn = turnPage) {
+                                        Column(Modifier.fillMaxSize().readerTap(hasSelection, stageTap(turnPage))) {
                                             HorizontalPager(
                                                 pager,
                                                 Modifier
@@ -3458,9 +3462,9 @@ private fun BookReading(
                                         }
                                     }) {
                                         LazyColumn(
-                                            Modifier.fillMaxSize().readerTap(hasSelection, handleStageTap),
+                                            Modifier.fillMaxSize().readerTap(hasSelection, stageTap()),
                                             state = list,
-                                            contentPadding = PaddingValues(bottom = if (audioBarOpen && !immersive) 88.dp else 28.dp),
+                                            contentPadding = PaddingValues(bottom = if (audioBarOpen) 88.dp else 28.dp),
                                             verticalArrangement = Arrangement.spacedBy(spacing),
                                         ) {
                                             items(chapter, key = { it.index }) { block ->
@@ -3567,7 +3571,7 @@ private fun BookReading(
                                     moveTo(origin.spine, origin.block, origin.offset, origin.viewport)
                                 },
                                 modifier = Modifier.align(Alignment.CenterHorizontally)
-                                    .padding(bottom = if (audioBarOpen && !immersive) 88.dp else WildStringSpacing.section)
+                                    .padding(bottom = if (audioBarOpen) 88.dp else WildStringSpacing.section)
                                     .heightIn(min = WildStringSizes.touchTarget)
                                     .testTag("book-recall-return"),
                                 shape = WildStringShapes.pill,
@@ -3584,7 +3588,7 @@ private fun BookReading(
                         animate = animateReaderUi,
                         close = { showTools = false },
                         contentMaxWidth = readingWidth,
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 52.dp),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topInset),
                     ) {
                         FlowRow(
                             Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -3685,10 +3689,11 @@ private fun BookReading(
                         showBottomBar = audioBarOpen,
                         onTopBarTap = { if (hasSelection) clearSelection() else showTools = false },
                         topBar = {
-                            Column(Modifier.fillMaxWidth().background(if (paper.custom) readerColors.surface else palette)) {
+                            Column(Modifier.fillMaxWidth().height(topInset).background(if (paper.custom) readerColors.surface else palette)) {
                                 Row(
                                     Modifier
                                         .widthIn(max = readingWidth)
+                                        .weight(1f)
                                         .fillMaxWidth()
                                         .align(Alignment.CenterHorizontally)
                                         .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -4025,7 +4030,7 @@ private fun BookReading(
                 if (selectedRange != null && menu != null && coordinates?.isAttached == true) {
                     val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
                     val inset = with(LocalDensity.current) { 12.dp.roundToPx() }
-                    val chrome = with(LocalDensity.current) { toolbarInset.roundToPx() }
+                    val chrome = with(LocalDensity.current) { topInset.roundToPx() }
                     val position = remember(menu, coordinates, gap, chrome, inset) {
                         object : PopupPositionProvider {
                             override fun calculatePosition(
@@ -4610,7 +4615,7 @@ private fun BookCompanionAudioBar(
 @Composable
 private fun Modifier.readerTap(
     hasActiveSelection: Boolean,
-    onTap: (hadSelectionAtDown: Boolean) -> Unit,
+    onTap: (hadSelectionAtDown: Boolean, xFraction: Float) -> Unit,
 ): Modifier {
     val active by rememberUpdatedState(hasActiveSelection)
     val tap by rememberUpdatedState(onTap)
@@ -4632,7 +4637,7 @@ private fun Modifier.readerTap(
                 if (heldMs >= viewConfiguration.longPressTimeoutMillis) break
                 if (!change.pressed) {
                     change.consume()
-                    tap(hadSelection)
+                    tap(hadSelection, down.position.x / size.width.coerceAtLeast(1))
                     break
                 }
             }

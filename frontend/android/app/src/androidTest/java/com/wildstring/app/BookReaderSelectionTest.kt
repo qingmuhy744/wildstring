@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -48,6 +49,59 @@ class BookReaderSelectionTest {
     private val next = "旧桥的另一边，灯火映在水面上。"
     private val following = compose.onNodeWithText(next)
     private val toolbar = compose.onNodeWithTag("book-selection-toolbar")
+    private val stage = compose.onNodeWithTag("book-reader-stage")
+    private val topBar = compose.onNodeWithTag("book-reader-top-bar")
+    private val pager = compose.onNodeWithTag("book-reader-pager")
+    private val indicator = compose.onNodeWithTag("book-reader-page-indicator")
+    private val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
+
+    private fun inset() = (heading.getBoundsInRoot().top - stage.getBoundsInRoot().top).value
+
+    private fun tapReader(xFraction: Float, target: SemanticsNodeInteraction = stage, yFraction: Float = 0.5f) {
+        target.performTouchInput {
+            // Independent taps should not start a double-tap selection.
+            advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
+            click(Offset(width * xFraction, height * yFraction))
+        }
+    }
+
+    private fun checkFullscreen(vm: MusicViewModel, mode: String, animate: Boolean = true) {
+        compose.runOnIdle { vm.settings.interfaceAnimations(animate) }
+        compose.waitForIdle()
+        assertEquals(72f, inset(), 1f)
+        val pagerBounds = if (pager.isDisplayed()) pager.fetchSemanticsNode().boundsInRoot else null
+        val page = pagerBounds?.let { indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text }
+        val motion = animate && android.animation.ValueAnimator.areAnimatorsEnabled()
+        auditShot("reader-$mode-normal", settle = true)
+        compose.mainClock.autoAdvance = false
+        try {
+            for (fullscreen in listOf(true, false)) {
+                val headingY = mutableListOf(heading.fetchSemanticsNode().boundsInRoot.top)
+                val bodyY = mutableListOf(body.fetchSemanticsNode().boundsInRoot.top)
+                tapReader(0.5f)
+                repeat(if (motion) 25 else 1) {
+                    compose.mainClock.advanceTimeByFrame()
+                    headingY.add(heading.fetchSemanticsNode().boundsInRoot.top)
+                    bodyY.add(body.fetchSemanticsNode().boundsInRoot.top)
+                    if (page != null) {
+                        indicator.assertTextEquals(page)
+                        assertEquals(pagerBounds, pager.fetchSemanticsNode().boundsInRoot)
+                    }
+                }
+                val issues = MotionAssertions.staysPut("$mode heading", headingY, tolerancePx = 0f) +
+                    MotionAssertions.staysPut("$mode body", bodyY, tolerancePx = 0f)
+                assertTrue("$issues heading=$headingY body=$bodyY", issues.isEmpty())
+                assertEquals(72f, inset(), 1f)
+                if (fullscreen) {
+                    topBar.assertDoesNotExist()
+                    auditShot("reader-$mode-full", settle = true)
+                } else topBar.assertIsDisplayed()
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+        }
+    }
 
     private fun findInBooks(tag: String, target: SemanticsNodeInteraction) {
         compose.waitForKeyWindow(target)
@@ -191,7 +245,6 @@ class BookReaderSelectionTest {
                 auditShot("reader-recall-selection", settle = true)
                 recall.performClick()
                 val panel = compose.onNodeWithTag("book-reader-panel")
-                val stage = compose.onNodeWithTag("book-reader-stage")
                 val first = compose.onNodeWithTag("book-recall-first")
                 compose.waitUntil(10_000) { first.isDisplayed() }
                 assertEquals("q=River&spine_index=3&block_index=2&char_offset=0", queries.poll(5, TimeUnit.SECONDS))
@@ -532,6 +585,77 @@ class BookReaderSelectionTest {
         }
     }
 
+    @Test fun pagedTapsKeepTextStableWithAndWithoutAudio() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(withProgress = true)
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
+                compose.runOnIdle {
+                    vm.openArchiveHit(JsonObject().apply {
+                        addProperty("kind", "ebook")
+                        addProperty("book_id", "letters")
+                        addProperty("spine_index", 3)
+                    })
+                }
+                compose.waitUntil(15_000) { pager.isDisplayed() && body.isDisplayed() }
+                val pages = indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text.substringAfter(" / ").toInt()
+                assertTrue("Expected a multi-page chapter", pages > 1)
+                indicator.assertTextEquals("1 / $pages")
+                val initial = pager.fetchSemanticsNode().boundsInRoot
+                checkFullscreen(vm, "tap")
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                tapReader(0.85f, yFraction = 0.85f)
+                compose.onNodeWithTag("book-reader-tools").assertDoesNotExist()
+                topBar.assertIsDisplayed()
+                indicator.assertTextEquals("1 / $pages")
+                tapReader(0.85f)
+                topBar.assertDoesNotExist()
+                indicator.assertTextEquals("2 / $pages")
+                auditShot("reader-tap-right", settle = true)
+                tapReader(0.5f)
+                topBar.assertIsDisplayed()
+                indicator.assertTextEquals("2 / $pages")
+                tapReader(0.15f)
+                topBar.assertDoesNotExist()
+                indicator.assertTextEquals("1 / $pages")
+                auditShot("reader-tap-left", settle = true)
+                tapReader(0.5f)
+                topBar.assertIsDisplayed()
+                indicator.assertTextEquals("1 / $pages")
+
+                // Prepare a paused companion. Showing its controls must not require a media stream.
+                compose.runOnIdle { vm.bookPlayback.open(vm.shelf.bookDetails.getValue("letters"), autoplay = false) }
+                compose.waitUntil(10_000) { vm.bookPlayback.state.value.activeChapter != null }
+                compose.onNodeWithTag("book-reader-audio-toggle").performClick()
+                val audio = compose.onNodeWithTag("book-reader-audio-bar")
+                compose.waitUntil(5_000) { audio.isDisplayed() }
+                val pagerBounds = pager.fetchSemanticsNode().boundsInRoot
+                val audioBounds = audio.fetchSemanticsNode().boundsInRoot
+                assertTrue("Pager $pagerBounds overlaps audio bar $audioBounds", pagerBounds.bottom <= audioBounds.top)
+                assertTrue(pagerBounds.bottom < initial.bottom)
+                checkFullscreen(vm, "tap-audio")
+                assertEquals(pagerBounds, pager.fetchSemanticsNode().boundsInRoot)
+                audio.assertIsDisplayed()
+                compose.onNodeWithTag("book-reader-audio-hide").performClick()
+                audio.assertDoesNotExist()
+                assertEquals(initial, pager.fetchSemanticsNode().boundsInRoot)
+                indicator.assertTextEquals("1 / $pages")
+            } finally {
+                compose.runOnIdle {
+                    vm.bookPlayback.stopAndClose()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
     @Test fun groupingSelectionBackAndPagerUseTheSameReader() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         MockWebServer().use { server ->
@@ -712,41 +836,13 @@ class BookReaderSelectionTest {
                 compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("第一卷"))).performScrollTo()
                 volume.performScrollTo().assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
-                val stage = compose.onNodeWithTag("book-reader-stage")
-                val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
-                fun inset() = (heading.getBoundsInRoot().top - stage.getBoundsInRoot().top).value
-                fun checkFullscreen(mode: String, animate: Boolean) {
-                    assertEquals(72f, inset(), 1f)
-                    compose.runOnIdle { vm.settings.interfaceAnimations(animate) }
-                    compose.waitForIdle()
-                    auditShot("reader-$mode-normal")
-                    compose.mainClock.autoAdvance = false
-                    try {
-                        for (fullscreen in listOf(true, false)) {
-                            stage.performTouchInput {
-                                advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
-                                click(center)
-                            }
-                            val motion = animate && android.animation.ValueAnimator.areAnimatorsEnabled()
-                            val samples = List(if (motion) 25 else 1) {
-                                compose.mainClock.advanceTimeByFrame()
-                                inset()
-                            }
-                            if (fullscreen) auditShot("reader-$mode-full")
-                            assertEquals("Reader heading $mode $samples", if (fullscreen) 16f else 72f, samples.last(), 1f)
-                            if (motion) {
-                                val issues = MotionAssertions.continuousCurve("reader heading", samples) +
-                                    MotionAssertions.staysPut("settled heading", samples.takeLast(5), 0.5f)
-                                assertTrue("$issues $samples", issues.isEmpty())
-                            }
-                        }
-                    } finally {
-                        compose.mainClock.autoAdvance = true
-                        compose.runOnIdle { vm.settings.interfaceAnimations(true) }
-                    }
-                    compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
-                }
-                checkFullscreen("scroll", animate = true)
+                checkFullscreen(vm, "scroll")
+                tapReader(0.15f, body)
+                topBar.assertDoesNotExist()
+                body.assertIsDisplayed()
+                tapReader(0.85f, body)
+                topBar.assertIsDisplayed()
+                body.assertIsDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("book-reader-tools").fetchSemanticsNodes().isEmpty() }
@@ -844,14 +940,24 @@ class BookReaderSelectionTest {
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-                val pager = compose.onNodeWithTag("book-reader-pager")
                 pager.assertIsDisplayed()
                 compose.waitForKeyWindow(pager)
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_DOWN)
                 compose.waitUntil(5_000) { compose.onNodeWithText("After the river").isDisplayed() }
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
                 compose.waitUntil(5_000) { body.isDisplayed() }
-                checkFullscreen("pages", animate = false)
+                checkFullscreen(vm, "pages", animate = false)
+                tapReader(0.85f)
+                compose.waitUntil(5_000) { compose.onNodeWithText("After the river").isDisplayed() }
+                topBar.assertDoesNotExist()
+                tapReader(0.85f)
+                compose.onNodeWithText("After the river").assertIsDisplayed()
+                topBar.assertDoesNotExist()
+                tapReader(0.15f)
+                compose.waitUntil(5_000) { body.isDisplayed() }
+                topBar.assertDoesNotExist()
+                tapReader(0.5f)
+                topBar.assertIsDisplayed()
                 selectWord()
                 dragEndHandle(across = true)
                 compose.onNodeWithContentDescription(uiString(R.string.books_amber)).performClick()
@@ -872,9 +978,10 @@ class BookReaderSelectionTest {
                 body.assertIsDisplayed()
                 pager.performTouchInput { swipeLeft() }
                 toolbar.assertIsDisplayed()
-                pager.performTouchInput { click(Offset(centerX, bottom - 16f)) }
+                tapReader(0.85f)
                 toolbar.assertDoesNotExist()
-                compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
+                topBar.assertIsDisplayed()
+                body.assertIsDisplayed()
                 pager.performTouchInput {
                     // Keep the page swipe distinct from the tap that dismissed selection.
                     advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
@@ -959,6 +1066,28 @@ class BookReaderSelectionTest {
                     } else json("""{"items":[{"id":"synced","book_id":"photos","book_title":"山川影集","kind":"pdf_ink",
                         "page":2,"sha256":"edition","excerpt":"山间的风非常轻柔"}],"total":1}""")
                 path.endsWith("/books/river") -> json(book)
+                path.endsWith("/books/letters") -> json("""{"id":"letters","title":"$pairedTitle","library_id":"fiction",
+                    "authors":["林川"],"has_ebook":true,"has_audiobook":true}""")
+                path.endsWith("/letters/reading-progress") -> json("""{"version":1,"spine_index":3,"reading_mode":"paginated"}""")
+                path.endsWith("/letters/listening-progress") -> json("""{"version":0}""")
+                path.endsWith("/letters/audiobook") -> json("""{"chapters":[{"chapter_index":0,"file_index":0,
+                    "title":"第一章 旧桥","start_file_ms":0,"end_file_ms":756000}]}""")
+                path.endsWith("/letters/ebook/chapters/3") -> {
+                    val opening = listOf("渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。", line, next)
+                    val paragraphs = listOf(
+                        "我在岸边的小店里买了两张明信片。店主说，这样的天色，过不了多久就会有一场雨。",
+                        "桥下钓鱼的人已经收起了凳子。他把鱼竿斜靠在车后座上，推着车朝我们走来。竹篓里一尾小鱼也没有。",
+                        "我问，船还要多久才能靠岸？他指了指河心。那里有一排白鸟，像是谁把一封信拆开了，散在水面上。",
+                        "等它们飞起来，船就到了。",
+                        "我把这句话写在明信片的背面。雨点打湿了纸角，墨水在最后一个字上晕开。我想起离开那年，母亲也曾在这里等过一班船。",
+                        "那时的渡口还没有小店，只有一棵高大的香樟树。每到夏天，树下总有一群孩子，手里捏着冰棍，等对岸的汽笛响。",
+                        "白鸟忽然一起飞向上游。靠岸的船上，有人在喊我的名字。",
+                    )
+                    val blocks = (opening + List(4) { paragraphs }.flatten()).mapIndexed { i, text ->
+                        """{"block_index":${i + 1},"tag":"p","text":"$text"}"""
+                    }
+                    json("""{"title":"第一章 旧桥","blocks":[{"block_index":0,"tag":"h1","text":"第一章 旧桥"},${blocks.joinToString()}]}""")
+                }
                 // A generic success response from a server without chapter history must leave the reader usable.
                 path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")
                     else json("""{"reading":{},"listening":{},"incomplete":[]}""")
