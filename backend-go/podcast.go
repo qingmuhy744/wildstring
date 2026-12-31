@@ -25,6 +25,7 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/podcasts/search-settings", s.protected(s.getDirectorySettings))
 	mux.HandleFunc("PUT /api/v1/podcasts/search-settings", s.protected(s.updateDirectorySettings))
 	mux.HandleFunc("GET /api/v1/podcasts/search", s.protected(s.searchDirectory))
+	mux.HandleFunc("GET /api/v1/podcasts/people/search", s.protected(s.searchPodcastSpeech))
 	mux.HandleFunc("GET /api/v1/podcasts/discover", s.protected(s.discoverDirectory))
 	mux.HandleFunc("GET /api/v1/podcasts/directory-cover/{key}", s.protected(s.directoryCover))
 	mux.HandleFunc("GET /api/v1/podcasts/playback-settings", s.protected(s.podcastPlaybackSettings))
@@ -50,7 +51,7 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 const showCoverField = `'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' OR s.itunes_id IS NOT NULL OR EXISTS(SELECT 1 FROM podcast_show_artwork a WHERE a.show_id=s.id) OR EXISTS(SELECT FROM podcast_library_shows m JOIN podcast_library_members g USING(library_id) WHERE m.show_id=s.id AND g.user_id=$1 AND m.cover_path IS NOT NULL) THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END`
 
 const showDocuments = showFields + " AND g.user_id IS NOT NULL" + showDetails
-const showFields = `SELECT (s.metadata - 'upstream_cover' - 'description_override' - 'title_override') || jsonb_build_object('id',s.id,'title',s.title,
+const showFields = `SELECT (s.metadata - 'upstream_cover' - 'description_override' - 'title_override' - 'rss_people') || jsonb_build_object('id',s.id,'title',s.title,
  'libraries', (SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'name',l.name,'role',coalesce(g.role,'')) ORDER BY l.name,l.id),'[]')
  FROM podcast_library_shows m JOIN podcast_libraries l ON l.id=m.library_id LEFT JOIN podcast_library_members g ON g.library_id=l.id AND g.user_id=$1 WHERE m.show_id=s.id`
 const showDetails = `),
@@ -65,7 +66,7 @@ const showDetails = `),
 	LEFT JOIN podcast_episodes e ON e.show_id=s.id
 	LEFT JOIN podcast_progress p ON p.episode_id=e.id AND p.user_id=$1`
 
-const episodeDocuments = `SELECT e.metadata || jsonb_build_object(
+const episodeDocuments = `SELECT (e.metadata - 'rss_hotwords') || jsonb_build_object(
 	'audio_url',coalesce(nullif(e.upstream_audio,''),'/api/v1/podcasts/episodes/'||e.id||'/stream'),
 	'download_status',coalesce(j.status,CASE WHEN e.relative_path<>'' THEN 'downloaded' ELSE 'none' END),
 	'resource_saved',saved.user_id IS NOT NULL,'resource_automatic',automatic.user_id IS NOT NULL,

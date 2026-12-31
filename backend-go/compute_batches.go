@@ -16,8 +16,9 @@ func (s *server) createTranscriptionBatch(w http.ResponseWriter, r *http.Request
 }
 func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u user, preview bool) error {
 	var body struct {
-		IDs  []string `json:"episode_ids"`
-		Mode string   `json:"content_mode"`
+		IDs      []string `json:"episode_ids"`
+		Mode     string   `json:"content_mode"`
+		Hotwords []string `json:"hotwords"`
 	}
 	body.Mode = "podcast"
 	if err := readJSON(w, r, &body); err != nil {
@@ -74,8 +75,12 @@ func (s *server) transcriptionBatch(w http.ResponseWriter, r *http.Request, u us
 		if _, err = tx.Exec(ctx, `INSERT INTO compute_batches(id,podcast_id,created_by,skipped) VALUES($1,$2,$3,$4)`, batch, pid, u.ID, ready+busy); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO compute_jobs(id,episode_id,requested_by_user_id,batch_id,extra_options_json,created_at)
- SELECT 'cj_'||gen_random_uuid(),ep,$2,$3,$4,now()+ord*interval '1 microsecond' FROM unnest($1::text[]) WITH ORDINALITY AS ids(ep,ord) ON CONFLICT DO NOTHING`, available, u.ID, batch, object{"content_mode": body.Mode})
+		words, err := podcastGlossaries(ctx, tx, available, body.Hotwords)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO compute_jobs(id,episode_id,requested_by_user_id,batch_id,extra_options_json,hotwords_json,created_at)
+ SELECT 'cj_'||gen_random_uuid(),ep,$2,$3,$4,$5::jsonb->ep,now()+ord*interval '1 microsecond' FROM unnest($1::text[]) WITH ORDINALITY AS ids(ep,ord) ON CONFLICT DO NOTHING`, available, u.ID, batch, object{"content_mode": body.Mode}, words)
 		if err != nil {
 			return err
 		}

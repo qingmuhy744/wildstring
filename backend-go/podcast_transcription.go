@@ -321,21 +321,30 @@ func (s *server) getEpisodeTranscript(w http.ResponseWriter, r *http.Request, u 
 	}
 	var state object
 	err = s.db.QueryRow(ctx, `WITH last_job AS (
- SELECT id,episode_id,job_type,status,stage,CASE WHEN $4 THEN worker_name END AS worker_name,progress_chunk,total_chunks,elapsed_sec,error_code,
+ SELECT id,episode_id,job_type,status,stage,hotwords_json,CASE WHEN $4 THEN worker_name END AS worker_name,progress_chunk,total_chunks,elapsed_sec,error_code,
  CASE WHEN $4 THEN error_detail END AS error_detail,retryable,attempt_count,created_at,updated_at,started_at,completed_at
  FROM compute_jobs WHERE episode_id=$1 ORDER BY created_at DESC LIMIT 1),
  nodes AS (SELECT count(*) AS configured,count(*) FILTER (WHERE last_seen_at>=now()-interval '120 seconds') AS online
  FROM transcription_workers WHERE revoked_at IS NULL AND protocol_version=1 AND (last_seen_at IS NULL OR capabilities_json->'job_types' ? 'transcribe'))
- SELECT jsonb_build_object('episode_id',$1::text,'can_edit',$2::boolean,'transcript_version',t.transcript_version,'can_transcribe',EXISTS(SELECT FROM podcast_edit_access g JOIN podcast_episodes e USING(show_id) WHERE e.id=$1 AND g.user_id=$3 AND g.role='manager'),'transcription_available',n.configured>0,'transcription_online',n.online>0,
- 'job',to_jsonb(j),'status',CASE WHEN j.status IN ('queued','running') THEN j.status WHEN t.status='ready' THEN 'ready' WHEN j.status='failed' THEN 'failed' ELSE 'none' END,
+ SELECT jsonb_build_object('episode_id',$1::text,'can_edit',$2::boolean,'transcript_version',t.transcript_version,'can_transcribe',a.manager,'transcription_available',n.configured>0,'transcription_online',n.online>0,
+ 'job',to_jsonb(j)-'hotwords_json','hotwords',CASE WHEN a.manager THEN j.hotwords_json END,
+ 'status',CASE WHEN j.status IN ('queued','running') THEN j.status WHEN t.status='ready' THEN 'ready' WHEN j.status='failed' THEN 'failed' ELSE 'none' END,
  'transcript',CASE WHEN t.status='ready' THEN jsonb_build_object('transcript_version',t.transcript_version,'transcription_model',t.transcription_model,'embedding_model',t.embedding_model,'audio_source',t.audio_source,
  'updated_at',t.updated_at,'segments',p.items,'speaker_count',p.speakers,'segment_count',jsonb_array_length(p.items)) END)
  FROM nodes n LEFT JOIN last_job j ON true LEFT JOIN podcast_episode_transcripts t ON t.episode_id=$1
+ CROSS JOIN (SELECT EXISTS(SELECT FROM podcast_edit_access g JOIN podcast_episodes e USING(show_id) WHERE e.id=$1 AND g.user_id=$3 AND g.role='manager') AS manager) a
  LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('text',v->>'text','start',v->'start','end',v->'end','speaker',speaker) ORDER BY idx) AS items,count(distinct speaker) AS speakers
- FROM jsonb_array_elements(coalesce(nullif(nullif(t.polished_segments_json,'null'::jsonb),'[]'::jsonb),t.raw_segments_json)) WITH ORDINALITY a(v,idx)
- CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>coalesce(nullif(v->>'cluster_id',''),(v->>'chunk')||':'||(v->>'speaker'),v->>'speaker'),v->>'speaker','说话人') AS speaker) names) p ON true`, id, editable, u.ID, u.Profile == "owner").Scan(&state)
+ FROM `+podcastTranscriptSegments+` AS lines(v,idx)
+ CROSS JOIN LATERAL (SELECT coalesce(nullif(v->>'speaker_override',''),t.speaker_map_json->>`+podcastSegmentSpeaker+`,v->>'speaker','说话人') AS speaker) names) p ON true`, id, editable, u.ID, u.Profile == "owner").Scan(&state)
 	if err != nil {
 		return err
+	}
+	if state["can_transcribe"] == true && state["transcription_available"] == true && (state["status"] == "none" || state["status"] == "failed") {
+		words, err := podcastGlossaries(ctx, s.db, []string{id}, nil)
+		if err != nil {
+			return err
+		}
+		state["hotwords"] = words[id]
 	}
 	writeJSON(w, 200, state)
 	return nil
@@ -353,6 +362,7 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 		AudioFetchMode     string   `json:"audio_fetch_mode"`
 		ExtractVoiceprints bool     `json:"extract_voiceprints"`
 		Hotwords           []string `json:"hotwords"`
+		ReplaceHotwords    bool     `json:"replace_hotwords"`
 		Prompt             *string  `json:"prompt"`
 		Language           *string  `json:"language"`
 	}
@@ -379,9 +389,21 @@ func (s *server) enqueueEpisodeTranscribe(w http.ResponseWriter, r *http.Request
 		return failure(409, "transcript_required")
 	}
 	if !ready || body.Force || body.JobType == "voiceprint_only" {
+		hotwords := []string{}
+		if body.JobType == "transcribe" {
+			if body.ReplaceHotwords {
+				hotwords = mergePodcastHotwords(body.Hotwords)
+			} else {
+				words, err := podcastGlossaries(r.Context(), s.db, []string{epID}, body.Hotwords)
+				if err != nil {
+					return err
+				}
+				hotwords = words[epID]
+			}
+		}
 		jobID := newID("cj_")
 		tag, err := s.db.Exec(r.Context(), `INSERT INTO compute_jobs(id,episode_id,requested_by_user_id,job_type,audio_fetch_mode,extract_voiceprints,hotwords_json,prompt,language,extra_options_json)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, jobID, epID, u.ID, body.JobType, body.AudioFetchMode, body.ExtractVoiceprints, body.Hotwords, body.Prompt, body.Language, object{"content_mode": body.ContentMode})
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, jobID, epID, u.ID, body.JobType, body.AudioFetchMode, body.ExtractVoiceprints, hotwords, body.Prompt, body.Language, object{"content_mode": body.ContentMode})
 		if err != nil {
 			return err
 		}

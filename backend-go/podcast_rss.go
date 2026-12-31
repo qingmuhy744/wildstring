@@ -24,13 +24,15 @@ type rssImage struct {
 }
 
 type rssItem struct {
-	GUID        string `xml:"guid"`
-	Title       string `xml:"title"`
-	Description string `xml:"description"`
-	Published   string `xml:"pubDate"`
-	Duration    string `xml:"duration"`
-	Episode     string `xml:"episode"`
-	Season      string `xml:"season"`
+	GUID        string   `xml:"guid"`
+	Title       string   `xml:"title"`
+	Description string   `xml:"description"`
+	Encoded     string   `xml:"encoded"`
+	People      []string `xml:"person"`
+	Published   string   `xml:"pubDate"`
+	Duration    string   `xml:"duration"`
+	Episode     string   `xml:"episode"`
+	Season      string   `xml:"season"`
 	Enclosure   struct {
 		URL string `xml:"url,attr"`
 	} `xml:"enclosure"`
@@ -42,6 +44,7 @@ type rssFeed struct {
 		Title       string     `xml:"title"`
 		Description string     `xml:"description"`
 		Author      string     `xml:"author"`
+		People      []string   `xml:"person"`
 		Image       []rssImage `xml:"image"`
 		Type        string     `xml:"type"`
 		Items       []rssItem  `xml:"item"`
@@ -58,6 +61,7 @@ type loadedFeed struct {
 	url, input, verifiedID, title, author, description, cover string
 	directoryCover                                            string
 	serial                                                    bool
+	people                                                    []string
 	episodes                                                  []feedEpisode
 }
 
@@ -150,7 +154,7 @@ func (s *server) loadRSS(ctx context.Context, u *url.URL) (loadedFeed, error) {
 		return loadedFeed{}, failure(422, "podcast_feed_invalid")
 	}
 	result := loadedFeed{url: feedAddr.String(), input: u.String(), title: trimText(c.Title, 256), author: trimText(c.Author, 256),
-		description: trimText(c.Description, 4000), serial: strings.EqualFold(c.Type, "serial")}
+		description: trimText(c.Description, 4000), serial: strings.EqualFold(c.Type, "serial"), people: mergePodcastHotwords(c.People)}
 	for _, image := range c.Image {
 		candidate := image.Href
 		if candidate == "" {
@@ -175,9 +179,14 @@ func (s *server) loadRSS(ctx context.Context, u *url.URL) (loadedFeed, error) {
 		}
 		seen[guid] = true
 		published := rssDate(item.Published)
+		words := item.People
+		if item.Encoded != "" && item.Encoded != item.Description {
+			words = append(words, podcastNoteTerms(trimText(item.Encoded, 20000))...)
+		}
 		result.episodes = append(result.episodes, feedEpisode{guid: guid, audio: audio, published: published, metadata: object{
 			"guid": guid, "title": trimText(item.Title, 512), "description": trimText(item.Description, 20000),
-			"pub_date": trimText(item.Published, 128), "duration_seconds": episodeDuration(item.Duration),
+			"rss_hotwords": mergePodcastHotwords(words),
+			"pub_date":     trimText(item.Published, 128), "duration_seconds": episodeDuration(item.Duration),
 			"episode_number": optionalPositive(item.Episode), "season_number": optionalPositive(item.Season),
 		}})
 		if len(result.episodes) >= 5000 {
@@ -607,7 +616,7 @@ func storeRSSFeed(ctx context.Context, tx pgx.Tx, feed loadedFeed, id string, bo
 			return "", err
 		}
 	}
-	patch := object{"author": feed.author, "description": feed.description, "upstream_cover": feed.cover, "serial": feed.serial, "last_updated_at": now}
+	patch := object{"author": feed.author, "description": feed.description, "rss_people": feed.people, "upstream_cover": feed.cover, "serial": feed.serial, "last_updated_at": now}
 	if _, err := tx.Exec(ctx, `UPDATE podcast_shows SET title=coalesce(metadata->>'title_override',$2),
 		metadata=metadata||$3::jsonb||CASE WHEN metadata ? 'description_override' THEN jsonb_build_object('description',metadata->'description_override') ELSE '{}' END,refresh_at=CASE WHEN (metadata->>'auto_update')::boolean
 		THEN now()+make_interval(mins=>(metadata->>'update_interval_minutes')::int) END WHERE id=$1`, id, feed.title, patch); err != nil {
