@@ -487,12 +487,30 @@ func TestPodcastLibraryMountsAndStorage(t *testing.T) {
 	call("listener", "GET", "/podcasts/p", "", 200)
 	const transcript = "/podcasts/episodes/a/transcript"
 	const correction = `{"transcript_version":1,"index":0,"text":"fixed"}`
-	if got := call("listener", "PATCH", transcript, correction, 200); !bytes.Contains(got, []byte(`"text":"fixed"`)) || !bytes.Contains(got, []byte(`"can_transcribe":false`)) {
+	if got := call("listener", "PATCH", transcript, correction, 200); !bytes.Contains(got, []byte(`"text":"fixed"`)) || !bytes.Contains(got, []byte(`"can_transcribe":true`)) {
 		t.Fatal(string(got))
 	}
 	call("listener", "PATCH", transcript, correction, 409)
+	const transcribe = "/podcasts/episodes/b/transcribe"
+	call("listener", "POST", transcribe, "{}", 200)
+	call("listener", "DELETE", transcribe, "", 200)
+	call("listener", "POST", transcribe, `{"job_type":"voiceprint_only"}`, 403)
+	call("listener", "POST", "/podcasts/p/transcription-batch", `{"episode_ids":["b"]}`, 403)
+	if _, err := s.db.Exec(ctx, `INSERT INTO transcription_workers(id,owner_user_id,name,token_prefix,token_hash) VALUES('node','owner','Node','fixture','fixture')`); err != nil {
+		t.Fatal(err)
+	}
+	call("owner", "PUT", "/sharing/podcast/family/members/owner", `{"role":"manager"}`, 200)
+	call("owner", "POST", "/podcasts/p/transcription-batch", `{"episode_ids":["b"]}`, 200)
+	if state := call("listener", "GET", "/podcasts/episodes/b/transcript", "", 200); !bytes.Contains(state, []byte(`"can_transcribe":false`)) {
+		t.Fatal(string(state))
+	}
+	call("listener", "DELETE", transcribe, "", 403)
+	call("owner", "DELETE", transcribe, "", 200)
+	call("owner", "DELETE", "/sharing/podcast/family/members/owner", "", 200)
 	call("owner", "PUT", "/sharing/podcast/family/members/listener", `{"role":"viewer"}`, 200)
 	call("listener", "PATCH", transcript, correction, 403)
+	call("listener", "POST", transcribe, "{}", 403)
+	call("listener", "DELETE", transcribe, "", 403)
 	call("listener", "GET", "/podcasts/search?q=sample", "", 403)
 	if ids, err := s.readRefreshIDs(ctx, ""); err != nil || len(ids) != 1 {
 		t.Fatal(ids, err)

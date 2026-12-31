@@ -114,6 +114,13 @@ func TestPodcastGlossariesAndConfirmedSpeech(t *testing.T) {
 		t.Fatal("hidden library returned")
 	}
 	exec("UPDATE podcast_library_members SET displayed=true WHERE library_id='other'; DELETE FROM podcast_library_members WHERE library_id='family'")
+	transcript := client.request("GET", "/podcasts/episodes/one/transcript", nil, 200)
+	for i, segment := range remoteObject(transcript["transcript"])["segments"].([]any) {
+		person := remoteObject(segment)["person_id"]
+		if (i == 0 && person != "p") || (i > 0 && person != nil) {
+			t.Fatal("viewer must only receive a person for confirmed speech", segment)
+		}
+	}
 	if job := client.request("GET", episode+"transcript", nil, 200); job["hotwords"] != nil {
 		t.Fatal("viewer could read task hotwords", job)
 	}

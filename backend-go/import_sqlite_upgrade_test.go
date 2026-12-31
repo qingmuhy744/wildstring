@@ -107,11 +107,11 @@ func TestImportSQLiteReaderAndJobs(t *testing.T) {
 	if state["status"] != "queued" || job["id"] != "retry" || job["worker_name"] != nil {
 		t.Fatalf("expired transcript job: %v", state)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE podcast_library_members SET role='editor' WHERE user_id='admin'"); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE podcast_library_members SET role='viewer' WHERE user_id='admin'"); err != nil {
 		t.Fatal(err)
 	}
 	client.request("DELETE", "/podcasts/episodes/ep-1/transcribe", nil, 403)
-	if _, err := pool.Exec(ctx, "UPDATE podcast_library_members SET role='manager' WHERE user_id='admin'"); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE podcast_library_members SET role='editor' WHERE user_id='admin'"); err != nil {
 		t.Fatal(err)
 	}
 	state = client.request("DELETE", "/podcasts/episodes/ep-1/transcribe", nil, 200)
