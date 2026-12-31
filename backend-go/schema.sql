@@ -168,6 +168,14 @@ CREATE INDEX IF NOT EXISTS artists_search_trgm_idx ON artists USING gin (search_
 CREATE INDEX IF NOT EXISTS tracks_available_sort_idx ON tracks (library_id, sort_key COLLATE "C", id) WHERE NOT trashed AND (metadata->>'status') = 'available';
 CREATE INDEX IF NOT EXISTS tracks_global_available_sort_idx ON tracks (sort_key COLLATE "C", id) WHERE NOT trashed AND (metadata->>'status') = 'available';
 CREATE INDEX IF NOT EXISTS tracks_album_id_idx ON tracks ((metadata->>'album_id')) WHERE NOT trashed;
+-- Imports use content-addressed filenames. Uploads and overrides allocate a new
+-- file, so changing a binding also changes its URL without scanning any files.
+CREATE OR REPLACE FUNCTION music_cover_id(text, text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT encode(sha256(convert_to($1, 'UTF8') || '\x00'::bytea || convert_to($2, 'UTF8')), 'hex')
+$$;
+CREATE INDEX IF NOT EXISTS tracks_cover_id_idx ON tracks (music_cover_id(library_id,cover_path))
+    WHERE NOT trashed AND cover_path IS NOT NULL;
 ALTER TABLE tracks ADD COLUMN IF NOT EXISTS source_sha256 text;
 CREATE INDEX IF NOT EXISTS tracks_library_sha256_idx ON tracks (library_id, source_sha256) WHERE source_sha256 IS NOT NULL;
 

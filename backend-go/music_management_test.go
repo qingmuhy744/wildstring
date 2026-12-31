@@ -456,6 +456,21 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	coverURL := "/api/v1/manage/albums/" + batchResult.AlbumID + "/cover"
+	checkCoverUpdate := func(response *httptest.ResponseRecorder) string {
+		t.Helper()
+		var result struct {
+			Covers map[string]string `json:"covers"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Covers[track] == "" {
+			t.Fatal("missing changed cover", response.Body.String(), err)
+		}
+		current := call("GET", "/api/v1/tracks/"+track, "", "owner", lib.ID)
+		var item object
+		if err := json.Unmarshal(current.Body.Bytes(), &item); err != nil || item["cover_id"] != result.Covers[track] {
+			t.Fatal("cover update does not match catalog", current.Body.String(), err)
+		}
+		return result.Covers[track]
+	}
 	req := httptest.NewRequest("POST", coverURL, buf)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("X-Wildstring-Client", "web")
@@ -467,6 +482,7 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	var coverAfter string
+	uploaded := checkCoverUpdate(w)
 	if err := db.QueryRow(ctx, "SELECT cover_path FROM tracks WHERE id=$1", track).Scan(&coverAfter); err != nil || coverAfter == *coverBefore {
 		t.Fatal("cover not updated", err)
 	}
@@ -480,6 +496,9 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	}
 	if err := db.QueryRow(ctx, "SELECT cover_path FROM tracks WHERE id=$1", track).Scan(&coverAfter); err != nil || coverAfter != *coverBefore {
 		t.Fatal("original cover not restored", err)
+	}
+	if checkCoverUpdate(w) == uploaded {
+		t.Fatal("deleting the album override retained the uploaded cover ID")
 	}
 	w = call("POST", "/api/v1/manage/tracks/"+track+"/reorganize-file", "", "owner", lib.ID)
 	if w.Code != 200 {

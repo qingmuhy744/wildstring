@@ -28,6 +28,7 @@ const visibleTracks = `
 // Personal playlists and direct playback remain authorized when a library is hidden.
 const displayedTracks = visibleTracks + ` AND EXISTS (SELECT FROM user_library_access g WHERE g.library_id=l.id AND g.user_id=$1 AND g.displayed)`
 const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_id,
+	'cover_id',music_cover_id(library_id,cover_path),
 	'path',coalesce(nullif(metadata->>'relative_path',''),relative_path),
 	'label',coalesce(metadata->>'label',''),'catalog_number',coalesce(metadata->>'catalog_number',''),
 	'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
@@ -121,6 +122,7 @@ const albumListing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_s
 	'artists',coalesce(nullif((array_agg(metadata->'album_artists' ORDER BY id))[1],'null'::jsonb),'[]'::jsonb),
 	'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
 	'cover_track_id',(array_agg(id ORDER BY (cover_path IS NOT NULL) DESC,id))[1],
+	'cover_id',(array_agg(music_cover_id(library_id,cover_path) ORDER BY id) FILTER (WHERE cover_path IS NOT NULL))[1],
 	'added_at',max(metadata->>'added_at'),
 	'release_date',min(nullif(metadata->>'release_date','')),
 	'label',CASE WHEN count(DISTINCT nullif(btrim(metadata->>'label'),''))=1 THEN min(nullif(btrim(metadata->>'label'),'')) ELSE '' END) AS document,
@@ -182,7 +184,7 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 	var listing string
 	switch kind {
 	case "tracks":
-		listing = `SELECT id,sort_key,relative_path,metadata,library_id,loved,
+		listing = `SELECT id,sort_key,relative_path,metadata,library_id,cover_path,loved,
 			play_count,listened_ms,last_played_at,(metadata->>'duration_ms')::bigint AS duration_ms,
 			(metadata->>'disc_number')::int AS disc,(metadata->>'track_number')::int AS number,
 			metadata->>'added_at' AS added_at
@@ -201,6 +203,7 @@ func (s *server) catalogQuery(r *http.Request, u user, kind string) (string, str
 		listing = `SELECT a.id,a.sort_key,jsonb_build_object('id',a.id,'name',a.name,
 			'track_count',count(*),'album_count',count(DISTINCT nullif(v.metadata->>'album_id','')),
 			'duration_ms',sum((v.metadata->>'duration_ms')::bigint),
+			'cover_id',(array_agg(music_cover_id(v.library_id,v.cover_path) ORDER BY v.id) FILTER (WHERE v.cover_path IS NOT NULL))[1],
 			'cover_track_id',(array_agg(v.id ORDER BY (v.cover_path IS NOT NULL) DESC,v.id))[1]) AS document
 			FROM artists a JOIN (SELECT DISTINCT track_id,artist_id FROM track_artists WHERE $7='' OR role=$7) ta ON ta.artist_id=a.id
 			JOIN matched v ON v.id=ta.track_id WHERE `
@@ -326,7 +329,7 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 					FROM (
 						SELECT `+trackJSON+` AS doc, q.pos
 						FROM (
-							SELECT page.pos, t.id, t.library_id, t.relative_path, t.metadata,
+							SELECT page.pos, t.id, t.library_id, t.relative_path, t.cover_path, t.metadata,
 								coalesce(p.loved,false) AS loved,
 								coalesce(p.play_count,0) AS play_count,
 								coalesce(p.listened_ms,0) AS listened_ms,
@@ -356,7 +359,7 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 				FROM (
 					SELECT `+trackJSON+` AS doc, row_number() OVER () AS pos
 					FROM (
-						SELECT id, library_id, relative_path, metadata, loved, play_count, listened_ms, last_played_at
+						SELECT id, library_id, relative_path, cover_path, metadata, loved, play_count, listened_ms, last_played_at
 						FROM listed
 						ORDER BY `+order+`
 						LIMIT $14 OFFSET $13

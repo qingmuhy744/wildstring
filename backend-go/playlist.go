@@ -25,6 +25,7 @@ type playlistSummary struct {
 	TrackCount   int             `json:"track_count"`
 	DurationMS   int64           `json:"duration_ms"`
 	CoverTrackID *string         `json:"cover_track_id"`
+	CoverID      *string         `json:"cover_id"`
 	CreatedAt    string          `json:"created_at"`
 	UpdatedAt    string          `json:"updated_at"`
 }
@@ -53,9 +54,10 @@ func playlistSummaries(r *http.Request, db queryable, u user, id, q string, limi
 		FROM members m JOIN visible v ON v.id=m.track_id WHERE $4 OR v.metadata->>'status'='available' GROUP BY m.id
 	)
 	SELECT (SELECT count(*) FROM matched), coalesce(jsonb_agg(to_jsonb(p) || jsonb_build_object(
-		'track_count',coalesce(t.track_count,0),'duration_ms',coalesce(t.duration_ms,0),'cover_track_id',t.cover_track_id)
+		'track_count',coalesce(t.track_count,0),'duration_ms',coalesce(t.duration_ms,0),'cover_track_id',t.cover_track_id,
+		'cover_id',music_cover_id(c.library_id,c.cover_path))
 		ORDER BY (p.kind='favorites') DESC,p.updated_at DESC,p.id),'[]'::jsonb)
-	FROM page p LEFT JOIN totals t ON t.id=p.id`, append(playlistArgs(r, u), id, q, limit, offset)...).Scan(&count, &items)
+	FROM page p LEFT JOIN totals t ON t.id=p.id LEFT JOIN tracks c ON c.id=t.cover_track_id`, append(playlistArgs(r, u), id, q, limit, offset)...).Scan(&count, &items)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -78,7 +80,11 @@ func playlistSummaries(r *http.Request, db queryable, u user, id, q string, limi
 			return nil, 0, err
 		}
 		query, args := smartSelection(plan, u)
-		err = db.QueryRow(r.Context(), query+` SELECT count(*),coalesce(sum((metadata->>'duration_ms')::bigint),0),coalesce(min(id) FILTER (WHERE (metadata->>'has_cover')::boolean),min(id)) FROM selected`, args...).Scan(&item.TrackCount, &item.DurationMS, &item.CoverTrackID)
+		err = db.QueryRow(r.Context(), query+`, totals AS (
+			SELECT count(*) AS tracks,coalesce(sum((metadata->>'duration_ms')::bigint),0) AS duration,
+				coalesce(min(id) FILTER (WHERE (metadata->>'has_cover')::boolean),min(id)) AS cover_track_id FROM selected
+		) SELECT t.tracks,t.duration,t.cover_track_id,music_cover_id(c.library_id,c.cover_path)
+		FROM totals t LEFT JOIN tracks c ON c.id=t.cover_track_id`, args...).Scan(&item.TrackCount, &item.DurationMS, &item.CoverTrackID, &item.CoverID)
 		if err != nil {
 			return nil, 0, err
 		}

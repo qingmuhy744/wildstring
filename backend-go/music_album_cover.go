@@ -173,8 +173,9 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 	}
 	source, ref := "manual", ""
 	after := make([]albumCoverChoice, 0, len(rows))
+	covers := make(map[string]*string, len(rows))
 	for _, row := range rows {
-		var filename *string
+		var filename, coverID *string
 		if restore != nil {
 			source, ref = "restore", restore.ref
 			filename = restore.files[row.id]
@@ -187,7 +188,8 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 			if err != nil {
 				return err
 			}
-			_, err = tx.Exec(ctx, `UPDATE tracks SET cover_path=$2,metadata=metadata||'{"cover_source":"user","has_cover":true}'::jsonb WHERE id=$1`, row.id, *filename)
+			err = tx.QueryRow(ctx, `UPDATE tracks SET cover_path=$2,metadata=metadata||'{"cover_source":"user","has_cover":true}'::jsonb
+				WHERE id=$1 RETURNING music_cover_id(library_id,cover_path)`, row.id, *filename).Scan(&coverID)
 		} else {
 			var oldPath, oldSource *string
 			var had bool
@@ -202,12 +204,14 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 				oldSource = nil
 			}
 			if err == nil {
-				_, err = tx.Exec(ctx, `UPDATE tracks SET cover_path=$2,metadata=jsonb_set(jsonb_set(metadata,'{has_cover}',to_jsonb($3::boolean)),'{cover_source}',coalesce(to_jsonb($4::text),'null'::jsonb)) WHERE id=$1`, row.id, oldPath, had, oldSource)
+				err = tx.QueryRow(ctx, `UPDATE tracks SET cover_path=$2,metadata=jsonb_set(jsonb_set(metadata,'{has_cover}',to_jsonb($3::boolean)),'{cover_source}',coalesce(to_jsonb($4::text),'null'::jsonb))
+					WHERE id=$1 RETURNING music_cover_id(library_id,cover_path)`, row.id, oldPath, had, oldSource).Scan(&coverID)
 			}
 		}
 		if err != nil {
 			return err
 		}
+		covers[row.id] = coverID
 		version, obs, over, err := loadMetadataEdit(ctx, tx, row.id)
 		if err != nil {
 			return err
@@ -228,7 +232,7 @@ func (s *server) changeMusicAlbumCover(w http.ResponseWriter, r *http.Request, u
 	}
 	committed = true
 	s.refreshMusicPortable(ctx, ids...)
-	result := object{"album_id": album, "updated": len(rows)}
+	result := object{"album_id": album, "updated": len(rows), "covers": covers}
 	if restore != nil {
 		result["restored"] = true
 		result["object_kind"] = "cover"
