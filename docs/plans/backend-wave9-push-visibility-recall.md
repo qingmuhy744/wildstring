@@ -22,6 +22,8 @@
 
 - 歌词候选先按标题、歌手、时长筛选前八条，保留每来源最多三次拉词。扩展插件冷却后重扫用例，证明第 4 位 Live 可达且第 4 次请求不会发生。
 
+- 同步资料候选窗口为 8，插件一次搜索、一次批量详情。扩展发行锁回归，验证第 8 条高分结果在相同封面去重前胜出。
+
 ## 验收（按 AGENTS.md §3 定级）
 按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
 

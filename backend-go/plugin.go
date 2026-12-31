@@ -79,6 +79,7 @@ var pluginKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 var pluginErrorPattern = regexp.MustCompile(`^source_plugin_[a-z0-9_]{1,64}$`)
 
 const pluginZipLimit = 16 << 20
+const pluginSearchLimit = 8
 
 func readPluginArchive(data []byte) (pluginManifest, []*zip.File, error) {
 	invalid := failure(422, "source_plugin_invalid_zip")
