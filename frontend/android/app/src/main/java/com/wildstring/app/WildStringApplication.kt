@@ -40,6 +40,7 @@ class WildStringApplication : Application() {
         super.onCreate()
         AppLanguage.install(this)
         CrashHandler.install(this)
+        CrashHandler.captureUncapturedProcessExit(this)
         restoreClassicLauncher()
     }
 

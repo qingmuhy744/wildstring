@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import com.wildstring.app.diagnostics.CrashHandler
+import com.wildstring.app.diagnostics.ProcessExitRecord
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -120,5 +121,152 @@ class CrashHandlerTest {
         val resetCount = CrashHandler.nextConsecutiveCrashCount(secondCount, secondTime, expiredCheckTime)
         assertEquals(1, resetCount)
         assertFalse(CrashHandler.shouldEnterRecoveryMode(resetCount, expiredCheckTime, expiredCheckTime))
+    }
+
+    @Test
+    fun formatCrashIncludesSanitizedRecentProcessExitsBeforeEndMarker() {
+        val report = CrashHandler.formatCrash(
+            packageName = "com.wildstring.app",
+            versionName = "0.12.2",
+            versionCode = 1448,
+            buildType = "release",
+            gitSha = "0123456789abcdef0123456789abcdef01234567",
+            commitTime = "2026-12-31T02:00:00Z",
+            buildDirty = false,
+            device = "OnePlus PKX110 (PKX110)",
+            os = "17 (API 37)",
+            abis = "arm64-v8a",
+            threadName = "main",
+            threadTid = 1L,
+            threadPriority = 5,
+            freeMb = 64L,
+            totalMb = 128L,
+            maxMb = 256L,
+            throwable = IllegalArgumentException("secret detail"),
+            timestamp = Date(1730970000000L),
+            recentExits = listOf(
+                ProcessExitRecord(
+                    timestamp = 1730969990000L,
+                    reasonCode = 5,
+                    status = 11,
+                    importance = 100,
+                    pssKb = 100L * 1024L,
+                    rssKb = 220L * 1024L,
+                ),
+                ProcessExitRecord(
+                    timestamp = 1730969000000L,
+                    reasonCode = 3,
+                    status = 0,
+                    importance = 400,
+                    pssKb = 90L * 1024L,
+                    rssKb = 180L * 1024L,
+                ),
+            ),
+        )
+
+        assertTrue(report.contains("=== Recent Process Exits (API 30+) ==="))
+        assertTrue(report.contains("reason=CRASH_NATIVE"))
+        assertTrue(report.contains("importance=FOREGROUND(100)"))
+        assertTrue(report.contains("pss=100MB rss=220MB"))
+        assertTrue(report.contains("reason=LOW_MEMORY"))
+        assertFalse(report.contains("\nMessage: "))
+        assertFalse(report.contains("secret detail"))
+        assertTrue(report.endsWith("=== End of Report ===\n"))
+    }
+
+    @Test
+    fun formatProcessExitReportProducesValidSanitizedReport() {
+        val exit = ProcessExitRecord(
+            timestamp = 1730970000000L,
+            reasonCode = 5,
+            status = 6,
+            importance = 100,
+            pssKb = 80L * 1024L,
+            rssKb = 160L * 1024L,
+        )
+        val report = CrashHandler.formatProcessExitReport(
+            packageName = "com.wildstring.app",
+            versionName = "0.12.2",
+            versionCode = 1448,
+            buildType = "release",
+            gitSha = "0123456789abcdef0123456789abcdef01234567",
+            commitTime = "2026-12-31T02:00:00Z",
+            buildDirty = false,
+            device = "OnePlus PKX110 (PKX110)",
+            os = "17 (API 37)",
+            abis = "arm64-v8a",
+            record = exit,
+            recentExits = listOf(exit),
+        )
+
+        assertTrue(report.startsWith("=== WildString Crash Report ==="))
+        assertTrue(report.contains("Type: android.app.ApplicationExitInfo.CRASH_NATIVE"))
+        assertTrue(report.contains("=== Process Exit (API 30+) ==="))
+        assertFalse(report.contains("\nMessage: "))
+        assertEquals(report, CrashHandler.displayReport(report))
+        assertEquals("CRASH_NATIVE", CrashHandler.extractSummary(report))
+        assertTrue(report.endsWith("=== End of Report ===\n"))
+    }
+
+    @Test
+    fun processExitCaptureFiltersBackgroundLmkAndDeduplicatesJavaCrashes() {
+        val now = 1_730_970_100_000L
+        val lastExit = 1_730_970_000_000L
+        val lastJava = 1_730_970_050_000L
+
+        assertTrue(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 10_000L, reasonCode = 5, status = 11, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertTrue(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 10_000L, reasonCode = 6, status = 0, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertTrue(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 10_000L, reasonCode = 3, status = 0, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertFalse(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 10_000L, reasonCode = 3, status = 0, importance = 400, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertFalse(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 10_000L, reasonCode = 10, status = 0, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertFalse(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 10_000L, reasonCode = 16, status = 0, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertFalse(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 5_000L, reasonCode = 4, status = 0, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertTrue(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastJava + 20_000L, reasonCode = 4, status = 0, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
+        assertFalse(
+            CrashHandler.shouldCaptureProcessExit(
+                ProcessExitRecord(lastExit, reasonCode = 5, status = 11, importance = 100, pssKb = 0, rssKb = 0),
+                lastExit, lastJava, now,
+            ),
+        )
     }
 }
