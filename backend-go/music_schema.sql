@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS music_jobs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS music_one_active_job ON music_jobs(library_id) WHERE status IN ('queued','running');
 ALTER TABLE music_jobs ADD COLUMN IF NOT EXISTS reorganize jsonb;
+ALTER TABLE music_jobs ADD COLUMN IF NOT EXISTS tag_writeback jsonb;
 CREATE TABLE IF NOT EXISTS music_mixed_folders (
  library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE, folder text NOT NULL,
  PRIMARY KEY(library_id,folder)

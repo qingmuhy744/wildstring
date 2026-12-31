@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,42 +100,8 @@ func (s *server) scanMusicTrack(ctx context.Context, id string, t trackRecord) (
 	if err != nil {
 		return false, err
 	}
-	obsBytes, _ := json.Marshal(observed)
-	var next map[string]any
-	if err = json.Unmarshal(obsBytes, &next); err != nil {
-		return false, err
-	}
-	title := tags.first("title")
-	titleSource := "tag"
-	if title == "" {
-		source, _ := current["relative_path"].(string)
-		if source == "" {
-			source = filepath.Base(t.RelativePath)
-		}
-		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
-		titleSource = "filename"
-	}
-	artist, albumArtist := tags.first("artist"), tags.first("album_artist")
-	if albumArtist == "" {
-		albumArtist = artist
-	}
-	artists, albumArtists := tags.artistLists()
-	if len(albumArtists) == 0 {
-		albumArtists = artists
-	}
-	number := func(key string) any {
-		value, _, _ := strings.Cut(tags.first(key), "/")
-		n, err := strconv.Atoi(value)
-		if err == nil && n > 0 {
-			return n
-		}
-		return nil
-	}
-	next["title"], next["title_source"], next["artists"], next["album"], next["album_artists"], next["track_number"], next["disc_number"] = title, titleSource, artists, tags.first("album"), albumArtists, number("track"), number("disc")
-	for key, value := range tags.details() {
-		next[key] = value
-	}
-	next["artist_credit"], next["album_artist_credit"] = artist, albumArtist
+	next := maps.Clone(observed)
+	tags.observe(next, stringField(current, "relative_path"), t.RelativePath)
 	beforeFields := map[string]any{}
 	afterFields := map[string]any{}
 	for key := range metadataArrays {
@@ -224,4 +191,39 @@ func coalesceLyrics(value any) any {
 		return noneMusicLyrics()
 	}
 	return value
+}
+
+// Use the same field mapping for a verified replacement and a later full scan.
+func (tags musicAudioTags) observe(next map[string]any, originalPath, managedPath string) {
+	title := tags.first("title")
+	titleSource := "tag"
+	if title == "" {
+		source := originalPath
+		if source == "" {
+			source = filepath.Base(managedPath)
+		}
+		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
+		titleSource = "filename"
+	}
+	artist, albumArtist := tags.first("artist"), tags.first("album_artist")
+	if albumArtist == "" {
+		albumArtist = artist
+	}
+	artists, albumArtists := tags.artistLists()
+	if len(albumArtists) == 0 {
+		albumArtists = artists
+	}
+	number := func(key string) any {
+		value, _, _ := strings.Cut(tags.first(key), "/")
+		n, err := strconv.Atoi(value)
+		if err == nil && n > 0 {
+			return n
+		}
+		return nil
+	}
+	next["title"], next["title_source"], next["artists"], next["album"], next["album_artists"], next["track_number"], next["disc_number"] = title, titleSource, artists, tags.first("album"), albumArtists, number("track"), number("disc")
+	for key, value := range tags.details() {
+		next[key] = value
+	}
+	next["artist_credit"], next["album_artist_credit"] = artist, albumArtist
 }

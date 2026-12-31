@@ -88,7 +88,9 @@ func readMusicAudioTags(file io.ReaderAt, format string, probe map[string]string
 			tags.native = readDhowdenTags(file)
 		}
 	case "m4a", "mp4":
-		tags.native = readDhowdenTags(file)
+		if mp4, err := readMP4MusicFile(file); err == nil {
+			tags.native = mp4.values
+		}
 	}
 	if len(tags.native) == 0 && file != nil {
 		tags.native = readDhowdenTags(file)
@@ -203,6 +205,12 @@ func (tags musicAudioTags) details() map[string]any {
 	detail := map[string]any{}
 	for field, names := range map[string][]string{"composers": {"composer"}, "lyricists": {"lyricist", "writer"}, "arrangers": {"arranger"}, "vocalists": {"vocalist"}, "genres": {"genre"}, "tags": {"tags"}} {
 		detail[field] = tags.list(names...)
+	}
+	switch strings.ToLower(tags.first("compilation")) {
+	case "true", "1":
+		detail["compilation"] = true
+	case "false", "0":
+		detail["compilation"] = false
 	}
 	detail["label"] = tags.first("label", "organization")
 	detail["catalog_number"] = tags.first("catalognumber", "catalog_number")

@@ -24,6 +24,36 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func uploadFixtureAudio(t *testing.T, s *server, owner user, library, name string, audio []byte) object {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "song.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write(audio); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.WriteField("relative_path", name); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/v1/manage/library/upload?library_id="+library, &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	w := httptest.NewRecorder()
+	if err := s.uploadMusic(w, req, owner); err != nil || w.Code != 200 {
+		t.Fatalf("upload %s: %d %v", name, w.Code, err)
+	}
+	var result object
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
 func TestManagerUploadContentMatch(t *testing.T) {
 	audio, err := os.ReadFile("../tests/fixtures/audio/playback.mp3")
 	if err != nil {
@@ -47,35 +77,7 @@ func TestManagerUploadContentMatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			owner := user{ID: "owner", Profile: "owner"}
-			upload := func(name string) object {
-				t.Helper()
-				var body bytes.Buffer
-				form := multipart.NewWriter(&body)
-				file, err := form.CreateFormFile("file", "song.mp3")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err = file.Write(audio); err != nil {
-					t.Fatal(err)
-				}
-				if err = form.WriteField("relative_path", name); err != nil {
-					t.Fatal(err)
-				}
-				if err = form.Close(); err != nil {
-					t.Fatal(err)
-				}
-				req := httptest.NewRequest("POST", "/api/v1/manage/library/upload?library_id=lib", &body)
-				req.Header.Set("Content-Type", form.FormDataContentType())
-				w := httptest.NewRecorder()
-				if err := s.uploadMusic(w, req, owner); err != nil || w.Code != 200 {
-					t.Fatalf("upload %s: %d %v", name, w.Code, err)
-				}
-				var result object
-				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-					t.Fatal(err)
-				}
-				return result
-			}
+			upload := func(name string) object { return uploadFixtureAudio(t, s, owner, "lib", name, audio) }
 			first := upload("A/song.mp3")
 			if first["status"] != "imported" {
 				t.Fatal(first)
