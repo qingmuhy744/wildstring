@@ -131,6 +131,10 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   expect(streamURL.pathname).toMatch(/^\/api\/v1\/tracks\/[a-f0-9]+\/stream$/);
   expect((await page.request.get(streamURL.href)).ok()).toBeTruthy();
 
+  await manageTab(page, '歌曲信息');
+  await chooseOption(page.getByRole('combobox', { name: '选择音乐库' }), { label: musicName });
+  await expect(page.getByRole('button', { name: '编辑 云端测试曲' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '写回全库标签' })).toHaveCount(0);
   await manageTab(page, '存储与曲库');
   await music.getByRole('button', { name: musicName, exact: true }).click();
   await expect(musicControls.getByRole('button', { name: '清理缓存' })).toBeEnabled();

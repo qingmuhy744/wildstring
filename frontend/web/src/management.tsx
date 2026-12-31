@@ -1,4 +1,4 @@
-import { ControlRow, ControlStrip, FilterPill, SegmentedControl } from './ui';
+import { Button, ControlRow, ControlStrip, FilterPill, SegmentedControl } from './ui';
 import { SharingAccess, SpaceAccess } from './sharing-access';
 import { SharingSubmissions, BookTrash } from './sharing-submissions';
 import { AiServices } from './assistant-settings';
@@ -22,9 +22,17 @@ import { TranscodingSettings } from './transcoding-settings';
 import { ServerSettings } from './server-settings';
 import { HostSettings } from './host-settings';
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type Track, type TrackPage, type User } from './api';
+import {
+  api,
+  ApiError,
+  localizedErrorCodeMessage,
+  type Track,
+  type TrackPage,
+  type User,
+} from './api';
 import { Icon } from './icons';
-import { Pagination } from './track-list';
+import { Pagination, useTrackSelection } from './track-list';
+import { TagWritebackDialog, TagWritebackReport, type TagReport } from './tag-writeback';
 import { IntakePanel } from './intake-panel';
 import { MetadataJobs } from './metadata-tasks';
 import { MetadataReviewDialog } from './metadata-review';
@@ -57,11 +65,9 @@ type Run = {
   counts: Record<string, number>;
   errors: { path: string; code: string }[];
 };
-interface Job {
+type Job = {
   library_id: string;
   id: string;
-  kind: 'import' | 'scan' | 'reorganize';
-  result: Run | null;
   scope_path: string | null;
   full: boolean;
   status: string;
@@ -71,7 +77,10 @@ interface Job {
   error: string | null;
   import: Run | null;
   scan: Run | null;
-}
+} & (
+  | { kind: 'import' | 'scan' | 'reorganize'; result: Run | null }
+  | { kind: 'tag_writeback'; result: TagReport | { code: string } | null }
+);
 const jobActive = (job: Job) => job.status === 'queued' || job.status === 'running';
 interface Jobs {
   items: Job[];
@@ -94,8 +103,20 @@ interface Overview {
   library: Directory;
   data: Directory;
   last_scan: Run | null;
-  deployment: { host: string; port: number; cookie_secure: boolean; connection_policy?: string };
+  deployment: {
+    host: string;
+    port: number;
+    cookie_secure: boolean;
+    connection_policy?: string;
+    metadata_writeback: boolean;
+  };
 }
+const jobLabels = {
+  import: { title: 'management.importMusic', progress: 'librarySources.importProgressTitle' },
+  scan: { title: 'management.scanLibrary', progress: 'management.jobProgress' },
+  reorganize: { title: 'reorganize.title', progress: 'reorganize.progress' },
+  tag_writeback: { title: 'tagWriteback.title', progress: 'tagWriteback.progress' },
+};
 const statuses: Record<string, string> = {
   queued: 'management.statusQueued',
   running: 'management.statusRunning',
@@ -267,16 +288,14 @@ function RunDetail({ title, run, folder }: { title: string; run: Run | null; fol
 
 function JobDetail({ job, open, library }: { job: Job; open?: boolean; library?: string }) {
   const { t } = useTranslation();
+  const tags = job.kind === 'tag_writeback' ? job.result : null;
+  const error = tags && 'code' in tags ? tags.code : job.error;
   return (
     <details className="management-job" data-job-id={job.id} open={open}>
       <summary>
         <div>
           <strong>
-            {job.kind === 'reorganize'
-              ? t('reorganize.title')
-              : job.kind === 'import'
-                ? t('management.importMusic')
-                : t('management.scanLibrary')}
+            {t(jobLabels[job.kind]?.title || 'management.jobsTitle')}
             {job.full ? t('management.fullTags') : ''}
             {library && ' · ' + library}
           </strong>
@@ -291,13 +310,13 @@ function JobDetail({ job, open, library }: { job: Job; open?: boolean; library?:
             end: timestamp(job.finished_at),
           })}
         </p>
-        {job.error && (
+        {error && (
           <p role="status">
-            {job.error === 'waiting_for_library'
+            {error === 'waiting_for_library'
               ? t('management.jobWaitingForLibrary')
-              : job.error === 'worker_interrupted'
+              : error === 'worker_interrupted'
                 ? t('management.jobWorkerInterrupted')
-                : t('management.jobIncomplete')}
+                : localizedErrorCodeMessage(error) || t('management.jobIncomplete')}
           </p>
         )}
         {job.kind === 'reorganize' && (
@@ -307,6 +326,7 @@ function JobDetail({ job, open, library }: { job: Job; open?: boolean; library?:
             run={job.result}
           />
         )}
+        {tags && 'counts' in tags && <TagWritebackReport report={tags} />}
         <RunDetail title={t('management.runImport')} run={job.import} />
         <RunDetail title={t('management.runScan')} run={job.scan} />
         {job.status === 'queued' && !job.error && (
@@ -686,10 +706,9 @@ function ManagementContent({
         refreshOnResume: false,
       });
   }, [tab, focusedJobId, watchFocused, focusedJob.reload]);
-  const focusedTitle =
-    focusedJob.value?.kind === 'reorganize'
-      ? t('reorganize.progress')
-      : t('librarySources.importProgressTitle');
+  const focusedTitle = t(
+    (focusedJob.value && jobLabels[focusedJob.value.kind]?.progress) || 'management.jobProgress',
+  );
   function viewJob(id: string) {
     setFocusedJobId(id);
     setJobOffset(0);
@@ -709,6 +728,11 @@ function ManagementContent({
     [offset, setOffset] = useState(0),
     [draft, setDraft] = useState(''),
     [query, setQuery] = useState('');
+  const needsOverview = musicTabs.includes(tab) || tab === 'status';
+  const selection = useTrackSelection(JSON.stringify([tab, query]), tracks);
+  const selectedCount = selection.ids?.size ?? 0;
+  const canWriteTags = canManageMusic && overview?.deployment.metadata_writeback;
+  const [writeback, setWriteback] = useState<{ ids: string[]; album?: Track }>();
   const [name, setName] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -725,7 +749,8 @@ function ManagementContent({
   useEffect(() => {
     setError('');
     setReadDenied(false);
-    if (!['overview', 'intake', 'library-settings', 'status', 'jobs'].includes(tab)) return;
+    if (!needsOverview) return;
+    if (tab === 'tracks' && !canManageMusic) return;
     if (canImport && !canManageMusic && tab !== 'status' && tab !== 'jobs') return;
     if (document.hidden && ['overview', 'jobs', 'intake'].includes(tab)) return;
     setLoading(true);
@@ -831,10 +856,26 @@ function ManagementContent({
       setBusy(false);
     }
   }
-  const needsOverview = musicTabs.includes(tab) || tab === 'status';
   const independent = tab === 'tracks' || tab === 'jobs';
   return (
     <>
+      {tab === 'tracks' && canWriteTags && writeback && (
+        <TagWritebackDialog
+          {...writeback}
+          library={overview.preferences.name}
+          onClose={() => setWriteback(undefined)}
+          onDenied={(message) => {
+            setWriteback(undefined);
+            setOverview(null);
+            setReadDenied(true);
+            setError(message);
+          }}
+          onViewJob={(id) => {
+            setWriteback(undefined);
+            viewJob(id);
+          }}
+        />
+      )}
       {review?.type === 'metadata-center' && (
         <MetadataReviewDialog
           batchId={review.batchId}
@@ -1159,28 +1200,73 @@ function ManagementContent({
                       ) : tracks ? (
                         <>
                           {canManageMusic && (
-                            <button
-                              disabled={busy || !tracks.items.length}
-                              onClick={() => {
-                                setBusy(true);
-                                setError(t('management.querySubmitting'));
-                                void api('/manage/providers/query', {
-                                  method: 'POST',
-                                  body: JSON.stringify({
-                                    track_ids: tracks.items.map((t) => t.id),
-                                  }),
-                                })
-                                  .then(() => setError(t('management.querySubmitted')))
-                                  .catch(() => setError(t('management.queryNotSubmitted')))
-                                  .finally(() => setBusy(false));
-                              }}
-                            >
-                              {t('management.queryPageMetadata')}
-                            </button>
+                            <ControlRow>
+                              <Button
+                                disabled={busy || !tracks.items.length}
+                                onClick={() => {
+                                  setBusy(true);
+                                  setError(t('management.querySubmitting'));
+                                  void api('/manage/providers/query', {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                      track_ids: tracks.items.map((t) => t.id),
+                                    }),
+                                  })
+                                    .then(() => setError(t('management.querySubmitted')))
+                                    .catch(() => setError(t('management.queryNotSubmitted')))
+                                    .finally(() => setBusy(false));
+                                }}
+                              >
+                                {t('management.queryPageMetadata')}
+                              </Button>
+                              {canWriteTags && (
+                                <>
+                                  <Button
+                                    disabled={!tracks.total || selectedCount > 500}
+                                    onClick={() =>
+                                      setWriteback({
+                                        ids: Array.from(selection.ids ?? []),
+                                        album:
+                                          selectedCount === 1 ? selection.tracks[0] : undefined,
+                                      })
+                                    }
+                                  >
+                                    {selectedCount
+                                      ? t('tagWriteback.selected', { count: selectedCount })
+                                      : t('tagWriteback.library')}
+                                  </Button>
+                                  {selectedCount > 0 && (
+                                    <Button variant="ghost" onClick={() => selection.setIds(null)}>
+                                      {t('library.cancelSelection')}
+                                    </Button>
+                                  )}
+                                  {selectedCount > 500 && (
+                                    <span role="alert" className="error">
+                                      {t('tagWriteback.limit')}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </ControlRow>
                           )}
                           <ul className="manage-track-list">
-                            {tracks.items.map((track) => (
+                            {tracks.items.map((track, index) => (
                               <li key={track.id}>
+                                {canWriteTags && (
+                                  <label className="management-checkbox">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={t('library.selectTrack', { title: track.title })}
+                                      checked={selection.ids?.has(track.id) ?? false}
+                                      onChange={(event) =>
+                                        selection.toggle(
+                                          index,
+                                          (event.nativeEvent as MouseEvent).shiftKey,
+                                        )
+                                      }
+                                    />
+                                  </label>
+                                )}
                                 <div>
                                   <strong>{track.title}</strong>
                                   <span>
@@ -1247,13 +1333,13 @@ function ManagementContent({
                         <JobDetail key={focusedJob.value.id} job={focusedJob.value} open />
                       ) : focusedJob.error || focusedJob.unsupported ? (
                         <p className="error" role="alert">
-                          {focusedJob.error || t('librarySources.importProgressUnavailable')}
+                          {focusedJob.error || t('management.jobProgressUnavailable')}
                           <button className="text-button" onClick={() => void focusedJob.reload()}>
                             {t('management.refreshJobs')}
                           </button>
                         </p>
                       ) : (
-                        <p role="status">{t('librarySources.loadingImportProgress')}</p>
+                        <p role="status">{t('common.loading')}</p>
                       )}
                     </section>
                   )}
@@ -1365,7 +1451,6 @@ function ManagementContent({
                               ? t('management.enabled')
                               : t('management.notEnabled'),
                         ],
-                        [t('management.statusTagWriteback'), t('management.notEnabled')],
                       ].map(([key, value]) => (
                         <div key={key}>
                           <dt>{key}</dt>

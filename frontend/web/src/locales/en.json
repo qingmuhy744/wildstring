@@ -1897,7 +1897,13 @@
     "metadata_invalid": "Audio information could not be read. Check that the file plays.",
     "invalid_file": "The file is empty or unreadable. Choose another file.",
     "unsupported_audio_format": "Select a supported audio file.",
-    "submission_pending": "This show is awaiting approval. Check your submissions for updates."
+    "submission_pending": "This show is awaiting approval. Check your submissions for updates.",
+    "managed_copy_required": "Tag writing requires a local library in copy mode.",
+    "tag_preview_changed": "Files or metadata have changed. Preview again before writing.",
+    "tag_unsupported": "The tag format of this file is unsupported.",
+    "tag_read_failed": "Could not read audio tags.",
+    "tag_write_failed": "Could not write tags. Check folder permissions and free space.",
+    "tag_verify_failed": "Tag verification failed. The original file was kept."
   },
   "external": {
     "all": "All clues",
@@ -1955,6 +1961,29 @@
   "favorites": {
     "loadError": "Favorites can't be loaded right now. Refresh and try again.",
     "saveError": "Favorite wasn't saved. Try again."
+  },
+  "tagWriteback": {
+    "title": "Write audio tags",
+    "selected": "Write tags · {{count}} selected",
+    "library": "Write tags for entire library",
+    "limit": "Select up to 500 tracks at a time.",
+    "scope": "Tracks to update",
+    "album": "Entire album · {{album}}",
+    "note": "This writes the current text tags to managed copies in “{{library}}”. Import sources stay untouched. This action cannot be undone.",
+    "include_cover": "Embed current cover",
+    "include_lyrics": "Embed current lyrics",
+    "compilation": "Compilation",
+    "preview": "Preview changes",
+    "checking": "Checking tags…",
+    "confirm": "Write tags · {{count}}",
+    "progress": "Tag write progress",
+    "total": "Total",
+    "changed": "To update",
+    "written": "Written",
+    "unchanged": "Unchanged",
+    "unsupported": "Unsupported",
+    "conflict": "Conflict",
+    "failed": "Failed"
   },
   "reorganize": {
     "title": "Reorganize files by metadata",
@@ -2459,8 +2488,6 @@
   },
   "librarySources": {
     "viewImportProgress": "View Progress",
-    "loadingImportProgress": "Reading import progress…",
-    "importProgressUnavailable": "Import progress is unavailable.",
     "importProgressTitle": "Import Progress",
     "albumItem": "Album {{albumId}}",
     "audioFilesWithSubdirs": "{{count}} audio files (including subdirectories)",
@@ -2875,6 +2902,8 @@
     "importSource": "Import source",
     "jobActiveNotice": "A library job is queued or running; check progress in Job history.",
     "jobIncomplete": "The job did not finish; check the server logs and resubmit.",
+    "jobProgress": "Job progress",
+    "jobProgressUnavailable": "Job progress is unavailable.",
     "jobQueuedNote": "Waiting for the server to start processing.",
     "jobTimes": "Started {{start}} · Finished {{end}}",
     "jobWaitingForLibrary": "Waiting for other library operations to finish",
@@ -2931,7 +2960,6 @@
     "statusSchemaVersion": "Database schema version",
     "statusSecureCookie": "Secure cookies",
     "statusServerAddress": "Server address",
-    "statusTagWriteback": "Media tag write-back",
     "statusVersion": "Version",
     "tabAccess": "Access settings",
     "tabBookLibraries": "Book libraries & storage",
