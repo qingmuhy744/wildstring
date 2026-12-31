@@ -226,7 +226,7 @@ private fun SplitOverview(
                 repeat(120) { i ->
                     val amplitude = waveform[i * waveform.size / 120].coerceIn(.04f, 1f) * center.y
                     val x = (i + .5f) * step
-                    val time = duration * (i * 2 + 1) / 240
+                    val time = duration * (i * 2L + 1L) / 240L
                     val kept = segments.any { time in it.startMs until it.endMs }
                     drawLine(if (kept) colors.primary else colors.outline, Offset(x, center.y - amplitude),
                         Offset(x, center.y + amplitude), strokeWidth = step * .68f)
