@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.12.1](docs/releases/v0.12.1.md)?** This release introduces the unified Warm Charcoal / Warm Paper design system, four equal top-level tabs, the new sunset-ridge brand mark and Quiet Aura default covers, scene-based AI model routing, and the built-in `ws` CLI uploader. Back up PostgreSQL, configuration, and your previous image tag before updating Go, Web, and Android together. If upgrading from v0.11.0 or earlier, also review [v0.11.1](docs/releases/v0.11.1.md) and [v0.11.2](docs/releases/v0.11.2.md).
+**Upgrading to [v0.12.2](docs/releases/v0.12.2.md)?** This release fixes the Android `v0.12.1` post-login duplicate-key crash with a permanent crash-loop recovery screen and sanitized API 30+ exit summaries, removes in-page Web button shadows and ungated touch hovers while fixing mobile portrait/landscape layouts, and delivers instant track playback, four-tab Web navigation context persistence, and shared viewport-lazy covers (-98% duplicate transfer). Back up PostgreSQL, configuration, and your previous image tag before updating Go, Web, and Android together. If upgrading from v0.11.0 or earlier, also review [v0.11.1](docs/releases/v0.11.1.md) and [v0.11.2](docs/releases/v0.11.2.md).
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.12.1` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.12.2` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -73,7 +73,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.12.1](docs/releases/v0.12.1.md)** · Unified Warm Charcoal / Warm Paper theme, four equal top-level entries, sunset-ridge brand icons and Quiet Aura default covers, tablet navigation transition fixes, automatic AI model role routing, in-chat playlist preview/save/undo, scoped `media:upload` tokens with the built-in `ws` CLI, and leaner container layers. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.12.2](docs/releases/v0.12.2.md)** · Fixes the Android post-login duplicate `SaveableState` key crash with crash-loop recovery and sanitized API 30+ exit summaries; removes Web button shadows, gates touch hovers, and fixes mobile select/landscape layouts; adds instant playback with async queue backfill (`366 ms → 32 ms` under slow queue), four-tab context persistence, and shared lazy-loaded covers (`-98%` duplicate transfer). See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
