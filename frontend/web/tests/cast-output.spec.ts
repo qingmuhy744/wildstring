@@ -441,7 +441,12 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     const progress = fullscreen.getByRole('slider', { name: '播放进度' });
     const duration = Number(await progress.getAttribute('max')) * 1000;
     const bounds = (await progress.boundingBox())!;
-    await progress.click({ position: { x: bounds.width / 4, y: bounds.height / 2 } });
+    // A click at 25% is a no-op when the short fixture is already at three seconds.
+    const y = bounds.y + bounds.height / 2;
+    await page.mouse.move(bounds.x + bounds.width * 0.75, y);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width / 4, y, { steps: 4 });
+    await page.mouse.up();
     await expect
       .poll(() =>
         mockNode.commands.some((command) => {
