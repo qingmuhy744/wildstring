@@ -285,9 +285,10 @@ internal fun recommendationIssue(code: String): String = when {
                         DropdownMenuItem(text = { Text(stringResource(R.string.playlist_add)) }, leadingIcon = { Icon(Icons.Default.LibraryMusic, null) }, onClick = { trackMenu = null; playlistTracks = listOf(track) })
                         DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_view)) }, leadingIcon = { Icon(Icons.Default.Lyrics, null) }, onClick = { trackMenu = null; lyricTrack = track })
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text(stringResource(if (vm.repository.knownTracks[track.id]?.loved ?: track.loved) R.string.favorite_remove else R.string.favorite_add)) },
+                        val loved = vm.repository.knownTracks[track.id]?.loved ?: track.loved
+                        DropdownMenuItem(text = { Text(stringResource(if (loved) R.string.favorite_remove else R.string.favorite_add)) },
                             leadingIcon = { Icon(Icons.Default.FavoriteBorder, null) }, enabled = track.id !in current.pendingFavorites,
-                            onClick = { trackMenu = null; vm.favorite(track) })
+                            onClick = tactile(favoriteFeedback(loved)) { trackMenu = null; vm.favorite(track) })
                         listOf("dismiss_track" to R.string.recommendation_not_interested, "less_artist" to R.string.recommendation_less_artist).forEach { (key, name) ->
                             DropdownMenuItem(text = { Text(stringResource(name)) }, leadingIcon = { Icon(if (key == "dismiss_track") Icons.Default.DoNotDisturb else Icons.Default.PersonOff, null) },
                                 onClick = { trackMenu = null; scope.launch { action.run { vm.repository.feedback(RecommendationFeedback(trackId = track.id, action = key)).close(); rejected = rejected + track.id } } }, enabled = !action.busy)

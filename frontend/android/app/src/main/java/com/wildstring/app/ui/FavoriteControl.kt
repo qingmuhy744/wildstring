@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
         previousLoved = loved
     }
     Box(contentAlignment = Alignment.Center) {
-        IconButton(click, enabled = !pending, modifier = Modifier.semantics { stateDescription = if (pending) resources.getString(R.string.favorite_saving) else if (loved) resources.getString(R.string.favorite_saved) else resources.getString(R.string.favorite_not_saved) }) {
+        IconButton(tactile(favoriteFeedback(loved), click), enabled = !pending, modifier = Modifier.semantics { stateDescription = if (pending) resources.getString(R.string.favorite_saving) else if (loved) resources.getString(R.string.favorite_saved) else resources.getString(R.string.favorite_not_saved) }) {
             Icon(if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (loved) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add),
                 Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }, tint = color)
         }

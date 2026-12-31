@@ -128,7 +128,7 @@ internal fun PodcastPlayerScreen(
                     FavoriteControl(
                         loved = loved,
                         pending = episodeId in pendingFavorites,
-                        click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
+                        click = { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
                     )
                 }
             }

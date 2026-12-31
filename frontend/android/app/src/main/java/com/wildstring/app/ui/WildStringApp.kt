@@ -2525,7 +2525,7 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                     fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.playerElement("title"))
             }
-            FavoriteControl(track.loved, track.id in state.pendingFavorites, tactile { vm.favorite(track) })
+            FavoriteControl(track.loved, track.id in state.pendingFavorites) { vm.favorite(track) }
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             val artists = track.artists.filter(String::isNotBlank)

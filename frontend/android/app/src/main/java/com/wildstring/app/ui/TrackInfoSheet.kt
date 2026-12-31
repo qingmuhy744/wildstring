@@ -130,7 +130,7 @@ internal fun TrackInfoSheet(
             }
             InfoAction(if (loved) R.string.song_unlike else R.string.song_like,
                 if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                enabled = track.id !in state.pendingFavorites, active = loved) { vm.favorite(track) }
+                enabled = track.id !in state.pendingFavorites, active = loved, feedback = favoriteFeedback(loved)) { vm.favorite(track) }
             InfoAction(R.string.info_add_playlist, Icons.AutoMirrored.Filled.PlaylistAdd) { follow(onPlaylist) }
             val download = songDownloadStatus(offline)
             InfoAction(if (download.enabled) R.string.info_download else download.label, download.icon,
@@ -221,11 +221,12 @@ internal fun TrackInfoSheet(
 
 @Composable
 private fun RowScope.InfoAction(
-    @StringRes label: Int, icon: ImageVector, enabled: Boolean = true, active: Boolean? = null, action: () -> Unit,
+    @StringRes label: Int, icon: ImageVector, enabled: Boolean = true, active: Boolean? = null,
+    feedback: TactileKind = TactileKind.Tap, action: () -> Unit,
 ) {
     Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(WildStringShapes.control)
         .semantics { if (active != null) selected = active }
-        .clickable(enabled = enabled, role = Role.Button, onClick = tactile(action)).padding(vertical = 6.dp),
+        .clickable(enabled = enabled, role = Role.Button, onClick = tactile(feedback, action)).padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val tint = when {
             !enabled -> MaterialTheme.colorScheme.onSurfaceVariant

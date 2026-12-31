@@ -1976,7 +1976,7 @@ internal fun EpisodeRowItem(
                         DropdownMenuItem(
                             text = { Text(if (isFavorite) stringResource(R.string.podcast_unfavorite_episode) else stringResource(R.string.podcast_favorite_episode)) },
                             leadingIcon = { Icon(if (isFavorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite, null) },
-                            onClick = { showMenu = false; feedback(TactileKind.Tap); onToggleFavorite(!isFavorite) },
+                            onClick = { showMenu = false; feedback(favoriteFeedback(isFavorite)); onToggleFavorite(!isFavorite) },
                         )
                         DropdownMenuItem(
                             text = { Text(if (episode.resourceSaved) stringResource(R.string.pod_scr_cancel_personal_save) else stringResource(R.string.pod_scr_save_to_server)) },

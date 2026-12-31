@@ -123,7 +123,7 @@ internal fun SongActionsSheet(
             kind = track.artworkKind,
             favorite = if (phoneLyrics == null) null else {
                 {
-                    IconButton(tactile { vm.favorite(track) },
+                    IconButton(tactile(favoriteFeedback(loved)) { vm.favorite(track) },
                         Modifier.testTag("song-action-$likeLabel").semantics { selected = loved },
                         enabled = track.id !in state.pendingFavorites) {
                         Icon(likeIcon, likeLabel, tint = if (loved) colors.primary else colors.onSurface)
@@ -182,7 +182,8 @@ internal fun SongActionsSheet(
             }
             SongGridRow {
                 QuickAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, motion) { queue(true) }
-                QuickAction(likeLabel, likeIcon, motion, selected = loved, enabled = track.id !in state.pendingFavorites) { vm.favorite(track) }
+                QuickAction(likeLabel, likeIcon, motion, selected = loved, enabled = track.id !in state.pendingFavorites,
+                    feedback = favoriteFeedback(loved)) { vm.favorite(track) }
             }
             Spacer(Modifier.height(WildStringSpacing.related))
             SongGridRow {
@@ -278,7 +279,7 @@ private fun SongGridRow(modifier: Modifier = Modifier, content: @Composable RowS
 @Composable
 internal fun RowScope.QuickAction(
     label: String, icon: ImageVector, motion: Boolean, tag: String = label, selected: Boolean? = null,
-    enabled: Boolean = true, onClick: () -> Unit,
+    enabled: Boolean = true, feedback: TactileKind = TactileKind.Tap, onClick: () -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
@@ -289,7 +290,7 @@ internal fun RowScope.QuickAction(
     val fill = if (pressed) lerp(colors.surfaceContainerHighest, colors.onSurface, .08f) else colors.surfaceContainerHighest
     Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 56.dp).testTag("song-action-$tag")
         .semantics { if (selected != null) this.selected = selected }
-        .clickable(interactions, indication = null, enabled = enabled, role = Role.Button, onClick = tactile(onClick))) {
+        .clickable(interactions, indication = null, enabled = enabled, role = Role.Button, onClick = tactile(feedback, onClick))) {
         Row(Modifier.fillMaxSize().graphicsLayer { scaleX = 1f - .03f * (depth?.value ?: 0f); scaleY = scaleX }
             .testTag("song-key-$tag").background(fill, WildStringShapes.panel).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

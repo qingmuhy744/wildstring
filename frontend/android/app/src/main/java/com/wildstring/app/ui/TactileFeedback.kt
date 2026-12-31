@@ -1,12 +1,21 @@
 package com.wildstring.app.ui
 
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 
-internal enum class TactileKind { Tap, Select, ToggleOn, ToggleOff, Confirm, DragStart, DragEnd, ScrollTick, TextHandleMove }
+internal enum class TactileKind { Tap, Select, ToggleOn, ToggleOff, Confirm, Favorite, DragStart, DragEnd, ScrollTick, TextHandleMove }
+
+internal fun favoriteFeedback(loved: Boolean) = if (loved) TactileKind.Tap else TactileKind.Favorite
 
 /** One gate per app view, so adjacent controls cannot produce a burst of feedback. */
 internal class TactileFeedbackGate(
@@ -16,14 +25,14 @@ internal class TactileFeedbackGate(
 ) {
     private var lastFeedback: Long? = null
 
-    // Letter detents have their own 22 ms interval, independent of the 60 ms button gate.
+    // Detents are independent of button feedback, including the tap on seek release.
     private var lastScrollTick: Long? = null
 
     fun emit(kind: TactileKind) {
         if (!enabled()) return
         val time = now()
         if (kind == TactileKind.ScrollTick) {
-            if (lastScrollTick?.let { time - it < 22L } == true) return
+            if (lastScrollTick?.let { time - it < 24L } == true) return
             lastScrollTick = time
         } else {
             if (lastFeedback?.let { time - it < 60L } == true) return
@@ -36,19 +45,47 @@ internal class TactileFeedbackGate(
 
 internal val LocalTactileFeedback = staticCompositionLocalOf<(TactileKind) -> Unit> { {} }
 
-/** Use Android's semantic effects, without bypassing system settings or requesting VIBRATE. */
+/** Predefined effects work even when the vibrator reports no composition primitives. */
+@RequiresApi(29)
+@Suppress("DEPRECATION")
+private fun View.favoriteBeat(effectId: Int): Boolean {
+    if (!isAttachedToWindow || !isHapticFeedbackEnabled) return false
+    return try {
+        val vibrator = context.getSystemService(Vibrator::class.java) ?: return false
+        if (!vibrator.hasVibrator()) return false
+        val effect = VibrationEffect.createPredefined(effectId)
+        if (Build.VERSION.SDK_INT >= 33) {
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+        } else {
+            if (Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return false
+            vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        }
+        true
+    } catch (_: RuntimeException) {
+        // Fall back to the original tap if the first beat failed. Never retry a delayed beat.
+        false
+    }
+}
+
 @Composable internal fun rememberTactileFeedback(enabled: () -> Boolean): (TactileKind) -> Unit {
     val view = LocalView.current
     val currentEnabled by rememberUpdatedState(enabled)
     val gate = remember(view) {
         TactileFeedbackGate({ currentEnabled() }, SystemClock::uptimeMillis) { kind ->
+            if (kind == TactileKind.Favorite && Build.VERSION.SDK_INT >= 29 && view.favoriteBeat(VibrationEffect.EFFECT_TICK)) {
+                view.postDelayed({
+                    if (currentEnabled()) view.favoriteBeat(VibrationEffect.EFFECT_HEAVY_CLICK)
+                }, 65L)
+                return@TactileFeedbackGate
+            }
             val effect = when (kind) {
                 TactileKind.ScrollTick, TactileKind.TextHandleMove -> when {
                     kind == TactileKind.ScrollTick && Build.VERSION.SDK_INT >= 34 -> HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
                     Build.VERSION.SDK_INT >= 27 -> HapticFeedbackConstants.TEXT_HANDLE_MOVE
                     else -> HapticFeedbackConstants.CLOCK_TICK
                 }
-                TactileKind.Tap -> HapticFeedbackConstants.CLOCK_TICK
+                TactileKind.Tap, TactileKind.Favorite -> HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.Select -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.ToggleOn -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.ToggleOff -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.CLOCK_TICK
