@@ -334,6 +334,7 @@ class TrackInfoNavigationTest {
                     }
                     assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
                     captureBothThemes(vm, "song-playback-tools")
+                    compose.waitForKeyWindow(compose.onNodeWithTag("music-sheet-title"))
                     InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
                     action(R.string.song_manage).performScrollTo().performClick()
                     for (label in listOf(R.string.lyrics_refresh, R.string.track_edit, R.string.lyrics_edit_timing)) {

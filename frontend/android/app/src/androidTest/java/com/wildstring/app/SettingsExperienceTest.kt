@@ -377,6 +377,7 @@ class SettingsExperienceTest {
                 category("playback")
                 compose.onNodeWithTag("setting-audio-cache").assertDoesNotExist()
                 val twoPane = compose.onNodeWithTag("settings-two-pane").isDisplayed()
+                compose.waitForKeyWindow(compose.onNodeWithTag("settings-back"))
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 if (!twoPane) {
                     compose.onNodeWithTag("setting-category-playback").assertIsDisplayed()

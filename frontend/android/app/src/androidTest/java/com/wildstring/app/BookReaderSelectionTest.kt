@@ -47,7 +47,8 @@ class BookReaderSelectionTest {
     private val following = compose.onNodeWithText(next)
     private val toolbar = compose.onNodeWithTag("book-selection-toolbar")
 
-    private fun findInBooks(tag: String) {
+    private fun findInBooks(tag: String, target: SemanticsNodeInteraction) {
+        compose.waitForKeyWindow(target)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val now = SystemClock.uptimeMillis()
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
@@ -138,7 +139,7 @@ class BookReaderSelectionTest {
                 compose.waitUntil(10_000) { resume.isDisplayed() }
                 resume.performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
-                findInBooks("ebook-search-input")
+                findInBooks("ebook-search-input", body)
                 compose.onNodeWithTag("ebook-search-input").performTextInput("river")
                 compose.onNodeWithTag("catalog-search").assertDoesNotExist()
                 auditShot("ebook-ctrl-find")
@@ -210,6 +211,7 @@ class BookReaderSelectionTest {
                     consumed
                 }
                 assertTrue("The focused reader consumed Back before it reached the activity", !consumedByView)
+                compose.waitForKeyWindow(body)
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
                 compose.waitUntil(5_000) { !body.isDisplayed() && more.isDisplayed() }
                 val log = DiagnosticLog.report()
@@ -296,7 +298,7 @@ class BookReaderSelectionTest {
                 capture("shelf-tag-results")
 
                 compose.onNodeWithTag("books-search-mode-notes").performClick()
-                findInBooks("books-search")
+                findInBooks("books-search", compose.onNodeWithTag("books-search-mode-notes"))
                 compose.onNodeWithText(uiString(R.string.shelf_find_notes), useUnmergedTree = true).assertIsDisplayed()
                 capture("shelf-note-search")
                 val search = compose.onNodeWithTag("books-search")
@@ -628,6 +630,7 @@ class BookReaderSelectionTest {
                 assertEquals(footer.fetchSemanticsNode().boundsInRoot.center.x, center.fetchSemanticsNode().boundsInRoot.center.x, 1f)
                 center.assertTextEquals("2 / 3")
                 val instrument = InstrumentationRegistry.getInstrumentation()
+                compose.waitForKeyWindow(center)
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_UP)
                 compose.waitUntil(5_000) { compose.onNodeWithText("Before the river").isDisplayed() }
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
@@ -689,6 +692,7 @@ class BookReaderSelectionTest {
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 val pager = compose.onNodeWithTag("book-reader-pager")
                 pager.assertIsDisplayed()
+                compose.waitForKeyWindow(pager)
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_DOWN)
                 compose.waitUntil(5_000) { compose.onNodeWithText("After the river").isDisplayed() }
                 instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)

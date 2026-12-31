@@ -90,6 +90,7 @@ class SettingsPageGestureTest {
 
     @Test fun systemBackReturnsFromSettings() {
         show()
+        compose.waitForKeyWindow(compose.onNodeWithTag("settings-page"))
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
         compose.onNodeWithTag("settings-page").assertDoesNotExist()

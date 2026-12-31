@@ -152,6 +152,7 @@ class ContinuousCatalogTest {
                 val title = compose.onNodeWithTag("track-title-0", useUnmergedTree = true)
                 val info = compose.onNodeWithText(uiString(R.string.track_info))
                 fun closeSheet() {
+                    compose.waitForKeyWindow(compose.onNodeWithTag("song-actions-sheet"))
                     key(KeyEvent.KEYCODE_ESCAPE)
                     compose.waitUntil(5_000) {
                         compose.runOnIdle { compose.activity.hasWindowFocus() } &&
@@ -164,8 +165,10 @@ class ContinuousCatalogTest {
                     compose.onNodeWithTag("track-artist-0-copy").assertIsDisplayed()
                     info.assertDoesNotExist()
                     capture("right-click-artist.png")
+                    compose.waitForKeyWindow(compose.onNodeWithTag("track-artist-0-copy"))
                     key(KeyEvent.KEYCODE_ESCAPE)
                     compose.onNodeWithTag("track-artist-0-copy").assertDoesNotExist()
+                    compose.waitForKeyWindow(row)
                 }
                 title.performMouseInput { click(button = MouseButton.Secondary) }
                 info.assertExists()
@@ -173,6 +176,7 @@ class ContinuousCatalogTest {
                 closeSheet()
                 info.assertDoesNotExist()
                 // Tab puts Android into keyboard mode after the mouse gestures.
+                compose.waitForKeyWindow(row)
                 key(KeyEvent.KEYCODE_TAB)
                 row.requestFocus()
                 for ((code, modifiers) in listOf(KeyEvent.KEYCODE_F10 to KeyEvent.META_SHIFT_ON, KeyEvent.KEYCODE_MENU to 0)) {
@@ -648,8 +652,10 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("album-info").performClick()
                 compose.onNodeWithTag("catalog-ask-assistant").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.lyrics_scan)).assertDoesNotExist()
+                compose.waitForKeyWindow(compose.onNodeWithTag("album-info-sheet"))
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 compose.onNodeWithTag("album-info-sheet").assertDoesNotExist()
+                compose.waitForKeyWindow(compose.onNodeWithTag("album-info"))
                 assertEquals("album-v", vm.state.value.collectionId)
                 val depth = vm.navigation.depth
                 compose.onNodeWithTag("track-action-0").performClick()
