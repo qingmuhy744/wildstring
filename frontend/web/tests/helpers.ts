@@ -705,3 +705,18 @@ export async function waitForEntrance(target: Locator) {
     await Promise.allSettled(node.getAnimations().map((a) => a.finished));
   });
 }
+
+export async function answerConfirmation(page: Page, choice: '确认' | '取消') {
+  const prompt = page.getByRole('dialog', { name: '确认操作', exact: true });
+  const message = await prompt.getByRole('paragraph').innerText();
+  await prompt.getByRole('button', { name: choice, exact: true }).click();
+  await expect(prompt).toBeHidden();
+  return message;
+}
+
+export async function confirmWithKeyboard(button: Locator) {
+  await expect(button).toBeEnabled();
+  await button.press('Enter');
+  await expect(button).toHaveAttribute('data-armed', 'true');
+  await button.press('Enter');
+}

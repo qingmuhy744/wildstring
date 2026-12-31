@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { hints } from './help-content';
@@ -155,9 +156,9 @@ export function MetadataJobs({
   }
 
   /** Archives whatever is still pending for the track, so the row leaves the queue. */
-  function archive(task: Task) {
+  async function archive(task: Task) {
     if (!value) return;
-    if (!confirm(t('metadataTasks.archiveConfirm', { title: task.title }))) return;
+    if (!(await confirmAction(t('metadataTasks.archiveConfirm', { title: task.title })))) return;
     void mutate(
       `/manage/providers/tasks/tracks/${encodeURIComponent(task.track_id)}/review`,
       { view: 'queue', through: value.snapshot_at, ...(batchId ? { batch_id: batchId } : {}) },
@@ -257,7 +258,7 @@ export function MetadataJobs({
                     aria-label={t('metadataTasks.moreActionsAria', { title: task.title })}
                     role="button"
                   >
-                    ⋯
+                    <Icon name="more" />
                   </summary>
                   <button disabled={busy} onClick={() => archive(task)}>
                     {t('metadataTasks.archiveTask')}
@@ -313,8 +314,12 @@ export function MetadataJobs({
           {value?.queued ? (
             <button
               disabled={busy}
-              onClick={() => {
-                if (confirm(t('metadataTasks.clearQueuedConfirm', { count: value.queued })))
+              onClick={async () => {
+                if (
+                  await confirmAction(
+                    t('metadataTasks.clearQueuedConfirm', { count: value.queued }),
+                  )
+                )
                   void mutate(
                     '/manage/providers/tasks/clear-queued',
                     {},
@@ -332,12 +337,16 @@ export function MetadataJobs({
           {pendingCount ? (
             <details className="metadata-task-more">
               <summary aria-label={t('metadataTasks.moreToolbarActionsAria')} role="button">
-                ⋯
+                <Icon name="more" />
               </summary>
               <button
                 disabled={busy}
-                onClick={() => {
-                  if (confirm(t('metadataTasks.archiveAllConfirm', { count: pendingCount }))) {
+                onClick={async () => {
+                  if (
+                    await confirmAction(
+                      t('metadataTasks.archiveAllConfirm', { count: pendingCount }),
+                    )
+                  ) {
                     void mutate(
                       '/manage/providers/tasks/attention/clear',
                       { through: value?.snapshot_at, batch_id: batchId },
@@ -384,8 +393,8 @@ export function MetadataJobs({
           <p className="muted">{t('metadataTasks.historyMuted')}</p>
           <button
             disabled={busy || !history?.total}
-            onClick={() => {
-              if (history && confirm(t('metadataTasks.clearHistoryConfirm')))
+            onClick={async () => {
+              if (history && (await confirmAction(t('metadataTasks.clearHistoryConfirm'))))
                 void mutate(
                   '/manage/providers/tasks/history/clear',
                   { through: history.snapshot_at },

@@ -42,7 +42,6 @@
     background: var(--surface);
     border-radius: inherit;
     z-index: -1;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 9%);
   }
   .ws-state {
     display: grid;

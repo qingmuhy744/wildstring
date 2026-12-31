@@ -22,16 +22,23 @@
   height: 100%;
   fill: currentColor;
   opacity: 0;
-  transform: scale(0.88);
+  transform: rotateY(80deg) scale(0.88);
+  filter: blur(2px);
   transition:
-    opacity var(--dur-modal) var(--ease-out),
-    transform var(--dur-modal) var(--ease-out);
+    opacity var(--dur-pop) var(--ease-out),
+    filter var(--dur-pop) var(--ease-out),
+    transform var(--dur-pop) var(--ease-out);
+}
+.playback-glyph .glyph-play {
+  translate: 1px 0;
+  transform: rotateY(-80deg) scale(0.88);
 }
 .playback-glyph[data-state='play'] .glyph-play,
 .playback-glyph[data-state='pause'] .glyph-pause,
 .playback-glyph[data-state='buffering'] .glyph-spinner {
   opacity: 1;
-  transform: scale(1);
+  transform: rotateY(0deg) scale(1);
+  filter: none;
 }
 .playback-glyph[data-state='buffering'] .glyph-spinner {
   animation: transport-glyph-spin 900ms linear infinite;

@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Toaster } from 'sonner';
-import { indicatorSpring } from './motion';
+import { indicatorTransition } from './motion';
 import './feedback.css';
 
 export function Tabs<T extends string>({
@@ -56,7 +56,7 @@ export function Tabs<T extends string>({
                 aria-hidden="true"
                 initial={false}
                 layoutId={reduced ? undefined : id}
-                transition={indicatorSpring}
+                transition={indicatorTransition}
               />
             )}
             {item.label}

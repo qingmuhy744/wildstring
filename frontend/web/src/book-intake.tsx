@@ -1,4 +1,4 @@
-import { ControlRow, Select } from './ui/controls';
+import { Button, ControlRow, Input, Select } from './ui/controls';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -117,47 +117,47 @@ function SkippedFileRow({
           role="group"
           aria-label={t('bookshelf.intake.preview')}
         >
-          <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>
+          <Button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>
             {t('bookshelf.intake.cleaned')}
-          </button>
-          <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
+          </Button>
+          <Button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
             {t('bookshelf.intake.original')}
-          </button>
+          </Button>
         </ControlRow>
         <p className="book-intake-preview">{preview || t('bookshelf.intake.emptyPreview')}</p>
         {item.status === 'pending' && (
           <ControlRow className="book-intake-actions">
-            <button
+            <Button
               type="button"
               disabled={busy}
               aria-expanded={action === 'absorb_description'}
               onClick={() => start('absorb_description')}
             >
               {t('bookshelf.intake.absorb')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               disabled={busy}
               aria-expanded={action === 'import_ebook'}
               onClick={() => start('import_ebook')}
             >
               {t('bookshelf.intake.import')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               disabled={busy}
               onClick={() => void resolve({ action: 'ignore' })}
             >
               {t('bookshelf.intake.ignore')}
-            </button>
+            </Button>
             {!detail && (
-              <button
+              <Button
                 type="button"
                 disabled={busy || filenamePattern.length > 200}
                 onClick={() => void resolve({ action: 'ignore', add_pattern: filenamePattern })}
               >
                 {t('bookshelf.intake.ignoreMatching')}
-              </button>
+              </Button>
             )}
           </ControlRow>
         )}
@@ -166,7 +166,7 @@ function SkippedFileRow({
             {needsPicker && (
               <>
                 <label htmlFor={`${id}-search`}>{t('bookshelf.intake.searchBook')}</label>
-                <input
+                <Input
                   id={`${id}-search`}
                   type="search"
                   maxLength={200}
@@ -234,9 +234,9 @@ function SkippedFileRow({
                       : 'bookshelf.intake.directoryBook',
                   )}
                 </span>
-                <button type="button" disabled={busy} onClick={() => setChooseTarget(true)}>
+                <Button type="button" disabled={busy} onClick={() => setChooseTarget(true)}>
                   {t('bookshelf.intake.changeTarget')}
-                </button>
+                </Button>
               </div>
             )}
             {action === 'absorb_description' && (
@@ -254,9 +254,9 @@ function SkippedFileRow({
               </>
             )}
             <ControlRow className="book-intake-actions">
-              <button
+              <Button
                 type="submit"
-                className="primary"
+                variant="primary"
                 disabled={
                   busy || (action === 'absorb_description' && (!target || !description.trim()))
                 }
@@ -266,10 +266,10 @@ function SkippedFileRow({
                     ? 'bookshelf.intake.saveDescription'
                     : 'bookshelf.intake.confirmImport',
                 )}
-              </button>
-              <button type="button" disabled={busy} onClick={() => setAction(null)}>
+              </Button>
+              <Button type="button" disabled={busy} onClick={() => setAction(null)}>
                 {t('common.cancel')}
-              </button>
+              </Button>
             </ControlRow>
           </form>
         )}
@@ -388,9 +388,9 @@ export function BookIntakeQueue({
           <p role="alert" className="error">
             {error}
           </p>
-          <button type="button" onClick={() => setRevision((value) => value + 1)}>
+          <Button type="button" onClick={() => setRevision((value) => value + 1)}>
             {t('bookshelf.intake.retry')}
-          </button>
+          </Button>
         </ControlRow>
       )}
       {batchResult && (
@@ -399,36 +399,36 @@ export function BookIntakeQueue({
         </p>
       )}
       {!!pendingItems.length && (
-        <div className="book-intake-batch">
+        <div className="book-intake-batch" role="group" aria-label={t('bookshelf.batch.manage')}>
           <ControlRow className="book-intake-actions tnum">
             <span role="status">
               {t('bookshelf.intake.batch.selected', { count: selected.length })}
             </span>
-            <button
+            <Button
               type="button"
               disabled={busy || selected.length === pendingItems.length}
               onClick={() => setSelected(pendingItems.map((item) => item.id))}
             >
               {t('bookshelf.intake.batch.selectPage')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               disabled={busy || !selected.length}
               onClick={() => setSelected([])}
             >
               {t('bookshelf.intake.batch.clear')}
-            </button>
+            </Button>
           </ControlRow>
           <ControlRow className="book-intake-actions">
             {(['ignore', 'absorb_description', 'import_ebook'] as const).map((action) => (
-              <button
+              <Button
                 key={action}
                 type="button"
                 disabled={busy || !selected.length}
                 onClick={() => void resolveBatch(action)}
               >
                 {t(`bookshelf.intake.batch.${action}`)}
-              </button>
+              </Button>
             ))}
           </ControlRow>
         </div>
@@ -473,7 +473,7 @@ export function BookIntakeQueue({
       })}
       {page && page.total > pageSize && (
         <ControlRow className="book-intake-actions tnum">
-          <button
+          <Button
             type="button"
             disabled={!offset || busy || loading}
             onClick={() => {
@@ -483,11 +483,11 @@ export function BookIntakeQueue({
             }}
           >
             {t('bookshelf.intake.previous')}
-          </button>
+          </Button>
           <span>
             {offset + 1}–{Math.min(offset + pageSize, page.total)} / {page.total}
           </span>
-          <button
+          <Button
             type="button"
             disabled={offset + pageSize >= page.total || busy || loading}
             onClick={() => {
@@ -497,7 +497,7 @@ export function BookIntakeQueue({
             }}
           >
             {t('bookshelf.intake.next')}
-          </button>
+          </Button>
         </ControlRow>
       )}
     </>
@@ -512,7 +512,7 @@ export function BookIntakeQueue({
     </details>
   ) : (
     <section className="book-intake" aria-labelledby={id}>
-      <div className="book-intake-header">
+      <ControlRow className="book-intake-header">
         <h3 className="tnum" id={id}>
           {page ? t('bookshelf.intake.headingCount', { count: page.pending_count }) : heading}
         </h3>
@@ -534,7 +534,7 @@ export function BookIntakeQueue({
             }))}
           />
         </label>
-      </div>
+      </ControlRow>
       <div className="book-intake-body">{body}</div>
     </section>
   );

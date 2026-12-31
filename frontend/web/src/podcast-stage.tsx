@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow, Select } from './ui/controls';
 import {
   NotesTimeline,
@@ -176,7 +177,7 @@ function Upcoming({ player }: { player: Player }) {
                       disabled={i === 0}
                       onClick={() => player.move(index, queued[i - 1].index)}
                     >
-                      ↑
+                      <Icon name="up" />
                     </button>
                     <button
                       type="button"
@@ -184,7 +185,7 @@ function Upcoming({ player }: { player: Player }) {
                       disabled={i === queued.length - 1}
                       onClick={() => player.move(index, queued[i + 1].index)}
                     >
-                      ↓
+                      <Icon name="down" />
                     </button>
                   </span>
                   <button
@@ -192,7 +193,7 @@ function Upcoming({ player }: { player: Player }) {
                     aria-label={t('podcastStage.removeQueuedAria', { title: track.title })}
                     onClick={() => player.remove(index)}
                   >
-                    ×
+                    <Icon name="close" />
                   </button>
                 </li>
               ))}
@@ -237,7 +238,7 @@ function Upcoming({ player }: { player: Player }) {
                     aria-label={t('podcastStage.dismissPreviewAria', { title: track.title })}
                     onClick={() => player.dismissPodcastPreview(track.id)}
                   >
-                    ×
+                    <Icon name="close" />
                   </button>
                 </li>
               ))}

@@ -268,7 +268,7 @@
     opacity: 0.6;
   }
 
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     .ws-select:where(:enabled:hover),
     .ws-button[data-variant='secondary']:where(:enabled:hover):not([aria-pressed='true']) {
       --fill: var(--surface-subtle);
@@ -339,5 +339,30 @@
     to {
       transform: rotate(1turn);
     }
+  }
+}
+
+@layer ws.ui {
+  .ws-hold {
+    overflow: clip;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  .ws-hold:not([aria-busy='true'])::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: color-mix(in srgb, currentColor 20%, transparent);
+    transform-origin: left;
+    transform: scaleX(0);
+    transition: transform var(--dur-pop) var(--ease-out);
+  }
+  .ws-hold[data-holding]::after {
+    transform: scaleX(1);
+    transition: transform var(--dur-hold) var(--ease-linear);
+  }
+  .ws-hold[data-armed] {
+    --stroke: currentColor;
   }
 }

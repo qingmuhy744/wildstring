@@ -1,4 +1,5 @@
 import './ui/tokens.css';
+import { ConfirmationDialog } from './ui/confirmation';
 import { TooltipProvider } from './ui/overlays';
 import { MotionConfig } from 'motion/react';
 import { lazy, Suspense, StrictMode, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -414,6 +415,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
       <TooltipProvider>
+        <ConfirmationDialog />
         {Gallery ? (
           <Suspense fallback={null}>
             <Gallery />

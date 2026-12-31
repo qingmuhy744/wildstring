@@ -1,7 +1,57 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from './api';
 import { Button, ControlRow, Input } from './ui/controls';
+import { Drawer } from './ui/overlays';
+import { Icon } from './icons';
+
+export function useNarrowReader() {
+  const [media] = useState(() => matchMedia('(width < 900px)'));
+  const [narrow, setNarrow] = useState(media.matches);
+  useEffect(() => {
+    const resize = () => setNarrow(media.matches);
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, [media]);
+  return narrow;
+}
+
+export function ReaderSidePanel({
+  narrow,
+  open,
+  title,
+  className,
+  onClose,
+  children,
+}: {
+  narrow: boolean;
+  open: boolean;
+  title: string;
+  className: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  if (narrow) {
+    return (
+      <Drawer open={open} title={title} className={className} onClose={onClose}>
+        {children}
+      </Drawer>
+    );
+  }
+  if (!open) return null;
+  return (
+    <aside className={className} aria-label={title}>
+      <ControlRow className="reader-side-heading">
+        <strong>{title}</strong>
+        <Button iconOnly variant="ghost" aria-label={t('common.close')} onClick={onClose}>
+          <Icon name="close" />
+        </Button>
+      </ControlRow>
+      {children}
+    </aside>
+  );
+}
 
 export type BookSearchResult<T> = {
   items: (T & { match_kind: 'exact' | 'semantic' })[];
@@ -58,11 +108,11 @@ export function useBookSearch<T extends { semantic_available: boolean }>(
 export function BookSearchForm({
   search,
   label,
-  closePDF,
+  pdf,
 }: {
   search: ReturnType<typeof useBookSearch>;
   label: string;
-  closePDF?: () => void;
+  pdf?: boolean;
 }) {
   const { t } = useTranslation();
   const { state, result } = search;
@@ -71,10 +121,12 @@ export function BookSearchForm({
       <ControlRow
         as="form"
         size="sm"
-        className={closePDF ? 'pdf-search-form' : 'book-search-form'}
+        className={pdf ? 'pdf-search-form' : 'book-search-form'}
         onSubmit={search.submit}
       >
         <Input
+          data-initial-focus=""
+          style={{ fontSize: 'var(--text-lg)' }}
           type="search"
           aria-label={label}
           placeholder={label}
@@ -92,24 +144,19 @@ export function BookSearchForm({
                 : 'bookshelf.search',
           )}
         </Button>
-        {closePDF && (
-          <Button iconOnly aria-label={t('bookshelf.close')} onClick={closePDF}>
-            ×
-          </Button>
-        )}
       </ControlRow>
       {(state === 'failed' || state === 'denied') && (
         <p role="alert">
           {t(
             state === 'denied'
               ? 'bookshelf.readDenied'
-              : closePDF
+              : pdf
                 ? 'pdf.searchError'
                 : 'bookshelf.searchFailed',
           )}
         </p>
       )}
-      {result && <BookSearchStatus available={result.semantic_available} pdf={!!closePDF} />}
+      {result && <BookSearchStatus available={result.semantic_available} pdf={pdf} />}
     </>
   );
 }

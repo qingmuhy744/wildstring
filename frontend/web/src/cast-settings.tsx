@@ -130,16 +130,16 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
         <div className="cast-token-reveal" data-testid="cast-token-reveal">
           <header>
             <strong>{t('cast.tokenRevealTitle', { name: revealed.node.name })}</strong>
-            <button
+            <Button
               type="button"
-              className="text-button"
+
               onClick={() => {
                 setRevealed(null);
                 setCopyStatus('');
               }}
             >
               {t('cast.acknowledgeToken')}
-            </button>
+            </Button>
           </header>
           <code data-testid="cast-created-token">{revealed.token}</code>
           <code data-testid="cast-pair-command">{pairCommand}</code>
@@ -164,9 +164,9 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
       {error && (
         <div className="cast-error-banner" role="alert">
           <span>{error}</span>
-          <button type="button" className="text-button" onClick={() => void loadNodes()}>
+          <Button type="button" onClick={() => void loadNodes()}>
             {t('cast.retry')}
-          </button>
+          </Button>
         </div>
       )}
 

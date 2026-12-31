@@ -109,7 +109,7 @@ input[type='range'] {
       );
       color: inherit;
       height: calc(var(--spacing) * 4.5);
-      background-size: 100% 4px;
+      background-size: 100% var(--seek-height, 4px);
       background-repeat: no-repeat;
       background-position: center;
     }
@@ -196,7 +196,7 @@ a {
 }
 .brand small {
   display: block;
-  font-size: 8px;
+  font-size: var(--text-micro);
   letter-spacing: 2px;
   margin-top: 4px;
   color: var(--muted);
@@ -423,9 +423,6 @@ dialog > .dialog-title-bar > h2 {
   overflow: clip;
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 16px 56px rgb(50 24 16 / 6%);
 }
 .sign-in .login-topbar {
   grid-area: 1 / 1 / 2 / -1;
@@ -542,6 +539,7 @@ dialog > .dialog-title-bar > h2 {
   color: var(--muted);
 }
 .sign-in .login-card input {
+  font-size: var(--text-lg);
   min-height: 46px;
   font-weight: 400;
 }
@@ -977,7 +975,7 @@ dialog > .dialog-title-bar > h2 {
   cursor: pointer;
   touch-action: manipulation;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .track-row:hover {
     background: var(--bg-hover);
   }
@@ -1236,21 +1234,21 @@ dialog > .dialog-title-bar > h2 {
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: transparent !important;
+  background: var(--queue-scrim, transparent) !important;
   cursor: default;
   outline: none;
 }
 .queue-dismiss-scrim:focus,
 .queue-dismiss-scrim:focus-visible,
 .queue-dismiss-scrim:active {
-  background: transparent !important;
+  background: var(--queue-scrim, transparent) !important;
   border: 0 !important;
   outline: none !important;
   box-shadow: none !important;
 }
 @media (hover: hover) and (pointer: fine) {
   .queue-dismiss-scrim:hover {
-    background: transparent !important;
+    background: var(--queue-scrim, transparent) !important;
     border: 0 !important;
     outline: none !important;
     box-shadow: none !important;
@@ -1258,9 +1256,15 @@ dialog > .dialog-title-bar > h2 {
 }
 @media (max-width: 980px) {
   .queue-dismiss-scrim {
+    --queue-scrim: var(--modal-backdrop);
     left: 0;
     width: 100%;
-    background: rgba(0, 0, 0, 0.45) !important;
+    height: auto;
+    bottom: var(--player-bar-height, var(--player-min-height));
+    z-index: 11;
+  }
+  .queue-panel:not(.embedded-queue) {
+    z-index: 12;
   }
 }
 .queue-panel[data-music-queue] {
@@ -1279,6 +1283,12 @@ dialog > .dialog-title-bar > h2 {
   align-items: center;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
+}
+.queue-panel:not(.embedded-queue) .queue-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
 }
 .queue-heading > div {
   margin-right: auto;
@@ -1571,7 +1581,9 @@ dialog > .dialog-title-bar > h2 {
   color: var(--on-danger-container);
 }
 .player .player-error {
-  bottom: calc(100% + var(--selection-offset, 0px));
+  position: static;
+  grid-column: 1 / -1;
+  border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }
 .player-error button {
@@ -1589,23 +1601,15 @@ dialog > .dialog-title-bar > h2 {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+/* Keep drag handles, scrims and controls with their own press face stationary. */
 @media (prefers-reduced-motion: no-preference) {
-  :is(button.primary, button.icon-button, button.play-button):where(:enabled, :not(:disabled)):not(
-      .reorder-grip
-    ):not(.queue-grip):not([popovertarget]) {
-    transition: transform var(--dur-press) var(--ease-out);
+  button:where(:not(.ws-button, .ws-select, .reorder-grip, .queue-grip, [class*='scrim'])) {
+    transition: scale var(--dur-press) var(--ease-out);
   }
-}
-:is(button.primary, button.icon-button, button.play-button):where(:enabled, :not(:disabled)):not(
-    .reorder-grip
-  ):not(.queue-grip):not([popovertarget]):active {
-  transform: scale(0.97);
-}
-@media (prefers-reduced-motion: reduce) {
-  :is(button.primary, button.icon-button, button.play-button):where(:enabled, :not(:disabled)):not(
-      .reorder-grip
-    ):not(.queue-grip):not([popovertarget]):active {
-    transform: none;
+  button:where(
+      :not(.ws-button, .ws-select, .reorder-grip, .queue-grip, [class*='scrim'])
+    ):enabled:active {
+    scale: 0.97;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1694,7 +1698,7 @@ dialog > .dialog-title-bar > h2 {
   .player {
     --player-inset: 0px;
     --player-gutter: 16px;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     gap: 4px 12px;
   }
   .player::before {
@@ -1748,9 +1752,11 @@ dialog > .dialog-title-bar > h2 {
   .player-options {
     grid-row: 1;
     grid-column: 2;
+    flex-wrap: wrap;
+    gap: 4px;
   }
-  .volume {
-    display: none;
+  .volume input[type='range'] {
+    width: clamp(64px, 18vw, 120px);
   }
   .player-error {
     left: 0;
@@ -1794,6 +1800,8 @@ dialog > .dialog-title-bar > h2 {
     max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
   border: 0;
   background: var(--artwork-backdrop);
+  color-scheme: dark;
+  --text: var(--artwork-foreground);
   color: var(--text);
 }
 .artwork-preview[open] {
@@ -1822,7 +1830,12 @@ dialog > .dialog-title-bar > h2 {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 32px;
+  display: grid;
+  place-items: center;
+}
+.artwork-preview-close .ui-icon {
+  width: 24px;
+  height: var(--text-xl);
 }
 .artwork-preview-download {
   position: absolute;
@@ -2192,7 +2205,7 @@ dialog > .dialog-title-bar > h2 {
 .playing-art:focus-visible .expand-art {
   opacity: 1;
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .playing-art:hover .expand-art {
     opacity: 1;
   }
@@ -2217,8 +2230,12 @@ dialog > .dialog-title-bar > h2 {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   --lyric-active-color: var(--accent-text);
+  --muted: color-mix(in srgb, var(--text) 80%, var(--bg));
   background: var(--bg);
   color: var(--text);
+}
+.fullscreen-player > .artwork-backdrop {
+  mask-image: radial-gradient(ellipse 65% 75% at 20% 40%, black 0%, transparent 95%);
 }
 .fullscreen-header {
   display: grid;
@@ -2279,6 +2296,15 @@ dialog > .dialog-title-bar > h2 {
   border-radius: var(--radius-sm);
   overflow: hidden;
   cursor: zoom-in;
+}
+.fullscreen-player .playback-visual {
+  background: transparent;
+}
+.playback-visual .fullscreen-cover {
+  transition: transform var(--dur-player-enter) var(--ease-drawer);
+}
+.playback-visual[data-playing='false'] .fullscreen-cover {
+  transform: scale(0.94);
 }
 .playback-visual .fullscreen-cover.cover,
 .episode-artwork .cover {
@@ -2397,10 +2423,16 @@ dialog > .dialog-title-bar > h2 {
   color: var(--muted);
   padding: 0 4px 12px;
 }
-.lyrics-toolbar > span {
+.lyrics-toolbar .lyrics-source {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .lyrics-toolbar button {
+  min-width: var(--control-sm);
+  min-height: var(--control-sm);
   font-size: var(--text-xs);
   padding: 7px 4px;
 }
@@ -2417,7 +2449,7 @@ dialog > .dialog-title-bar > h2 {
   overscroll-behavior: contain;
   scrollbar-width: none;
   padding: 0 6px;
-  mask-image: linear-gradient(transparent, black 24px, black 84%, transparent);
+  mask-image: linear-gradient(transparent, black 24px, black calc(100% - 24px), transparent);
 }
 .lyric-viewport {
   position: relative;
@@ -2466,7 +2498,7 @@ dialog > .dialog-title-bar > h2 {
 .lyric-line {
   display: inline-block;
   width: fit-content;
-  max-width: 100%;
+  max-width: 94%;
   text-align: left;
   border: 0;
   border-radius: calc(var(--radius-sm) - 4px);
@@ -2486,17 +2518,27 @@ dialog > .dialog-title-bar > h2 {
 .fullscreen-lyrics.lyric-size-large .lyric-line {
   font-size: clamp(27px, 2.7vw, 38px);
 }
-@media (hover: hover) and (pointer: fine) {
-  .lyric-line:hover {
-    color: var(--muted);
-    background: transparent;
-  }
-}
-.lyric-line:disabled {
-  opacity: 1;
-}
-.lyric-line.active-line {
+.fullscreen-player button.lyric-line {
   color: var(--text);
+  background: transparent;
+  transform-origin: left center;
+  opacity: 0.5;
+  transition:
+    transform var(--dur-modal) var(--ease-out),
+    opacity var(--dur-shift) var(--ease-out);
+}
+.lyric-scroll li:has(+ li .active-line) .lyric-line,
+.lyric-scroll li:has(.active-line) + li .lyric-line {
+  opacity: 0.72;
+}
+.fullscreen-player .lyric-line.active-line {
+  opacity: 1;
+  transform: scale(1.06);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-player button.lyric-line:not(.active-line):enabled:hover {
+    opacity: 0.88;
+  }
 }
 .lyric-line:focus-visible {
   outline-offset: 2px;
@@ -2505,10 +2547,10 @@ dialog > .dialog-title-bar > h2 {
 .lyric-romanization {
   display: block;
   margin-top: 6px;
-  font-size: 0.6em;
+  font-size: max(var(--text-xs), 0.68em);
   font-weight: 400;
   line-height: 1.6;
-  color: var(--muted);
+  color: inherit;
 }
 .lyrics-toolbar button[aria-pressed='true'] {
   text-decoration: underline;
@@ -2613,9 +2655,6 @@ dialog > .dialog-title-bar > h2 {
 .fullscreen-controls .volume {
   color: var(--muted);
 }
-.fullscreen-controls .volume[data-remote] {
-  display: flex;
-}
 .fullscreen-quality {
   display: flex;
   align-items: center;
@@ -2704,6 +2743,9 @@ dialog > .dialog-title-bar > h2 {
     text-align: center;
     line-height: 1.7;
   }
+  .fullscreen-player button.lyric-line {
+    transform-origin: center;
+  }
   .lyric-scroll li {
     text-align: center;
   }
@@ -2747,7 +2789,6 @@ dialog > .dialog-title-bar > h2 {
   .fullscreen-controls .transport-buttons:not(.podcast-transport) {
     gap: 12px;
   }
-  .fullscreen-controls .volume,
   .fullscreen-quality {
     display: none;
   }
@@ -2876,9 +2917,6 @@ textarea {
   color: var(--muted);
 }
 @media (hover: hover) and (pointer: fine) {
-  :is(.album-card-main, .artist-card, .playlist-card):hover :is(.cover, .playlist-art) {
-    box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
-  }
   :is(.album-card-main, .artist-card, .playlist-card):hover strong {
     color: var(--accent-text);
   }
@@ -3329,7 +3367,7 @@ textarea {
     padding: 10px 0;
   }
   .player {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 8px 10px;
     padding-top: 8px;
@@ -3373,6 +3411,12 @@ textarea {
     grid-column: 3;
     grid-row: 1;
     gap: 4px;
+  }
+  .player .volume input[type='range'] {
+    width: clamp(44px, 8vw, 60px);
+  }
+  .player .volume > span {
+    display: none;
   }
 }
 
@@ -3487,9 +3531,14 @@ textarea {
   font-weight: 400;
 }
 .availability::before {
-  content: '●';
+  content: '';
+  display: inline-block;
+  width: 0.55em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
   margin-right: 5px;
-  font-size: 7px;
+  vertical-align: middle;
 }
 .availability.unavailable {
   color: var(--danger);
@@ -4184,12 +4233,15 @@ textarea {
   min-width: 0;
 }
 .intake-advanced {
+  min-width: 0;
   width: 100%;
-  border-block: 1px solid var(--border);
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
-.intake-advanced summary {
-  padding: 0.75rem 0;
-  cursor: pointer;
+.intake-advanced legend {
+  padding: 0;
+  font-weight: 600;
 }
 .intake-advanced-fields {
   display: grid;
@@ -4654,7 +4706,7 @@ dialog.account-dialog {
   background: var(--row-active);
   color: var(--muted);
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   [data-theme='light'] .track-row:hover {
     background: var(--bg-hover);
   }
@@ -4882,22 +4934,22 @@ dialog.account-dialog {
 .favorite-button[aria-busy='true'] {
   opacity: 1;
 }
-.favorite-button[aria-busy='true'] svg {
-  animation: favorite-pending 900ms ease-in-out infinite alternate;
+.favorite-button.is-loved svg {
+  animation: favorite-pop var(--dur-modal) var(--ease-out);
 }
-@keyframes favorite-pending {
-  from {
-    transform: scale(0.92);
+@keyframes favorite-pop {
+  42% {
+    transform: scale(1.18);
   }
-  to {
-    transform: scale(1.12);
+  78% {
+    transform: scale(0.96);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .favorite-button svg {
     transition: none;
   }
-  .favorite-button[aria-busy='true'] svg {
+  .favorite-button.is-loved svg {
     animation: none;
   }
 }
@@ -5016,8 +5068,7 @@ dialog.account-dialog {
   .fullscreen-controls .transport-buttons:not(.podcast-transport) {
     gap: 12px;
   }
-  .fullscreen-quality,
-  .fullscreen-controls .volume {
+  .fullscreen-quality {
     display: none;
   }
   .fullscreen-controls .fullscreen-options {
@@ -6406,14 +6457,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   font-variant-numeric: tabular-nums;
 }
 
-.fullscreen-player .lyric-line.active-line {
-  color: var(--text);
-}
-@media (hover: hover) and (pointer: fine) {
-  .fullscreen-player .lyric-line:hover {
-    color: var(--text);
-  }
-}
 .fullscreen-player .fullscreen-metadata h1 {
   font-weight: 600;
 }
@@ -6673,7 +6716,20 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   align-items: center;
   min-width: 0;
 }
+.fullscreen-controls .seek-track {
+  --seek-height: 5px;
+}
+.fullscreen-controls .seek-track[data-dragging] {
+  --seek-height: 11px;
+}
+.fullscreen-controls .timeline .seek-track input[type='range'] {
+  min-height: 28px;
+  transition: background-size var(--dur-pop) var(--ease-out);
+}
 .seek-preview {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   position: absolute;
   bottom: calc(100% + 4px);
   left: clamp(32px, var(--played), 100% - 32px);
@@ -6692,12 +6748,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--accent-text);
   font-weight: 600;
 }
-@media (max-width: 760px) {
-  .fullscreen-player[data-player-kind='podcast'] .fullscreen-options .volume {
-    display: flex;
-  }
-}
-
 .player .player-options > :is(button:not(.icon-button), .lyrics-toggle) {
   background-color: transparent;
   border-color: transparent;
@@ -6725,6 +6775,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 }
 .player .output-controls {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   max-width: 100%;
@@ -6736,6 +6787,12 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 }
 .player .output-controls .volume > :not(input) {
   flex: none;
+}
+.player .output-controls .volume input {
+  min-width: 44px;
+}
+.player-options .volume > span {
+  width: 4ch;
 }
 .player .output-controls > .icon-button:has(small) {
   display: inline-flex;

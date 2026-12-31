@@ -4,6 +4,7 @@ import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { ModalShell } from './ui/overlays';
+import type { Player } from './player';
 import { OnlineLyrics } from './source-plugins';
 
 const levelKeys = [
@@ -75,11 +76,13 @@ type Scan = {
 };
 
 export function LyricScans({
+  player,
   libraryId,
   canConfigure,
   albumId,
   initialBatchId,
 }: {
+  player: Player;
   libraryId?: string;
   canConfigure?: boolean;
   albumId?: string;
@@ -699,6 +702,7 @@ export function LyricScans({
                       </HelpLabel>
                     </label>
                     <OnlineLyrics
+                      player={player}
                       trackId={item.track_id}
                       applied={() => void load()}
                       showHeading={false}
@@ -747,6 +751,7 @@ export function LyricScans({
 }
 
 export function LyricScanDialog({
+  player,
   libraryId,
   canConfigure,
   albumId,
@@ -754,6 +759,7 @@ export function LyricScanDialog({
   batchId,
   onClose,
 }: {
+  player: Player;
   libraryId?: string;
   canConfigure?: boolean;
   albumId?: string;
@@ -774,6 +780,7 @@ export function LyricScanDialog({
       <div className="scroll-dialog-body">
         {albumTitle && <p className="lyric-scan-album-title">{albumTitle}</p>}
         <LyricScans
+          player={player}
           libraryId={libraryId}
           canConfigure={canConfigure}
           albumId={albumId}
@@ -784,7 +791,7 @@ export function LyricScanDialog({
   );
 }
 
-export function LyricScanEntry() {
+export function LyricScanEntry({ player }: { player: Player }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -792,7 +799,7 @@ export function LyricScanEntry() {
       <h2>{t('lyricScans.entryTitle')}</h2>
       <p className="muted">{t('lyricScans.entryMuted')}</p>
       <button onClick={() => setOpen(true)}>{t('lyricScans.openLyricScans')}</button>
-      {open && <LyricScanDialog canConfigure onClose={() => setOpen(false)} />}
+      {open && <LyricScanDialog player={player} canConfigure onClose={() => setOpen(false)} />}
     </section>
   );
 }

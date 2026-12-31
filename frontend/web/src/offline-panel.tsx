@@ -1,3 +1,4 @@
+import { HoldButton } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
 import { LoadingPlaceholder } from './ui/feedback';
 import { Icon } from './icons';
@@ -223,12 +224,12 @@ export function OfflinePanel({
                   </button>
                 )
               )}
-              <button
+              <HoldButton
                 aria-label={t('offlinePanel.deleteAria', { title: record.track.title })}
-                onClick={() => void action(() => removeDownload(record.track.id))}
+                onConfirm={() => void action(() => removeDownload(record.track.id))}
               >
                 {t('offlinePanel.delete')}
-              </button>
+              </HoldButton>
             </ControlRow>
           </article>
         ))}

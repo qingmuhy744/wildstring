@@ -207,3 +207,62 @@ test('长曲名、艺人和专辑仍留在封面下方，歌词和播放控件�
   );
   expect(Math.min(...widths)).toBeGreaterThanOrEqual(28);
 });
+
+test('全屏上推中途收起再立即展开，沿当前位置反向，不重建舞台或移动主键', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  const entry = page.locator('.player .playing-art');
+  await entry.focus();
+  const frames = await entry.evaluate(async (button: HTMLButtonElement) => {
+    const samples = [];
+    let phase = 0,
+      pivot = 0;
+    button.click();
+    for (let i = 0; i < 60; i++) {
+      const time = await new Promise<number>((done) => requestAnimationFrame(done));
+      const panel = document.querySelector<HTMLElement>('.fullscreen-player')!;
+      const { top } = panel.getBoundingClientRect();
+      const play = panel.querySelector('.play-button')!.getBoundingClientRect();
+      samples.push({
+        time,
+        phase,
+        top,
+        x: play.left,
+        width: play.width,
+        height: play.height,
+        delta: play.top - top,
+        unique: document.querySelectorAll('.fullscreen-player').length,
+      });
+      if (phase === 0 && top > 0 && top < innerHeight * 0.75) {
+        pivot = top;
+        phase++;
+        panel.querySelector<HTMLButtonElement>('.collapse-player')!.click();
+      } else if (phase === 1 && panel.inert && top > pivot) {
+        phase++;
+        button.click();
+      } else if (phase === 2 && samples.slice(-3).every((frame) => frame.top === 0)) break;
+    }
+    return samples;
+  });
+  const opening = frames.filter((frame) => frame.phase === 0);
+  const closing = frames.filter((frame) => frame.phase === 1);
+  const reopening = frames.filter((frame) => frame.phase === 2);
+  expect(closing.length, JSON.stringify(frames)).toBeGreaterThan(0);
+  expect(reopening.length, JSON.stringify(frames)).toBeGreaterThan(2);
+  expect(closing.at(-1)!.top).toBeGreaterThan(opening.at(-1)!.top);
+  expect(Math.max(...reopening.map((f) => f.top))).toBeLessThan(page.viewportSize()!.height);
+  expect(reopening.slice(-3).map((f) => f.top)).toEqual([0, 0, 0]);
+  expect(
+    frames.filter(
+      (f) =>
+        f.unique !== 1 ||
+        f.width !== 54 ||
+        f.height !== 54 ||
+        f.x !== frames[0].x ||
+        Math.abs(f.delta - frames[0].delta) > 1,
+    ),
+  ).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(entry).toBeFocused();
+});

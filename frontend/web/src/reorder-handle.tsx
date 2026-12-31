@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { useRef, useEffect } from 'react';
 
 // A drop names a gap in the original list. The caller removes the moving
@@ -114,7 +115,7 @@ export function ReorderHandle({
       onLostPointerCapture={cancel}
       onPointerCancel={cancel}
     >
-      ☰
+      <Icon name="grip" />
     </button>
   );
 }

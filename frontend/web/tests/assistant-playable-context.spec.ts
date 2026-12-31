@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import type { ArchiveHit, Conversation } from '../src/agent-api';
 import {
+  answerConfirmation,
   assertLayoutInvariants,
   captureThemes,
   inspectOptions,
@@ -755,11 +756,11 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
     await input(page).press('Control+Enter');
     await expect(reply.last()).toContainText('还没找到相符的原文');
     await input(page).fill('别丢我的草稿');
-    page.once('dialog', (d) => d.dismiss());
     await chooseOption(mode, 'full');
+    await answerConfirmation(page, '取消');
     await expect(mode).toHaveAttribute('data-value', 'safe');
-    page.once('dialog', (d) => d.accept());
     await chooseOption(mode, 'full');
+    await answerConfirmation(page, '确认');
     await expect(mode).toHaveAttribute('data-value', 'full');
     await expect(reply).toHaveCount(0);
     await expect(input(page)).toHaveValue('别丢我的草稿');

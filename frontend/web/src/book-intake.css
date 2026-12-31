@@ -8,7 +8,7 @@
 .book-intake-actions,
 .book-intake-target {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem 0.75rem;
 }
@@ -18,9 +18,13 @@
   padding-block: 0.75rem;
 }
 
+.book-intake-header h3 {
+  margin: 0;
+}
+
 .book-intake-header label {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
@@ -97,12 +101,21 @@
 }
 
 .book-intake-batch {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   gap: 0.5rem;
+  padding-block: 0.75rem;
+  border-block: 1px solid var(--border);
+}
+.book-intake-batch + .book-intake-selectable {
+  border-block-start: 0;
 }
 
 .book-intake-batch .book-intake-actions button {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  white-space: normal;
+  height: auto;
 }
 
 .book-intake-batch-result {

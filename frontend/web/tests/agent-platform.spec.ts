@@ -1,4 +1,6 @@
 import {
+  answerConfirmation,
+  confirmWithKeyboard,
   installControlledAccountEvents,
   inspectOptions,
   expectSelectArrow,
@@ -619,19 +621,153 @@ test('多轮助手保留中文组合输入，失败不丢草稿，成功展示�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('外部推送经真实后端新增吱与 Webhook，长地址不会撑开操作，松手取消删除', async ({
+  page,
+}, info) => {
+  await login(page);
+  await section(page, '助手设置');
+  await page.getByRole('button', { name: '外部推送', exact: true }).click();
+  const content = page.locator('.settings-content .workspace-page');
+  const cards = content.locator(':scope > .management-card');
+  await expect(cards.getByRole('heading')).toHaveText([
+    '外部推送渠道',
+    '通知订阅',
+    '免打扰静默时间',
+    '投递记录',
+  ]);
+  await expect(cards.locator('.management-card,details')).toHaveCount(0);
+  const add = page.getByRole('button', { name: '添加渠道' });
+  const dialog = page.getByRole('dialog', { name: '添加渠道' });
+  const name = dialog.getByLabel('渠道名称');
+  const save = dialog.getByRole('button', { name: '保存渠道' });
+  const channels = page.getByRole('region', { name: '外部推送渠道' });
+  await add.click();
+  await expect(dialog.getByLabel('服务器地址')).toHaveValue('https://push.qingmuhy.com');
+  await name.fill('随身设备');
+  await dialog.getByLabel('设备 Key 或 Topic').fill('topic_synthetic');
+  await dialog.getByLabel('AES-256-GCM', { exact: false }).fill('synthetic-key');
+  await dialog.getByLabel('分组（可选）').fill('播客');
+  await chooseOption(dialog.getByRole('combobox', { name: '代理模式' }), 'direct');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(add).toBeFocused();
+  const device = channels.getByRole('article', { name: '随身设备' });
+  await expect(device).toContainText('push.qingmuhy.com · E2EE · 直接连接');
+  const toggle = device.getByRole('switch');
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(device.getByRole('button', { name: '测试' })).toBeDisabled();
+
+  await page.setViewportSize({ width: 820, height: 550 });
+  await add.click();
+  await dialog.getByLabel('设备 Key 或 Topic').fill('unsubmitted-topic');
+  await dialog.getByRole('tab', { name: 'Webhook' }).click();
+  const longName = '夜间巡检'.repeat(25);
+  const host = 'service-'.repeat(7) + '.' + 'internal'.repeat(7) + '.example.org';
+  const url = 'https://' + host + '/' + 'example'.repeat(140);
+  await name.fill(longName);
+  await dialog.getByLabel('Webhook URL').fill(url);
+  await dialog.getByLabel('签名密钥', { exact: false }).fill('synthetic-secret');
+  await dialog.getByLabel('Bearer Token', { exact: false }).fill('synthetic-token');
+  await page.keyboard.press('Escape');
+  await answerConfirmation(page, '取消');
+  await expect(dialog.getByLabel('Webhook URL')).toHaveValue(url);
+  const body = dialog.locator('.ws-modal-body');
+  await body.hover();
+  await page.mouse.wheel(0, 650);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await expect(save).toBeInViewport();
+  await expect(dialog.getByRole('heading')).toBeInViewport();
+  await page.mouse.wheel(0, -650);
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBe(0);
+  const request = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/agent/notification-targets'),
+  );
+  await save.click();
+  expect((await request).postDataJSON()).toEqual({
+    name: longName,
+    kind: 'webhook',
+    webhook_url: url,
+    secret: 'synthetic-secret',
+    bearer_token: 'synthetic-token',
+    proxy_mode: 'inherit',
+  });
+  await expect(dialog).toBeHidden();
+  const hook = channels.getByRole('article', { name: longName });
+  await expect(hook).toContainText(host);
+  await expect(hook.getByRole('switch')).toBeChecked();
+  await expect(channels).not.toContainText('synthetic-');
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
+  const remove = hook.getByRole('button', { name: '按住删除' });
+  for (const width of [1360, 820]) {
+    await page.setViewportSize({ width, height: 1800 });
+    await captureThemes(page, content, info, 'push-' + width);
+    expect(
+      await cards.evaluateAll((nodes) =>
+        nodes.every(
+          (node) =>
+            node.clientWidth >= node.scrollWidth &&
+            parseFloat(getComputedStyle(node).borderRadius) > 0,
+        ),
+      ),
+    ).toBe(true);
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await remove.hover();
+      await page.mouse.down();
+      await expect(remove).toHaveAttribute('data-holding', 'true');
+      await expect
+        .poll(() =>
+          remove.evaluate((button) => {
+            const progress = new DOMMatrix(getComputedStyle(button, '::after').transform).a;
+            return progress >= 0.25 && progress < 1;
+          }),
+        )
+        .toBe(true);
+      await channels.screenshot({ path: info.outputPath(`push-hold-${width}-${colorScheme}.png`) });
+      await page.mouse.up();
+      await expect(remove).not.toHaveAttribute('data-holding', 'true');
+    }
+  }
+  await page.clock.fastForward(1300);
+  await page.clock.resume();
+  await expect(hook).toBeVisible();
+  await remove.hover();
+  await page.mouse.down();
+  await expect(hook).toHaveCount(0);
+  await page.mouse.up();
+  await confirmWithKeyboard(device.getByRole('button', { name: '按住删除' }));
+  await expect(device).toHaveCount(0);
+});
+
 test('Telegram 目标需显式验证，未验证无测试入口，未知投递先确认', async ({ page }, info) => {
   await fixture(page);
   let targets: any[] = [],
     verifySends = 0,
     testSends = 0,
     retries = 0;
-  await page.route('**/api/v1/agent/telegram-targets?*', (r) => r.fulfill({ json: list(targets) }));
-  await page.route('**/api/v1/agent/telegram-targets', (r) => {
-    expect(r.request().postDataJSON().enabled).toBe(false);
+  await page.route('**/api/v1/agent/notification-targets?*', (r) =>
+    r.fulfill({ json: list(targets) }),
+  );
+  await page.route('**/api/v1/agent/notification-targets', (r) => {
+    expect(r.request().postDataJSON()).toEqual({
+      kind: 'telegram',
+      name: '私人结果',
+      enabled: false,
+      bot_token: '12345:synthetic-private-bot-token',
+      chat_id: '98765',
+      topic_id: 123,
+      proxy_mode: 'inherit',
+    });
     targets = [
       {
         id: 'tg',
         name: '私人结果',
+        kind: 'telegram',
+        summary: '',
+        proxy_mode: 'inherit',
         has_token: true,
         verified: false,
         enabled: false,
@@ -641,16 +777,16 @@ test('Telegram 目标需显式验证，未验证无测试入口，未知投递�
     ];
     return r.fulfill({ json: targets[0] });
   });
-  await page.route('**/api/v1/agent/telegram-targets/tg/verify-send', (r) => {
+  await page.route('**/api/v1/agent/notification-targets/tg/verify-send', (r) => {
     verifySends++;
     return r.fulfill({ json: { sent: true } });
   });
-  await page.route('**/api/v1/agent/telegram-targets/tg/verify', (r) => {
+  await page.route('**/api/v1/agent/notification-targets/tg/verify', (r) => {
     expect(r.request().postDataJSON()).toEqual({ code: '123456' });
     targets[0] = { ...targets[0], verified: true, enabled: true, version: 2 };
     return r.fulfill({ json: targets[0] });
   });
-  await page.route('**/api/v1/agent/telegram-targets/tg/test', (r) => {
+  await page.route('**/api/v1/agent/notification-targets/tg/test', (r) => {
     testSends++;
     return r.fulfill({ json: {} });
   });
@@ -659,11 +795,13 @@ test('Telegram 目标需显式验证，未验证无测试入口，未知投递�
       json: list([
         {
           id: 'unknown-delivery',
-          target_id: 'tg',
+          target_id: 'retired',
+          target_name: '已移除的工作频道',
+          target_kind: 'webhook',
           event_id: 'event1',
           status: 'unknown',
           attempt: 1,
-          next_attempt_at: null,
+          next_attempt_at: now,
           error_code: 'timeout',
           message_id: null,
           trace_id: 'trace-delivery-040',
@@ -678,30 +816,38 @@ test('Telegram 目标需显式验证，未验证无测试入口，未知投递�
   });
   await login(page);
   await section(page, '助手设置');
-  await page.getByRole('button', { name: '通知与 Telegram', exact: true }).click();
-  await page.getByText('添加 Telegram 接收目标', { exact: true }).click();
-  await page.getByLabel('Telegram 目标名称', { exact: true }).fill('私人结果');
-  await page
-    .getByLabel('Telegram Bot Token', { exact: true })
-    .fill('12345:synthetic-private-bot-token');
-  await page.getByLabel('Telegram Chat ID', { exact: true }).fill('98765');
-  await page.getByRole('button', { name: '保存待验证目标', exact: true }).click();
+  await page.getByRole('button', { name: '外部推送', exact: true }).click();
+  await page.getByRole('button', { name: '添加渠道' }).click();
+  await page.getByRole('tab', { name: 'Telegram' }).click();
+  await page.getByLabel('渠道名称', { exact: true }).fill('私人结果');
+  await page.getByLabel('Bot Token', { exact: true }).fill('12345:synthetic-private-bot-token');
+  await page.getByLabel('Chat ID', { exact: true }).fill('98765');
+  await page.getByLabel('Topic ID（可选）').fill('123');
+  await page.getByRole('button', { name: '保存待验证渠道' }).click();
   await expect(page.getByRole('button', { name: '发送验证消息', exact: true })).toBeVisible();
   expect(verifySends).toBe(0);
-  await expect(page.getByRole('button', { name: '发送测试消息', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '测试', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '发送验证消息', exact: true }).click();
   await expect.poll(() => verifySends).toBe(1);
-  await page.getByLabel('私人结果 的验证码', { exact: true }).fill('123456');
+  const dialog = page.getByRole('dialog', { name: '验证 Telegram 渠道' });
+  await expect(dialog).toContainText('私人结果');
+  await dialog.getByLabel('验证码', { exact: true }).fill('123456');
   await page.getByRole('button', { name: '确认验证码', exact: true }).click();
-  await page.getByRole('button', { name: '发送测试消息', exact: true }).click();
+  await page.getByRole('button', { name: '测试', exact: true }).click();
   await expect.poll(() => testSends).toBe(1);
-  page.once('dialog', (d) => d.dismiss());
-  await page.getByRole('button', { name: '重试投递', exact: true }).click();
+  const history = page.getByRole('region', { name: '投递记录' });
+  await expect(history).toContainText('已移除的工作频道');
+  await expect(history).toContainText('计划投递');
+  await expect(history).toContainText('timeout');
+  await expect(history.locator('.workspace-badge').filter({ hasText: 'Webhook' })).toBeVisible();
+  const retry = history.getByRole('button', { name: '重试投递' });
+  await retry.click();
+  await answerConfirmation(page, '取消');
   expect(retries).toBe(0);
-  page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: '重试投递', exact: true }).click();
+  await retry.click();
+  await answerConfirmation(page, '确认');
   await expect.poll(() => retries).toBe(1);
-  expect(await page.getByRole('region', { name: 'Telegram 通知设置' }).textContent()).not.toContain(
+  expect(await page.getByRole('region', { name: '外部推送渠道' }).textContent()).not.toContain(
     'synthetic-private-bot-token',
   );
   await page.screenshot({
@@ -821,7 +967,7 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await expect(notes).not.toBeChecked();
   await notes.check();
   await expect(page.getByText(/外部客户端可搜索你的个人笔记/)).toBeVisible();
-  const textScope = page.getByLabel('读取电子书原文');
+  const textScope = page.getByLabel('读取书籍正文');
   await expect(textScope).not.toBeChecked();
   await textScope.check();
   await expect(page.getByText(/整章原文/)).toBeVisible();
@@ -859,8 +1005,8 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await expect(page.getByRole('region', { name: 'MCP 工具凭据' })).not.toContainText(
     'ws_synthetic-once-only-secret',
   );
-  page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: '撤销凭据', exact: true }).click();
+  await answerConfirmation(page, '确认');
   await expect(
     page.getByRole('region', { name: 'MCP 工具凭据' }).getByRole('status'),
   ).toContainText('凭据已撤销');
@@ -1465,14 +1611,14 @@ test('站外安全详情链接登录后打开本人草案，发消息只使用�
   await expect.poll(() => chosen).toBe('paid');
 });
 
-test('Telegram 草案与暂停订阅使用实际后端事件名', async ({ page }) => {
+test('外部推送按真实事件名订阅，与免打扰独立保存', async ({ page }) => {
   await fixture(page);
   let submitted: Record<string, unknown> | null = null;
   await page.route('**/api/v1/agent/notification-preferences', (route) => {
     if (route.request().method() === 'PUT') submitted = route.request().postDataJSON();
     return route.fulfill({
       json: submitted || {
-        telegram_enabled: false,
+        telegram_enabled: true,
         event_types: [],
         min_severity: 'info',
         quiet_start: null,
@@ -1483,11 +1629,33 @@ test('Telegram 草案与暂停订阅使用实际后端事件名', async ({ page 
   });
   await login(page);
   await section(page, '助手设置');
-  await page.getByRole('button', { name: '通知与 Telegram', exact: true }).click();
-  await page.getByLabel('草案待确认', { exact: true }).check();
-  await page.getByLabel('任务暂停，需要处理', { exact: true }).check();
-  await page.getByRole('button', { name: '保存通知偏好', exact: true }).click();
-  await expect.poll(() => submitted?.event_types).toEqual(['draft.pending', 'task.paused']);
+  await page.getByRole('button', { name: '外部推送', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: '接收外部推送' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  for (const name of ['草案待确认', '任务暂停，需要处理', '插件登录过期']) {
+    await page.getByRole('switch', { name, exact: true }).click();
+  }
+  await chooseOption(page.getByRole('combobox', { name: '最低级别' }), 'warning');
+  await page.getByLabel('开始时间', { exact: true }).fill('22:00');
+  await page.getByLabel('结束时间', { exact: true }).fill('07:00');
+  await page.getByRole('button', { name: '保存订阅' }).click();
+  const saved = {
+    outbound_enabled: false,
+    event_types: ['draft.pending', 'task.paused', 'plugin.auth.expired'],
+    min_severity: 'warning',
+    quiet_start: null,
+    quiet_end: null,
+    timezone: 'Asia/Shanghai',
+  };
+  await expect.poll(() => submitted).toEqual(saved);
+  await expect(page.getByLabel('结束时间', { exact: true })).toHaveValue('07:00');
+  await toggle.click();
+  await page.getByRole('button', { name: '保存免打扰设置' }).click();
+  await expect
+    .poll(() => submitted)
+    .toEqual({ ...saved, quiet_start: '22:00', quiet_end: '07:00' });
+  await expect(toggle).toBeChecked();
 });
 
 test('通知补拉忙碌时合并恢复联网事件，完成后再拉取最新结果', async ({ page }) => {

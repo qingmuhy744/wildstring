@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -434,8 +435,8 @@ function AccountDialog({
         ai.background_allowed !== user.ai.background_allowed ||
         ai.daily_limit !== user.ai.daily_limit))
   );
-  function cancel() {
-    if (!dirty || window.confirm(t('common.discardUnsavedChanges'))) close();
+  async function cancel() {
+    if (!dirty || (await confirmAction(t('common.discardUnsavedChanges')))) close();
   }
   const title = !user
     ? t('accountsAdmin.createAccount')

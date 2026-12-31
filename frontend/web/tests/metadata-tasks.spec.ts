@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { chooseOption, login, manageTab, test } from './helpers';
+import { answerConfirmation, chooseOption, login, manageTab, test } from './helpers';
 
 test('单一队列说明待办原因，归档与清理都可恢复且历史默认折叠', async ({ page }, info) => {
   await login(page);
@@ -86,19 +86,19 @@ test('单一队列说明待办原因，归档与清理都可恢复且历史默�
   }));
   expect(widths.scroll).toBeLessThanOrEqual(widths.width + 1);
   await panel.getByRole('button', { name: `${track.title} 的更多操作`, exact: true }).click();
-  page.once('dialog', (dialog) => dialog.accept());
   await panel.getByRole('button', { name: '不再处理这首', exact: true }).click();
+  await answerConfirmation(page, '确认');
   await expect(panel.getByRole('alert')).toBeVisible();
   await expect(panel).toContainText('有 2 项信息等待确认');
   reject = false;
-  page.once('dialog', (dialog) => dialog.accept());
   await panel.getByRole('button', { name: '不再处理这首', exact: true }).click();
+  await answerConfirmation(page, '确认');
   await expect(panel).toContainText('没有需要补充的歌曲信息');
   expect(mutations.at(-1)?.body).toEqual({ view: 'queue', through: 12345 });
   await panel.locator('summary').last().click();
   await expect(panel.getByRole('list', { name: '已归档的查询' })).toContainText(track.title);
-  page.once('dialog', (dialog) => dialog.accept());
   await panel.getByRole('button', { name: '清理历史', exact: true }).click();
+  await answerConfirmation(page, '确认');
   await expect(panel).toContainText('没有已归档的查询');
   expect(mutations.at(-1)?.body).toEqual({ through: 12345 });
 });

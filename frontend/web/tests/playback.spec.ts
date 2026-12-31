@@ -94,7 +94,7 @@ test('桌面音量支持键盘和聚焦后的滚轮微调，静音跨页面和�
   await restore.click();
   await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.35);
   await page.mouse.move(0, 0);
-  for (const width of [1360, 935, 761]) {
+  for (const width of [1360, 935, 761, 760, 390]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
     await expect(full.getByRole('slider', { name: '音量' })).toBeInViewport({ ratio: 1 });
     await expect(full).toBeInViewport({ ratio: 1 });
@@ -102,9 +102,12 @@ test('桌面音量支持键盘和聚焦后的滚轮微调，静音跨页面和�
   }
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   await expect(slider).toHaveValue('0.35');
-  for (const width of [761, 935, 1360]) {
+  for (const width of [390, 760, 761, 935, 1360]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
     await expect(slider).toBeInViewport({ ratio: 1 });
+    await expect(bar.locator('.now-playing strong')).toBeInViewport({ ratio: 1 });
+    const play = (await bar.locator('.play-button').boundingBox())!;
+    expect(Math.abs(play.x + play.width / 2 - width / 2)).toBeLessThanOrEqual(1);
     await captureThemes(page, bar, info, 'music-bar-' + width);
   }
   await bar.getByRole('button', { name: '响度', exact: true }).click();
@@ -235,6 +238,23 @@ test('不支持的音频明确提示并可重试', async ({ page }) => {
   });
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('浏览器无法解码');
+  const bar = page.locator('.player');
+  await expect
+    .poll(() =>
+      bar.evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        const warning = node.querySelector('.player-error')!.getBoundingClientRect();
+        const measured = parseFloat(
+          document.documentElement.style.getPropertyValue('--player-bar-height'),
+        );
+        return (
+          warning.top >= bounds.top &&
+          warning.bottom <= bounds.bottom &&
+          Math.abs(measured - bounds.height) < 1
+        );
+      }),
+    )
+    .toBe(true);
   await page.unroute('**/tracks/*/stream');
   await page.getByRole('button', { name: '重试', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);

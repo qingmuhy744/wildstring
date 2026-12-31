@@ -1,6 +1,14 @@
-import { BookSearchForm, type BookSearchResult, useBookSearch } from './book-search';
-import { indicatorSpring } from './ui/motion';
-import { ControlRow, Select } from './ui/controls';
+import {
+  BookSearchForm,
+  type BookSearchResult,
+  useBookSearch,
+  useNarrowReader,
+  ReaderSidePanel,
+} from './book-search';
+import { indicatorTransition, useOverlayMotion } from './ui/motion';
+import { Button, ControlRow, Select } from './ui/controls';
+import { HoldButton } from './ui/confirmation';
+import { useWorkspaceResource } from './workspace-ui';
 import { useModelConnections } from './model-connection';
 import {
   useCheckpoint,
@@ -11,7 +19,6 @@ import {
   type BookAudioSession,
 } from './book-session';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { useOverlayMotion } from './ui/motion';
 import {
   useEffect,
   useLayoutEffect,
@@ -207,10 +214,27 @@ interface SelectionRange {
   end_char_offset: number;
   selected_text: string;
 }
-interface PopoverAnchor {
-  x: number;
-  y: number;
-  placement: 'above' | 'below';
+interface ReadingView {
+  mode: Mode;
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+}
+interface RecallMention extends Anchor {
+  chapter_title: string;
+  excerpt: string;
+}
+interface RecallResult {
+  total_before: number;
+  first_mention: RecallMention | null;
+  recent_mentions: RecallMention[];
+}
+interface Recall {
+  query: string;
+  url: string;
+  origin: Anchor;
+  view: ReadingView;
 }
 interface Annotation extends SelectionRange {
   id: string;
@@ -499,11 +523,15 @@ export function BookReader({
   const [totalChars, setTotalChars] = useState(0);
   const [alignmentDismissed, dismissAlignment] = useState(false);
   const alignmentRequest = useRef<AbortController | null>(null);
+  const narrow = useNarrowReader();
+  const [recall, setRecall] = useState<Recall | null>(null);
+  const mentions = useWorkspaceResource<RecallResult>(recall?.url ?? null);
   const [returnSpot, setReturnSpot] = useState<{
     anchor: Anchor;
     title: string;
     destination: string;
     alignment: boolean;
+    view?: ReadingView;
   } | null>(null);
   const [manifestState, setManifestState] = useState<ReaderLoad>('loading');
   const [notesState, setNotesState] = useState<ReaderLoad>('loading');
@@ -572,7 +600,7 @@ export function BookReader({
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selection, setSelection] = useState<{
     range: SelectionRange;
-    anchor: PopoverAnchor;
+    anchor: Range;
   } | null>(null);
   const [draftNoteMode, setDraftNoteMode] = useState(false);
   const [draftColor, setDraftColor] = useState<Color>('amber');
@@ -587,7 +615,7 @@ export function BookReader({
   const [draftNote, setDraftNote] = useState('');
   const [activeMark, setActiveMark] = useState<{
     annotation: Annotation;
-    anchor: PopoverAnchor;
+    anchor: HTMLElement;
   } | null>(null);
   const [editingAnnId, setEditingAnnId] = useState<string | null>(null);
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
@@ -605,7 +633,8 @@ export function BookReader({
   const drawerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const pending = useRef<Anchor | null>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const pending = useRef<(Anchor & { view?: ReadingView }) | null>(null);
   const visible = useRef<Anchor>({ spine_index: 0, block_index: 0, char_offset: 0 });
   const restoredViewport = useRef<{
     left: number;
@@ -676,12 +705,16 @@ export function BookReader({
     );
   }
 
-  function jump({ spine_index, block_index, char_offset }: Anchor, persist = true) {
+  function jump(
+    { spine_index, block_index, char_offset }: Anchor,
+    persist = true,
+    view?: ReadingView,
+  ) {
     const anchor = { spine_index, block_index, char_offset };
     alignmentRequest.current?.abort();
-    pending.current = anchor;
+    pending.current = { ...anchor, view };
     setSpine(anchor.spine_index);
-    if (anchor.spine_index === loadedSpine) restore(anchor);
+    if (anchor.spine_index === loadedSpine) restore(pending.current);
     if (persist) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = 0;
@@ -798,8 +831,8 @@ export function BookReader({
     return () => request.abort();
   }, [prefix, spine, chapterAttempt]);
 
-  function jumpWithReturn(anchor: Anchor, alignment = false) {
-    const previous = pending.current ?? visible.current;
+  function jumpWithReturn(anchor: Anchor, alignment = false, fromRecall?: Recall) {
+    const previous = fromRecall?.origin ?? pending.current ?? visible.current;
     const chapterTitle = (index: number) =>
       chapters.find((item) => item.spine_index === index)?.title ||
       t('bookshelf.chapterAt', { number: index + 1 });
@@ -808,10 +841,13 @@ export function BookReader({
       title: chapterTitle(previous.spine_index),
       destination: chapterTitle(anchor.spine_index),
       alignment,
+      view: fromRecall?.view,
     });
+    setRecall(null);
     dismissAlignment(true);
     jump(anchor);
-    if (!alignment) dismissPanel();
+    if (fromRecall) scroll.current?.focus({ preventScroll: true });
+    else if (!alignment) dismissPanel();
   }
 
   const readable = chapters.filter(
@@ -864,7 +900,7 @@ export function BookReader({
     jumpWithReturn(anchor, true);
   }
 
-  function restore(anchor: Anchor) {
+  function restore({ view, ...anchor }: Anchor & { view?: ReadingView }) {
     const viewport = scroll.current;
     const block = viewport?.querySelector<HTMLElement>(`[data-block="${anchor.block_index}"]`);
     if (!viewport || !block) return;
@@ -880,7 +916,15 @@ export function BookReader({
     const rect = range.getBoundingClientRect();
     // Range rectangles include the window's entrance transform. Scroll offsets don't.
     const scale = viewport.offsetWidth ? box.width / viewport.offsetWidth : 1;
-    if (mode === 'paginated') {
+    // Preserve the partial line at the top when returning to the same layout.
+    if (
+      view &&
+      view.mode === mode &&
+      view.width === viewport.clientWidth &&
+      view.height === viewport.clientHeight
+    ) {
+      viewport.scrollTo(view.left, view.top);
+    } else if (mode === 'paginated') {
       const column = Math.floor(
         (viewport.scrollLeft + (rect.left - box.left) / scale + 1) / viewport.clientWidth,
       );
@@ -1085,18 +1129,37 @@ export function BookReader({
     if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
   }
 
-  function anchorFromRect(rect: DOMRect, minAboveSpace = 58, halfWidth = 148): PopoverAnchor {
-    const stageBox = stageRef.current?.getBoundingClientRect();
-    if (!stageBox || !stageBox.width) return { x: 180, y: 12, placement: 'below' };
-    const fittedHalf = Math.min(halfWidth, Math.max(88, stageBox.width / 2 - 12));
-    const center = (rect.left + rect.right) / 2 - stageBox.left;
-    const x = Math.max(fittedHalf + 12, Math.min(stageBox.width - fittedHalf - 12, center));
-    const placement = rect.top - stageBox.top >= minAboveSpace ? 'above' : 'below';
-    const rawY =
-      placement === 'above' ? rect.top - stageBox.top - 10 : rect.bottom - stageBox.top + 10;
-    const y = Math.max(8, Math.min(stageBox.height - 16, rawY));
-    return { x, y, placement };
-  }
+  // A wrapped toolbar and its note editor can need opposite sides of the same selection.
+  const popoverAnchor = selection?.anchor ?? activeMark?.anchor;
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const bar = popover.current;
+    if (!stage || !bar || !popoverAnchor) return;
+    const place = () => {
+      const box = stage.getBoundingClientRect();
+      const rect = popoverAnchor.getBoundingClientRect();
+      const scale = box.width / stage.offsetWidth;
+      const center = ((rect.left + rect.right) / 2 - box.left) / scale;
+      const above = (rect.top - box.top) / scale - 10 - bar.offsetHeight;
+      const below = (rect.bottom - box.top) / scale + 10;
+      const maxTop = stage.clientHeight - bar.offsetHeight - 8;
+      const top =
+        above >= 8 || (below > maxTop && rect.top - box.top > box.bottom - rect.bottom)
+          ? above
+          : below;
+      bar.style.left =
+        Math.max(
+          12,
+          Math.min(stage.clientWidth - bar.offsetWidth - 12, center - bar.offsetWidth / 2),
+        ) + 'px';
+      bar.style.top = Math.max(8, Math.min(maxTop, top)) + 'px';
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(bar);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [popoverAnchor, draftNoteMode]);
 
   function selectText() {
     const viewport = scroll.current;
@@ -1159,7 +1222,7 @@ export function BookReader({
         end_char_offset: endCharOffset,
         selected_text: value.toString(),
       },
-      anchor: anchorFromRect(range.getBoundingClientRect(), 58, 192),
+      anchor: range.cloneRange(),
     });
   }
 
@@ -1281,12 +1344,63 @@ export function BookReader({
   }
 
   function togglePanel(next: ReaderPanel, trigger: HTMLButtonElement) {
+    setRecall(null);
     if (panel === next) dismissPanel();
     else {
       panelTrigger.current = trigger;
       setPanel(next);
       setEditingAnnId(null);
     }
+  }
+
+  const recallQuery = selection?.range.selected_text.trim();
+
+  function closeRecall() {
+    setRecall(null);
+    scroll.current?.focus({ preventScroll: true });
+  }
+
+  function openRecall(range: SelectionRange, query: string) {
+    const viewport = scroll.current!;
+    const params = new URLSearchParams({
+      q: query,
+      spine_index: String(range.spine_index),
+      block_index: String(range.start_block_index),
+      char_offset: String(range.start_char_offset),
+    });
+    setPanel(null);
+    closeChat();
+    setSelection(null);
+    window.getSelection()?.removeAllRanges();
+    setRecall({
+      query,
+      url: prefix + '/ebook/recall?' + params,
+      origin: visible.current,
+      view: {
+        mode,
+        left: viewport.scrollLeft,
+        top: viewport.scrollTop,
+        width: viewport.clientWidth,
+        height: viewport.clientHeight,
+      },
+    });
+  }
+
+  function mentionButton(item: RecallMention) {
+    return (
+      <Button
+        style={{ height: 'auto', justifyContent: 'start' }}
+        key={[item.spine_index, item.block_index, item.char_offset].join('-')}
+        onClick={() => jumpWithReturn(item, false, recall!)}
+      >
+        <span className="book-recall-hit">
+          <strong>
+            {item.chapter_title || t('bookshelf.chapterAt', { number: item.spine_index + 1 })}
+          </strong>
+          <span>{item.excerpt}</span>
+        </span>
+      </Button>
+    );
   }
 
   function recoveryNotice(message: string, retry: () => void, label = t('bookshelf.retry')) {
@@ -1308,6 +1422,7 @@ export function BookReader({
 
   return (
     <section
+      data-recall={(!!recall && !narrow) || undefined}
       data-chat={chat?.open && chatPinned ? 'pinned' : undefined}
       className={`book-reader ${dark ? 'book-reader-dark' : ''}`}
       onKeyDown={(event) => {
@@ -1323,6 +1438,7 @@ export function BookReader({
           setEditingAnnId(null);
           drawerRef.current?.querySelector('button')?.focus();
         } else if (panel) dismissPanel();
+        else if (recall) closeRecall();
         else if (chat?.open) closeChat();
         else return;
         event.preventDefault();
@@ -1360,7 +1476,7 @@ export function BookReader({
                     layoutId="reader-mode"
                     layoutDependency={mode}
                     aria-hidden="true"
-                    transition={indicatorSpring}
+                    transition={indicatorTransition}
                   />
                 )}
                 {t('bookshelf.scroll')}
@@ -1376,7 +1492,7 @@ export function BookReader({
                     layoutId="reader-mode"
                     layoutDependency={mode}
                     aria-hidden="true"
-                    transition={indicatorSpring}
+                    transition={indicatorTransition}
                   />
                 )}
                 {t('bookshelf.pages')}
@@ -1427,6 +1543,7 @@ export function BookReader({
                   if (chat?.open) closeChat();
                   else {
                     setPanel(null);
+                    setRecall(null);
                     setChat({ ...chat, open: true });
                   }
                 }}
@@ -1462,7 +1579,7 @@ export function BookReader({
           />
         </div>
       )}
-      {returnSpot && (
+      {returnSpot && !returnSpot.view && (
         <div className="book-reader-rail">
           <BookJumpNotice
             chapter={returnSpot.destination}
@@ -1616,14 +1733,14 @@ export function BookReader({
                             >
                               {mark.excerpt || t('bookshelf.bookmark')}
                             </button>
-                            <button
+                            <HoldButton
                               type="button"
                               className="bookshelf-note-delete"
                               aria-label={`${t('bookshelf.delete')} ${mark.excerpt || t('bookshelf.bookmark')}`}
-                              onClick={() => void removeMark(mark.id)}
+                              onConfirm={() => void removeMark(mark.id)}
                             >
                               {t('bookshelf.delete')}
-                            </button>
+                            </HoldButton>
                           </li>
                         ))}
                       </ul>
@@ -1671,14 +1788,14 @@ export function BookReader({
                                     ? t('bookshelf.editNote')
                                     : t('bookshelf.addNote')}
                                 </button>
-                                <button
+                                <HoldButton
                                   type="button"
                                   className="bookshelf-note-delete"
                                   aria-label={`${t('bookshelf.delete')} ${annotation.selected_text}`}
-                                  onClick={() => void removeAnnotation(annotation.id)}
+                                  onConfirm={() => void removeAnnotation(annotation.id)}
                                 >
                                   {t('bookshelf.delete')}
-                                </button>
+                                </HoldButton>
                               </ControlRow>
                             </div>
                             {editingAnnId === annotation.id ? (
@@ -1875,9 +1992,9 @@ export function BookReader({
         </AnimatePresence>
         {selection && (
           <ControlRow
+            ref={popover}
             size="sm"
-            className={`book-highlight-bar is-${selection.anchor.placement}${draftNoteMode ? ' is-composing' : ''}`}
-            style={{ left: `${selection.anchor.x}px`, top: `${selection.anchor.y}px` }}
+            className={`book-highlight-bar${draftNoteMode ? ' is-composing' : ''}`}
             role="toolbar"
             aria-label={t('bookshelf.annotations')}
           >
@@ -1926,7 +2043,9 @@ export function BookReader({
                   title={t('bookshelf.applyCustomColor')}
                   onClick={() => void annotate(customColor)}
                 >
-                  <span aria-hidden="true">✓</span>
+                  <span aria-hidden="true">
+                    <Icon name="check" />
+                  </span>
                 </button>
                 <span className="book-highlight-divider" aria-hidden="true" />
                 <button
@@ -1936,11 +2055,21 @@ export function BookReader({
                 >
                   {t('bookshelf.addNote')}
                 </button>
+                {recallQuery && codePointLength(recallQuery) <= 120 && (
+                  <Button
+                    variant="ghost"
+                    className="book-highlight-note-btn"
+                    onClick={() => openRecall(selection.range, recallQuery)}
+                  >
+                    {t('bookshelf.recall')}
+                  </Button>
+                )}
                 {hasAI && (
                   <button
                     type="button"
                     className="book-highlight-note-btn book-highlight-ask"
                     onClick={() => {
+                      setRecall(null);
                       setChat({
                         open: true,
                         quote: {
@@ -1975,8 +2104,8 @@ export function BookReader({
         {!selection && activeMark && (
           <ControlRow
             size="sm"
-            className={`book-highlight-bar is-${activeMark.anchor.placement} is-composing`}
-            style={{ left: `${activeMark.anchor.x}px`, top: `${activeMark.anchor.y}px` }}
+            ref={popover}
+            className="book-highlight-bar is-composing"
             role="dialog"
             aria-label={t('bookshelf.annotations')}
           >
@@ -1998,12 +2127,12 @@ export function BookReader({
                 setEditingAnnNote,
               )}
               <ControlRow size="sm" className="book-annotation-editor-actions">
-                <button
+                <HoldButton
                   type="button"
-                  onClick={() => void removeAnnotation(activeMark.annotation.id)}
+                  onConfirm={() => void removeAnnotation(activeMark.annotation.id)}
                 >
                   {t('bookshelf.delete')}
-                </button>
+                </HoldButton>
                 <button type="button" onClick={() => setActiveMark(null)}>
                   {t('bookshelf.cancel')}
                 </button>
@@ -2039,7 +2168,7 @@ export function BookReader({
             setEditingAnnNote(found.note || '');
             setActiveMark({
               annotation: found,
-              anchor: anchorFromRect(mark.getBoundingClientRect(), 158, 168),
+              anchor: mark,
             });
           }}
           tabIndex={0}
@@ -2125,6 +2254,71 @@ export function BookReader({
             </article>
           )}
         </div>
+        <ReaderSidePanel
+          narrow={narrow}
+          open={!!recall}
+          title={t('bookshelf.recall')}
+          className="book-recall-panel"
+          onClose={closeRecall}
+        >
+          {recall && (
+            <div className="book-recall-results">
+              <strong>{recall.query}</strong>
+              {mentions.loading ? (
+                <p role="status">{t('bookshelf.loading')}</p>
+              ) : mentions.unsupported ? (
+                <p role="alert">{t('bookshelf.readDenied')}</p>
+              ) : mentions.error ? (
+                <div role="alert">
+                  {mentions.error}
+                  <Button onClick={() => void mentions.reload()}>{t('bookshelf.retry')}</Button>
+                </div>
+              ) : (
+                mentions.value &&
+                (mentions.value.first_mention ? (
+                  <>
+                    <p role="status" className="muted tnum">
+                      {t('bookshelf.recallCount', { count: mentions.value.total_before })}
+                    </p>
+                    <h3>{t('bookshelf.recallFirst')}</h3>
+                    {mentionButton(mentions.value.first_mention)}
+                    {mentions.value.recent_mentions.length > 0 && (
+                      <>
+                        <h3>{t('bookshelf.recallRecent')}</h3>
+                        {mentions.value.recent_mentions.map(mentionButton)}
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <p role="status">{t('bookshelf.recallEmpty')}</p>
+                ))
+              )}
+            </div>
+          )}
+        </ReaderSidePanel>
+        {returnSpot?.view && (
+          <ControlRow className="book-recall-back">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setRecall(null);
+                jump(returnSpot.anchor, true, returnSpot.view);
+                setReturnSpot(null);
+                scroll.current?.focus({ preventScroll: true });
+              }}
+            >
+              {t('bookshelf.recallBack')}
+            </Button>
+            <Button
+              iconOnly
+              variant="ghost"
+              aria-label={t('common.close')}
+              onClick={() => setReturnSpot(null)}
+            >
+              <Icon name="close" />
+            </Button>
+          </ControlRow>
+        )}
         {hasAI && chat && (
           <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
             <Suspense fallback={<p role="status">{t('common.loading')}</p>}>

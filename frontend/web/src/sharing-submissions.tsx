@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -187,7 +188,7 @@ function SubmissionDialog({
     if (!item) return;
     if (
       action === 'withdraw' &&
-      !window.confirm(t('sharing.confirmWithdraw', { title: item.title }))
+      !(await confirmAction(t('sharing.confirmWithdraw', { title: item.title })))
     )
       return;
     setBusy(true);

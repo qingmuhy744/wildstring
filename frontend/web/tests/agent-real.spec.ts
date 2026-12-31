@@ -1,4 +1,4 @@
-import { chooseOption, section, login } from './helpers';
+import { confirmWithKeyboard, chooseOption, section, login } from './helpers';
 import { expect, test, type Page } from '@playwright/test';
 const headers = { 'X-Wildstring-Client': 'web' };
 
@@ -109,8 +109,7 @@ test('真实后端：纯规则巡检完成、任务回读和关闭的计划可�
   await panel.getByRole('button', { name: '开启计划', exact: true }).last().click();
   await expect(panel.getByRole('button', { name: '关闭计划', exact: true }).last()).toBeVisible();
   await panel.getByRole('button', { name: '关闭计划', exact: true }).last().click();
-  page.once('dialog', (d) => d.accept());
-  await panel.getByRole('button', { name: '删除', exact: true }).last().click();
+  await confirmWithKeyboard(panel.getByRole('button', { name: '删除', exact: true }).last());
   await expect(panel).not.toContainText(`测试计划-${info.project.name}`);
 });
 

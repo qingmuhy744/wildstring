@@ -1,4 +1,12 @@
-import { chooseOption, captureThemes, grantRole, login, section, manageTab } from './helpers';
+import {
+  answerConfirmation,
+  chooseOption,
+  captureThemes,
+  grantRole,
+  login,
+  section,
+  manageTab,
+} from './helpers';
 import { expect, test, type Page } from '@playwright/test';
 
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -147,8 +155,8 @@ test('节目管理忽略个人隐藏，读取失败不显示零计数，选库�
     await expect(scoped.getByRole('button', { name: '立即同步' })).toBeVisible();
     await captureThemes(page, scoped, info, 'library-shows-narrow', { viewport: true });
     await scoped.getByRole('button', { name: '午后广播测试的更多操作' }).click();
-    page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('menuitem', { name: '从库中移除' }).click();
+    await answerConfirmation(page, '确认');
     await expect(scoped.getByRole('button', { name: '全部 (0)' })).toBeVisible();
     await chooseOption(picker, 'family');
     await expect(scoped.getByText('午后广播测试')).toBeVisible();

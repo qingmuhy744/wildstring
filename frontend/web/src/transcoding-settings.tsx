@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -67,6 +68,7 @@ export function TranscodingSettings() {
     }
   }
   async function clear() {
+    if (!(await confirmAction(t('transcodingSettings.clearConfirm')))) return;
     setBusy(true);
     setError('');
     setNotice('');

@@ -11,9 +11,20 @@
 .desktop-bridge input[type='number'] {
   width: 6rem;
 }
-.desktop-bridge .desktop-storage {
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
+.desktop-bridge .ws-modal-body {
+  background: var(--surface-low);
+}
+.desktop-bridge section {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.desktop-bridge :is(h3, p) {
+  margin: 0;
 }
 .desktop-bridge audio {
   width: 100%;

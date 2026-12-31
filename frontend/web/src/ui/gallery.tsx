@@ -15,6 +15,8 @@ import {
   SegmentedControl,
   TwoPaneSplitShell,
   Button,
+  HoldButton,
+  confirmAction,
   Select,
   Input,
   Switch,
@@ -55,6 +57,8 @@ const bookSources = [
 ];
 
 export default function Gallery() {
+  const [stress, setStress] = useState(false);
+  const [deletions, setDeletions] = useState(0);
   const [mode, setMode] = useState('books');
   const [library, choose] = useState('all');
   const [bookLibrary, chooseBookLibrary] = useState('all');
@@ -283,6 +287,28 @@ export default function Gallery() {
           }))}
         />
       </div>
+      <section aria-label="删除保护">
+        <h2>删除保护</h2>
+        <ControlRow>
+          <Switch aria-label="极端数据" checked={stress} onCheckedChange={setStress} />
+          {stress ? '极端数据' : '示例数据'}
+          <HoldButton onConfirm={() => setDeletions((n) => n + 1)}>按住删除</HoldButton>
+          <output>{deletions}</output>
+          <Button
+            onClick={() =>
+              void confirmAction(
+                stress
+                  ? '删除图书馆联合编目委员会现场录音修复小组的共享资料库？\nhttps://archive.example.org/recordings/' +
+                      'international-concert-restoration-collection-'.repeat(6) +
+                      '2026/master'
+                  : '删除家庭音乐库？',
+              )
+            }
+          >
+            删除资料库
+          </Button>
+        </ControlRow>
+      </section>
       <ModalShell open={dialog} title="编辑资料" footer={footer} onClose={() => open(false)}>
         <div className="grid gap-4">
           <Input aria-label="歌名" data-initial-focus="" defaultValue="沿河而行" />

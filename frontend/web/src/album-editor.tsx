@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -216,7 +217,7 @@ export function AlbumEditor({
 
   async function closeEditor() {
     if (saving) return;
-    if (changed && !window.confirm(t('common.discardUnsavedChanges'))) return;
+    if (changed && !(await confirmAction(t('common.discardUnsavedChanges')))) return;
     if (savedAlbumId) {
       setSaving(true);
       try {
@@ -898,8 +899,8 @@ export function AlbumEditor({
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => {
-                      if (!window.confirm(t('common.discardUnsavedChanges'))) return;
+                    onClick={async () => {
+                      if (!(await confirmAction(t('common.discardUnsavedChanges')))) return;
                       if (!latest) {
                         onClose();
                         return;

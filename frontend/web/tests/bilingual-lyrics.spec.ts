@@ -300,3 +300,106 @@ test('直接使用另一条歌词不带入预览偏移，保存中禁止重复�
   await expect(target.getByRole('button', { name: '已使用', exact: true })).toBeDisabled();
   expect(requests).toEqual([0]);
 });
+
+test('待对齐版本按首句而非署名校时，先保存再用新版本提交听音校准', async ({ page }, info) => {
+  await login(page);
+  const track = (await (await page.request.get('/api/v1/tracks')).json()).items.find(
+    (item: { title: string }) => item.title === '晴天测试曲',
+  );
+  const root = `**/api/v1/manage/tracks/${track.id}`;
+  const lines = [
+    { text: '词：合成艺人', time_ms: 0 },
+    { text: '[Verse 1]', time_ms: 35000 },
+    { text: '  ', time_ms: 70000 },
+    { text: '第一句唱词', time_ms: 85000 },
+    { text: '下一句唱词', time_ms: 88700 },
+  ];
+  const normalized = { kind: 'synced', format: 'lrc', lines };
+  const candidate = {
+    id: 'live-candidate',
+    plugin_id: 'fixture',
+    source_url: 'https://example.com',
+    lyrics_version: 1,
+    file_version: '0'.repeat(64),
+    line_count: lines.length,
+    match: {
+      title: '现场候选',
+      artists: ['合成艺人'],
+      score: 0.6,
+      duration_difference_ms: 85000,
+      version_mismatch: true,
+    },
+    normalized,
+  };
+  await page.route(root + '/online-lyrics', (route) =>
+    route.fulfill({ json: { items: [candidate], jobs: [] } }),
+  );
+  const writes: string[] = [];
+  await page.route(root + '/lyrics', (route) =>
+    route.fulfill({
+      json: {
+        track_id: track.id,
+        version: writes.length ? 2 : 1,
+        file_version: 'saved-file',
+        source_digest: 'saved-source',
+        text: '第一句唱词',
+        effective: normalized,
+        observed: normalized,
+      },
+    }),
+  );
+  await page.route('**/api/v1/compute/workers?track_id=*', (route) =>
+    route.fulfill({
+      json: { workers: [{ id: 'worker', name: '合成节点', online: true, after_chunk: true }] },
+    }),
+  );
+  await page.route(root + '/lyrics/alignments', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { job_id: null } });
+    writes.push('align');
+    expect(route.request().postDataJSON()).toMatchObject({
+      version: 2,
+      file_version: 'saved-file',
+      source_digest: 'saved-source',
+      mode: 'calibrate',
+    });
+    return route.fulfill({ status: 202, json: { job_id: 'job' } });
+  });
+  await page.route('**/api/v1/compute/jobs/job', (route) =>
+    route.fulfill({ json: { status: 'queued', version: 1, requested_mode: 'after_episode' } }),
+  );
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const before = await audio(page);
+  const offset = Math.round(before.time * 1000) - 85000;
+  await page.route('**/api/v1/manage/lyric-candidates/live-candidate/apply', (route) => {
+    writes.push('apply');
+    expect(route.request().postDataJSON()).toMatchObject({ version: 1, offset_ms: offset });
+    return route.fulfill({ json: { version: 2 } });
+  });
+  await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+  await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+  await editor.getByRole('button', { name: '歌词', exact: true }).click();
+  const card = editor.locator('.lyric-candidate');
+  await expect(card).toContainText('时长相差 01:25 · 待对齐');
+  await card.getByRole('button', { name: '预览歌词' }).click();
+  const input = card.getByRole('spinbutton');
+  await input.fill('900000');
+  await card.getByRole('button', { name: '+500ms', exact: true }).click();
+  await expect(input).toHaveValue('900000');
+  await input.fill('-900000');
+  await card.getByRole('button', { name: '-500ms', exact: true }).click();
+  await expect(input).toHaveValue('-900000');
+  await card.getByRole('button', { name: '按当前播放位置对齐首句' }).click();
+  await expect(input).toHaveValue(String(offset));
+  await expect(card.locator('[aria-current]')).toContainText('第一句唱词');
+  await expect(card.locator('.candidate-lyric-time').first()).toHaveText('00:00.00');
+  expect(await audio(page)).toEqual(before);
+  expect(writes).toEqual([]);
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('candidate-alignment.png') });
+  await card.getByRole('button', { name: '送算力节点听音逐句重卡' }).click();
+  await expect(editor.getByRole('region', { name: '歌词时间校准' })).toContainText('等待校准');
+  expect(writes).toEqual(['apply', 'align']);
+});

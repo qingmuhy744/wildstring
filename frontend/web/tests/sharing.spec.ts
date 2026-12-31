@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { expect, type Page } from '@playwright/test';
 import {
+  answerConfirmation,
   inspectOptions,
   chooseOption,
   captureThemes,
@@ -81,8 +82,8 @@ test('按库展示存储限制，创建播客库时默认收起成员，删除�
   await expect(row.getByRole('checkbox')).toBeEnabled();
   await expect(page.getByText('删除播客库', { exact: true })).not.toBeVisible();
   await row.getByRole('button', { name: name + '的更多操作' }).click();
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('menuitem', { name: '删除播客库' }).click();
+  await answerConfirmation(page, '确认');
   await expect(row).not.toBeVisible();
 });
 
@@ -133,13 +134,11 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
     );
     await expect(reader.getByRole('button', { name: '上传电子书', exact: true })).toBeDisabled();
     await chooseOption(reader.getByRole('combobox', { name: '上传目标' }), id);
-    reader.once('dialog', async (dialog) => {
-      expect(dialog.message()).toContain(name);
-      expect(dialog.message()).toContain('确认');
-      await dialog.accept();
-    });
     const chooser = reader.waitForEvent('filechooser');
     await reader.getByRole('button', { name: '上传电子书', exact: true }).click();
+    const uploadMessage = await answerConfirmation(reader, '确认');
+    expect(uploadMessage).toContain(name);
+    expect(uploadMessage).toContain('确认');
     const upload = reader.waitForResponse(
       (response) =>
         response.request().method() === 'POST' && response.url().endsWith('/api/v1/books'),
@@ -218,8 +217,8 @@ test('跨账号投稿明确上传目标，退回、修订及确认入库后可�
     expect(await visibleToOwner()).toMatchObject([{ title: title + ' 第一卷' }]);
     await openBookLibrary(page, id);
     await page.locator('.bookshelf-grid').getByRole('button', { name: '书目操作' }).click();
-    page.once('dialog', (entry) => entry.accept());
     await page.getByRole('button', { name: '移入回收站' }).click();
+    await answerConfirmation(page, '确认');
     await expect(page.getByText(title + ' 第一卷')).toHaveCount(0);
     await manageTab(page, '书库回收站');
     await page.getByRole('button', { name: '恢复', exact: true }).click();
@@ -279,11 +278,11 @@ test('按失效歌名自动搜索一次，手动换词后确认替换所有引�
   await expect(confirm).toBeVisible();
   expect(searches).toEqual([missingTrack.title, target.title]);
   await captureWindows(page, info, 'replace');
-  page.once('dialog', (dialog) => dialog.dismiss());
   await confirm.click();
+  await answerConfirmation(page, '取消');
   expect(replaced).toBeFalsy();
-  page.once('dialog', (dialog) => dialog.accept());
   await confirm.click();
+  await answerConfirmation(page, '确认');
   await expect(page.getByRole('region', { name: '失效歌曲' })).toHaveCount(0);
   expect(replaced).toBeTruthy();
 });
@@ -338,8 +337,8 @@ test('编辑搜索词取消未完成的查询，失效项已被移除时重新�
   await query.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
-  page.once('dialog', (dialog) => dialog.accept());
   await list.getByRole('button', { name: '移除' }).click();
+  await answerConfirmation(page, '确认');
   await expect(page.getByText(/这条失效记录已不可用/)).toBeVisible();
   await expect(list).toHaveCount(0);
 });
@@ -395,8 +394,8 @@ test('移除只影响当前歌单或我喜欢，最后一处移除后清理失�
     const remove = missing.getByRole('button', { name: '移除', exact: true });
     await expect(missing).toContainText(entry.title);
     await captureThemes(page, missing, info, 'missing-playlist', { viewport: true });
-    page.once('dialog', (dialog) => dialog.dismiss());
     await remove.click();
+    await answerConfirmation(page, '取消');
     await expect(remove).toBeEnabled();
     for (const scope of [playlist.id, 'favorites-admin']) {
       if (scope !== playlist.id) {
@@ -406,13 +405,13 @@ test('移除只影响当前歌单或我喜欢，最后一处移除后清理失�
       const response = page.waitForResponse(
         (r) => r.request().method() === 'DELETE' && r.url().includes('/missing-tracks/'),
       );
-      page.once('dialog', async (dialog) => {
-        const message = dialog.message();
-        await dialog.accept();
+      await remove.click();
+      {
+        const message = await answerConfirmation(page, '确认');
+
         expect(message).toContain(scope === playlist.id ? '当前歌单' : '「我喜欢」');
         expect(message).toContain(entry.title);
-      });
-      await remove.click();
+      }
       const deleted = await response;
       expect(deleted.status()).toBe(204);
       const url = new URL(deleted.url());

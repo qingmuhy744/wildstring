@@ -1,4 +1,5 @@
-import { ControlRow, Select } from './ui/controls';
+import { Icon } from './icons';
+import { Button, ControlRow, Input, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -119,9 +120,9 @@ export function CommandSearch({
   }
   const label = t('commands.search');
   return (
-    <DesktopDialog title={label} close={dismiss} className="command-search">
+    <DesktopDialog hideTitle title={label} close={dismiss} className="command-search">
       <header>
-        <input
+        <Input
           data-initial-focus
           role="combobox"
           aria-expanded={!!results.length}
@@ -173,6 +174,9 @@ export function CommandSearch({
             }
           }}
         />
+        <Button iconOnly variant="ghost" aria-label={t('common.close')} onClick={dismiss}>
+          <Icon name="close" />
+        </Button>
       </header>
       {errors.length > 0 && (
         <div role="alert">

@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { chooseOption, login, section, test } from './helpers';
+import { answerConfirmation, chooseOption, login, section, test } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 
 test('歌单右击和更多菜单可编辑删除，自动下载受网络设置控制并保留默认音质', async ({
@@ -143,8 +143,8 @@ test('歌单右击和更多菜单可编辑删除，自动下载受网络设置�
     await page.getByRole('button', { name: '自动离线改名的歌单操作', exact: true }).click();
     menu = page.getByRole('menu', { name: '自动离线改名的歌单操作' });
     await expect(menu.getByRole('menuitem', { name: '关闭自动下载', exact: true })).toBeVisible();
-    page.once('dialog', (dialog) => dialog.accept());
     await menu.getByRole('menuitem', { name: '删除歌单', exact: true }).click();
+    await answerConfirmation(page, '确认');
     await expect(
       page.getByRole('button', { name: '打开歌单 自动离线改名', exact: true }),
     ).toHaveCount(0);

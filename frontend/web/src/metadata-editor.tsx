@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
@@ -457,8 +458,11 @@ export function MetadataEditor({
       setBusy(false);
     }
   }
-  function discardDraft() {
-    if ((!localFields.length && !recovery) || window.confirm(t('common.discardUnsavedChanges')))
+  async function discardDraft() {
+    if (
+      (!localFields.length && !recovery) ||
+      (await confirmAction(t('common.discardUnsavedChanges')))
+    )
       load();
   }
   const next = record ? { ...record.observed, ...overrides } : null;
@@ -801,7 +805,9 @@ export function MetadataEditor({
                         <span>
                           {display(record.effective[key]) || t('metadataEditor.notFilled')}
                         </span>
-                        <span aria-hidden="true">→</span>
+                        <span aria-hidden="true">
+                          <Icon name="forward" />
+                        </span>
                         <span>
                           {display(next![key]) || t('metadataEditor.notFilled')}
                           {!overridden.includes(key) ? (

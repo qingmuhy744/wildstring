@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -313,6 +314,7 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
     return () => controller.abort();
   }, [revision]);
   async function update(action: 'limit' | 'clear' | 'podcasts') {
+    if (action === 'clear' && !(await confirmAction(t('drive.clearConfirm')))) return;
     setBusy(action);
     setError('');
     setNotice('');
@@ -630,6 +632,7 @@ export function DriveLibraryControls({
   const needsAuth = binding.account_status === 'auth_required';
 
   async function act(action: 'sync' | 'clear' | 'cache' | 'authorize') {
+    if (action === 'clear' && !(await confirmAction(t('drive.clearConfirm')))) return;
     setBusy(action);
     setError('');
     setNotice('');

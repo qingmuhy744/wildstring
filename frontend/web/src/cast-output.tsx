@@ -339,7 +339,7 @@ export function CastOutputControl({
                 </span>
                 {!isRemote && (
                   <span className="cast-output-check" aria-hidden="true">
-                    ✓
+                    <Icon name="check" />
                   </span>
                 )}
               </button>
@@ -392,7 +392,7 @@ export function CastOutputControl({
                               </span>
                               {selected && (
                                 <span className="cast-output-check" aria-hidden="true">
-                                  ✓
+                                  <Icon name="check" />
                                 </span>
                               )}
                             </button>

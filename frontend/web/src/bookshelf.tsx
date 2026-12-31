@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Feedback, LoadingPlaceholder, Tabs } from './ui/feedback';
 import {
   BookCoverCard,
@@ -325,7 +326,7 @@ function BookMetadataForm({
             onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
           />
         ) : (
-          <input
+          <Input
             name={field}
             value={draft[field] ?? metadataText(book, field)}
             required={field === 'title'}
@@ -354,6 +355,7 @@ function BookMetadataForm({
         if (Object.keys(changes).length) onSave(changes);
       }}
     >
+      <h3>{t('bookshelf.editBasics')}</h3>
       <div className="book-metadata-grid" inert={pending || !!recovery}>
         {coreMetadata.map(fieldInput)}
       </div>
@@ -1049,11 +1051,11 @@ export function Bookshelf({
     }
   }
 
-  function closeBookEdit() {
+  async function closeBookEdit() {
     if (pending) return;
     if (
       (bookRecovery || dirtyBookFields.length) &&
-      !window.confirm(t('common.discardUnsavedChanges'))
+      !(await confirmAction(t('common.discardUnsavedChanges')))
     )
       return;
     setError('');
@@ -1284,13 +1286,13 @@ export function Bookshelf({
     setBatchError('');
   }
 
-  function runBatch(action: BatchAction, metadata?: BatchMetadata) {
+  async function runBatch(action: BatchAction, metadata?: BatchMetadata) {
     const bookIds = [...checkedBooks];
     const destructive =
       action === 'delete' || action === 'removeEbook' || action === 'removeAudiobook';
     if (
       destructive &&
-      !window.confirm(t(`bookshelf.batch.confirm.${action}`, { count: bookIds.length }))
+      !(await confirmAction(t(`bookshelf.batch.confirm.${action}`, { count: bookIds.length })))
     )
       return;
     const carrier =
@@ -1348,7 +1350,7 @@ export function Bookshelf({
     );
   }
 
-  function bookAction(
+  async function bookAction(
     book: Book,
     action: 'delete' | 'rescan' | 'clear' | 'complete' | 'trash' | 'withdraw',
   ) {
@@ -1361,7 +1363,7 @@ export function Bookshelf({
           : action === 'withdraw'
             ? 'sharing.confirmWithdraw'
             : '';
-    if (confirmation && !window.confirm(t(confirmation, { title: book.title }))) return;
+    if (confirmation && !(await confirmAction(t(confirmation, { title: book.title })))) return;
     void write(async () => {
       const prefix = `/books/${book.id}`;
       await api(
@@ -1394,12 +1396,12 @@ export function Bookshelf({
     });
   }
 
-  function removeCarrier(book: Book, carrier: 'ebook' | 'audiobook') {
+  async function removeCarrier(book: Book, carrier: 'ebook' | 'audiobook') {
     const ebook = carrier === 'ebook';
     const confirmation = ebook
       ? 'bookshelf.confirmRemoveEbook'
       : 'bookshelf.confirmRemoveAudiobook';
-    if (!window.confirm(t(confirmation, { title: book.title }))) return;
+    if (!(await confirmAction(t(confirmation, { title: book.title })))) return;
 
     void write(async () => {
       const { requeued_skipped } = await api<{ requeued_skipped: boolean }>(
@@ -1977,9 +1979,11 @@ export function Bookshelf({
                         type="button"
                         className="bookshelf-upload-btn"
                         disabled={pending}
-                        onClick={() => {
+                        onClick={async () => {
                           if (
-                            window.confirm(t('sharing.uploadDirect', { name: uploadTarget.name }))
+                            await confirmAction(
+                              t('sharing.uploadDirect', { name: uploadTarget.name }),
+                            )
                           )
                             audioUploadInputRef.current?.click();
                         }}
@@ -2009,17 +2013,17 @@ export function Bookshelf({
                     type="button"
                     className="bookshelf-upload-btn tonal"
                     disabled={pending || !uploadTarget}
-                    onClick={() => {
+                    onClick={async () => {
                       if (
                         uploadTarget &&
-                        window.confirm(
+                        (await confirmAction(
                           t(
                             requiresConfirmation ? 'sharing.uploadReview' : 'sharing.uploadDirect',
                             {
                               name: uploadTarget.name,
                             },
                           ),
-                        )
+                        ))
                       )
                         uploadInputRef.current?.click();
                     }}
@@ -2408,8 +2412,9 @@ export function Bookshelf({
                               <button
                                 type="button"
                                 disabled={pending || bookPending}
-                                onClick={() => {
-                                  if (!window.confirm(t('common.discardUnsavedChanges'))) return;
+                                onClick={async () => {
+                                  if (!(await confirmAction(t('common.discardUnsavedChanges'))))
+                                    return;
                                   setSelected(bookConflict.latest);
                                   if (bookConflict.candidate) {
                                     advanceCandidateBase(bookEditBase, bookConflict.latest, {}, {});
@@ -2428,14 +2433,14 @@ export function Bookshelf({
                   }
                 />
               )}
-              <div className="book-edit-row book-edit-row-stack">
+              <section className="book-edit-row book-edit-row-stack">
+                <h3>{t('bookshelf.metadataSearch')}</h3>
                 <ControlRow className="book-edit-row-controls">
                   <div
                     className="source-checkbox-group"
                     role="group"
                     aria-label={t('bookshelf.metadataSearch')}
                   >
-                    <span className="source-checkbox-title">{t('bookshelf.metadataSearch')}</span>
                     <div className="source-checkbox-list">
                       {enabledSources.map((source) => (
                         <label className="check-label" key={source.id}>
@@ -2500,11 +2505,11 @@ export function Bookshelf({
                         <button
                           type="button"
                           disabled={pending || bookPending || !!bookRecovery || !bookEditBase}
-                          onClick={() => {
+                          onClick={async () => {
                             if (!bookEditBase) return;
                             if (
                               dirtyBookFields.some((key) => Object.hasOwn(candidate.fields, key)) &&
-                              !window.confirm(t('editRecovery.replaceCandidateFields'))
+                              !(await confirmAction(t('editRecovery.replaceCandidateFields')))
                             )
                               return;
                             void saveBookMetadata(bookEditBase, candidate.fields, true, true);
@@ -2526,159 +2531,162 @@ export function Bookshelf({
                     ))}
                   </ul>
                 )}
-              </div>
-              <div className="book-edit-row">
-                <span className="book-edit-label">{t('bookshelf.cover')}</span>
-                <input
-                  ref={coverInputRef}
-                  className="sr-only"
-                  type="file"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = '';
-                    if (file) void uploadCoverFile(file, selected);
-                  }}
-                />
-                <ControlRow className="book-edit-row-actions">
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => coverInputRef.current?.click()}
-                  >
-                    {t('bookshelf.changeCover')}
-                  </button>
-                </ControlRow>
-              </div>
-              {attachBlocked && !selected.has_ebook && (
-                <p className="muted">{t('organizeIntake.attachUnavailable')}</p>
-              )}
-              {!attachBlocked && !selected.has_ebook && (
+              </section>
+              <section className="book-edit-row book-edit-row-stack">
+                <h3>{t('bookshelf.editFiles')}</h3>
                 <div className="book-edit-row">
-                  <span className="book-edit-label">{t('bookshelf.ebook')}</span>
+                  <span className="book-edit-label">{t('bookshelf.cover')}</span>
                   <input
-                    ref={attachEbookInputRef}
+                    ref={coverInputRef}
                     className="sr-only"
                     type="file"
                     tabIndex={-1}
                     aria-hidden="true"
-                    accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
+                    accept="image/jpeg,image/png,image/webp"
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
-                      if (file) void uploadBookFiles([file], 'ebook', selected);
+                      if (file) void uploadCoverFile(file, selected);
                     }}
                   />
                   <ControlRow className="book-edit-row-actions">
                     <button
                       type="button"
                       disabled={pending}
-                      onClick={() => attachEbookInputRef.current?.click()}
+                      onClick={() => coverInputRef.current?.click()}
                     >
-                      <ActionLabel
-                        active={uploading === 'ebook'}
-                        label={t('bookshelf.upload')}
-                        alternate={t('bookshelf.uploading')}
-                      />
+                      {t('bookshelf.changeCover')}
                     </button>
                   </ControlRow>
                 </div>
-              )}
-              {canManage &&
-                ((selected.has_ebook && selected.has_audiobook) || pairableBooks.length > 0) && (
+                {attachBlocked && !selected.has_ebook && (
+                  <p className="muted">{t('organizeIntake.attachUnavailable')}</p>
+                )}
+                {!attachBlocked && !selected.has_ebook && (
                   <div className="book-edit-row">
-                    {selected.has_ebook && selected.has_audiobook ? (
-                      <>
-                        <span className="book-edit-label">
-                          {t('bookshelf.carrierActionsLabel')}
-                        </span>
-                        <ControlRow className="book-edit-row-actions book-edit-carrier-actions">
-                          <button
-                            type="button"
-                            disabled={pending}
-                            onClick={() =>
-                              void write(async () => {
-                                await api(`/books/${selected.id}/split`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ carrier: 'audiobook' }),
-                                });
-                                setSelected(await api<Book>(`/books/${selected.id}`));
-                              })
-                            }
-                          >
-                            {t('bookshelf.splitFormats')}
-                          </button>
-                          <button
-                            type="button"
-                            className="danger-text"
-                            disabled={pending}
-                            onClick={() => removeCarrier(selected, 'ebook')}
-                          >
-                            {t('bookshelf.removeEbook')}
-                          </button>
-                          <button
-                            type="button"
-                            className="danger-text"
-                            disabled={pending}
-                            onClick={() => removeCarrier(selected, 'audiobook')}
-                          >
-                            {t('bookshelf.removeAudiobook')}
-                          </button>
-                        </ControlRow>
-                      </>
-                    ) : (
-                      <>
-                        <span className="book-edit-label">{t('bookshelf.carrierPairLabel')}</span>
-                        <form
-                          className="book-edit-inline-form"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            const other = new FormData(event.currentTarget).get('book');
-                            void write(async () => {
-                              await api(`/books/${selected.id}/pair`, {
-                                method: 'POST',
-                                body: JSON.stringify({ other_book_id: other }),
-                              });
-                              setSelected(await api<Book>(`/books/${selected.id}`));
-                            });
-                          }}
-                        >
-                          <Select
-                            name="book"
-                            required
-                            aria-label={t('bookshelf.carrierPairLabel')}
-                            defaultValue=""
-                            items={[
-                              {
-                                value: '',
-                                label: t(
-                                  selected.has_audiobook
-                                    ? 'bookshelf.selectEbookToMerge'
-                                    : 'bookshelf.selectAudiobookToMerge',
-                                ),
-                              },
-                              ...pairableBooks.map((book, index) => {
-                                const label = pairLabels[index];
-                                return {
-                                  value: book.id,
-                                  label:
-                                    pairLabels.indexOf(label) === pairLabels.lastIndexOf(label)
-                                      ? label
-                                      : `${label} · #${book.id.slice(-6)}`,
-                                };
-                              }),
-                            ]}
-                          />
-                          <button type="submit" disabled={pending}>
-                            {t('bookshelf.pairAction')}
-                          </button>
-                        </form>
-                      </>
-                    )}
+                    <span className="book-edit-label">{t('bookshelf.ebook')}</span>
+                    <input
+                      ref={attachEbookInputRef}
+                      className="sr-only"
+                      type="file"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = '';
+                        if (file) void uploadBookFiles([file], 'ebook', selected);
+                      }}
+                    />
+                    <ControlRow className="book-edit-row-actions">
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => attachEbookInputRef.current?.click()}
+                      >
+                        <ActionLabel
+                          active={uploading === 'ebook'}
+                          label={t('bookshelf.upload')}
+                          alternate={t('bookshelf.uploading')}
+                        />
+                      </button>
+                    </ControlRow>
                   </div>
                 )}
+                {canManage &&
+                  ((selected.has_ebook && selected.has_audiobook) || pairableBooks.length > 0) && (
+                    <div className="book-edit-row">
+                      {selected.has_ebook && selected.has_audiobook ? (
+                        <>
+                          <span className="book-edit-label">
+                            {t('bookshelf.carrierActionsLabel')}
+                          </span>
+                          <ControlRow className="book-edit-row-actions book-edit-carrier-actions">
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() =>
+                                void write(async () => {
+                                  await api(`/books/${selected.id}/split`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ carrier: 'audiobook' }),
+                                  });
+                                  setSelected(await api<Book>(`/books/${selected.id}`));
+                                })
+                              }
+                            >
+                              {t('bookshelf.splitFormats')}
+                            </button>
+                            <button
+                              type="button"
+                              className="danger-text"
+                              disabled={pending}
+                              onClick={() => removeCarrier(selected, 'ebook')}
+                            >
+                              {t('bookshelf.removeEbook')}
+                            </button>
+                            <button
+                              type="button"
+                              className="danger-text"
+                              disabled={pending}
+                              onClick={() => removeCarrier(selected, 'audiobook')}
+                            >
+                              {t('bookshelf.removeAudiobook')}
+                            </button>
+                          </ControlRow>
+                        </>
+                      ) : (
+                        <>
+                          <span className="book-edit-label">{t('bookshelf.carrierPairLabel')}</span>
+                          <form
+                            className="book-edit-inline-form"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              const other = new FormData(event.currentTarget).get('book');
+                              void write(async () => {
+                                await api(`/books/${selected.id}/pair`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ other_book_id: other }),
+                                });
+                                setSelected(await api<Book>(`/books/${selected.id}`));
+                              });
+                            }}
+                          >
+                            <Select
+                              name="book"
+                              required
+                              aria-label={t('bookshelf.carrierPairLabel')}
+                              defaultValue=""
+                              items={[
+                                {
+                                  value: '',
+                                  label: t(
+                                    selected.has_audiobook
+                                      ? 'bookshelf.selectEbookToMerge'
+                                      : 'bookshelf.selectAudiobookToMerge',
+                                  ),
+                                },
+                                ...pairableBooks.map((book, index) => {
+                                  const label = pairLabels[index];
+                                  return {
+                                    value: book.id,
+                                    label:
+                                      pairLabels.indexOf(label) === pairLabels.lastIndexOf(label)
+                                        ? label
+                                        : `${label} · #${book.id.slice(-6)}`,
+                                  };
+                                }),
+                              ]}
+                            />
+                            <button type="submit" disabled={pending}>
+                              {t('bookshelf.pairAction')}
+                            </button>
+                          </form>
+                        </>
+                      )}
+                    </div>
+                  )}
+              </section>
             </BookEditDialog>
           )}
           {editingChapters && audioManifest && canEdit && (
@@ -2834,7 +2842,8 @@ export function Bookshelf({
           {seriesNameFilter && (
             <div className="bookshelf-series-heading">
               <button type="button" onClick={() => openSeries('')}>
-                ← {t('bookshelf.back')}
+                <Icon name="back" />
+                {t('bookshelf.back')}
               </button>
               {!loading && !error && (
                 <span className="tnum muted">

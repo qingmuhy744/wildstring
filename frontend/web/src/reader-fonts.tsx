@@ -1,3 +1,4 @@
+import { HoldButton } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -128,7 +129,6 @@ export function ReaderFontsManager({
 
   async function remove(font: ReaderFont) {
     if (busy) return;
-    if (!confirm(t('readerFonts.deleteConfirm', { name: font.name }))) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -210,15 +210,13 @@ export function ReaderFontsManager({
                 </span>
               </div>
               {data.can_manage && (
-                <button
-                  type="button"
-                  className="text-button danger"
+                <HoldButton
                   disabled={busy}
                   aria-label={t('readerFonts.deleteAria', { name: font.name })}
-                  onClick={() => void remove(font)}
+                  onConfirm={() => void remove(font)}
                 >
                   {t('readerFonts.delete')}
-                </button>
+                </HoldButton>
               )}
             </li>
           ))}

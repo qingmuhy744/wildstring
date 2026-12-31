@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow, Select } from './ui/controls';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -48,6 +49,7 @@ const seconds = (at: number | null) => (at === null ? '—' : (at / 1000).toFixe
 
 export function LyricsAlignment({
   trackId,
+  candidateVersion,
   revision,
   record,
   text,
@@ -56,6 +58,7 @@ export function LyricsAlignment({
   onApplied,
 }: {
   trackId: string;
+  candidateVersion?: number;
   revision?: Revision;
   record?: Source;
   text?: string;
@@ -64,7 +67,9 @@ export function LyricsAlignment({
   onApplied: () => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const autoStart = useRef(candidateVersion !== undefined);
+  const [open, setOpen] = useState(autoStart.current);
   const [differentDraft, setDifferentDraft] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -129,6 +134,8 @@ export function LyricsAlignment({
     onOpen?.(true);
     void run(async () => {
       const current = record ?? (await api<Source>(root));
+      if (candidateVersion !== undefined && current.version !== candidateVersion)
+        throw new Error(t('sourcePlugins.lyricsNeedSearch'));
       setSource(current);
       const [available, previous] = await Promise.all([
         owner
@@ -157,8 +164,16 @@ export function LyricsAlignment({
     });
   }
   useEffect(() => {
-    if (revision) load();
-  }, [revision?.draft_id, revision?.draft_version]);
+    if (candidateVersion !== undefined) panel.current?.focus();
+    if (revision || candidateVersion !== undefined) load();
+  }, [revision?.draft_id, revision?.draft_version, candidateVersion]);
+
+  // Only the explicit apply-and-align action starts work. Refresh and retry stay read-only.
+  useEffect(() => {
+    if (!autoStart.current || !source || busy) return;
+    autoStart.current = false;
+    if (!jobId && !error && supported) submit();
+  }, [source, busy, jobId, error, supported]);
 
   async function requestPreview(id: string, shift?: number) {
     const query = shift === undefined ? '' : `?strategy=shift&offset_ms=${shift}`;
@@ -274,11 +289,18 @@ export function LyricsAlignment({
       </button>
     );
 
+  const hasText = candidateVersion !== undefined || !!text?.trim();
   const showOffset =
     (preview && preview.strategy === 'shift') ||
     (!jobId && timed && !revision && text === source?.text);
   return (
-    <section className="lyrics-alignment" aria-label={t('lyricsAlignment.title')} aria-busy={busy}>
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="lyrics-alignment"
+      aria-label={t('lyricsAlignment.title')}
+      aria-busy={busy}
+    >
       <ControlRow className="alignment-controls">
         <strong>{t('lyricsAlignment.title')}</strong>
         {preview && jobId !== 'manual' && (
@@ -351,10 +373,8 @@ export function LyricsAlignment({
         </ControlRow>
       )}
       {differentDraft && <p role="alert">{t('lyricsAlignment.newDraft')}</p>}
-      {source && !jobId && !revision && !text?.trim() && !busy && (
-        <p>{t('lyricsAlignment.empty')}</p>
-      )}
-      {source && (job?.status === 'queued' || (!jobId && (revision || text?.trim()))) && (
+      {source && !jobId && !revision && !hasText && !busy && <p>{t('lyricsAlignment.empty')}</p>}
+      {source && (job?.status === 'queued' || (!jobId && (revision || hasText))) && (
         <ControlRow className="alignment-controls">
           {!owner || workers.length ? (
             <>
@@ -497,7 +517,7 @@ export function LyricsAlignment({
                   {line.before_text && line.text !== line.before_text && (
                     <del>{line.before_text}</del>
                   )}
-                  <div>{line.text || '♪'}</div>
+                  <div>{line.text || <Icon name="music" />}</div>
                   {line.low_confidence && (
                     <strong>
                       {t('lyricsAlignment.low', { score: Math.round(100 * line.confidence!) })}
@@ -535,7 +555,7 @@ export function LyricsAlignment({
             {preview.removed_lines.map((row, index) => (
               <li key={index}>
                 <span>{seconds(row.time_ms)} → —</span>
-                <del>{row.text || '♪'}</del>
+                <del>{row.text || <Icon name="music" />}</del>
               </li>
             ))}
           </ol>

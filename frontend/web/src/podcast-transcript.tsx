@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Button, ControlRow, Select } from './ui/controls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -192,8 +193,9 @@ export function PodcastTranscript({
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const closeEditor = () => {
-    if (text === draft?.original || confirm(t('common.discardUnsavedChanges'))) setDraft(undefined);
+  const closeEditor = async () => {
+    if (text === draft?.original || (await confirmAction(t('common.discardUnsavedChanges'))))
+      setDraft(undefined);
   };
   async function saveCorrection() {
     if (!draft || !remote) return;

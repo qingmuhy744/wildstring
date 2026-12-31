@@ -106,7 +106,7 @@
     background: var(--surface-low);
   }
   .ws-split-body {
-    background: var(--surface);
+    background: var(--surface-low);
   }
   .ws-split[data-compact] {
     grid-template-columns: minmax(0, 1fr);
@@ -215,14 +215,9 @@
   }
   .ws-segmented .ws-tabs {
     background: var(--surface-high);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 6%);
   }
   .ws-segmented .ws-tab {
     padding-inline: clamp(10px, 1.4vw, 20px);
-  }
-  .ws-segmented .ws-indicator {
-    background: var(--surface);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
   }
   .ws-control.ws-select.ws-filter-pill {
     background: var(--surface);

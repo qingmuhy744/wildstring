@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { captureExperience, login, personalSettings, test } from './helpers';
+import { answerConfirmation, captureExperience, login, personalSettings, test } from './helpers';
 
 test('手机核对后扫码登录，浏览器获得独立会话', async ({ page, request }) => {
   const headers = { 'X-Wildstring-Client': 'android' };
@@ -143,15 +143,15 @@ test('账号设置保留当前设备，确认后可退出指定设备或其他�
   await page.mouse.move(0, 0);
   await captureExperience(page, 'login-devices');
   const phone = devices.getByRole('button', { name: '退出 Android' });
-  page.once('dialog', (dialog) => dialog.dismiss());
   await phone.click();
+  await answerConfirmation(page, '取消');
   expect(removals).toEqual([]);
-  page.once('dialog', (dialog) => dialog.accept());
   await phone.click();
+  await answerConfirmation(page, '确认');
   await expect(phone).toHaveCount(0);
   expect(removals).toEqual(['/api/v1/auth/devices/phone']);
-  page.once('dialog', (dialog) => dialog.accept());
   await devices.getByRole('button', { name: '退出其他设备' }).click();
+  await answerConfirmation(page, '确认');
   await expect(devices.getByRole('listitem')).toHaveCount(1);
   await expect(current).toBeVisible();
   expect(removals.at(-1)).toBe('/api/v1/auth/devices');

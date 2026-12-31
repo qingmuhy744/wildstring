@@ -1,9 +1,27 @@
-import { ControlRow, Select } from './ui/controls';
-import { HelpLabel } from './desktop-help';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import type { AgentPage, Delivery, NotificationPreferences, TelegramTarget } from './agent-api';
+import type {
+  AgentPage,
+  Delivery,
+  NotificationKind,
+  NotificationPreferences,
+  NotificationTarget,
+} from './agent-api';
+import { HelpLabel } from './desktop-help';
+import {
+  Button,
+  confirmAction,
+  ControlRow,
+  EmptyState,
+  HoldButton,
+  Input,
+  ModalShell,
+  Select,
+  Switch,
+  Tabs,
+  toast,
+} from './ui';
 import {
   DiagnosticId,
   errorFeedback,
@@ -13,438 +31,625 @@ import {
   WorkspaceNotice,
 } from './workspace-ui';
 import { WorkspacePagination } from './agent-workbench';
+import './notification-settings.css';
 
-export function TelegramSettings() {
-  const { t } = useTranslation();
-  const targets = useWorkspaceResource<AgentPage<TelegramTarget>>(
-      '/agent/telegram-targets?limit=100',
-    ),
-    preferences = useWorkspaceResource<NotificationPreferences>('/agent/notification-preferences');
-  const [offset, setOffset] = useState(0),
-    deliveries = useWorkspaceResource<AgentPage<Delivery>>(
-      `/agent/deliveries?limit=20&offset=${offset}`,
-    );
-  const [name, setName] = useState(() => t('telegramSettings.defaultName')),
-    [token, setToken] = useState(''),
-    [chat, setChat] = useState(''),
-    [topic, setTopic] = useState(''),
-    [proxy, setProxy] = useState('inherit'),
-    [codes, setCodes] = useState<Record<string, string>>({}),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState<React.ReactNode>(''),
-    [notice, setNotice] = useState('');
-  const [prefs, setPrefs] = useState<NotificationPreferences>({
-    telegram_enabled: false,
-    event_types: [],
-    min_severity: 'info',
-    quiet_start: null,
-    quiet_end: null,
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-  });
+const targetsPath = '/agent/notification-targets';
+const preferencesPath = '/agent/notification-preferences';
+const kinds = ['zhi', 'webhook', 'telegram'] as const;
 
-  const eventKeys: [string, string][] = [
-    ['task.completed', t('telegramSettings.event_task_completed')],
-    ['task.failed', t('telegramSettings.event_task_failed')],
-    ['task.partial', t('telegramSettings.event_task_partial')],
-    ['task.paused', t('telegramSettings.event_task_paused')],
-    ['draft.pending', t('telegramSettings.event_draft_pending')],
-    ['draft.applied', t('telegramSettings.event_draft_applied')],
-    ['draft.reverted', t('telegramSettings.event_draft_reverted')],
-    ['dependency.changed', t('telegramSettings.event_dependency_changed')],
-  ];
-
-  useEffect(() => {
-    if (preferences.value) setPrefs(preferences.value);
-  }, [preferences.value]);
-  async function perform(path: string, method: string, body: unknown, message: string) {
-    if (busy) return false;
+function usePushAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ReactNode>();
+  async function run(action: () => Promise<void>, message: string) {
+    if (busy) return;
     setBusy(true);
-    setError('');
-    setNotice('');
+    setError(undefined);
     try {
-      await api(path, { method, ...(body === null ? {} : { body: JSON.stringify(body) }) });
-      setNotice(message);
-      await Promise.all([targets.reload(), deliveries.reload(), preferences.reload()]);
-      return true;
+      await action();
+      toast.success(message);
     } catch (reason) {
       setError(errorFeedback(reason));
-      return false;
     } finally {
       setBusy(false);
     }
   }
-  async function create(e: FormEvent) {
-    e.preventDefault();
-    if (
-      await perform(
-        '/agent/telegram-targets',
-        'POST',
-        {
-          name,
-          bot_token: token,
-          chat_id: chat,
-          topic_id: topic ? Number(topic) : null,
-          proxy_mode: proxy,
-          enabled: false,
-        },
-        t('telegramSettings.targetSavedNotice'),
-      )
-    ) {
-      setToken('');
-      setChat('');
-      setTopic('');
-    }
+  return { busy, error, run, setError };
+}
+
+function AddTarget({ onSaved }: { onSaved: () => void }) {
+  const { t } = useTranslation();
+  const formId = useId();
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<NotificationKind>('zhi');
+  const [proxy, setProxy] = useState('inherit');
+  const [dirty, setDirty] = useState(false);
+  const { busy, error, run, setError } = usePushAction();
+  async function close() {
+    if (!dirty || (await confirmAction(t('common.discardUnsavedChanges')))) setOpen(false);
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    void run(
+      async () => {
+        await api(targetsPath, {
+          method: 'POST',
+          body: JSON.stringify({
+            ...fields,
+            kind,
+            proxy_mode: proxy,
+            ...(kind === 'telegram'
+              ? { enabled: false, topic_id: fields.topic_id ? Number(fields.topic_id) : null }
+              : {}),
+          }),
+        });
+        setOpen(false);
+        onSaved();
+      },
+      kind === 'telegram' ? t('push.pendingSaved') : t('push.saved'),
+    );
   }
   return (
     <>
-      <section className="workspace-card" aria-label={t('telegramSettings.sectionAria')}>
-        <div className="workspace-card-head">
-          <div>
-            <h2>{t('telegramSettings.title')}</h2>
-            <p className="muted">{t('telegramSettings.description')}</p>
-          </div>
-          <button
-            disabled={targets.loading || busy}
+      <Button
+        variant="primary"
+        onClick={() => {
+          setKind('zhi');
+          setDirty(false);
+          setProxy('inherit');
+          setError(undefined);
+          setOpen(true);
+        }}
+      >
+        {t('push.add')}
+      </Button>
+      <ModalShell
+        open={open}
+        title={t('push.add')}
+        onClose={close}
+        closeDisabled={busy}
+        footer={
+          <>
+            <Button disabled={busy} onClick={close}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" form={formId} variant="primary" loading={busy}>
+              {kind === 'telegram' ? t('push.savePending') : t('push.save')}
+            </Button>
+          </>
+        }
+      >
+        <Tabs<NotificationKind>
+          label={t('push.kind')}
+          items={kinds.map((value) => ({
+            value,
+            label: t(`push.${value}`),
+            disabled: busy,
+            controls: formId,
+          }))}
+          value={kind}
+          onValueChange={(next) => {
+            setKind(next);
+            setError(undefined);
+          }}
+        />
+        <form
+          id={formId}
+          className="push-fields"
+          onSubmit={submit}
+          onChange={() => setDirty(true)}
+          autoComplete="off"
+        >
+          <label>
+            {t('push.name')}
+            <Input data-initial-focus name="name" required maxLength={100} />
+          </label>
+          <fieldset disabled={kind !== 'zhi'} hidden={kind !== 'zhi'}>
+            <label>
+              {t('push.server')}
+              <Input name="server_url" type="url" defaultValue="https://push.qingmuhy.com" />
+            </label>
+            <label>
+              {t('push.key')}
+              <Input
+                name="target_key"
+                type="password"
+                autoComplete="new-password"
+                required
+                maxLength={160}
+              />
+            </label>
+            <label>
+              {t('push.aesKey')}
+              <Input name="aes_key" type="password" autoComplete="new-password" maxLength={200} />
+            </label>
+            <label>
+              {t('push.group')}
+              <Input name="group" placeholder={t('push.defaultGroup')} />
+            </label>
+          </fieldset>
+          <fieldset disabled={kind !== 'webhook'} hidden={kind !== 'webhook'}>
+            <label>
+              {t('push.webhookUrl')}
+              <Input name="webhook_url" type="url" required />
+            </label>
+            <label>
+              {t('push.secret')}
+              <Input name="secret" type="password" autoComplete="new-password" maxLength={256} />
+            </label>
+            <label>
+              {t('push.bearerToken')}
+              <Input
+                name="bearer_token"
+                type="password"
+                autoComplete="new-password"
+                maxLength={512}
+              />
+            </label>
+          </fieldset>
+          <fieldset disabled={kind !== 'telegram'} hidden={kind !== 'telegram'}>
+            <label>
+              {t('push.botToken')}
+              <Input
+                name="bot_token"
+                type="password"
+                autoComplete="new-password"
+                required
+                maxLength={256}
+              />
+            </label>
+            <label>
+              <HelpLabel hint="telegramTarget">{t('push.chatId')}</HelpLabel>
+              <Input name="chat_id" required maxLength={80} />
+            </label>
+            <label>
+              <HelpLabel hint="telegramTarget">{t('push.topicId')}</HelpLabel>
+              <Input name="topic_id" type="number" min={1} />
+            </label>
+            <p className="muted">{t('push.verifyHint')}</p>
+          </fieldset>
+          <label>
+            {t('push.proxy')}
+            <Select
+              aria-label={t('push.proxy')}
+              value={proxy}
+              onValueChange={(value) => {
+                setDirty(true);
+                setProxy(value);
+              }}
+              items={[
+                { value: 'inherit', label: t('push.inherit') },
+                { value: 'direct', label: t('push.direct') },
+              ]}
+            />
+          </label>
+          <WorkspaceNotice error={error} />
+        </form>
+      </ModalShell>
+    </>
+  );
+}
+
+function Channels({ refreshHistory }: { refreshHistory: () => void }) {
+  const { t } = useTranslation();
+  const [offset, setOffset] = useState(0);
+  const targets = useWorkspaceResource<AgentPage<NotificationTarget>>(
+    `${targetsPath}?limit=20&offset=${offset}`,
+  );
+  const [verify, setVerify] = useState<NotificationTarget>();
+  const [code, setCode] = useState('');
+  const { busy, error, run, setError } = usePushAction();
+  const unavailable = busy || targets.loading;
+  const formId = useId();
+
+  function sendCode(target: NotificationTarget) {
+    void run(async () => {
+      await api(`${targetsPath}/${target.id}/verify-send`, { method: 'POST', body: '{}' });
+      setCode('');
+      setVerify(target);
+    }, t('push.codeSent'));
+  }
+  function submitCode(event: FormEvent) {
+    event.preventDefault();
+    if (!verify) return;
+    void run(async () => {
+      await api(`${targetsPath}/${verify.id}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ code: code.trim() }),
+      });
+      setVerify(undefined);
+      await targets.reload();
+    }, t('push.verified'));
+  }
+  return (
+    <section className="management-card push-card" aria-label={t('push.channels')}>
+      <header>
+        <h2>{t('push.channels')}</h2>
+        <ControlRow>
+          <Button
+            disabled={unavailable}
             onClick={() => {
+              setError(undefined);
               void targets.reload();
+            }}
+          >
+            {t('common.refresh')}
+          </Button>
+          {!targets.unsupported && (
+            <AddTarget onSaved={() => (offset ? setOffset(0) : void targets.reload())} />
+          )}
+        </ControlRow>
+      </header>
+      <WorkspaceNotice
+        error={targets.error || (!verify && error)}
+        unavailable={targets.unsupported}
+      />
+      {targets.loading && !targets.value && (
+        <EmptyState state="loading" title={t('common.loading')} />
+      )}
+      {targets.value?.total === 0 && (
+        <EmptyState title={t('push.noChannels')} detail={t('push.description')} />
+      )}
+      {targets.value?.items.map((target) => {
+        const path = `${targetsPath}/${target.id}`;
+        return (
+          <article className="workspace-row" key={target.id} aria-label={target.name}>
+            <div className="workspace-row-main">
+              <div className="push-identity">
+                <strong>{target.name}</strong>
+                <span className="workspace-badge">{t(`push.${target.kind}`)}</span>
+              </div>
+              <small>
+                {target.summary && `${target.summary} · `}
+                {t(target.proxy_mode === 'direct' ? 'push.direct' : 'push.inherit')}
+              </small>
+            </div>
+            <ControlRow size="sm">
+              {target.verified ? (
+                <>
+                  <label className="push-switch">
+                    <span
+                      className={`workspace-badge ${target.enabled ? 'state-ok' : 'state-reverted'}`}
+                    >
+                      {t(target.enabled ? 'push.enabled' : 'push.disabled')}
+                    </span>
+                    <Switch
+                      checked={target.enabled}
+                      disabled={unavailable}
+                      aria-label={t('push.enableChannel', { name: target.name })}
+                      onCheckedChange={(enabled) =>
+                        void run(
+                          async () => {
+                            await api(path, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ version: target.version, enabled }),
+                            });
+                            await targets.reload();
+                            if (!enabled) refreshHistory();
+                          },
+                          t(enabled ? 'push.enabled' : 'push.disabled'),
+                        )
+                      }
+                    />
+                  </label>
+                  <Button
+                    disabled={unavailable || !target.enabled}
+                    onClick={() =>
+                      void run(async () => {
+                        await api(`${path}/test`, { method: 'POST', body: '{}' });
+                      }, t('push.testSent'))
+                    }
+                  >
+                    {t('push.test')}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="workspace-badge push-pending">{t('push.pending')}</span>
+                  <Button disabled={unavailable} onClick={() => sendCode(target)}>
+                    {t('push.sendCode')}
+                  </Button>
+                </>
+              )}
+              <HoldButton
+                disabled={unavailable}
+                onConfirm={() =>
+                  void run(async () => {
+                    await api(path, { method: 'DELETE' });
+                    if (offset && targets.value?.items.length === 1) setOffset(offset - 20);
+                    else await targets.reload();
+                    refreshHistory();
+                  }, t('push.deleted'))
+                }
+              >
+                {t('push.delete')}
+              </HoldButton>
+            </ControlRow>
+          </article>
+        );
+      })}
+      <WorkspacePagination offset={offset} total={targets.value?.total || 0} onOffset={setOffset} />
+      <ModalShell
+        open={!!verify}
+        title={t('push.verify')}
+        closeDisabled={busy}
+        onClose={() => {
+          setVerify(undefined);
+          setError(undefined);
+        }}
+        footer={
+          <>
+            <Button disabled={busy} onClick={() => verify && sendCode(verify)}>
+              {t('push.resend')}
+            </Button>
+            <Button variant="primary" form={formId} type="submit" disabled={!code.trim() || busy}>
+              {t('push.confirmCode')}
+            </Button>
+          </>
+        }
+      >
+        <p>{t('push.checkChat', { name: verify?.name })}</p>
+        <form id={formId} onSubmit={submitCode} className="push-fields">
+          <label>
+            {t('push.code')}
+            <Input
+              data-initial-focus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={16}
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          </label>
+          <WorkspaceNotice error={error} />
+        </form>
+      </ModalShell>
+    </section>
+  );
+}
+
+const events = [
+  'task.completed',
+  'task.failed',
+  'task.partial',
+  'task.paused',
+  'draft.pending',
+  'draft.applied',
+  'draft.reverted',
+  'dependency.changed',
+  'plugin.auth.expired',
+];
+
+function Preferences({ refreshHistory }: { refreshHistory: () => void }) {
+  const { t } = useTranslation();
+  const prefs = useWorkspaceResource<NotificationPreferences>(preferencesPath);
+  const [subscription, setSubscription] = useState<Partial<NotificationPreferences>>({});
+  const [hours, setHours] = useState<Partial<NotificationPreferences>>({});
+  const [savingHours, setSavingHours] = useState(false);
+  const { busy, error, run } = usePushAction();
+  if (!prefs.value)
+    return prefs.loading ? (
+      <EmptyState state="loading" title={t('common.loading')} />
+    ) : (
+      <EmptyState
+        state="error"
+        title={prefs.error || t('common.unsupportedServer')}
+        action={<Button onClick={prefs.reload}>{t('common.refresh')}</Button>}
+      />
+    );
+  const { telegram_enabled, ...stored } = prefs.value;
+  stored.outbound_enabled ??= telegram_enabled ?? false;
+  const draft = { ...stored, ...subscription, ...hours };
+  const disabled = busy || prefs.loading;
+  function save(quiet: boolean) {
+    setSavingHours(quiet);
+    void run(
+      async () => {
+        const updated = await api<NotificationPreferences>(preferencesPath, {
+          method: 'PUT',
+          body: JSON.stringify({ ...stored, ...(quiet ? hours : subscription) }),
+        });
+        prefs.setValue(updated);
+        if (quiet) setHours({});
+        else setSubscription({});
+        refreshHistory();
+      },
+      t(quiet ? 'push.quietSaved' : 'push.preferencesSaved'),
+    );
+  }
+  return (
+    <>
+      <section className="management-card push-card" aria-label={t('push.subscription')}>
+        <header>
+          <h2>{t('push.subscription')}</h2>
+          <label className="push-switch">
+            {t('push.enable')}
+            <Switch
+              aria-label={t('push.enable')}
+              disabled={disabled}
+              checked={!!draft.outbound_enabled}
+              onCheckedChange={(outbound_enabled) =>
+                setSubscription({ ...subscription, outbound_enabled })
+              }
+            />
+          </label>
+        </header>
+        <ControlRow>
+          <span>{t('push.level')}</span>
+          <Select
+            aria-label={t('push.level')}
+            disabled={disabled}
+            value={draft.min_severity}
+            onValueChange={(min_severity) => setSubscription({ ...subscription, min_severity })}
+            items={[
+              { value: 'info', label: t('push.info') },
+              { value: 'warning', label: t('push.warning') },
+              { value: 'error', label: t('push.error') },
+            ]}
+          />
+        </ControlRow>
+        <fieldset className="push-events">
+          <legend>{t('push.events')}</legend>
+          {events.map((key) => (
+            <label className="push-switch" key={key}>
+              <Switch
+                size="sm"
+                disabled={disabled}
+                checked={draft.event_types.includes(key)}
+                aria-label={t(`push.eventsList.${key}`)}
+                onCheckedChange={(checked) =>
+                  setSubscription({
+                    ...subscription,
+                    event_types: checked
+                      ? [...draft.event_types, key]
+                      : draft.event_types.filter((type) => type !== key),
+                  })
+                }
+              />
+              {t(`push.eventsList.${key}`)}
+            </label>
+          ))}
+        </fieldset>
+        <WorkspaceNotice error={!savingHours && error} />
+        <Button disabled={disabled} onClick={() => save(false)}>
+          {t('push.savePreferences')}
+        </Button>
+      </section>
+      <section className="management-card push-card" aria-label={t('push.quiet')}>
+        <h2>{t('push.quiet')}</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(true);
+          }}
+        >
+          <div className="push-fields push-hours">
+            <label>
+              <HelpLabel hint="pushQuiet">{t('push.timezone')}</HelpLabel>
+              <Input
+                required
+                disabled={disabled}
+                value={draft.timezone}
+                onChange={(e) => setHours({ ...hours, timezone: e.target.value })}
+              />
+            </label>
+            <label>
+              {t('push.start')}
+              <Input
+                type="time"
+                disabled={disabled}
+                required={!!draft.quiet_end}
+                value={draft.quiet_start || ''}
+                onChange={(e) => setHours({ ...hours, quiet_start: e.target.value || null })}
+              />
+            </label>
+            <label>
+              {t('push.end')}
+              <Input
+                type="time"
+                disabled={disabled}
+                required={!!draft.quiet_start}
+                value={draft.quiet_end || ''}
+                onChange={(e) => setHours({ ...hours, quiet_end: e.target.value || null })}
+              />
+            </label>
+          </div>
+          <WorkspaceNotice error={savingHours && error} />
+          <ControlRow>
+            <Button type="submit" disabled={disabled}>
+              {t('push.saveQuiet')}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={disabled || (!draft.quiet_start && !draft.quiet_end)}
+              onClick={() => setHours({ ...hours, quiet_start: null, quiet_end: null })}
+            >
+              {t('push.clearQuiet')}
+            </Button>
+          </ControlRow>
+        </form>
+      </section>
+    </>
+  );
+}
+
+export function NotificationSettings() {
+  const { t } = useTranslation();
+  const [offset, setOffset] = useState(0);
+  const deliveries = useWorkspaceResource<AgentPage<Delivery>>(
+    `/agent/deliveries?limit=20&offset=${offset}`,
+  );
+  const { busy, error, run, setError } = usePushAction();
+  async function retry(item: Delivery) {
+    const unknown = item.status === 'unknown';
+    if (unknown && !(await confirmAction(t('push.confirmRetryUnknown')))) return;
+    void run(async () => {
+      await api(`/agent/deliveries/${item.id}/retry`, {
+        method: 'POST',
+        body: JSON.stringify(unknown ? { acknowledge_unknown: true } : {}),
+      });
+      await deliveries.reload();
+    }, t('push.retrySubmitted'));
+  }
+  return (
+    <>
+      <Channels refreshHistory={deliveries.reload} />
+      <Preferences refreshHistory={deliveries.reload} />
+      <section className="management-card push-card" aria-label={t('push.history')}>
+        <header>
+          <h2>{t('push.history')}</h2>
+          <Button
+            disabled={busy || deliveries.loading}
+            onClick={() => {
+              setError(undefined);
               void deliveries.reload();
             }}
           >
-            {t('telegramSettings.refreshChannels')}
-          </button>
-        </div>
-        <WorkspaceNotice
-          error={error || targets.error || preferences.error || deliveries.error}
-          notice={notice}
-          unavailable={targets.unsupported}
-        />
-        {!targets.unsupported && (
-          <>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void perform(
-                  '/agent/notification-preferences',
-                  'PUT',
-                  prefs,
-                  t('telegramSettings.prefsSavedNotice'),
-                );
-              }}
-            >
-              <h3>{t('telegramSettings.subscriptionTitle')}</h3>
-              <div className="workspace-form">
-                <label className="workspace-check span-all">
-                  <input
-                    type="checkbox"
-                    checked={prefs.telegram_enabled}
-                    onChange={(e) => setPrefs({ ...prefs, telegram_enabled: e.target.checked })}
-                  />
-                  {t('telegramSettings.enableNotifications')}
-                </label>
-                <label>
-                  {t('telegramSettings.minSeverityLabel')}
-                  <Select
-                    aria-label={t('telegramSettings.minSeverityLabel')}
-                    value={prefs.min_severity}
-                    onValueChange={(selectedValue) =>
-                      setPrefs({ ...prefs, min_severity: selectedValue })
-                    }
-                    items={[
-                      { value: 'info', label: t('telegramSettings.severityInfo') },
-                      { value: 'warning', label: t('telegramSettings.severityWarning') },
-                      { value: 'error', label: t('telegramSettings.severityError') },
-                    ]}
-                  />
-                </label>
-                <label>
-                  <HelpLabel hint="telegramQuiet">{t('telegramSettings.quietTimezone')}</HelpLabel>
-                  <input
-                    required
-                    value={prefs.timezone}
-                    onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
-                  />
-                </label>
-                <label>
-                  {t('telegramSettings.quietStart')}
-                  <input
-                    type="time"
-                    value={prefs.quiet_start || ''}
-                    onChange={(e) => setPrefs({ ...prefs, quiet_start: e.target.value || null })}
-                  />
-                </label>
-                <label>
-                  {t('telegramSettings.quietEnd')}
-                  <input
-                    type="time"
-                    value={prefs.quiet_end || ''}
-                    onChange={(e) => setPrefs({ ...prefs, quiet_end: e.target.value || null })}
-                  />
-                </label>
-                <fieldset className="span-all">
-                  <legend>{t('telegramSettings.eventsLegend')}</legend>
-                  <div className="workspace-check-grid">
-                    {eventKeys.map(([key, label]) => (
-                      <label className="workspace-check" key={key}>
-                        <input
-                          type="checkbox"
-                          checked={prefs.event_types.includes(key)}
-                          onChange={(e) =>
-                            setPrefs({
-                              ...prefs,
-                              event_types: e.target.checked
-                                ? [...prefs.event_types, key]
-                                : prefs.event_types.filter((type) => type !== key),
-                            })
-                          }
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-                <div className="span-all">
-                  <button disabled={busy || !preferences.value}>
-                    {t('telegramSettings.savePreferences')}
-                  </button>
-                </div>
-              </div>
-            </form>
-            <h3>{t('telegramSettings.targetsTitle')}</h3>
-            {targets.value?.items.map((target) => (
-              <article className="telegram-target workspace-card" key={target.id}>
-                <div className="workspace-card-head">
-                  <div>
-                    <h3>{target.name}</h3>
-                    <small>
-                      {target.verified
-                        ? t('telegramSettings.targetVerified')
-                        : t('telegramSettings.targetPendingVerification')}{' '}
-                      ·{' '}
-                      {target.enabled
-                        ? t('telegramSettings.targetEnabled')
-                        : t('telegramSettings.targetDisabled')}
-                    </small>
-                  </div>
-                  <ControlRow className="workspace-actions">
-                    {target.verified && (
-                      <>
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            void perform(
-                              `/agent/telegram-targets/${target.id}`,
-                              'PATCH',
-                              { version: target.version, enabled: !target.enabled },
-                              target.enabled
-                                ? t('telegramSettings.targetClosedNotice')
-                                : t('telegramSettings.targetOpenedNotice'),
-                            )
-                          }
-                        >
-                          {target.enabled
-                            ? t('telegramSettings.closeTarget')
-                            : t('telegramSettings.openTarget')}
-                        </button>
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            void perform(
-                              `/agent/telegram-targets/${target.id}/test`,
-                              'POST',
-                              {},
-                              t('telegramSettings.testSentNotice'),
-                            )
-                          }
-                        >
-                          {t('telegramSettings.sendTestMessage')}
-                        </button>
-                      </>
-                    )}
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        if (confirm(t('telegramSettings.confirmDelete', { name: target.name })))
-                          void perform(
-                            `/agent/telegram-targets/${target.id}`,
-                            'DELETE',
-                            null,
-                            t('telegramSettings.targetDeletedNotice'),
-                          );
-                      }}
-                    >
-                      {t('telegramSettings.deleteTarget')}
-                    </button>
-                  </ControlRow>
-                </div>
-                {!target.verified && (
-                  <div className="workspace-inline">
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        void perform(
-                          `/agent/telegram-targets/${target.id}/verify-send`,
-                          'POST',
-                          {},
-                          t('telegramSettings.verifyCodeSentNotice'),
-                        )
-                      }
-                    >
-                      {t('telegramSettings.sendVerifyMessage')}
-                    </button>
-                    <label>
-                      {t('telegramSettings.verifyCodeLabel')}
-                      <input
-                        aria-label={t('telegramSettings.verifyCodeAria', { name: target.name })}
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={16}
-                        value={codes[target.id] || ''}
-                        onChange={(e) => setCodes({ ...codes, [target.id]: e.target.value })}
-                      />
-                    </label>
-                    <button
-                      disabled={busy || !codes[target.id]?.trim()}
-                      onClick={() =>
-                        void perform(
-                          `/agent/telegram-targets/${target.id}/verify`,
-                          'POST',
-                          { code: codes[target.id] },
-                          t('telegramSettings.verifySuccessNotice'),
-                        )
-                      }
-                    >
-                      {t('telegramSettings.confirmVerifyCode')}
-                    </button>
-                  </div>
-                )}
-              </article>
-            ))}
-            <details>
-              <summary>{t('telegramSettings.addTargetSummary')}</summary>
-              <form onSubmit={(e) => void create(e)} className="workspace-form">
-                <label>
-                  {t('telegramSettings.targetNameLabel')}
-                  <input
-                    aria-label={t('telegramSettings.targetNameAria')}
-                    required
-                    maxLength={100}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-                <label>
-                  {t('telegramSettings.botTokenLabel')}
-                  <input
-                    aria-label={t('telegramSettings.botTokenAria')}
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    maxLength={256}
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                  />
-                </label>
-                <label>
-                  <HelpLabel hint="telegramTarget">{t('telegramSettings.chatIdLabel')}</HelpLabel>
-                  <input
-                    aria-label={t('telegramSettings.chatIdAria')}
-                    required
-                    maxLength={80}
-                    value={chat}
-                    onChange={(e) => setChat(e.target.value)}
-                  />
-                </label>
-                <label>
-                  <HelpLabel hint="telegramTarget">{t('telegramSettings.topicIdLabel')}</HelpLabel>
-                  <input
-                    aria-label={t('telegramSettings.topicIdAria')}
-                    type="number"
-                    min={1}
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                  />
-                </label>
-                <label>
-                  {t('telegramSettings.proxyPolicyLabel')}
-                  <Select
-                    aria-label={t('telegramSettings.proxyPolicyAria')}
-                    value={proxy}
-                    onValueChange={setProxy}
-                    items={[
-                      { value: 'inherit', label: t('telegramSettings.proxyInherit') },
-                      { value: 'direct', label: t('telegramSettings.proxyDirect') },
-                    ]}
-                  />
-                </label>
-                <div className="span-all">
-                  <button className="primary" disabled={busy}>
-                    {t('telegramSettings.saveTargetButton')}
-                  </button>
-                  <p className="muted">{t('telegramSettings.saveTargetHint')}</p>
-                </div>
-              </form>
-            </details>
-          </>
+            {t('common.refresh')}
+          </Button>
+        </header>
+        <WorkspaceNotice error={error || deliveries.error} unavailable={deliveries.unsupported} />
+        {deliveries.loading && !deliveries.value && (
+          <EmptyState state="loading" title={t('common.loading')} />
         )}
-      </section>
-      {!targets.unsupported && (
-        <section
-          className="workspace-card"
-          aria-label={t('telegramSettings.deliveriesSectionAria')}
-        >
-          <h2>{t('telegramSettings.deliveriesTitle')}</h2>
-          <p className="muted">{t('telegramSettings.deliveriesDescription')}</p>
-          {deliveries.value?.items.map((item) => (
-            <div className="workspace-row" key={item.id}>
-              <div className="workspace-row-main">
-                <strong>
-                  {targets.value?.items.find((target) => target.id === item.target_id)?.name ||
-                    t('telegramSettings.revokedTarget')}
-                </strong>
-                <small>
-                  {t('telegramSettings.attemptCount', { count: item.attempt })}
-                  {item.next_attempt_at
-                    ? t('telegramSettings.nextAttempt', { date: localDate(item.next_attempt_at) })
-                    : ''}
-                  {item.error_code ? ` · ${item.error_code}` : ''}
-                </small>
-                {(item.error_code || ['failed', 'unknown'].includes(item.status)) && (
-                  <DiagnosticId id={item.trace_id} code={item.error_code} />
-                )}
+        {deliveries.value?.total === 0 && <EmptyState title={t('push.noHistory')} />}
+        {deliveries.value?.items.map((item) => (
+          <div className="workspace-row" key={item.id}>
+            <div className="workspace-row-main">
+              <div className="push-identity">
+                <strong>{item.target_name}</strong>
+                <span className="workspace-badge">{t(`push.${item.target_kind}`)}</span>
               </div>
-              <StateBadge state={item.status} />
-              {['failed', 'unknown'].includes(item.status) && (
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      item.status === 'unknown' &&
-                      !confirm(t('telegramSettings.confirmRetryUnknown'))
-                    )
-                      return;
-                    void perform(
-                      `/agent/deliveries/${item.id}/retry`,
-                      'POST',
-                      { ...(item.status === 'unknown' ? { acknowledge_unknown: true } : {}) },
-                      t('telegramSettings.retrySubmittedNotice'),
-                    );
-                  }}
-                >
-                  {t('telegramSettings.retryDelivery')}
-                </button>
+              <small>
+                {t('push.attempts', { count: item.attempt })}
+                {item.next_attempt_at
+                  ? t(item.status === 'retry_wait' ? 'push.nextAttempt' : 'push.scheduled', {
+                      date: localDate(item.next_attempt_at),
+                    })
+                  : ''}
+                {item.error_code ? ` · ${item.error_code}` : ''}
+              </small>
+              {(item.error_code || ['failed', 'unknown'].includes(item.status)) && (
+                <DiagnosticId id={item.trace_id} code={item.error_code} />
               )}
             </div>
-          ))}
-          {!deliveries.value?.items.length && (
-            <p className="workspace-empty">{t('telegramSettings.noDeliveries')}</p>
-          )}
-          <WorkspacePagination
-            total={deliveries.value?.total || 0}
-            offset={offset}
-            onOffset={setOffset}
-          />
-        </section>
-      )}
+            <ControlRow size="sm">
+              <StateBadge state={item.status} />
+              {['failed', 'unknown', 'retry_wait'].includes(item.status) && (
+                <Button disabled={busy || deliveries.loading} onClick={() => void retry(item)}>
+                  {t('push.retry')}
+                </Button>
+              )}
+            </ControlRow>
+          </div>
+        ))}
+        <WorkspacePagination
+          offset={offset}
+          total={deliveries.value?.total || 0}
+          onOffset={setOffset}
+        />
+      </section>
     </>
   );
 }

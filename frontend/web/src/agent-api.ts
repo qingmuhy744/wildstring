@@ -329,10 +329,13 @@ export interface Conversation {
   messages?: ConversationMessage[];
   runs?: AgentRun[];
 }
-export interface TelegramTarget {
+export type NotificationKind = 'zhi' | 'webhook' | 'telegram';
+export interface NotificationTarget {
   id: string;
+  kind: NotificationKind;
   name: string;
-  has_token: boolean;
+  summary: string;
+  proxy_mode: 'inherit' | 'direct';
   verified: boolean;
   enabled: boolean;
   version: number;
@@ -342,6 +345,8 @@ export interface Delivery {
   id: string;
   event_id: string;
   target_id: string;
+  target_name: string;
+  target_kind: NotificationKind;
   status: string;
   attempt: number;
   next_attempt_at: string | null;
@@ -350,7 +355,8 @@ export interface Delivery {
   trace_id?: string;
 }
 export interface NotificationPreferences {
-  telegram_enabled: boolean;
+  outbound_enabled?: boolean;
+  telegram_enabled?: boolean;
   event_types: string[];
   min_severity: string;
   quiet_start: string | null;

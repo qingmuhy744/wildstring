@@ -1,0 +1,118 @@
+.push-card {
+  container-type: inline-size;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.push-card > header,
+.push-card .workspace-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+.push-card > header {
+  margin-bottom: 16px;
+}
+.push-card > h2,
+.push-card > header > h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.push-card > header > h2 {
+  margin: 0;
+}
+.push-card .workspace-row {
+  padding-block: 16px;
+}
+.push-card .workspace-row:last-of-type {
+  padding-bottom: 0;
+}
+.push-card .workspace-row-main {
+  flex: 1 1 13rem;
+}
+.push-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+}
+.push-card .workspace-row-main strong {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 550;
+}
+.push-card .workspace-row-main small {
+  font-size: var(--text-xs);
+}
+.push-switch {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.push-switch .ws-switch {
+  flex: none;
+}
+.push-card .push-pending {
+  color: var(--warning);
+}
+.push-fields,
+.push-fields label,
+.push-fields fieldset:not([hidden]),
+.push-events {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.push-fields {
+  font-size: var(--text-sm);
+}
+.push-fields label {
+  gap: 6px;
+}
+.push-fields fieldset,
+.push-events {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.push-fields fieldset[hidden] {
+  display: none;
+}
+.push-fields :is(input, .ws-select) {
+  width: 100%;
+}
+.push-fields p {
+  margin: 0;
+}
+.push-hours {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+.push-events {
+  margin-block: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 16px;
+}
+@container (max-width: 36rem) {
+  .push-hours,
+  .push-events {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .push-hours label:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 20rem) {
+  .push-hours,
+  .push-events {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.push-events legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--muted);
+}

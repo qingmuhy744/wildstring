@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { login, section, waitForEntrance } from './helpers';
+import { answerConfirmation, login, section, waitForEntrance } from './helpers';
 
 async function checkFixedActions(dialog: Locator, primary: Locator) {
   await waitForEntrance(dialog);
@@ -82,14 +82,14 @@ test('专辑编辑滚到末尾仍能保存和关闭，未保存时询问', async
   await screenshotThemes(page, `album-editor-fixed-${info.project.name}`);
   const title = dialog.getByRole('textbox', { name: '专辑名称 (ALBUM)', exact: true });
   await title.fill('未保存的合成专辑名称');
-  page.once('dialog', async (confirm) => {
-    expect(confirm.message()).toBe('放弃未保存的更改？');
-    await confirm.dismiss();
-  });
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  {
+    const message = await answerConfirmation(page, '取消');
+    expect(message).toBe('放弃未保存的更改？');
+  }
   await expect(title).toHaveValue('未保存的合成专辑名称');
-  page.once('dialog', (confirm) => confirm.accept());
   await page.keyboard.press('Escape');
+  await answerConfirmation(page, '确认');
   await expect(dialog).toBeHidden();
 });
 

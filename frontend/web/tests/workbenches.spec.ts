@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  answerConfirmation,
   chooseOption,
   audio,
   expectContrast,
@@ -122,8 +123,8 @@ test('管理员建号和重置、普通用户权限与自行改密', async ({ pa
   const edit = page.getByRole('dialog', { name: '编辑用户 · ' + username });
   const role = edit.getByRole('combobox', { name: '角色' });
   await chooseOption(role, 'owner');
-  page.once('dialog', (entry) => entry.dismiss());
   await edit.getByRole('button', { name: '取消' }).click();
+  await answerConfirmation(page, '取消');
   await expect(role).toHaveAttribute('data-value', 'owner');
   await chooseOption(role, 'user');
   await page.keyboard.press('Escape');
@@ -321,6 +322,7 @@ test('转码设置可保存、刷新和清理，旧版本不会覆盖', async ({
     });
     expect(stale.status()).toBe(409);
     await form.getByRole('button', { name: '清理转码缓存' }).click();
+    await answerConfirmation(page, '确认');
     await expect(form.getByRole('status')).toContainText('转码缓存已清空');
     await form.getByRole('button', { name: '刷新缓存用量' }).click();
     await expect(form).toContainText('0.0 MiB');

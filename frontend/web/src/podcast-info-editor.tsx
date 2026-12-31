@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -21,8 +22,8 @@ export function PodcastInfoEditor({
   const [error, setError] = useState('');
   const library = editableLibrary(podcast.libraries);
   const dirty = title.trim() !== podcast.title || description !== podcast.description;
-  const close = () => {
-    if (!dirty || confirm(t('common.discardUnsavedChanges'))) onClose();
+  const close = async () => {
+    if (!dirty || (await confirmAction(t('common.discardUnsavedChanges')))) onClose();
   };
   async function save() {
     if (!library) return;

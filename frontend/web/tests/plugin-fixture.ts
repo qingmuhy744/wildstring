@@ -9,10 +9,12 @@ export function pluginZip(
     version = '1.0.0',
     track,
     slow = false,
+    qrLogin = false,
   }: {
     version?: string;
     track?: Pick<Track, 'title' | 'artists' | 'duration_ms'>;
     slow?: boolean;
+    qrLogin?: boolean;
   } = {},
 ) {
   const manifest = {
@@ -22,7 +24,8 @@ export function pluginZip(
     api_version: 3,
     runtime: 'native',
     entrypoint: 'fixture',
-    capabilities: ['lyrics'],
+    capabilities: qrLogin ? ['lyrics', 'qr_login'] : ['lyrics'],
+    settings: qrLogin ? [{ key: 'cookie', type: 'secret', label: 'Cookie' }] : [],
     license: 'GPL-3.0-only',
     upstream: 'https://example.com/plugin',
   };
@@ -39,6 +42,12 @@ export function pluginZip(
     : [];
   const guest = `#!/bin/sh
 case "$(cat)" in
+  *'"method":"auth_qr_start"'*)
+    echo '{"value":{"qr_url":"https://example.org/login","session":{"stage":"new"},"hint":"请使用合成来源扫码"}}' ;;
+  *'"stage":"new"'*)
+    echo '{"value":{"status":"scanned","session":{"stage":"scanned"}}}' ;;
+  *'"method":"auth_qr_poll"'*)
+    echo '{"value":{"status":"authorized","secrets":{"cookie":"synthetic-cookie"}}}' ;;
   *'"method":"search"'*)
     ${slow ? 'sleep 5' : ''}
     cat <<'RESPONSE'

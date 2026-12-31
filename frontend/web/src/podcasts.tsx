@@ -1700,7 +1700,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       next: nextSortOrderLabel,
                     })}
                   >
-                    <span aria-hidden="true">{sortOrder === 'desc' ? '↓' : '↑'}</span>
+                    <span aria-hidden="true">
+                      <Icon name={sortOrder === 'desc' ? 'down' : 'up'} />
+                    </span>
                   </button>
                 </ControlRow>
 

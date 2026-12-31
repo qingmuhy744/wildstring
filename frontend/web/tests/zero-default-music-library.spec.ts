@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import net from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chooseOption, manageTab } from './helpers';
+import { answerConfirmation, chooseOption, manageTab } from './helpers';
 
 const ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const EVIDENCE_DIR = resolve(ROOT, 'artifacts/zero-default-evidence');
@@ -217,11 +217,8 @@ test('零音乐库冷启动、管理页无阻塞切换、首库自选硬链建�
     // Delete the music library via confirmation dialog and return to 0-music-library state.
     await page.setViewportSize({ width: 1360, height: 900 });
     let dialogMessage = '';
-    page.once('dialog', async (dialog) => {
-      dialogMessage = dialog.message();
-      await dialog.accept();
-    });
     await panel.getByRole('button', { name: '删除音乐库', exact: true }).click();
+    dialogMessage = await answerConfirmation(page, '确认');
     expect(dialogMessage).toContain('极简硬链首库');
     expect(dialogMessage).toContain('不会删除只读导入源');
     await expect(panel.getByText('暂无音乐库。', { exact: true })).toBeVisible();

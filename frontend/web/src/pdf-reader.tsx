@@ -1,5 +1,12 @@
+import { Icon } from './icons';
 import { Select } from './ui/controls';
-import { BookSearchForm, type BookSearchResult, useBookSearch } from './book-search';
+import {
+  BookSearchForm,
+  type BookSearchResult,
+  useBookSearch,
+  useNarrowReader,
+  ReaderSidePanel,
+} from './book-search';
 import { useId, useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bookBackLabel } from './workspace-history';
@@ -188,7 +195,7 @@ export function PdfContents({
             popoverTargetAction="hide"
             aria-label={t('bookshelf.close')}
           >
-            ×
+            <Icon name="close" />
           </button>
         </div>
         {error ? (
@@ -262,6 +269,7 @@ export function PdfReader({
   const [failure, setFailure] = useState(false);
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [ink, setInk] = useState<Ink[]>([]);
+  const narrow = useNarrowReader();
   const [searchOpen, setSearchOpen] = useState(false);
   const search = useBookSearch(async (term, signal) => {
     const pdfRoot = root + '/ebook/pdf/' + edition;
@@ -404,6 +412,7 @@ export function PdfReader({
       className="pdf-reader"
       onKeyDown={(event) => {
         if (
+          (narrow && searchOpen) ||
           event.target instanceof HTMLInputElement ||
           (event.target instanceof Element &&
             event.target.closest('[role="combobox"],[role="listbox"]'))
@@ -437,7 +446,7 @@ export function PdfReader({
             aria-label={t('pdf.less')}
             onClick={() => setZoom(zoom - 0.25)}
           >
-            −
+            <Icon name="minus" />
           </button>
           <button type="button" aria-label={t('pdf.fit')} onClick={() => setZoom(1)}>
             {Math.round(zoom * 100)}%
@@ -448,7 +457,7 @@ export function PdfReader({
             aria-label={t('pdf.more')}
             onClick={() => setZoom(zoom + 0.25)}
           >
-            +
+            <Icon name="add" />
           </button>
         </div>
       </header>
@@ -576,95 +585,99 @@ export function PdfReader({
             </div>
           )}
         </div>
-        {searchOpen && (
-          <aside className="pdf-search-pane" aria-label={t('pdf.search')}>
-            <BookSearchForm
-              search={search}
-              label={t('pdf.searchPlaceholder')}
-              closePDF={() => setSearchOpen(false)}
-            />
-            {returnPage !== null && returnPage !== page && (
-              <button
-                type="button"
-                className="pdf-search-return"
-                onClick={() => {
-                  const target = returnPage;
-                  setReturnPage(null);
-                  go(target);
-                }}
-              >
-                {t('pdf.returnToPage', { number: returnPage + 1 })}
-              </button>
+        <ReaderSidePanel
+          open={searchOpen}
+          narrow={narrow}
+          className="pdf-search-pane"
+          title={t('pdf.search')}
+          onClose={() => setSearchOpen(false)}
+        >
+          <BookSearchForm search={search} label={t('pdf.searchPlaceholder')} pdf />
+          {returnPage !== null && returnPage !== page && (
+            <button
+              type="button"
+              className="pdf-search-return"
+              onClick={() => {
+                const target = returnPage;
+                setReturnPage(null);
+                go(target);
+                if (narrow) setSearchOpen(false);
+              }}
+            >
+              {t('pdf.returnToPage', { number: returnPage + 1 })}
+            </button>
+          )}
+          <div className="pdf-search-results">
+            {search.result && !searchHits.length && !noteHits.length && !outlineHits.length && (
+              <p>{t('pdf.searchNoMatches')}</p>
             )}
-            <div className="pdf-search-results">
-              {search.result && !searchHits.length && !noteHits.length && !outlineHits.length && (
-                <p>{t('pdf.searchNoMatches')}</p>
-              )}
-              {noteHits.length > 0 && (
-                <section>
-                  <h4>{t('pdf.searchNotes')}</h4>
-                  {noteHits.map((note) => (
-                    <button
-                      type="button"
-                      key={'note-' + note.page}
-                      onClick={() => {
-                        if (returnPage === null) setReturnPage(page);
-                        go(note.page, note.bboxes ?? []);
-                      }}
-                    >
-                      <small className="tnum">
-                        {t('pdf.page', { number: note.page + 1 })}
-                        {note.edited ? ' · ' + t('pdf.noteEdited') : ''}
-                      </small>
-                      <span>{note.effective_text}</span>
-                    </button>
-                  ))}
-                </section>
-              )}
-              {outlineHits.length > 0 && (
-                <section>
-                  <h4>{t('pdf.searchOutline')}</h4>
-                  {outlineHits.map((entry, idx) => (
-                    <button
-                      type="button"
-                      key={'out-' + idx}
-                      onClick={() => {
-                        if (returnPage === null) setReturnPage(page);
-                        go(entry.spine_index);
-                      }}
-                    >
-                      <small className="tnum">
-                        {t('pdf.page', { number: entry.spine_index + 1 })}
-                      </small>
-                      <span>{entry.title}</span>
-                    </button>
-                  ))}
-                </section>
-              )}
-              {searchHits.length > 0 && (
-                <section>
-                  <h4>{t('pdf.searchBody')}</h4>
-                  {searchHits.map((hit, idx) => (
-                    <button
-                      type="button"
-                      key={'body-' + idx}
-                      onClick={() => {
-                        if (returnPage === null) setReturnPage(page);
-                        go(hit.page, hit.rects);
-                      }}
-                    >
-                      <small className="tnum">
-                        {t('pdf.page', { number: hit.page + 1 })}
-                        {hit.match_kind === 'semantic' && ' · ' + t('bookSemantic.match')}
-                      </small>
-                      <span>{hit.excerpt}</span>
-                    </button>
-                  ))}
-                </section>
-              )}
-            </div>
-          </aside>
-        )}
+            {noteHits.length > 0 && (
+              <section>
+                <h4>{t('pdf.searchNotes')}</h4>
+                {noteHits.map((note) => (
+                  <button
+                    type="button"
+                    key={'note-' + note.page}
+                    onClick={() => {
+                      if (narrow) setSearchOpen(false);
+                      if (returnPage === null) setReturnPage(page);
+                      go(note.page, note.bboxes ?? []);
+                    }}
+                  >
+                    <small className="tnum">
+                      {t('pdf.page', { number: note.page + 1 })}
+                      {note.edited ? ' · ' + t('pdf.noteEdited') : ''}
+                    </small>
+                    <span>{note.effective_text}</span>
+                  </button>
+                ))}
+              </section>
+            )}
+            {outlineHits.length > 0 && (
+              <section>
+                <h4>{t('pdf.searchOutline')}</h4>
+                {outlineHits.map((entry, idx) => (
+                  <button
+                    type="button"
+                    key={'out-' + idx}
+                    onClick={() => {
+                      if (narrow) setSearchOpen(false);
+                      if (returnPage === null) setReturnPage(page);
+                      go(entry.spine_index);
+                    }}
+                  >
+                    <small className="tnum">
+                      {t('pdf.page', { number: entry.spine_index + 1 })}
+                    </small>
+                    <span>{entry.title}</span>
+                  </button>
+                ))}
+              </section>
+            )}
+            {searchHits.length > 0 && (
+              <section>
+                <h4>{t('pdf.searchBody')}</h4>
+                {searchHits.map((hit, idx) => (
+                  <button
+                    type="button"
+                    key={'body-' + idx}
+                    onClick={() => {
+                      if (narrow) setSearchOpen(false);
+                      if (returnPage === null) setReturnPage(page);
+                      go(hit.page, hit.rects);
+                    }}
+                  >
+                    <small className="tnum">
+                      {t('pdf.page', { number: hit.page + 1 })}
+                      {hit.match_kind === 'semantic' && ' · ' + t('bookSemantic.match')}
+                    </small>
+                    <span>{hit.excerpt}</span>
+                  </button>
+                ))}
+              </section>
+            )}
+          </div>
+        </ReaderSidePanel>
       </div>
       <footer>
         <button type="button" disabled={!page} onClick={() => go(page - 1)}>

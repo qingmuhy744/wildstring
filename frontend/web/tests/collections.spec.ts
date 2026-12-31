@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseOption, audio, captureExperience, captureThemes, login, section } from './helpers';
+import {
+  answerConfirmation,
+  chooseOption,
+  audio,
+  captureExperience,
+  captureThemes,
+  login,
+  section,
+} from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function tracks(page: Page) {
@@ -245,8 +253,8 @@ test('普通歌单创建、单曲与多选加入、排序移除和持久化', as
     await expect(page.getByRole('button', { name: '整理顺序' })).toBeFocused();
     await remove.focus();
     await captureThemes(page, page.locator('.collection-menu > div'), info, 'playlist-actions');
-    page.once('dialog', (dialog) => dialog.dismiss());
     await page.keyboard.press('Enter');
+    await answerConfirmation(page, '取消');
     await expect(more).toBeFocused();
     await expect(remove).toHaveCount(0);
     await expect(page.getByRole('heading', { name: prefix, exact: true })).toBeVisible();

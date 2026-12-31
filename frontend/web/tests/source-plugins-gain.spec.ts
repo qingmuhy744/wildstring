@@ -1,10 +1,18 @@
 import { expect } from '@playwright/test';
 import { pluginZip } from './plugin-fixture';
-import { chooseOption, captureThemes, login, audio, manageTab, test } from './helpers';
+import {
+  confirmWithKeyboard,
+  chooseOption,
+  captureThemes,
+  login,
+  audio,
+  manageTab,
+  test,
+} from './helpers';
 
-const zip = pluginZip('browser-source', '浏览器合成来源');
+const zip = pluginZip('browser-source', '浏览器合成来源', { qrLogin: true });
 
-test('ZIP 导入、配置、测试、升级及导出使用真实后端', async ({ page }, info) => {
+test('ZIP 导入、扫码、配置、测试、升级及导出使用真实后端', async ({ page }, info) => {
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   if (info.project.name === 'mobile')
@@ -27,6 +35,19 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
   await panel.getByRole('button', { name: '导入插件', exact: true }).click();
   const plugin = panel.locator('article').filter({ hasText: '浏览器合成来源' });
   await expect(plugin).toContainText('插件 1.0.0 · ABI v3 · native');
+  const qr = plugin.getByRole('button', { name: '扫码登录' });
+  await qr.click();
+  const scan = page.getByRole('dialog', { name: '扫码登录' });
+  await expect(scan).toContainText('等待扫码');
+  await expect(scan.locator('svg[role="img"]')).toBeVisible();
+  await expect(scan).toContainText('请使用合成来源扫码');
+  await expect(scan).toContainText('已扫码，请在手机上确认');
+  await scan.screenshot({ path: info.outputPath('plugin-qr-scanned.png') });
+  await expect(scan).toBeHidden();
+  await expect(qr).toBeFocused();
+  await expect(plugin).toContainText('登录成功');
+  await expect(plugin.getByLabel('Cookie')).toHaveAttribute('placeholder', '已保存，留空保留');
+  await expect(plugin.getByLabel('Cookie')).toHaveValue('');
   await expect(plugin.getByLabel('启用此插件')).not.toBeChecked();
   await plugin.getByLabel('启用此插件').check();
   await expect(
@@ -90,7 +111,9 @@ test('ZIP 导入、配置、测试、升级及导出使用真实后端', async (
   await expect(plugin).toContainText('插件 1.0.1 · ABI v3 · native');
   await expect(plugin.getByLabel('启用此插件')).not.toBeChecked();
   await expect(maintenance.getByLabel('浏览器合成来源 升级 ZIP', { exact: true })).toHaveValue('');
-  await maintenance.getByRole('button', { name: '卸载 浏览器合成来源', exact: true }).click();
+  await confirmWithKeyboard(
+    maintenance.getByRole('button', { name: '卸载 浏览器合成来源', exact: true }),
+  );
   await expect(plugin).toHaveCount(0);
   await expect(panel.locator('.plugin-import-result')).toContainText('已卸载');
 });
@@ -134,7 +157,11 @@ test('手动专辑与单曲调整可叠加归零，保持实际音频播放', as
   await expect(gainBtn).toBeFocused();
 });
 
-async function pluginFixture(page: import('@playwright/test').Page, project: string) {
+async function pluginFixture(
+  page: import('@playwright/test').Page,
+  project: string,
+  expired = false,
+) {
   let items = [
     '合成音源一 / Example Lyrics',
     '合成音源二 / Example Catalog',
@@ -155,6 +182,8 @@ async function pluginFixture(page: import('@playwright/test').Page, project: str
     license: 'GPL-3.0-only',
     config: { base_url: 'https://example.com/service' },
     configured_secrets: ['cookie'],
+    capabilities: expired && i === 0 ? ['lyrics', 'qr_login'] : ['lyrics'],
+    auth_status: expired && i === 0 ? 'expired' : 'ok',
     settings: [
       { key: 'base_url', label: '外部服务地址（可选）', type: 'url' },
       { key: 'cookie', label: '平台 Cookie（可选，留空保留）', type: 'secret' },
@@ -179,6 +208,60 @@ async function pluginFixture(page: import('@playwright/test').Page, project: str
     getItems: () => items,
   };
 }
+
+test('插件扫码登录仅对支持的来源开放，过期可重扫，关闭后不再轮询', async ({ page }, info) => {
+  const { panel } = await pluginFixture(page, info.project.name, true);
+  await page.setViewportSize({ width: 820, height: 900 });
+  const open = panel.getByRole('button', { name: '扫码登录' });
+  await expect(open).toHaveCount(1);
+  await expect(panel).toContainText('登录已过期 · 请重新扫码');
+  const dialog = page.getByRole('dialog', { name: '扫码登录' });
+  let starts = 0,
+    polls = 0;
+  let image = '';
+  await page.route('**/preview-0/qr-login/start', (route) => {
+    expect(route.request().postDataJSON()).toEqual({});
+    return route.fulfill({
+      json: {
+        login_id: 'qr-' + ++starts,
+        expires_in: 60,
+        qr_url: 'https://example.org/login',
+        qr_image_data_url: image,
+      },
+    });
+  });
+  await page.route('**/preview-0/qr-login/poll', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ login_id: 'qr-1' });
+    polls++;
+    return route.fulfill({ json: { status: 'expired' } });
+  });
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
+  await open.click();
+  const code = dialog.getByRole('img', { name: '登录二维码' });
+  await expect(code).toBeVisible();
+  image = 'data:image/png;base64,' + (await code.screenshot()).toString('base64');
+  await page.clock.fastForward(1999);
+  expect(polls).toBe(0);
+  await page.clock.fastForward(1);
+  await expect(dialog).toContainText('二维码已过期');
+  await dialog.getByRole('button', { name: '重新扫码' }).click();
+  await expect(code).toHaveAttribute('src', image);
+  await expect(dialog).toContainText('等待扫码');
+  for (const width of [820, 1360]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      await page.screenshot({ path: info.outputPath(`plugin-qr-${width}-${theme}.png`) });
+    }
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await page.clock.fastForward(2100);
+  expect(starts).toBe(2);
+  expect(polls).toBe(1);
+});
 
 test('ZIP 拖放和选取校验不会自动上传，取消与重新选择可用', async ({ page }, info) => {
   const { panel } = await pluginFixture(page, info.project.name);

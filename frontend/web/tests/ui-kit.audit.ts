@@ -26,7 +26,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
     expect(surfaceRules.indicatorShadows.length).toBeGreaterThan(0);
     for (const shadow of surfaceRules.indicatorShadows) {
-      expect(shadow).not.toBe('none');
+      expect(shadow).toBe('none');
     }
     await expect(
       page.getByRole('tab', { name: theme === 'dark' ? '深色' : '浅色' }),
@@ -351,5 +351,47 @@ test('暖色页面在合成表面保持可读，真实图和默认封面使用�
     });
     expect(failures).toEqual([]);
     await media.screenshot({ path: info.outputPath('media-' + theme + '.png') });
+  }
+});
+
+test('删除保护在提前松手、焦点丢失和无空格地址下保持可取消', async ({ page }) => {
+  await page.goto('/__ui-kit/');
+  const group = page.getByRole('region', { name: '删除保护' });
+  const hold = group.getByRole('button', { name: '按住删除' });
+  await hold.hover();
+  await page.mouse.down();
+  await expect(hold).toHaveAttribute('data-holding', 'true');
+  const fill = () =>
+    hold.evaluate((el) => new DOMMatrix(getComputedStyle(el, '::after').transform).a);
+  await expect.poll(fill).toBeGreaterThan(0.15);
+  await page.mouse.up();
+  await expect.poll(fill).toBe(0);
+  await hold.focus();
+  await page.keyboard.down('Space');
+  await expect(hold).toHaveAttribute('data-holding', 'true');
+  await page.keyboard.press('Tab');
+  await page.keyboard.up('Space');
+  await expect(hold).not.toHaveAttribute('data-holding', 'true');
+  await hold.press('Enter');
+  await hold.press('Escape');
+  await expect(hold).not.toHaveAttribute('data-armed', 'true');
+  await page.waitForTimeout(1250);
+  await expect(group.locator('output')).toHaveText('0');
+  await hold.hover();
+  await page.mouse.down();
+  await expect(group.locator('output')).toHaveText('1');
+  await page.mouse.up();
+  await group.getByRole('switch').click();
+  const remove = group.getByRole('button', { name: '删除资料库' });
+  for (const width of [1360, 390]) {
+    await page.setViewportSize({ width, height: 680 });
+    await remove.click();
+    const dialog = page.getByRole('dialog', { name: '确认操作' });
+    await expect(dialog).toContainText('2026/master');
+    const content = dialog.locator('.ws-modal-body');
+    expect(await content.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(remove).toBeFocused();
   }
 });

@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { TwoPaneSplitShell } from './ui/presentation';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -820,9 +821,10 @@ export function Assistant({
                     aria-label={t('companion.range')}
                     value={readerMode}
                     disabled={busy || running}
-                    onValueChange={(selectedValue) => {
+                    onValueChange={async (selectedValue) => {
                       const mode = selectedValue as ReaderMode;
-                      if (mode === 'full' && !confirm(t('companion.fullWarning'))) return;
+                      if (mode === 'full' && !(await confirmAction(t('companion.fullWarning'))))
+                        return;
                       userCleared.current = true;
                       setReaderMode(mode);
                       setEphemeralMessages([]);
@@ -883,8 +885,8 @@ export function Assistant({
                   <p>{conversation.context_summary.summary}</p>
                   <button
                     disabled={busy}
-                    onClick={() => {
-                      if (confirm(t('assistant.clearSummaryConfirm')))
+                    onClick={async () => {
+                      if (await confirmAction(t('assistant.clearSummaryConfirm')))
                         void api(`/agent/conversations/${conversation.id}/summary`, {
                           method: 'DELETE',
                         })
@@ -1157,7 +1159,7 @@ export function Assistant({
                   </span>
                   {!!context.notes?.length &&
                     ' · ' + t('companion.notes', { n: context.notes.length })}{' '}
-                  ×
+                  <Icon name="close" />
                 </button>
                 {context.ebookId && (
                   <BookNotes

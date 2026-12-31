@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { expect } from '@playwright/test';
-import { personalSettings, test } from './helpers';
+import { answerConfirmation, personalSettings, test } from './helpers';
 
 function pkcePair() {
   const verifier = randomBytes(48).toString('base64url');
@@ -82,7 +82,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   await expect(notes).not.toBeChecked();
   await notes.check();
   await expect(page.getByText(/外部客户端可搜索你的个人笔记/)).toBeVisible();
-  const textScope = page.getByLabel('读取电子书原文');
+  const textScope = page.getByLabel('读取书籍正文');
   await expect(textScope).not.toBeChecked();
   await textScope.check();
   await expect(page.getByText(/整章原文/)).toBeVisible();
@@ -200,8 +200,8 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   }
 
   // Revoke OAuth grant from Settings -> token immediately rejected by /mcp.
-  page.once('dialog', (dialog) => void dialog.accept());
   await oauthSection.getByRole('button', { name: '撤销授权', exact: true }).first().click();
+  await answerConfirmation(page, '确认');
   await expect(oauthSection).toContainText('已撤销该应用授权');
 
   const afterRevoke = await page.request.post('/mcp', {

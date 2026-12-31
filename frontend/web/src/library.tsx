@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import {
   AmbientGlow,
   Artwork,
@@ -1808,7 +1809,11 @@ export function Library({
     openPlaylist(list);
   }
   async function deletePlaylist(target = activePlaylist) {
-    if (!target || !confirm(t('library.deletePlaylistConfirm', { name: target.name }))) return;
+    if (
+      !target ||
+      !(await confirmAction(t('library.deletePlaylistConfirm', { name: target.name })))
+    )
+      return;
     try {
       await api(`/playlists/${target.id}?version=${target.version}`, {
         method: 'DELETE',
@@ -1831,7 +1836,8 @@ export function Library({
       onClick={backToLocation}
       aria-label={t('library.backToName', { name: t('nav.manage') })}
     >
-      ← {space.name}
+      <Icon name="back" />
+      {space.name}
     </button>
   );
   const filterKind =
@@ -2392,6 +2398,7 @@ export function Library({
             }
           >
             <Management
+              player={player}
               onOpenDrafts={openDrafts}
               requestedTab={managementTab}
               onTabChanged={(tab) => {
@@ -2457,7 +2464,8 @@ export function Library({
             <div className="topbar-brand">
               {footprint && view !== 'profile' ? (
                 <button className="text-button" onClick={() => switchView('profile')}>
-                  ← {t('views.profile')}
+                  <Icon name="back" />
+                  {t('views.profile')}
                 </button>
               ) : (
                 <span className="mobile-brand">{t('nav.mobileBrand')}</span>
@@ -2810,7 +2818,7 @@ export function Library({
                 <div className="collection-heading-main">
                   <div>
                     <button className="back-button text-button" onClick={backToLocation}>
-                      ←{' '}
+                      <Icon name="back" />{' '}
                       {navigation.at(-1)?.playerOpen
                         ? t('library.backToPlayer')
                         : navigation.at(-1)?.manageOpen
@@ -3426,6 +3434,7 @@ export function Library({
       </AnimatePresence>
       {lyricScanAlbum && (
         <LyricScanDialog
+          player={player}
           libraryId={album?.library_id}
           albumId={lyricScanAlbum}
           albumTitle={album?.id === lyricScanAlbum ? album.title : undefined}
@@ -3434,6 +3443,7 @@ export function Library({
       )}
       {lyricScanBatch && (
         <LyricScanDialog
+          player={player}
           libraryId={lyricScanBatch.libraryId}
           batchId={lyricScanBatch.id}
           onClose={() => setLyricScanBatch(null)}
