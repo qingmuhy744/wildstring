@@ -1,5 +1,9 @@
 import { expect, type Page } from '@playwright/test';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import type { ArchiveHit, Conversation } from '../src/agent-api';
 import {
+  assertLayoutInvariants,
+  captureThemes,
   inspectOptions,
   chooseOption,
   openBookLibrary,
@@ -38,6 +42,213 @@ async function chat(page: Page, ids: string[]) {
   return sent;
 }
 const input = (page: Page) => page.getByRole('textbox', { name: '给助手的消息' });
+
+test('助手档案片段按出处播放、定位原文，返回时恢复对话', async ({ page }, info) => {
+  await mockAssistantModel(page);
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const [track] = (await (await page.request.get('/api/v1/tracks')).json()).items;
+  const source = info.outputPath('潮汐故事');
+  await mkdir(source);
+  const sample = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+  for (const file of ['01.mp3', '02.mp3']) await copyFile(sample, source + '/' + file);
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '档案定位', source_roots: [source] },
+    })
+  ).json();
+  try {
+    await page.request.post(`/api/v1/book-libraries/${library_id}/scan`, { headers });
+    const [book] = (await (await page.request.get('/api/v1/books?library_id=' + library_id)).json())
+      .items;
+    const padding = '一阵海风吹过。\n'.repeat(40);
+    const { id: textId } = await (
+      await page.request.post('/api/v1/books', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '海岸手记.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(
+              '第一章 渔港\n夜航。\n第二章 礁石\n' +
+                padding +
+                '清晨退潮，沙洲露出水面。\n' +
+                padding,
+            ),
+          },
+        },
+      })
+    ).json();
+    const {
+      items: [anchor],
+    } = await (await page.request.get(`/api/v1/books/${textId}/ebook/search?q=退潮`)).json();
+    const pdf = await page.context().newPage();
+    await pdf.setContent('<p>Morning</p><p style="break-before:page">Evening</p>');
+    const { id: pdfId } = await (
+      await page.request.post('/api/v1/books', {
+        headers,
+        multipart: {
+          library_id,
+          file: { name: '潮汐表.pdf', mimeType: 'application/pdf', buffer: await pdf.pdf() },
+        },
+      })
+    ).json();
+    await pdf.close();
+
+    const episode = {
+      kind: 'podcast',
+      podcast_id: 'coast',
+      podcast_title: '海岸线',
+      episode_id: 'ebb',
+      episode_title: '潮水来去',
+      snippet: '退潮之后，岸边露出了礁石。',
+    } as const;
+    await page.route('**/podcasts/episodes/ebb', (r) =>
+      r.fulfill({
+        json: { ...episode, id: 'ebb', title: episode.episode_title, duration_seconds: 25 },
+      }),
+    );
+    await page.route('**/podcasts/episodes/ebb/progress', (r) =>
+      r.fulfill({
+        json: { episode_id: 'ebb', version: 1, position_seconds: 1, duration_seconds: 25 },
+      }),
+    );
+    await page.route('**/podcasts/episodes/ebb/stream*', (r) =>
+      r.continue({ url: new URL(`/api/v1/tracks/${track.id}/stream`, page.url()).href }),
+    );
+    const archive_hits: ArchiveHit[] = [
+      { ...episode, speaker: '林舟', start_sec: 5.5 },
+      {
+        kind: 'note',
+        book_id: textId,
+        book_title: '海岸手记',
+        format: 'ebook',
+        spine_index: anchor.spine_index,
+        block_index: anchor.block_index,
+        char_offset: anchor.char_offset,
+        snippet: '退潮时记得来沙洲。',
+      },
+      {
+        kind: 'lyrics',
+        track_id: track.id,
+        title: track.title,
+        artist: track.artist_credit,
+        album_id: track.album_id,
+        snippet: '侧车第三行',
+        start_ms: 6000,
+      },
+      {
+        kind: 'audiobook',
+        book_id: book.id,
+        book_title: '潮汐故事',
+        chapter_index: 1,
+        chapter_title: '第二章 旧码头',
+        start_sec: 8,
+        snippet: '潮水退去，船停在码头边。',
+      },
+      {
+        kind: 'ebook',
+        book_id: pdfId,
+        book_title: '潮汐表',
+        format: 'pdf',
+        page: 1,
+        snippet: 'Evening',
+      },
+      {
+        ...episode,
+        episode_id: 'closed',
+        episode_title:
+          '从渔港走到海边，一路上听见的声音与故事，以及当地人用来判断涨潮和退潮时间的那些小窍门',
+        snippet: '收录于节目简介。',
+      },
+    ];
+    const session = { id: 'archive', title: '落潮', created_at: new Date().toISOString() };
+    const path = '**/api/v1/agent/conversations';
+    await page.route(path, (route) => route.fulfill({ json: session }));
+    const conversation: Conversation = { ...session, messages: [] };
+    await page.route(path + '/archive', (route) => route.fulfill({ json: conversation }));
+    await page.route(path + '/archive/messages', (route) => {
+      conversation.messages = [
+        {
+          id: 'u',
+          role: 'user',
+          content: route.request().postDataJSON().content,
+          created_at: session.created_at,
+        },
+        {
+          id: 'a',
+          role: 'assistant',
+          content: '找到了这些与退潮有关的片段。',
+          created_at: session.created_at,
+          archive_hits,
+        },
+      ];
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'event: run.finished\ndata: ' + JSON.stringify({ seq: 1, conversation }) + '\n\n',
+      });
+    });
+    await section(page, 'AI 助手');
+    await input(page).fill('哪里提到了退潮？');
+    await input(page).press('Control+Enter');
+    const hits = page.getByRole('list', { name: '档案片段' });
+    await expect(hits.getByRole('listitem')).toHaveCount(6);
+    await expect(hits).toContainText('海岸线 · 潮水来去 · 林舟');
+    await expect(hits).toContainText('海岸手记 · 第 2 章');
+    await expect(hits).toContainText('潮汐表 · 第 2 页');
+    for (const width of [1360, 900]) {
+      await page.setViewportSize({ width, height: 1200 });
+      await captureThemes(page, hits, info, 'cards-' + width, { viewport: true });
+      await assertLayoutInvariants(page);
+    }
+    await page.setViewportSize({ width: 1360, height: 900 });
+    const button = (name: string) => hits.getByRole('button', { name, exact: true });
+    const play = async (name: string, path: string, seconds: number) => {
+      await button(name).click();
+      const audio = page.locator(`audio[src*="${path}"]`);
+      await expect(audio).toHaveJSProperty('paused', false);
+      await expect
+        .poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime), { timeout: 2000 })
+        .toBeGreaterThanOrEqual(seconds);
+      expect(await audio.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeLessThan(
+        seconds + 2,
+      );
+    };
+    await play('跳到 00:05 播', '/episodes/ebb/stream', 5.5);
+    await play('播放歌曲', `/tracks/${track.id}/stream`, 6);
+    await play('跳到 00:08 播', `/books/${book.id}/audiobook/files/1/stream`, 8);
+    await page.route('**/podcasts/episodes/closed', (r) =>
+      r.fulfill({ status: 403, json: { detail: 'permission_required' } }),
+    );
+    await button('播放单集').click();
+    await expect(hits.getByRole('alert')).toContainText('没有访问权限');
+    const saved = page.waitForRequest(
+      (request) =>
+        request.method() === 'PUT' &&
+        request.url().endsWith('/books/' + textId + '/reading-progress'),
+    );
+    await button('打开这页').first().click();
+    await expect(
+      page.locator('.book-reader').getByText('清晨退潮，沙洲露出水面。'),
+    ).toBeInViewport();
+    expect((await saved).postDataJSON()).toMatchObject({
+      spine_index: 1,
+      block_index: anchor.block_index,
+      char_offset: 2,
+    });
+    await page.getByRole('button', { name: '返回 AI 助手' }).click();
+    await button('打开这页').last().click();
+    await expect(page.locator('.pdf-reader').getByRole('img', { name: '第 2 页' })).toBeVisible();
+    await page.goBack();
+    await expect(hits).toBeVisible();
+  } finally {
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
+    await rm(source, { recursive: true });
+  }
+});
+
 for (const patch of [false, true])
   test(
     patch ? '增量只试听新增，失权不阻断，冲突后重读' : '新建歌单可折叠、播放、接队和保存',

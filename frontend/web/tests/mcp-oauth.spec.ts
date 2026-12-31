@@ -48,7 +48,8 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
     response_type: 'code',
     code_challenge: challenge,
     code_challenge_method: 'S256',
-    scope: 'library:read personal:read lyrics:review books:review books:text media:upload',
+    scope:
+      'library:read personal:read lyrics:review books:review books:text notes:read media:upload',
     state,
     resource: `${origin}/mcp`,
   });
@@ -65,7 +66,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
     page.getByRole('heading', { name: '授权 Google Gemini 访问你的撒野账号' }),
   ).toBeVisible();
   await expect(page.locator('.oauth-host')).toHaveText('oauth-redirect.googleusercontent.com');
-  await expect(page.getByLabel('读取共享曲库')).toBeChecked();
+  await expect(page.getByLabel('读取共享曲库及歌词、播客、电子书和听书片段')).toBeChecked();
   await expect(page.getByLabel('读取我的歌单与历史')).toBeChecked();
 
   const uploads = page.getByLabel('上传媒体与查看封面缩略图');
@@ -77,6 +78,10 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   await expect(lyrics).not.toBeChecked();
   const books = page.getByLabel('审阅有声书逐字稿');
   await expect(books).not.toBeChecked();
+  const notes = page.getByLabel('读取个人笔记');
+  await expect(notes).not.toBeChecked();
+  await notes.check();
+  await expect(page.getByText(/外部客户端可搜索你的个人笔记/)).toBeVisible();
   const textScope = page.getByLabel('读取电子书原文');
   await expect(textScope).not.toBeChecked();
   await textScope.check();
@@ -103,6 +108,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   }
 
   // Narrow scope to library:read only and approve; capture redirected code.
+  await notes.uncheck();
   await textScope.uncheck();
   await books.uncheck();
   await lyrics.uncheck();
@@ -151,6 +157,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
   expect(mcpRes.status()).toBe(200);
   const tools = (await mcpRes.json()).result.tools.map((t: { name: string }) => t.name);
   expect(tools).toContain('search_tracks');
+  expect(tools).toContain('search_archive');
   expect(tools).not.toContain('get_personal_library');
 
   // 4. Invalid authorize request renders calm error state safely without redirecting.

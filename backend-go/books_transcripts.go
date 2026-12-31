@@ -144,24 +144,28 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 	return nil
 }
 
-// Both indexing and search use the latest successful transcript for the
-// current audio and chapter boundaries. The caller authorizes the book.
+// Mirror bookAudioChapters for set-based searches. Number embedded chapters
+// before filtering hidden parts so the index is the player's chapter index.
+const bookChapterRows = `
+ SELECT (row_number() OVER (ORDER BY f.file_index,part.n)-1)::int AS chapter_index,
+   coalesce(part.doc->>'title',f.chapter_title) AS chapter_title,
+   coalesce((part.doc->>'hidden')::boolean,f.hidden) AS hidden,
+   jsonb_build_object('sha256',f.source_sha256,'start_file_ms',coalesce((part.doc->>'start_file_ms')::bigint,0),
+     'end_file_ms',coalesce((part.doc->>'end_file_ms')::bigint,f.duration_ms)) AS signature
+ FROM book_audio_files f LEFT JOIN LATERAL jsonb_array_elements(nullif(f.embedded_chapters,'null')) WITH ORDINALITY part(doc,n) ON true
+ WHERE f.book_id=b.id`
+
+// Correlate to the authorized book b, including its current audio and split points.
+const bookTranscriptRows = `
+ SELECT DISTINCT ON (c.chapter_index) c.chapter_index,c.chapter_title,
+   coalesce(nullif(nullif(j.result_json->'polished','null'),'[]'),j.result_json->'raw') AS segments
+ FROM (` + bookChapterRows + `) c JOIN compute_jobs j ON j.book_id=b.id AND j.chapter_index=c.chapter_index
+ WHERE NOT c.hidden AND j.job_type='transcribe' AND j.status='completed' AND j.extra_options_json @> c.signature
+ ORDER BY c.chapter_index,j.created_at DESC,j.id`
+
 func currentBookTranscripts(ctx context.Context, db mediaQuery, bookID string) ([]object, error) {
-	files, err := readBookAudioFiles(ctx, db, bookID)
-	if err != nil {
-		return nil, err
-	}
-	current := make(map[int]chapterSnapshot)
-	for _, chapter := range bookAudioChapters(files) {
-		if !chapter.Hidden {
-			current[chapter.Index] = snapshotChapter(chapter, files[chapter.FileIndex], "")
-		}
-	}
-	rows, err := db.Query(ctx, `SELECT DISTINCT ON (j.chapter_index) j.chapter_index,
-		coalesce(nullif(nullif(j.result_json->'polished','null'),'[]'),j.result_json->'raw')
-		FROM compute_jobs j JOIN jsonb_each($2::jsonb) c ON c.key::int=j.chapter_index
-		WHERE j.book_id=$1 AND j.status='completed' AND j.extra_options_json @> (c.value-'content_mode')
-		ORDER BY j.chapter_index, j.created_at DESC`, bookID, current)
+	rows, err := db.Query(ctx, `SELECT t.chapter_index,t.segments FROM books b CROSS JOIN LATERAL (`+bookTranscriptRows+`) t
+ WHERE b.id=$1 ORDER BY t.chapter_index`, bookID)
 	if err != nil {
 		return nil, err
 	}

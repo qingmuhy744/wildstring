@@ -89,7 +89,7 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+readerSchema+agentModelSchema+agentDraftSchema+agentCoverDraftSchema+agentNotificationSchema+agentDeliverySchema); err != nil {
+	if _, err = db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','user') ON CONFLICT DO NOTHING`)

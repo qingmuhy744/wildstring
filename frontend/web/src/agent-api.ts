@@ -230,7 +230,38 @@ export interface ManagedConnection extends AgentConnection {
   capabilities: Record<string, unknown> | null;
   created_at: string;
 }
+export type ArchiveHit = { snippet: string } & (
+  | {
+      kind: 'podcast';
+      podcast_id: string;
+      podcast_title: string;
+      episode_id: string;
+      episode_title: string;
+      start_sec?: number;
+      speaker?: string;
+    }
+  | {
+      kind: 'lyrics';
+      track_id: string;
+      title: string;
+      artist: string;
+      album_id: string;
+      start_ms?: number;
+    }
+  | ({ book_id: string; book_title: string } & (
+      | (({ kind: 'audiobook' } | { kind: 'note'; format: 'audiobook' }) & {
+          chapter_index: number;
+          chapter_title?: string;
+          start_sec: number;
+        })
+      | ({ kind: 'ebook' | 'note' } & (
+          ({ format: 'ebook' } & ReaderPosition) | { format: 'pdf'; page: number }
+        ))
+    ))
+);
+
 export interface ConversationMessage {
+  archive_hits?: ArchiveHit[];
   reader?: ReaderScope;
   passages?: ReaderPosition[];
   card?: Partial<

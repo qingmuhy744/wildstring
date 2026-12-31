@@ -473,7 +473,7 @@ function loadReaderType() {
 export function BookReader({
   book,
   renderAssistant,
-  initialSpine = null,
+  initialPosition = null,
   onClose,
   onProgressSaved,
   listening = false,
@@ -481,7 +481,7 @@ export function BookReader({
   audioSession,
 }: {
   book: Book;
-  initialSpine?: number | null;
+  initialPosition?: Anchor | null;
   renderAssistant: (reader: ReaderChat) => ReactNode;
   onClose?: () => void;
   onProgressSaved?: (progress: NonNullable<Book['reading_progress']>) => void;
@@ -514,8 +514,8 @@ export function BookReader({
     }),
   );
   const [manifestAttempt, setManifestAttempt] = useState(0);
-  const [spine, setSpine] = useState(initialSpine ?? 0);
-  const initialJump = useRef<number | null>(initialSpine);
+  const [spine, setSpine] = useState(initialPosition?.spine_index ?? 0);
+  const initialJump = useRef(initialPosition);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [loadedSpine, setLoadedSpine] = useState(-1);
   const [failedSpine, setFailedSpine] = useState<number | null>(null);
@@ -701,11 +701,10 @@ export function BookReader({
       completedSent.current = false;
       if (value.version) setMode(value.reading_mode);
       if (initialJump.current !== null) {
-        const target = initialJump.current;
+        const anchor = initialJump.current;
         initialJump.current = null;
-        const anchor = { spine_index: target, block_index: 0, char_offset: 0 };
         pending.current = anchor;
-        setSpine(target);
+        setSpine(anchor.spine_index);
         checkpoint.save({ ...anchor, reading_mode: value.version ? value.reading_mode : mode });
         return;
       }

@@ -10,12 +10,13 @@
 
 `create_draft` 可能按当前整理策略自动应用，因此标记 `destructiveHint=true`。草案应用、拒绝、撤销、配置写入、导入项状态更新和直接控制既有任务也采用此标记。
 
-全量 scope：`library:read, lyrics:review, books:review, books:text, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search, media:upload`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
+全量 scope：`library:read, lyrics:review, books:review, books:text, notes:read, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search, media:upload`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
 
 `GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。原生 `/mcp` 收到请求时认证凭据，在执行写入、联网或可能产生其他副作用的工具前，再核对数据库中的凭据有效期、撤销状态、账号状态和当前可用 scope。
 
 `POST /tools/{name}` 直接传工具 arguments。受控工具按领域分为：
 
+- **[档案检索](#档案检索)（`library:read`）** `search_archive` 可按短语找播放时间或阅读位置。外部凭据另需 `notes:read` 才能检索本人笔记。
 - **曲库与专辑检索（`library:read`）**：`list_music_libraries`（列出可访问音乐库及曲目/专辑计数，不含路径）, `get_library_summary`（快速聚合健康概览与结构规则计数，不扫磁盘歌词）, `list_metadata_values`（统计当前音乐库已用元数据词表及曲目计数，默认 `genres`/`tags`，支持 `fields`/`q`/`limit`）, `search_tracks`（支持 `q`、`album_id`、`artist_id`、`tag`、`genre`、`label`、`role`、`missing_cover`、`missing_release_date`）, `search_albums`（支持 `q`、`artist_id`、`missing_cover`、`missing_release_date`）, `search_artists`, `get_track`, `get_album_tracks`, `get_inspection_rules`, `inspect_library`（支持 `only_issues`、`severity`、`rules`、`album_id`）, `get_lyrics_quality`, `get_loudness`, `get_metadata_suggestions`（管理员专属，读取已有联网元数据候选及证据）
   - `search_tracks` 与普通曲库共用筛选规则。`tag`、`genre`、`label` 规范化后精确匹配，可与关键词、缺失项和专辑条件组合。单独使用 `role` 时匹配有该角色署名的曲目。与 `artist_id` 一起使用时，仅匹配该艺人承担指定角色的曲目。结果含标签、流派、厂牌及作曲、作词、编曲、演唱等署名。`get_album_tracks` 的每首曲目另带 `metadata_version`。
   - `get_track` 返回 `metadata_version`、`has_lyrics` 和 `metadata.{observed,overrides,effective,origins}`。这些字段不包含源文件位置和歌词正文。不可见曲目返回 404 `track_not_found`。
@@ -38,6 +39,26 @@
 `get_playlist` 与 `get_personal_library` 可初始化或整理默认收藏歌单，因此在派发时重新校验凭据与权限。相同创建键的重试即使与首次自动应用重叠，也返回已创建草案。创建键对应的请求内容不一致时返回 409 `draft_idempotency_conflict`。
 
 待确认和已批准草案的 MCP 摘要在已知时返回顶层 `track_count`（批量元数据、批量歌词、批量封面和歌单替换）或 `book_count`（批量书目），此时 `result` 可为 `null`。站内单书与批量 AI 整理工具同样遵循 `create_draft` 的 `summary` 参数，默认返回摘要，`summary=false` 返回完整草案。
+
+## 档案检索
+
+`search_archive {q,kinds?,limit?}` 是只读工具。必填字符串 `q` 去掉首尾空白后为 1–200 个 Unicode 码点。`kinds` 可从下表选一至五项，不重复，省略时搜索全部获准类型。`limit` 为整数 1–30，默认 12。多余字段、空查询或越界值返回 422 `agent_invalid_input`，MCP 的 `structuredContent.issues` 指明待更正的参数。
+
+工具只在当前账号有权访问且勾选显示的库内查找。站内 Cookie 会话可检索本人笔记。静态凭据与 OAuth 确认页默认不勾选 `notes:read`，既有令牌不扩权。外部调用只有 `library:read` 时，省略 `kinds` 静默跳过笔记并返回 `notes_included:false`，显式包含 `note` 则整次拒绝，返回 403 `permission_required`。单独的 `notes:read` 不授予基础工具权限或其他账号的内容。
+
+`result` 包含 `items,count,limit,truncated,notes_included`。各类型按排名交替返回，`count` 是本次条数，`truncated` 表示还有候选，可缩小检索范围或指定类型。`notes_included` 表示本次实际检索了笔记。每项都有 `kind` 和不超过 240 个码点的 `snippet`。索引、页码及字符偏移均从零开始，时间保留原始精度。
+
+| kind | 检索内容 | 定位字段 |
+| --- | --- | --- |
+| `podcast` | 单集标题、简介与就绪逐字稿。多库挂载同一单集只返回一次，优先校订层和首个匹配分段 | `podcast_id,podcast_title,episode_id,episode_title`，分段可有 `start_sec,speaker` |
+| `ebook` | TXT、EPUB 章节块及 PDF 文字层 | `book_id,book_title,format`。电子书 `ebook` 带 `spine_index,block_index,char_offset`，PDF `pdf` 带 `page` |
+| `audiobook` | 非隐藏章中与当前音频签名和切章边界相符的最新成功逐字稿，优先校订层 | `book_id,book_title,chapter_index,chapter_title,start_sec`，时间相对章首 |
+| `note` | 本人批注、划线、书签和已同步的手写识别文字 | `note_kind` 为 `annotation_note / highlight / bookmark / pdf_ink`。复用电子书或 PDF 定位，听书书签带 `format=audiobook` 和有声书定位 |
+| `lyrics` | 可用曲目的生效歌词，每首取第一个匹配行 | `track_id,title,artist,album_id`，有时间轴时带 `start_ms`。不返回文件路径 |
+
+书籍和笔记另带 `match_kind=exact|semantic`。在线且有可用索引时，复用 Worker `text_embed` 与 pgvector HNSW，按倒数排名融合（RRF）合并关键词和向量结果。离线或超时使用关键词。只有本人开启 `allow_worker_note_processing` 才能对笔记做向量检索，否则笔记仅在本地匹配，单查笔记不提交 Worker 请求。PDF 读取已有文字层，未缓存的本地 PDF 可临时提取文字，搜索不下载远端原件。工具本身不调用付费模型。站内助手本轮可把命中摘录作为工具结果交给所选聊天模型。
+
+普通助手消息的 `archive_hits` 与 `sources` 分开，按本轮工具返回的真实坐标去重，最多六条，沿用上述单项结构。旧消息默认空数组。读取会话和 SSE `run.finished` 时复核显示范围、单集挂载、曲目可用状态和书籍载体，过滤已失权的目标和隐藏章节。已保存的回答正文保留。Web 和桌面可直接跳到单集、章节或歌曲的命中时间，或打开书中对应段落和 PDF 页。阅读问答仍遵守原有阅读范围。
 
 ## 媒体数据通道
 

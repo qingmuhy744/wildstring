@@ -44,7 +44,10 @@ export function resetWorkspaceDetail(view: 'books' | 'podcasts') {
 }
 
 export function bookBackLabel(t: TFunction, fallback = 'bookshelf.backToBook') {
-  return window.history.state?.workspaceDetail === 'discover'
-    ? t('library.backToName', { name: t('views.discover') })
+  const from = window.history.state?.workspaceDetail;
+  return from === 'discover' || from === 'assistant'
+    ? t('library.backToName', {
+        name: t(from === 'assistant' ? 'nav.assistant' : 'views.discover'),
+      })
     : t(fallback);
 }

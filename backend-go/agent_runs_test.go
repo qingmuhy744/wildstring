@@ -27,7 +27,7 @@ func TestAgentRunDisconnectRetryAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, ddl := range []string{schema, serverSettingsSchema, musicSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentResearchSchema, agentMemorySchema, agentRunSchema, readerSchema} {
+	for _, ddl := range []string{schema, serverSettingsSchema, rssSchema, musicSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentResearchSchema, agentMemorySchema, agentRunSchema, readerSchema} {
 		if _, err = db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}

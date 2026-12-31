@@ -368,7 +368,7 @@ func (s *server) oauthContext(w http.ResponseWriter, r *http.Request, u user) er
 	for _, scope := range requested {
 		if agentRoleAllows(u, scope) {
 			allowed = append(allowed, scope)
-			if scope != "lyrics:review" && scope != "books:review" && scope != "books:text" && scope != "media:upload" {
+			if scope != "lyrics:review" && scope != "books:review" && scope != "books:text" && scope != "notes:read" && scope != "media:upload" {
 				defaults = append(defaults, scope)
 			}
 		}

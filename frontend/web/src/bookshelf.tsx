@@ -14,7 +14,7 @@ import { hasRole, type Role, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
 import { BookSearchStatus, type BookSearchResult } from './book-search';
 import { PdfContents, PdfReader } from './pdf-reader';
-import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
+import type { AssistantContext, OpenDrafts, ReaderChat, ReaderPosition } from './agent-api';
 import {
   useRestoreScroll,
   bookBackLabel,
@@ -414,7 +414,7 @@ export function Bookshelf({
   const [seriesBooks, setSeriesBooks] = useState<Book[] | null>(null);
   const [seriesError, setSeriesError] = useState('');
   const [reading, setReading] = useState(false);
-  const [initialSpine, setInitialSpine] = useState<number | null>(null);
+  const [initialPosition, setInitialPosition] = useState<ReaderPosition | null>(null);
   const [alignmentPrompt, setAlignmentPrompt] = useState('');
   const [audioReturn, setAudioReturn] = useState<{
     bookId: string;
@@ -674,7 +674,7 @@ export function Bookshelf({
     pushWorkspaceDetail({ view: 'books', book: focusedBook.id });
     setSelected(focusedBook);
     setReading(false);
-    setInitialSpine(null);
+    setInitialPosition(null);
     endBookEdit();
     onFocusBookHandled?.();
   }, [focusedBook, onFocusBookHandled]);
@@ -940,7 +940,7 @@ export function Bookshelf({
     openReaderBook.current = null;
     returnFocusDetail.current = true;
     setReading(false);
-    setInitialSpine(null);
+    setInitialPosition(null);
     setListening(false);
     refreshDetail(bookId);
     refresh((value) => value + 1);
@@ -976,6 +976,11 @@ export function Bookshelf({
           setStaleNotice('');
           setError('');
           setSelected(book);
+          const position = readerId && window.history.state?.readerPosition;
+          setInitialPosition(position ?? null);
+          // Consume the jump once so reload resumes the latest progress.
+          if (position)
+            window.history.replaceState({ ...window.history.state, readerPosition: null }, '');
           setReading(Boolean(readerId && book.has_ebook));
         })
         .catch((cause: Error) => {
@@ -1012,7 +1017,9 @@ export function Bookshelf({
     openReaderBook.current = book.id;
     returnFocusBook.current = null;
     returnFocusDetail.current = false;
-    setInitialSpine(spineIndex);
+    setInitialPosition(
+      spineIndex == null ? null : { spine_index: spineIndex, block_index: 0, char_offset: 0 },
+    );
     setReading(true);
     if (readingBookId() !== book.id) {
       pushWorkspaceDetail({ book: '' }, `/books/${book.id}/read`);
@@ -1519,7 +1526,7 @@ export function Bookshelf({
       );
     }
     setReading(false);
-    setInitialSpine(null);
+    setInitialPosition(null);
     setListening(false);
     endBookEdit();
     setOpenActions(null);
@@ -1670,7 +1677,7 @@ export function Bookshelf({
           <PdfReader
             key={selected.id}
             book={selected}
-            initialSpine={initialSpine}
+            initialSpine={initialPosition?.spine_index}
             onClose={closeReader}
             onProgressSaved={(progress) =>
               updateProgress(selected.id, { reading_progress: progress })
@@ -1680,7 +1687,7 @@ export function Bookshelf({
           <BookReader
             key={selected.id}
             book={selected}
-            initialSpine={initialSpine}
+            initialPosition={initialPosition}
             renderAssistant={renderAssistant}
             onClose={closeReader}
             onProgressSaved={(progress) =>

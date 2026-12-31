@@ -65,3 +65,12 @@
 以同一组合成授权对比 `772d5f6a` 和扩展后的 Streamable HTTP `tools/list`。工具均为 70 个，JSON-RPC 请求 ID 为 1 时响应由 66,182 增至 67,208 字节。`create_draft.inputSchema` 紧凑编码由 15,671 增至 16,697 字节，差额 1,026 字节。仅扩展封面来源分支，不新增工具、Prompt 或 Resource。保留 `readOnlyHint=false`、`destructiveHint=true`、`idempotentHint=false`、`openWorldHint=true`，因为创建可能触发自动写入，未指定创建键时不保证重试幂等，来源候选可能需要联网。
 
 [双传输回归](../../backend-go/ws_test.go)用同一隔离实例提交冲突来源，核对 422 对应的 `issues` 后移除冲突字段并重试。单曲手动提案在两条通道均返回 `pending`，无文件路径和内部撤销值。另验只读、跨库、失权、过期、版本冲突和摘要变化，应用与撤销遵守[草案契约](../../contracts/agent-platform.md#草案)。
+
+## 档案检索准入记录
+
+按 §4 放行一个只读工具 [search_archive](../../contracts/agent-platform.md#档案检索)。当用户只记得一句话时，`search_tracks` 和 `list_books` 查不到正文。即使已知候选 ID，再调用 `get_book_detail` 和 `get_lyrics_quality` 仍会漏掉中间歌词，也没有个人笔记与跨节目时间定位。合成库的四次调用共 4,642 字节。改用一次 `{"q":" TIDE "}`，五类共七个命中，回包 4,149 字节。单对象筛选、草案、Prompt 和 Resource 无法统一跨库定位和个人授权。
+
+- `library:read` 可见，`read_only=true`。外部凭据对本人笔记单独选择 `notes:read`，静态凭据和 OAuth 均不默认授予，旧令牌不扩权。工具不改业务数据，不调用付费模型，不拉取外部原件，可安全重试。目录实测 `readOnlyHint=true`、`destructiveHint=false`、`idempotentHint=true`、`openWorldHint=false`。
+- [双传输回归](../../backend-go/agent_archive_test.go)在相同所有者角色和完整工具授权下用 JSON-RPC ID 1 请求 `tools/list`。基线 `d1aed04c` 与新目录的 stdio 和 Streamable HTTP 响应均从 70 项、67,208 字节增至 71 项、67,893 字节，**增加 685 字节**。实测公开 `inputSchema` 紧凑编码为 346 字节，随测试输出，字段定义见 [Schema](../../backend-go/agent_mcp_schemas.json)。
+- 两条传输均验证跨库过滤、重复挂载去重、未授权笔记默认跳过与显式拒绝、无结果和输入修复。空白 `q` 的 422 `agent_invalid_input` 返回 `issues[0].field="q"`，回包 388 字节。31 条长简介取 30 条时 `truncated=true`，回包 51,277 字节。此工具不接受目标 ID，不涉及写版本或摘要冲突。不可见对象不进入候选。
+- 关键词最坏需要扫描授权范围的文本、逐字稿和歌词。电子书按块在数据库匹配，有声书用一条查询跨书核对签名和分段。未缓存的本地 PDF 还需逐份解析，听书书签按候选查当前章节。每类至多保留请求数加一条参与最终合并，单条摘录上限 240 个码点。书籍和获准笔记共享一次有时限的 Worker 查询，各自从 HNSW 索引取至多 50 条候选再做 RRF。离线或超时保留关键词命中，查询任务随请求清理。

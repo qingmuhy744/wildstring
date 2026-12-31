@@ -118,6 +118,16 @@ func (s *server) agentConversation(ctx context.Context, u user, id string) (json
  'created_at',c.created_at,'updated_at',c.updated_at,
  'messages',coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'role',m.role,'content',m.content,
  'run_id',m.run_id,'created_at',m.created_at,'sources','[]'::jsonb,
+ 'archive_hits',coalesce((SELECT jsonb_agg(hit ORDER BY ord) FROM jsonb_array_elements(m.archive_hits) WITH ORDINALITY AS h(hit,ord)
+ WHERE CASE hit->>'kind'
+ WHEN 'podcast' THEN EXISTS(SELECT FROM podcast_episodes e JOIN podcast_displayed_access a USING(show_id)
+   WHERE a.user_id=$1 AND e.id=hit->>'episode_id' AND e.show_id=hit->>'podcast_id')
+ WHEN 'lyrics' THEN EXISTS(SELECT FROM tracks t JOIN libraries l ON l.id=t.library_id
+   WHERE t.id=hit->>'track_id' AND NOT t.trashed AND t.metadata->>'status'='available' AND `+displayedLibrary+`)
+ ELSE EXISTS(SELECT FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=hit->>'book_id' AND `+displayedBook+`
+   AND CASE WHEN hit ? 'chapter_index' THEN EXISTS (SELECT FROM (`+bookChapterRows+`) ch
+     WHERE ch.chapter_index=(hit->>'chapter_index')::int AND NOT ch.hidden)
+   ELSE b.path<>'' END) END),'[]'),
  'partial',m.role='assistant' AND mr.status='running' AND mr.connection_id IS NOT NULL)
  || CASE m.sources->0->>'kind'
  WHEN 'reader' THEN jsonb_build_object('reader',m.sources->0->'scope')

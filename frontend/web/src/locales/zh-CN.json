@@ -541,7 +541,9 @@
     "scopeMediaUpload": "上传媒体与查看封面缩略图",
     "mediaDisclosure": "仅限可编辑的库。上传音乐或电子书可能直接入库，提交封面草案还需授权创建草案。",
     "scopeLibraryManage": "管理导入、歌词、分析和播客逐字稿",
-    "scopeLibraryRead": "读取共享曲库",
+    "scopeLibraryRead": "读取共享曲库及歌词、播客、电子书和听书片段",
+    "scopeNotesRead": "读取个人笔记",
+    "notesDisclosure": "外部客户端可搜索你的个人笔记并读取匹配的片段。",
     "scopeNotificationsRead": "读取我的通知",
     "scopePersonalRead": "读取我的歌单与历史",
     "scopePersonalWrite": "修改我的响度设置与调整",
@@ -923,6 +925,12 @@
     "typePlaylist": "我的歌单"
   },
   "assistant": {
+    "archive": {
+      "results": "档案片段",
+      "playAt": "跳到 {{time}} 播",
+      "playSong": "播放歌曲",
+      "openPage": "打开这页"
+    },
     "timeline": {
       "label": "执行过程",
       "round": "第 {{round}}/{{total}} 轮",
@@ -951,6 +959,7 @@
         "create_draft": "生成草案",
         "get_application_policy": "查看整理方式",
         "get_draft": "读取草案",
+        "search_archive": "查找档案片段",
         "search_tracks": "查找歌曲",
         "search_albums": "查找专辑",
         "search_artists": "查找艺人",

@@ -207,6 +207,7 @@ func (s *server) agentIdentity(r *http.Request) (user, error) {
 
 var agentTools = []object{
 	{"name": "search_tracks", "description": agentMCPSchemas["search_tracks"]["description"], "scope": "library:read", "read_only": true, "input_schema": object(agentMCPSchemas["search_tracks"]["inputSchema"].(map[string]any))},
+	{"name": "search_archive", "description": agentMCPSchemas["search_archive"]["description"], "scope": "library:read", "read_only": true, "input_schema": object(agentMCPSchemas["search_archive"]["inputSchema"].(map[string]any))},
 	{"name": "get_track", "description": "Get an accessible track by ID.", "scope": "library:read", "read_only": true,
 		"input_schema": object{"type": "object", "properties": object{"track_id": object{"type": "string"}, "library_id": object{"type": "string"}}, "required": []string{"track_id"}, "additionalProperties": false}},
 }
@@ -458,7 +459,7 @@ func (s *server) agentToolHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var problem apiError
 		if errors.As(err, &problem) && problem.status == 422 && problem.code == "agent_invalid_input" {
-			issues, _ := json.Marshal(agentToolInputIssues(r.PathValue("tool"), raw))
+			issues, _ := json.Marshal(agentToolInputIssues(r.PathValue("tool"), raw, err))
 			w.Header().Set("X-Wildstring-Input-Issues", string(issues))
 		}
 		writeError(w, err)
@@ -467,7 +468,18 @@ func (s *server) agentToolHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.agentToolEnvelope(r, r.PathValue("tool"), result))
 }
 
-func agentToolInputIssues(name string, raw json.RawMessage) []object {
+type agentInputIssue struct {
+	field, message string
+}
+
+func (e agentInputIssue) Error() string { return e.message }
+func (e agentInputIssue) Unwrap() error { return failure(422, "agent_invalid_input") }
+
+func agentToolInputIssues(name string, raw json.RawMessage, err error) []object {
+	var issue agentInputIssue
+	if errors.As(err, &issue) {
+		return []object{{"field": issue.field, "type": "invalid_value", "message": issue.message}}
+	}
 	var input map[string]json.RawMessage
 	if json.Unmarshal(raw, &input) != nil || input == nil {
 		return []object{{"field": "$", "type": "object_type", "message": "Tool arguments must be an object"}}
@@ -681,7 +693,7 @@ func (s *server) agentMCP(w http.ResponseWriter, r *http.Request) {
 			if errors.As(toolErr, &api) {
 				result := object{"isError": true, "content": []object{{"type": "text", "text": api.code}}}
 				if api.status == 422 && api.code == "agent_invalid_input" {
-					payload := object{"error": api.code, "issues": agentToolInputIssues(params.Name, params.Arguments)}
+					payload := object{"error": api.code, "issues": agentToolInputIssues(params.Name, params.Arguments, toolErr)}
 					text, _ := json.Marshal(payload)
 					result["structuredContent"], result["content"] = payload, []object{{"type": "text", "text": string(text)}}
 				}
