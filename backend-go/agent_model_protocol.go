@@ -184,6 +184,9 @@ func agentModelRequest(c modelConnection, messages []object, definitions []objec
 				budget := map[string]int{"none": 0, "low": 1024, "medium": 8192, "high": 24576, "xhigh": 24576}
 				if n, ok := budget[c.Reasoning]; ok {
 					generation["thinkingConfig"] = object{"thinkingBudget": n}
+					if n > 0 {
+						generation["maxOutputTokens"] = max(c.MaxOutputTokens, min(65536, n+4096))
+					}
 				}
 			} else if c.Reasoning == "none" {
 				generation["thinkingConfig"] = object{"thinkingBudget": 0}

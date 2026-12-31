@@ -143,6 +143,10 @@ Android 横屏平板从右上角弹出通知，其他布局保留独立页面。
 
 所有模型连接由服务器所有者统一管理。仅所有者可 `POST /connections {name,base_url,model,api_key?,timeout?,shared?,background_allowed?,daily_call_budget?,direct_connection?,enabled?}`、`PATCH /connections/{id}`（带 `version`）、`DELETE /connections/{id}` 和 `POST /connections/{id}/test {}`。可以指定局域网模型地址。模型默认跟随管理中心的[联网代理](metadata-providers.md)，与 Google Drive 一样在保存后对新请求生效。全局代理设置读取失败时，跟随该设置的请求会失败，不会自行改为直连。单个连接可设 `direct_connection=true` 强制直连。新建和升级前已有的连接默认均为 `false`，编辑时省略该项会保留原值。模型请求不跟随重定向。连接的 `shared` 和 `background_allowed` 默认关闭，`daily_call_budget` 是全服共用的单连接请求上限，范围 0–10000，0 表示禁止调用。连接测试返回文本与工具能力标志、检测时间。密钥只能写入或清除。
 
+新连接的 `reasoning_effort` 默认为 `auto`，由模型决定，不发送显式推理档位。`max_output_tokens` 默认 8192，服务端接受 128–65536。编辑时保留原值。Gemini 请求使用正数 `thinkingBudget=n` 时，实际输出上限取已存上限与 `min(65536,n+4096)` 中较大者，不改写连接。
+
+Web 主表单填写连接名称、接口地址、模型名称和 API Key。新建时按常用服务域名识别适配，手动选择协议或适配后停止推断。高级设置默认折叠，切换提供商遇到不支持的档位回到 `auto`。选择 `medium` 时上限至少 16384，选择 `high / max / xhigh` 时上限至少 32768，超时提高到 120 秒。Web 新填的上限为 1024–65536，允许原样保留旧连接的更小值。非 `none` 时低于 4096 会提示思考和工具参数可能占满额度。
+
 `GET /connections` 对所有者返回全部管理配置（包括未启用连接、`has_api_key`、版本和创建时间），以及每条连接的全服当日统计 `daily_calls_used`、`daily_calls_remaining` 及其 `timezone`。`shared=false` 的连接只允许所有者使用。普通成员须已获授权，且只收到已启用和共享的 `{id,name,model,enabled,read_only:true,background_allowed}`。其中后台标志取账号与连接许可的交集，不包含端点、密钥状态、供应商配置或全服预算。无权使用 AI 的普通成员收到空列表。
 
 `GET /model-roles` 和 `PUT /model-roles` 仅对所有者的站内会话开放。读取和整组写入均使用 `{chat,deep,vision,version}`。三个值为启用的连接 ID 或 null，初始版本 1。版本冲突返回 409，选择无效或停用连接返回 422。日常问答和找歌使用 chat，复杂问题与整理使用 deep，带 PDF 图片的提问使用 vision。手选连接优先。未配置或当前账号不可用的角色，仅从本人的已授权启用连接选取默认项，后台任务还需双重后台授权。调用发生错误或达到配额时不再转移到其他连接。

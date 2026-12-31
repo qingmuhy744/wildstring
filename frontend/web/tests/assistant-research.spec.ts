@@ -1,4 +1,4 @@
-import { chooseOption, mockAssistantModel } from './helpers';
+import { chooseOption, inspectOptions, mockAssistantModel } from './helpers';
 import { section, test, manageTab, captureThemes } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login } from './helpers';
@@ -224,40 +224,115 @@ test('联网回答来源可点击、历史摘要可查看并清除', async ({ pa
   await expect(page.getByText('已压缩较早对话 · 查看上下文摘要', { exact: true })).toHaveCount(0);
 });
 
-test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', async ({ page }, info) => {
+test('模型高级设置按域名适配，手动选择后保留协议和足量的推理预算', async ({ page }) => {
+  await login(page);
+  await manageTab(page, 'AI 服务');
+  await page.setViewportSize({ width: 960, height: 800 });
+  const form = page.getByRole('region', { name: '模型连接管理' }).locator('form');
+  const url = form.getByLabel('接口地址 (Base URL)');
+  const protocol = form.getByRole('combobox', { name: 'API 协议' });
+  const provider = form.getByRole('combobox', { name: '供应商适配' });
+  const effort = form.getByRole('combobox', { name: '推理强度' });
+  const tokens = form.getByLabel('单次输出 Token 上限');
+  const timeout = form.getByLabel('超时（秒）');
+  const budget = form.getByLabel('全服每日模型调用上限');
+  await form.getByRole('button', { name: '高级设置' }).click();
+  for (const [host, adapter] of [
+    ['api.openai.com', 'openai'],
+    ['dashscope.aliyuncs.com', 'qwen'],
+    ['api.deepseek.com.example.test', 'generic'],
+  ]) {
+    await url.fill('https://' + host + '/v1');
+    await expect(provider).toHaveAttribute('data-value', adapter);
+    await expect(protocol).toHaveAttribute('data-value', 'chat_completions');
+  }
+  for (const input of [tokens, timeout, budget]) {
+    await input.clear();
+    await expect(input).toHaveValue('');
+  }
+  await budget.fill('0');
+  await timeout.fill('60');
+  await tokens.fill('1024');
+  await expect(tokens).toHaveAttribute('min', '1024');
+  await expect(tokens).toHaveAttribute('max', '65536');
+  const warning = form.getByText(/思考和工具参数共用输出上限/);
+  await expect(warning).toBeVisible();
+  await chooseOption(effort, 'none');
+  await expect(warning).toBeHidden();
+  await chooseOption(effort, 'medium');
+  await expect(tokens).toHaveValue('16384');
+  await expect(timeout).toHaveValue('60');
+  await url.fill('api.deepseek.com');
+  await expect(provider).toHaveAttribute('data-value', 'deepseek');
+  expect(await url.evaluate((el) => el.matches(':invalid'))).toBe(true);
+  await url.fill('https://api.deepseek.com');
+  await expect(effort).toHaveAttribute('data-value', 'auto');
+  await inspectOptions(effort, async (options) => {
+    await expect(options).toHaveText(['沿用模型默认', 'none', 'low', 'high', 'max']);
+  });
+  await chooseOption(effort, 'max');
+  await expect(tokens).toHaveValue('32768');
+  await expect(timeout).toHaveValue('120');
+  await chooseOption(protocol, 'gemini');
+  await expect(provider).toHaveAttribute('data-value', 'gemini');
+  await expect(effort).toHaveAttribute('data-value', 'auto');
+  await url.fill('https://api.openai.com/v1');
+  await expect(protocol).toHaveAttribute('data-value', 'gemini');
+  await inspectOptions(effort, async (options) => {
+    await expect(options).toHaveText(['沿用模型默认', 'none', 'low', 'medium', 'high', 'xhigh']);
+  });
+  await tokens.fill('65536');
+  await chooseOption(effort, 'xhigh');
+  await expect(tokens).toHaveValue('65536');
+  await chooseOption(provider, 'deepseek');
+  await expect(effort).toHaveAttribute('data-value', 'auto');
+  await expect(protocol).toHaveAttribute('data-value', 'chat_completions');
+  await expect(tokens).toHaveValue('65536');
+  await expect(budget).toHaveValue('0');
+  expect(await form.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await form.getByLabel('连接名称').fill('测试');
+  await form.getByLabel('模型名称').fill('fixture');
+  await tokens.clear();
+  await form.getByRole('button', { name: '高级设置' }).click();
+  await form.getByRole('button', { name: '添加连接' }).click();
+  await expect(tokens).toBeFocused();
+});
+
+test('真实后端：Gemini 四项连接自动适配，编辑时保留供应商与输出上限', async ({ page }, info) => {
   await login(page);
   await manageTab(page, 'AI 服务');
   const panel = page.getByRole('region', { name: '模型连接管理' });
-  const name = `Gemini 原生-${info.project.name}`;
-  await chooseOption(panel.getByRole('combobox', { name: 'API 协议', exact: true }), 'gemini');
-  await expect(panel.getByRole('combobox', { name: '供应商适配', exact: true })).toHaveAttribute(
+  const form = panel.locator('form');
+  const advanced = form.getByRole('button', { name: '高级设置' });
+  const url = form.getByLabel('接口地址 (Base URL)', { exact: true });
+  const name = 'Gemini 原生-' + info.project.name;
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+  await expect(form.locator('input:visible')).toHaveCount(4);
+  await expect(form.getByRole('combobox')).toHaveCount(0);
+  await expect(form.getByRole('switch')).toHaveCount(3);
+  await form.getByLabel('连接名称', { exact: true }).fill(name);
+  await url.fill('https://generativelanguage.googleapis.com/v1beta');
+  await form.getByLabel('模型名称', { exact: true }).fill('gemini-2.5-flash');
+  await form.getByLabel('API Key', { exact: true }).fill('synthetic-gemini-browser-key');
+  await expect(form).toContainText('Gemini · 沿用模型默认 · 8192 Token · 90 秒');
+  await captureThemes(page, form, info, 'settings');
+  await advanced.click();
+  await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+  await expect(form.getByRole('combobox', { name: 'API 协议' })).toHaveAttribute(
     'data-value',
     'gemini',
   );
-  const nativeSearch = panel.getByLabel('使用模型原生联网搜索（按供应商计费）');
-  await expect(nativeSearch).toBeVisible();
-  await nativeSearch.check();
-  await panel.getByLabel('共享给已获 AI 授权的用户').check();
-  await panel.getByLabel('连接名称', { exact: true }).fill(name);
-  await panel
-    .getByLabel('新连接 API 地址', { exact: true })
-    .fill('https://generativelanguage.googleapis.com/v1beta');
-  await panel.getByLabel('新连接模型 ID', { exact: true }).fill('gemini-2.5-flash');
-  await panel.getByLabel('新连接 API Key', { exact: true }).fill('synthetic-gemini-browser-key');
-  await chooseOption(panel.getByRole('combobox', { name: '推理强度', exact: true }), 'auto');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
-  await page.screenshot({
-    path: `../../artifacts/gemini-verification/connections-${info.project.name}-light.png`,
-    fullPage: true,
-  });
-  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-  await page.screenshot({
-    path: `../../artifacts/gemini-verification/connections-${info.project.name}-dark.png`,
-    fullPage: true,
-  });
-  await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+  const provider = form.getByRole('combobox', { name: '供应商适配' });
+  await expect(provider).toHaveAttribute('data-value', 'gemini');
+  await form.getByRole('switch', { name: /使用模型原生联网搜索/ }).click();
+  await form.getByRole('switch', { name: '共享给已获 AI 授权的用户' }).click();
+  await chooseOption(form.getByRole('combobox', { name: '推理强度' }), 'high');
+  const tokens = form.getByLabel('单次输出 Token 上限');
+  await expect(tokens).toHaveValue('32768');
+  await tokens.fill('49152');
+  await captureThemes(page, form, info, 'settings-advanced');
+  await advanced.click();
+  await expect(form).toContainText('Gemini · high · 49152 Token · 120 秒');
   await panel.getByRole('button', { name: '添加连接', exact: true }).click();
   await expect(panel.getByText(name, { exact: true })).toBeVisible();
   const saved = (await (await page.request.get('/api/v1/agent/connections')).json()).items.find(
@@ -267,12 +342,35 @@ test('真实后端：Gemini 原生接口联动供应商与原生搜索开关', a
     name,
     protocol: 'gemini',
     provider: 'gemini',
-    reasoning_effort: 'auto',
+    reasoning_effort: 'high',
+    max_output_tokens: 49152,
+    timeout: 120,
     native_search: true,
     shared: true,
     has_api_key: true,
   });
   const row = panel.locator('article.workspace-row').filter({ hasText: name });
+  await row.getByRole('button', { name: '编辑连接' }).click();
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+  await expect(form.getByRole('switch')).toHaveCount(3);
+  await url.fill('https://api.openai.com/v1');
+  await advanced.click();
+  await expect(provider).toHaveAttribute('data-value', 'gemini');
+  await expect(tokens).toHaveValue('49152');
+  await chooseOption(form.getByRole('combobox', { name: '推理强度' }), 'medium');
+  await expect(tokens).toHaveValue('49152');
+  await expect(form.getByLabel('超时（秒）')).toHaveValue('120');
+  const patch = page.waitForRequest(
+    (request) =>
+      request.method() === 'PATCH' && request.url().endsWith('/agent/connections/' + saved.id),
+  );
+  await form.getByRole('button', { name: '保存连接修改' }).click();
+  expect((await patch).postDataJSON()).toMatchObject({
+    max_output_tokens: 49152,
+    timeout: 120,
+    provider: 'gemini',
+  });
+  await expect(form.getByRole('button', { name: '添加连接' })).toBeVisible();
   page.once('dialog', (dialog) => dialog.accept());
   await row.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(panel.getByText(name, { exact: true })).toHaveCount(0);

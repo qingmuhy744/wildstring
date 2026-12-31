@@ -792,15 +792,22 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   await login(page);
   await manageTab(page, 'AI 服务');
   await page.getByRole('button', { name: '编辑连接', exact: true }).click();
-  const direct = page.getByRole('checkbox', { name: '强制直连' });
+  const advanced = page
+    .getByRole('region', { name: '模型连接管理' })
+    .getByRole('button', { name: '高级设置' });
+  await advanced.click();
+  const direct = page.getByRole('switch', { name: '强制直连' });
   await expect(direct).not.toBeChecked();
-  await direct.check();
+  await direct.click();
   await page.getByLabel('连接名称', { exact: true }).fill('重命名服务模型');
   await page.getByRole('button', { name: '保存连接修改', exact: true }).click();
   await expect.poll(() => edited?.name).toBe('重命名服务模型');
   expect(edited.version).toBe(2);
   expect(edited.direct_connection).toBe(true);
+  expect(edited.reasoning_effort).toBe('auto');
+  expect(edited.max_output_tokens).toBe(8192);
   await page.getByRole('button', { name: '编辑连接', exact: true }).click();
+  await advanced.click();
   await expect(direct).toBeChecked();
   await captureThemes(page, direct.locator('xpath=ancestor::div[1]'), info, 'model-routing');
   expect(edited.id).toBeUndefined();
