@@ -20,7 +20,8 @@ import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
 import { castHint } from './cast-output';
 import { AnimatePresence } from 'motion/react';
 import { Feedback, LoadingPlaceholder, toast } from './ui/feedback';
-import { trackUnavailableReason } from './api';
+import { hasSplitTracks, trackUnavailableReason } from './api';
+import { SplitDialog, splitError } from './track-split';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
 import { CatalogSortControl, useCatalogSorting } from './catalog-sort';
@@ -46,6 +47,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -170,6 +172,13 @@ const AgentTasks = lazy(() =>
 const Drafts = lazy(() =>
   import('./agent-workbench').then((module) => ({ default: module.Drafts })),
 );
+
+function albumEditions(items: Track[], selected: ReadonlyMap<string, string>) {
+  if (!selected.size) return items;
+  return items.map(
+    (track) => track.alternates?.find((item) => item.id === selected.get(track.id)) ?? track,
+  );
+}
 
 const musicTabs = ['albums', 'artists', 'tracks', 'playlists'] as const;
 type MusicTab = (typeof musicTabs)[number];
@@ -422,10 +431,20 @@ export function Library({
     (item) => item.kind === temporary?.kind && item.id === temporary?.id && item.displayed,
   );
   const owner = profile === 'owner';
-  const musicRole = (item: { library_id?: string }) =>
-    spaces.find((space) => space.kind === 'music' && space.id === item.library_id)?.role;
+  const musicSpace = (item: { library_id?: string }) =>
+    spaces.find((space) => space.kind === 'music' && space.id === item.library_id);
+  const musicRole = (item: { library_id?: string }) => musicSpace(item)?.role;
   const canEditTrack = (track: Track) => hasRole(musicRole(track), 'editor');
   const canManageTrack = (track: Track) => musicRole(track) === 'manager';
+  const canSplit = (track: Track) => {
+    const library = musicSpace(track);
+    return (
+      !track.podcast_id &&
+      track.status === 'available' &&
+      library?.role === 'manager' &&
+      library.storage_backend !== 'gdrive'
+    );
+  };
   const canImport = spaces.some((item) => item.kind !== 'podcast' && item.role === 'manager');
   const canManage = owner || spaces.some((item) => item.role === 'manager');
   const canOrganize = spaces.some((item) => hasRole(item.role, 'editor'));
@@ -639,6 +658,7 @@ export function Library({
   );
   const [focusPodcastId, setFocusPodcastId] = useState<string | null>(null);
   const [focusedAudioBook, setFocusedAudioBook] = useState<Book | null>(null);
+  const [splittingTrack, setSplittingTrack] = useState<Track | null>(null);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [metadataRefresh, setMetadataRefresh] = useState<RefreshTarget | null>(null);
   const [metadataReviewBatch, setMetadataReviewBatch] = useState<string | null>(null);
@@ -698,6 +718,7 @@ export function Library({
     const accessChanged = () => {
       navigationRequest.current?.abort();
       collectionRequest.current?.abort();
+      setSplittingTrack(null);
       setEditingTrack(null);
       setEditingAlbum(null);
       setViewingFileTrack(null);
@@ -933,6 +954,7 @@ export function Library({
     if (album) parameters.set('album_id', album.id);
   } else if (album) browsePath = `/albums/${album.id}/tracks`;
   else if (albumGrid) browsePath = '/albums';
+  if (album) parameters.set('fold_editions', '1');
   if (view === 'artists' && artistRole) parameters.set('role', artistRole);
   if (view === 'listening') parameters.set('played_only', 'true');
   if (sortable) {
@@ -953,7 +975,15 @@ export function Library({
   });
   const visible = browse.page;
   const result = visible ? ({ kind, page: visible } as Result) : null;
-  const page = kind === 'tracks' ? (visible as TrackPage | null) : null;
+  const originalPage = kind === 'tracks' ? (visible as TrackPage | null) : null;
+  const [editions, setEditions] = useState(() => new Map<string, string>());
+  const page = useMemo(
+    () =>
+      album && originalPage && editions.size
+        ? { ...originalPage, items: albumEditions(originalPage.items, editions) }
+        : originalPage,
+    [album, originalPage, editions],
+  );
   const selection = useTrackSelection(browseIdentity, page);
   const loading =
     browse.loading ||
@@ -1675,12 +1705,12 @@ export function Library({
       playlistPending.current.delete(list.id);
     }
   }
-  async function completeCollection(
-    target?: Track,
+  async function completeCollection({
+    target,
+    primary,
+    albumId,
     download = false,
-    source = browseSource,
-    total = page?.total ?? 0,
-  ) {
+  }: { target?: Track; primary?: Track; albumId?: string; download?: boolean } = {}) {
     if (collectionRequest.current && (download || savingCollection.current)) return;
     savingCollection.current = download;
     collectionRequest.current?.abort();
@@ -1689,24 +1719,43 @@ export function Library({
     setCollectionBusy(true);
     setNotice(download ? t('library.preparingOffline') : t('library.loadingFullQueue'));
     try {
+      const source = albumId
+        ? `/albums/${encodeURIComponent(albumId)}/tracks?fold_editions=1`
+        : browseSource;
       if (download) {
         const collection = await collectTracks(source, controller.signal, browseLibraryId);
         if (controller.signal.aborted) return;
-        const tracks = collection.filter((track) => !trackUnavailableReason(track));
+        const tracks = albumEditions(collection, editions).filter(
+          (track) => !trackUnavailableReason(track),
+        );
         if (!tracks.length) throw new Error(t('library.noPlayableTracks'));
         await saveDownloads(tracks);
         setNotice(t('library.offlineAdded', { count: tracks.length }));
       } else {
-        const visible = source === browseSource && page ? page : { items: [], offset: 0, total };
-        const row = target ? visible.items.findIndex((track) => track.id === target.id) : 0;
+        // The card counts physical tracks. Only the folded page knows the playback total.
+        const visible = albumId
+          ? await api<TrackPage>(`${source}&limit=${MUSIC_QUEUE_LIMIT}`, {
+              signal: controller.signal,
+              libraryId: browseLibraryId,
+            })
+          : originalPage;
+        if (!visible || controller.signal.aborted) return;
+        const choices = target && primary ? new Map(editions).set(primary.id, target.id) : editions;
+        const items = albumEditions(visible.items, choices);
+        const row = target ? items.findIndex((track) => track.id === target.id) : 0;
         if (row < 0) throw new Error(t('library.trackRemovedFromCollection'));
+        if (choices !== editions) setEditions(choices);
+        const { total } = visible;
         const selected = target ? visible.offset + row : undefined;
         const count = await player.startCollection(
-          visible,
+          { ...visible, items },
           selected,
           controller,
-          (offset, count, signal) =>
-            catalogMusicWindow(source, total, offset, count, signal, browseLibraryId),
+          async (offset, count, signal) =>
+            albumEditions(
+              await catalogMusicWindow(source, total, offset, count, signal, browseLibraryId),
+              choices,
+            ),
         );
         if (count && !controller.signal.aborted) setNotice(t('library.fullQueueReady', { count }));
       }
@@ -1720,7 +1769,27 @@ export function Library({
       }
     }
   }
+  async function onSplit(track: Track) {
+    if (!hasSplitTracks(track)) {
+      setSplittingTrack(track);
+      return;
+    }
+    if (!(await confirmAction(t('trackSplit.confirmUndo', { title: track.title })))) return;
+    try {
+      const { removed } = await api<{ removed: number }>(
+        `/manage/tracks/${encodeURIComponent(track.id)}/unsplit`,
+        { method: 'POST', libraryId: track.library_id },
+      );
+      refreshLibrary();
+      setNotice(t('trackSplit.undone', { count: removed }));
+    } catch (error) {
+      setNotice(splitError(error));
+    }
+  }
+
   const operations: TrackOperations = {
+    canSplit,
+    onSplit,
     favorites,
     onOpenAlbum: (track) => void openTrackAlbum(track),
     onDownload: (tracks) => {
@@ -1897,7 +1966,10 @@ export function Library({
         {' · '}
         {collectionCount}
         {' · '}
-        {time(album.duration_ms / 1000)}
+        {time(
+          (page?.discs?.reduce((total, disc) => total + disc.duration_ms, 0) ?? album.duration_ms) /
+            1000,
+        )}
       </>
     ) : selectedArtist ? (
       t('library.artistSubtitle', {
@@ -2202,7 +2274,7 @@ export function Library({
           disabled={loading || collectionBusy || !page?.items.length}
           onClick={(event) => {
             closeCollectionMenu(event.currentTarget);
-            void completeCollection(undefined, true);
+            void completeCollection({ download: true });
           }}
         >
           <Icon name="download" />
@@ -2408,6 +2480,8 @@ export function Library({
               revision={revision}
               onBack={closeSettingsWorkspace}
               canEditTrack={canEditTrack}
+              onSplit={onSplit}
+              canSplit={canSplit}
               onEdit={setEditingTrack}
               onChanged={refreshLibrary}
               onRefresh={() =>
@@ -3312,13 +3386,17 @@ export function Library({
                         operations={operations}
                         measurements={trackMeasurements.current}
                         anchorID={prependAnchor.current?.id}
-                        onPlay={(track) => void completeCollection(track)}
+                        onPlay={(target, primary) => void completeCollection({ target, primary })}
                         onOpenArtist={(name, track) =>
                           void openArtistName(name, '', track.library_id)
                         }
                         showStats={view === 'listening'}
                         statsSort={statsSort}
-                        albumArtists={albumArtists ?? undefined}
+                        album={
+                          albumArtists && originalPage
+                            ? { artists: albumArtists, page: originalPage }
+                            : undefined
+                        }
                         groupDiscs={!!album && ['track_number', 'title'].includes(catalogSort.sort)}
                       />
                     )
@@ -3510,14 +3588,7 @@ export function Library({
             setAlbumLoading(false);
             setAlbum(albumMenu.item);
           }}
-          onPlay={() =>
-            void completeCollection(
-              undefined,
-              false,
-              `/albums/${encodeURIComponent(albumMenu.item.id)}/tracks`,
-              albumMenu.item.track_count,
-            )
-          }
+          onPlay={() => void completeCollection({ albumId: albumMenu.item.id })}
           onEdit={() => {
             setEditingAlbum(albumMenu.item);
           }}
@@ -3618,6 +3689,22 @@ export function Library({
                 }
               : undefined
           }
+        />
+      )}
+      {splittingTrack && canSplit(splittingTrack) && (
+        <SplitDialog
+          track={splittingTrack}
+          pausePlayback={() => {
+            if (bookAudio.playing) bookAudio.togglePlay();
+            else if (cast.playing) void cast.toggleRemote();
+            else if (player.playing || player.wantsPlayback || player.pendingPlay()) player.pause();
+          }}
+          onClose={() => setSplittingTrack(null)}
+          onCreated={(count) => {
+            setSplittingTrack(null);
+            refreshLibrary();
+            setNotice(t('trackSplit.created', { count }));
+          }}
         />
       )}
       {editingTrack && (

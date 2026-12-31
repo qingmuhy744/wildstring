@@ -632,6 +632,7 @@ export function BookReader({
   const panelTrigger = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const hadSelection = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const pending = useRef<(Anchor & { view?: ReadingView }) | null>(null);
@@ -1129,6 +1130,43 @@ export function BookReader({
     if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
   }
 
+  function clickStage(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || window.getSelection()?.isCollapsed === false) return;
+    const target = event.target as Element;
+    if (target !== event.currentTarget && !scroll.current?.contains(target)) return;
+    const mark = target.closest<HTMLElement>('mark[data-annotation-id]');
+    if (mark) {
+      const found = annotations.find((item) => item.id === mark.dataset.annotationId);
+      if (!found) return;
+      setEditingAnnColor(found.color);
+      setEditingAnnNote(found.note || '');
+      setActiveMark({ annotation: found, anchor: mark });
+      return;
+    }
+    if (
+      target.closest(
+        'a, button, input, textarea, select, summary, [role="button"], [role="link"], [contenteditable]',
+      )
+    )
+      return;
+    setActiveMark(null);
+    if (selection) selectText();
+    if (
+      mode !== 'paginated' ||
+      loadedSpine !== spine ||
+      panel ||
+      recall ||
+      chat?.open ||
+      popoverAnchor ||
+      hadSelection.current
+    )
+      return;
+    const stage = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - stage.left) / stage.width;
+    if (x < 0.28) page(-1);
+    else if (x > 0.72) page(1);
+  }
+
   // A wrapped toolbar and its note editor can need opposite sides of the same selection.
   const popoverAnchor = selection?.anchor ?? activeMark?.anchor;
   useLayoutEffect(() => {
@@ -1622,7 +1660,13 @@ export function BookReader({
       <div
         ref={stageRef}
         className="book-reader-stage"
+        tabIndex={-1}
         style={{ '--book-width': width + 'rem' } as CSSProperties}
+        onPointerDown={() => {
+          // A tap that dismisses a selection can collapse it before click fires.
+          hadSelection.current = !!selection || window.getSelection()?.isCollapsed === false;
+        }}
+        onClick={clickStage}
       >
         <AnimatePresence>
           {panel !== null && (
@@ -2152,25 +2196,6 @@ export function BookReader({
           }}
           onPointerUp={selectText}
           onKeyUp={selectText}
-          onClick={(event) => {
-            const currentSel = window.getSelection();
-            if (currentSel && !currentSel.isCollapsed) return;
-            const mark = (event.target as HTMLElement | null)?.closest<HTMLElement>(
-              'mark[data-annotation-id]',
-            );
-            if (!mark) {
-              setActiveMark(null);
-              return;
-            }
-            const found = annotations.find((item) => item.id === mark.dataset.annotationId);
-            if (!found) return;
-            setEditingAnnColor(found.color);
-            setEditingAnnNote(found.note || '');
-            setActiveMark({
-              annotation: found,
-              anchor: mark,
-            });
-          }}
           tabIndex={0}
           aria-label={book.title}
         >

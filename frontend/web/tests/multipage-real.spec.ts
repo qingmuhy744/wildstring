@@ -553,3 +553,49 @@ test('同专辑首屏共享一次封面传输，滚动按需显示，单曲覆�
     expect(reverted.ok()).toBe(true);
   }
 });
+
+test('折叠专辑从首屏补齐百首时保留用户切换的版本', async ({ page }) => {
+  await loginLargeLibrary(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { items } = await (await page.request.get('/api/v1/tracks?q=跨页测试曲&limit=2')).json();
+  const [original, copy] = items;
+  const edit = `/api/v1/manage/tracks/${copy.id}/metadata`;
+  const before = await (await page.request.get(edit)).json();
+  const updated = await page.request.put(edit, {
+    headers,
+    data: {
+      version: before.version,
+      overrides: { title: original.title, track_number: original.track_number, version: '剪辑版' },
+    },
+  });
+  expect(updated.ok(), await updated.text()).toBeTruthy();
+  try {
+    await section(page, '专辑');
+    await page.getByRole('button', { name: '打开专辑 跨页连续专辑', exact: true }).click();
+    const table = page.getByRole('table', { name: '歌曲列表' });
+    await expect(table).toHaveAttribute('aria-rowcount', '257');
+    const refill = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith(`/albums/${copy.album_id}/tracks`) &&
+        url.searchParams.get('limit') === '100'
+      );
+    });
+    await table.getByRole('button', { name: /剪辑版/ }).click();
+    await page.getByRole('menuitem', { name: /原版/ }).click();
+    expect(new URL((await refill).url()).searchParams.get('fold_editions')).toBe('1');
+    await expect.poll(async () => (await savedQueue(page))?.tracks.length).toBe(100);
+    const saved = await savedQueue(page);
+    expect(saved.tracks[0].id).toBe(original.id);
+    expect(saved.tracks[1].title).toBe('跨页测试曲 003');
+    expect(saved.tracks[99].title).toBe('跨页测试曲 101');
+    await expect.poll(async () => (await audio(page)).source).toContain(original.id);
+  } finally {
+    const latest = await (await page.request.get(edit)).json();
+    const restored = await page.request.put(edit, {
+      headers,
+      data: { version: latest.version, overrides: before.overrides },
+    });
+    expect(restored.ok()).toBeTruthy();
+  }
+});

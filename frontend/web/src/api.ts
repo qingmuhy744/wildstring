@@ -34,6 +34,12 @@ export interface Track {
   cover_url?: string;
   cover_id?: string | null;
   track_number: number | null;
+  version?: string | null;
+  part_number?: number | null;
+  split_source_id?: string | null;
+  split_children?: string[];
+  alternates?: Track[];
+  split_group?: { mother_track: Track; child_ids: string[] } | null;
   disc_number: number | null;
   album: string | null;
   duration_ms: number;
@@ -46,6 +52,10 @@ export interface Track {
   listened_ms: number;
   last_played_at: string | null;
   added_at: string;
+}
+
+export function hasSplitTracks(track: Track) {
+  return !!(track.split_source_id || track.split_children?.length);
 }
 
 export function trackUnavailableReason(track: Pick<Track, 'status'>): string | null {

@@ -1,6 +1,14 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  stop: <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none" />,
+  split: (
+    <>
+      <circle cx="5.5" cy="5.5" r="3" />
+      <circle cx="5.5" cy="18.5" r="3" />
+      <path d="m8 8 13 13M8 16 21 3" />
+    </>
+  ),
   check: <path d="m4 12 5 5L20 6" />,
   warning: <path d="M12 3 2 21h20L12 3Zm0 6v5m0 3v.1" />,
   minus: <path d="M5 12h14" />,

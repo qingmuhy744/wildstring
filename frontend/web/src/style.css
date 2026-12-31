@@ -1023,8 +1023,15 @@ dialog > .dialog-title-bar > h2 {
   align-items: stretch;
   justify-content: center;
 }
-.track-title-group > .track-title {
-  flex: 0 0 auto;
+.track-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.track-title-line > .track-title {
+  flex: 0 1 auto;
+  max-width: 100%;
   min-height: 0;
   padding: 0;
   gap: 0;
@@ -1699,7 +1706,7 @@ dialog > .dialog-title-bar > h2 {
     --player-inset: 0px;
     --player-gutter: 16px;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    gap: 4px 12px;
+    gap: 4px 8px;
   }
   .player::before {
     border-radius: 0;
@@ -1707,7 +1714,10 @@ dialog > .dialog-title-bar > h2 {
   }
   .now-playing {
     grid-row: 1;
-    gap: 10px;
+    gap: 6px;
+  }
+  .now-playing-credits :is(.player-artists, .player-artist) {
+    gap: 2px;
   }
   .record {
     width: 36px;
@@ -2052,7 +2062,6 @@ dialog > .dialog-title-bar > h2 {
 }
 .album-detail .collection-heading-main {
   align-items: center;
-  justify-content: space-between;
 }
 .album-detail .collection-heading-main > div:first-child {
   min-width: 0;

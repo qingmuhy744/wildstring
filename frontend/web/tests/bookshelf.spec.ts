@@ -1732,6 +1732,107 @@ test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({
   );
 });
 
+test('分页按舞台左右各 28% 翻页，选区、批注与抽屉保持正文和锚点', async ({ page }, info) => {
+  await login(page);
+  await page.setViewportSize({ width: 900, height: 720 });
+  const title = '河灯';
+  const lines = Array.from(
+    { length: 100 },
+    (_, i) => `河灯漂到第${i + 1}座桥，回头仍能看清脚下石阶。`,
+  );
+  const { id } = await uploadReaderFixture(page, title, ['第一章', ...lines].join('\n'));
+  await page.goto('/books/' + id + '/read');
+  const reader = page.getByRole('dialog', { name: title });
+  const viewport = reader.locator('.book-reader-viewport');
+  await expect(viewport).toContainText(lines[0]);
+  await waitForEntrance(reader);
+  const stage = (await reader.locator('.book-reader-stage').boundingBox())!;
+  const tap = (fraction: number) =>
+    page.mouse.click(stage.x + stage.width * fraction, stage.y + stage.height / 2);
+  const offset = () => viewport.evaluate((el) => el.scrollLeft);
+  await tap(0.95);
+  expect(await offset()).toBe(0);
+  await reader.getByRole('button', { name: '分页', exact: true }).click();
+  const width = await viewport.evaluate((el) => el.clientWidth);
+  await tap(0.73);
+  await expect.poll(offset).toBe(width);
+  for (const fraction of [0.29, 0.5, 0.71]) {
+    await tap(fraction);
+    expect(await offset()).toBe(width);
+  }
+  await tap(0.27);
+  expect(await offset()).toBe(0);
+  await tap(0.95);
+  expect(await offset()).toBe(width);
+
+  const first = await viewport.evaluate((el) => {
+    const left = el.getBoundingClientRect().left;
+    const line = [...el.querySelectorAll('p')].find((p) => p.getBoundingClientRect().left >= left)!;
+    const range = document.createRange();
+    range.setStart(line.firstChild!, 0);
+    range.setEnd(line.firstChild!, 2);
+    const rect = range.getBoundingClientRect();
+    return {
+      block: Number(line.dataset.block),
+      left: rect.left,
+      right: rect.right,
+      y: rect.top + rect.height / 2,
+    };
+  });
+  const progress = async () =>
+    (await page.request.get('/api/v1/books/' + id + '/reading-progress')).json();
+  const anchor = {
+    reading_mode: 'paginated',
+    spine_index: 0,
+    block_index: first.block,
+    char_offset: 0,
+  };
+  await expect.poll(progress).toMatchObject(anchor);
+  expect(first.right).toBeLessThan(stage.x + stage.width * 0.28);
+  const geometry = await viewport.boundingBox();
+  const tools = reader.getByRole('toolbar', { name: '批注' });
+  async function selectText() {
+    await page.mouse.move(first.left + 1, first.y);
+    await page.mouse.down();
+    await page.mouse.move(first.right - 1, first.y, { steps: 8 });
+    await page.mouse.up();
+    await expect(tools).toBeVisible();
+  }
+  await selectText();
+  await tap(0.22);
+  await expect(tools).toBeHidden();
+  expect(await offset()).toBe(width);
+  await selectText();
+  await tools.getByRole('button', { name: '琥珀' }).click();
+  const highlight = viewport.locator('mark');
+  await expect(highlight).toHaveText('河灯');
+  // Creating the highlight moves the saved position to the end of the selection.
+  const highlightedAnchor = { ...anchor, char_offset: 2 };
+  await expect.poll(progress).toMatchObject(highlightedAnchor);
+  await highlight.click();
+  await expect(reader.getByRole('textbox', { name: '批注想法' })).toBeVisible();
+  expect(await offset()).toBe(width);
+  await page.keyboard.press('Escape');
+  await reader.getByRole('button', { name: '目录', exact: true }).click();
+  await tap(0.05);
+  expect(await viewport.boundingBox()).toEqual(geometry);
+  expect(await offset()).toBe(width);
+  await page.screenshot({
+    path: info.outputPath('reader-page-drawer.png'),
+    animations: 'disabled',
+  });
+  await page.keyboard.press('Escape');
+  await expect(reader.locator('.book-reader-drawer')).toHaveCount(0);
+  expect(await viewport.boundingBox()).toEqual(geometry);
+  expect(await offset()).toBe(width);
+  expect(await progress()).toMatchObject(highlightedAnchor);
+  await page.reload();
+  await expect(highlight).toBeInViewport();
+  await expect.poll(offset).toBe(width);
+  await tap(0.05);
+  expect(await offset()).toBe(0);
+});
+
 test('阅读位置在滚动、分页和视口重排之间保留到字符', async ({ page }, info) => {
   await login(page);
   const headers = { 'X-Wildstring-Client': 'web' };

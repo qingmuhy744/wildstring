@@ -1,6 +1,6 @@
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
-import { trackUnavailableReason, type Playlist, type Track } from './api';
+import { hasSplitTracks, trackUnavailableReason, type Playlist, type Track } from './api';
 import { FavoriteButton, type Favorites } from './favorites';
 import type { Player } from './player';
 import { Icon } from './icons';
@@ -16,6 +16,8 @@ export interface TrackOperations {
   onTrackInfo?: (track: Track) => void;
   canEditTrack: (track: Track) => boolean;
   canManageTrack: (track: Track) => boolean;
+  onSplit: (track: Track) => void;
+  canSplit: (track: Track) => boolean;
   onEdit?: (track: Track) => void;
   onRefresh?: (track: Track) => void;
   onDownload: (tracks: Track[]) => void;
@@ -168,6 +170,17 @@ export function TrackActions({
                   >
                     <Icon name="refresh" />
                     <span>{t('trackActions.refreshMetadata')}</span>
+                  </button>
+                )}
+                {operations.canSplit(track) && (
+                  <button
+                    onClick={() => {
+                      hide();
+                      operations.onSplit(track);
+                    }}
+                  >
+                    <Icon name={hasSplitTracks(track) ? 'undo' : 'split'} />
+                    <span>{t(hasSplitTracks(track) ? 'trackSplit.undo' : 'trackSplit.title')}</span>
                   </button>
                 )}
                 {operations.onFileInfo && (

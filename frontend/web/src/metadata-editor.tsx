@@ -1,5 +1,5 @@
 import { confirmAction } from './ui/confirmation';
-import { ControlRow } from './ui/controls';
+import { ControlRow, Input } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import { flushSync } from 'react-dom';
@@ -30,10 +30,12 @@ import {
 export type MetadataFields = Pick<
   Track,
   | 'title'
+  | 'version'
   | 'artists'
   | 'album'
   | 'album_artists'
   | 'track_number'
+  | 'part_number'
   | 'disc_number'
   | 'composers'
   | 'lyricists'
@@ -65,10 +67,12 @@ interface MetadataRecord {
 }
 const labelKeys: Record<keyof MetadataFields, string> = {
   title: 'metadataEditor.fieldTitle',
+  version: 'metadataEditor.fieldVersion',
   artists: 'metadataEditor.fieldArtists',
   album: 'metadataEditor.fieldAlbum',
   album_artists: 'metadataEditor.fieldAlbumArtists',
   track_number: 'metadataEditor.fieldTrackNumber',
+  part_number: 'metadataEditor.fieldPartNumber',
   disc_number: 'metadataEditor.fieldDiscNumber',
   composers: 'metadataEditor.fieldComposers',
   lyricists: 'metadataEditor.fieldLyricists',
@@ -87,15 +91,15 @@ const labelKeys: Record<keyof MetadataFields, string> = {
   album_artist_credit: 'metadataEditor.fieldAlbumArtistCredit',
 };
 type Field = keyof MetadataFields;
+const compactFields: Field[] = ['track_number', 'part_number', 'disc_number', 'release_date'];
 const primaryFields: Field[] = [
   'title',
   'artists',
   'album',
   'album_artists',
-  'track_number',
-  'disc_number',
+  'version',
   'genres',
-  'release_date',
+  ...compactFields,
 ];
 const sections = [
   {
@@ -137,7 +141,21 @@ const listFields = new Set<string>([
   'genres',
   'tags',
 ]);
-const numberFields = new Set<string>(['track_number', 'disc_number', 'track_total', 'disc_total']);
+const numberFields = new Map<Field, number>([
+  ['track_number', 99999],
+  ['part_number', 999],
+  ['disc_number', 99999],
+  ['track_total', 99999],
+  ['disc_total', 99999],
+]);
+const nullableFields = new Set<Field>([
+  'version',
+  'album',
+  'release_date',
+  'original_date',
+  'label',
+  'catalog_number',
+]);
 function display(value: unknown): string {
   return Array.isArray(value) ? value.join('\n') : value == null ? '' : String(value);
 }
@@ -214,6 +232,7 @@ export function MetadataEditor({
 
   function setField(key: Field, value: string, restore = false) {
     setFillNotice('');
+    setError('');
     setValues({ ...values, [key]: value });
     setOverridden((keys) =>
       restore ? keys.filter((k) => k !== key) : [...new Set([...keys, key])],
@@ -272,16 +291,17 @@ export function MetadataEditor({
       request.current?.abort();
     };
   }, [track.id]);
-  const overrides: Record<string, unknown> = Object.fromEntries(
-    Object.entries(record?.overrides || {}).filter(
-      ([key]) => !fields.includes(key as keyof MetadataFields),
-    ),
-  );
-  for (const key of overridden.filter((k) => fields.includes(k as keyof MetadataFields))) {
+  const overrides: Values = { ...record?.overrides };
+  for (const key of fields) {
+    if (!overridden.includes(key)) {
+      delete overrides[key];
+      continue;
+    }
     const value = values[key];
+    if (Object.hasOwn(overrides, key) && value === display(overrides[key])) continue;
     overrides[key] = listFields.has(key)
-      ? value === display(record?.effective[key as keyof MetadataFields])
-        ? record?.effective[key as keyof MetadataFields]
+      ? value === display(record?.effective[key])
+        ? record?.effective[key]
         : key === 'genres' || key === 'tags'
           ? splitMultiValue(value)
           : value
@@ -292,27 +312,32 @@ export function MetadataEditor({
         ? value.trim()
           ? Number(value)
           : null
-        : value.trim() ||
-          (['album', 'release_date', 'original_date', 'label', 'catalog_number'].includes(key)
-            ? null
-            : '');
+        : value.trim() || (nullableFields.has(key) ? null : '');
   }
   function validate() {
     if (overridden.includes('title') && !values.title.trim()) {
       setError(t('metadataEditor.errorTitleRequired'));
       return;
     }
-    for (const key of ['track_number', 'disc_number', 'track_total', 'disc_total'])
-      if (
-        overridden.includes(key) &&
-        values[key] &&
-        (!Number.isInteger(Number(values[key])) ||
-          Number(values[key]) < 1 ||
-          Number(values[key]) > 99999)
-      ) {
-        setError(t('metadataEditor.errorNumberRange'));
+    // The server counts Unicode code points, unlike HTML maxlength.
+    if (overridden.includes('version') && [...values.version.trim()].length > 80) {
+      setError(t('metadataEditor.errorVersionLength'));
+      return;
+    }
+    for (const key of numberFields.keys()) {
+      // An incomplete number (e.g. "1e") exposes the same empty value as a deliberate clear.
+      const input = document.getElementById(fieldPrefix + key) as HTMLInputElement;
+      if (overridden.includes(key) && !input.validity.valid) {
+        setError(
+          t(
+            key === 'part_number'
+              ? 'metadataEditor.errorPartNumberRange'
+              : 'metadataEditor.errorNumberRange',
+          ),
+        );
         return;
       }
+    }
     setError('');
     leaveForm('preview');
   }
@@ -504,7 +529,7 @@ export function MetadataEditor({
               : !localFields.includes(key) && origin?.startsWith('lastfm:')
                 ? 'Last.fm'
                 : t('metadataEditor.sourceManual');
-          const compact = ['track_number', 'disc_number', 'genres', 'release_date'].includes(key);
+          const compact = compactFields.includes(key);
           const props = {
             id: fieldPrefix + key,
             'aria-description': source,
@@ -571,11 +596,12 @@ export function MetadataEditor({
                   }
                 />
               ) : (
-                <input
+                <Input
                   {...props}
+                  size={compare ? 'md' : 'lg'}
                   type={numberFields.has(key) ? 'number' : 'text'}
-                  min={1}
-                  max={99999}
+                  min={numberFields.has(key) ? 1 : undefined}
+                  max={numberFields.get(key)}
                   maxLength={key === 'label' || key === 'catalog_number' ? 500 : 1000}
                 />
               )}
@@ -833,8 +859,12 @@ export function MetadataEditor({
             <div role="status" className="song-loading">
               {t('metadataEditor.loadingTrackInfo')}
               <div aria-hidden="true" className="song-fields">
-                {primaryFields.map((key, index) => (
-                  <span key={key} className="song-field" data-compact={index >= 4} />
+                {primaryFields.map((key) => (
+                  <span
+                    key={key}
+                    className="song-field"
+                    data-compact={compactFields.includes(key)}
+                  />
                 ))}
               </div>
             </div>
