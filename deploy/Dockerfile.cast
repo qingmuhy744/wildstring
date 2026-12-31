@@ -1,0 +1,7 @@
+# Build context: the verified output directory from cast-bridge/build-musl.sh.
+FROM scratch
+ARG TARGETARCH
+COPY --chmod=0555 wildstring-cast-linux-${TARGETARCH}-musl /wildstring-cast
+USER 65532:65532
+ENTRYPOINT ["/wildstring-cast"]
+CMD ["run", "--config", "/etc/wildstring-cast/config.toml", "--cache-mode", "temp_dir", "--cache-dir", "/tmp/wildstring-cast-cache", "--max-cache-mb", "64"]

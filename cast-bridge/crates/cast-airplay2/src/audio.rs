@@ -1203,7 +1203,8 @@ pub(crate) mod tests {
         let mut wav = build_pcm_wav_bytes(TARGET_SAMPLE_RATE, TARGET_CHANNELS, 1_000);
         let start_frame = TARGET_SAMPLE_RATE as usize / 10;
         let end_frame = 2 * start_frame;
-        for (index, frame) in wav[44..].chunks_exact_mut(4).enumerate() {
+        let (frames, _) = wav[44..].as_chunks_mut::<4>();
+        for (index, frame) in frames.iter_mut().enumerate() {
             let sample = if (start_frame..end_frame).contains(&index) {
                 1000i16
             } else {
