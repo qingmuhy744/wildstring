@@ -242,23 +242,11 @@ class MusicViewModel @Inject constructor(
     }
     private val missingTracksCache = mutableMapOf<String, Page<MissingTrack>>()
     private val podcastPublisherCache = mutableMapOf<String, PodcastPublisherDetail>()
-    private var lastSharingRefreshMs = 0L
-    private var lastSharingOwner: String? = null
-    private var lastPodcastCloudRefreshMs = 0L
-    private var lastPodcastCloudOwner: String? = null
-    private var lastPodcastFavoritesRefreshMs = 0L
-    private var lastPodcastFavoritesOwner: String? = null
 
     private fun clearTransientCaches() {
         albumDetailCache.clear()
         missingTracksCache.clear()
         podcastPublisherCache.clear()
-        lastSharingRefreshMs = 0L
-        lastSharingOwner = null
-        lastPodcastCloudRefreshMs = 0L
-        lastPodcastCloudOwner = null
-        lastPodcastFavoritesRefreshMs = 0L
-        lastPodcastFavoritesOwner = null
         BookCoverAuraCache.clear()
     }
 
@@ -290,7 +278,6 @@ class MusicViewModel @Inject constructor(
         val owner = repository.session.cacheScope() ?: return
         val previous = daily.value.takeIf { it.owner == owner }
         if (previous?.busy == true) return
-        if (!refresh && previous?.batch != null) return
         val loading = (previous ?: DailyState(owner)).copy(busy = true, error = null)
         dailyJob?.cancel()
         dailyState.value = loading
@@ -311,6 +298,13 @@ class MusicViewModel @Inject constructor(
                 publish(daily.value.copy(busy = false))
             }
         }
+    }
+
+    internal fun ensureDaily() {
+        val owner = repository.session.cacheScope() ?: return
+        val previous = daily.value.takeIf { it.owner == owner }
+        if (previous?.batch != null && previous.error == null) return
+        loadDaily(refresh = false)
     }
 
     val podcastBrowser = PodcastBrowser(viewModelScope, repository.session::cacheScope,
@@ -927,13 +921,6 @@ class MusicViewModel @Inject constructor(
         if (state.value.kind == "discover") load()
     }
 
-    fun ensureSharing() {
-        val owner = repository.session.cacheScope() ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (lastSharingOwner == owner && state.value.sharing.data != null && now - lastSharingRefreshMs < 30_000L) return
-        refreshSharing()
-    }
-
     fun refreshSharing() = viewModelScope.launch {
         val owner = repository.session.cacheScope() ?: return@launch
         val next = try {
@@ -944,10 +931,6 @@ class MusicViewModel @Inject constructor(
             SharingState(error = friendlyError(error))
         }
         requireOwner(owner)
-        if (next.data != null) {
-            lastSharingOwner = owner
-            lastSharingRefreshMs = android.os.SystemClock.elapsedRealtime()
-        }
         val previous = state.value.sharing.data?.spaces
         val changed = previous != null && next.data != null && previous != next.data.spaces
         if (changed && previous.filter { it.kind == "book" } != next.data.spaces.filter { it.kind == "book" }) {
@@ -1045,15 +1028,6 @@ class MusicViewModel @Inject constructor(
         }
     }
 
-    fun ensurePodcastCloud() {
-        val owner = repository.session.cacheScope() ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (lastPodcastCloudOwner == owner && podcastCloud.value.syncError == null && now - lastPodcastCloudRefreshMs < 30_000L) return
-        lastPodcastCloudOwner = owner
-        lastPodcastCloudRefreshMs = now
-        refreshPodcastCloud()
-    }
-
     fun refreshPodcastCloud() = podcastQueues.refresh()
     fun refreshPodcastQueuePreferences() = podcastQueues.refreshPreferences()
     fun refreshPodcastAutoPreview() = podcastQueues.refreshAutoPreview()
@@ -1128,15 +1102,6 @@ class MusicViewModel @Inject constructor(
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { notify(friendlyError(e)) }
-    }
-
-    fun ensurePodcastFavoriteIds() {
-        val owner = repository.session.cacheScope() ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (lastPodcastFavoritesOwner == owner && now - lastPodcastFavoritesRefreshMs < 30_000L) return
-        lastPodcastFavoritesOwner = owner
-        lastPodcastFavoritesRefreshMs = now
-        refreshPodcastFavoriteIds()
     }
 
     fun refreshPodcastFavoriteIds() = viewModelScope.launch {

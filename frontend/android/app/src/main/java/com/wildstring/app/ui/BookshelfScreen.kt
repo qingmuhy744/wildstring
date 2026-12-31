@@ -184,9 +184,6 @@ internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt
 internal class ShelfSnapshot(val owner: String?) {
     val books = mutableStateOf<List<BookSummary>?>(null)
     var libraries by mutableStateOf<List<BookLibrary>?>(null)
-    var loaded by mutableStateOf(false)
-    var loadedRevision by mutableIntStateOf(-1)
-    var loadedBookSpaces: List<SharingSpace>? = null
     val coverRevision = mutableIntStateOf(0)
     val bookDetails = mutableStateMapOf<String, BookSummary>()
     val bookAudioChapters = mutableStateMapOf<String, List<BookAudioChapter>>()
@@ -332,7 +329,6 @@ internal fun BookshelfScreen(
 
     LaunchedEffect(owner, selectedId, reload) {
         val bookId = selectedId ?: return@LaunchedEffect
-        if (reload == 0 && shelf.bookDetails.containsKey(bookId)) return@LaunchedEffect
         try {
             val fetched = repository.api().book(bookId)
             shelf.bookDetails[bookId] = fetched
@@ -468,12 +464,6 @@ internal fun BookshelfScreen(
     }
 
     LaunchedEffect(shelf, reload, vmState.shelfRevision, vmState.sharing.data?.spaces) {
-        val currentBookSpaces = vmState.sharing.data?.spaces?.filter { it.kind == "book" }
-        if (reload == 0 && shelf.loaded && shelf.loadedRevision == vmState.shelfRevision &&
-            shelf.loadedBookSpaces == currentBookSpaces && shelf.books.value != null
-        ) {
-            return@LaunchedEffect
-        }
         error = false
         librariesFailed = false
         try {
@@ -490,7 +480,6 @@ internal fun BookshelfScreen(
             if (cause is HttpException && cause.code() in setOf(401, 403)) {
                 shelf.libraries = null
                 books = null
-                shelf.loaded = false
                 error = true
                 return@LaunchedEffect
             }
@@ -506,9 +495,6 @@ internal fun BookshelfScreen(
                 offset += page.size
             }
             books = all
-            shelf.loaded = true
-            shelf.loadedRevision = vmState.shelfRevision
-            shelf.loadedBookSpaces = currentBookSpaces
             all.firstOrNull { it.id == bookPlaybackState.book?.id }?.let { updated ->
                 vm.bookPlayback.refreshBookSummary(updated)
             }
@@ -531,7 +517,6 @@ internal fun BookshelfScreen(
             if (cause.code() in setOf(401, 403, 404)) {
                 books = null
                 shelf.libraries = null
-                shelf.loaded = false
             }
             error = true
         }

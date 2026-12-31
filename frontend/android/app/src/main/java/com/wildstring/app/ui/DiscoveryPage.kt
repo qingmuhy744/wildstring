@@ -85,7 +85,7 @@ internal fun DiscoveryPage(
     LaunchedEffect(cloud.notice) {
         cloud.notice?.let { vm.notify(it); vm.clearPodcastQueueNotice() }
     }
-    LaunchedEffect(owner, music) { if (music) vm.loadDaily() }
+    LaunchedEffect(owner, music) { if (music) vm.ensureDaily() }
     val list = rememberLazyListState()
     LaunchedEffect(tabReselections) {
         tabReselections.collect { if (it == "search") list.requestScrollToItem(0) }

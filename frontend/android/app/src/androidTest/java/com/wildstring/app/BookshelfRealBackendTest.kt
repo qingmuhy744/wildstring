@@ -737,6 +737,22 @@ class BookshelfRealBackendTest {
             compose.onNodeWithText(uiString(R.string.sticky_keywords)).performTextInput("Ink index")
             compose.onAllNodesWithText(uiString(R.string.save)).onLast().performClick()
             shown("sticky-pad")
+            // Wait for StickyRecognition's AlertDialog window to detach and return focus to StickyEditor before Ctrl+S.
+            compose.waitUntil(5_000) {
+                val recognitionClosed = compose.onAllNodesWithText(uiString(R.string.sticky_keywords)).fetchSemanticsNodes().isEmpty()
+                val isPane = compose.onAllNodesWithTag("sticky-pane").fetchSemanticsNodes().isNotEmpty()
+                recognitionClosed && compose.runOnIdle {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        val decor = compose.activity.window.decorView
+                        val dialogs = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                            .filter { it !== decor && it.isAttachedToWindow }
+                        if (isPane) dialogs.isEmpty() && compose.activity.hasWindowFocus()
+                        else dialogs.size == 1 && dialogs.single().hasWindowFocus()
+                    } else {
+                        compose.activity.hasWindowFocus()
+                    }
+                }
+            }
             shortcut(KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON)
             shown("pdf-sticky-marker", 2)
             val pdfPath = "api/v1/books/$id/ebook/pdf/${runBlocking { api.bookManifest(id).sha256 }}"
