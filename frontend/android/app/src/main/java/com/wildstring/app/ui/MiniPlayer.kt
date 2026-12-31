@@ -425,10 +425,11 @@ internal fun BookMiniPlayer(
     val previousChapter = remember(bookState.chapters, bookState.index) {
         bookState.chapters.lastOrNull { it.index < bookState.index && !it.hidden }
     }
-    val selectPrevious = tactile {
+    val selectPrevious = tactile(if (previousChapter == null) TactileKind.Reject else TactileKind.Select) {
         previousChapter?.let { vm.bookPlayback.selectChapter(it.index, bookState.playing) }
     }
-    val selectNext = tactile(vm.bookPlayback::nextChapter)
+    val selectNext = tactile(if (bookState.index < bookState.chapters.lastIndex) TactileKind.Select else TactileKind.Reject,
+        vm.bookPlayback::nextChapter)
     val waiting = bookState.loading || (bookState.casting && castState.waitingForDirectStart)
     val canSeek = bookState.activeChapter != null && !waiting && bookState.canSeek
     val motionAllowed = LocalPlayerTransition.current != null || LocalWaveformMotion.current && playbackMotionAllowed()

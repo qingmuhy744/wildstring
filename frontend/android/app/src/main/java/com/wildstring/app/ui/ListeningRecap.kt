@@ -674,7 +674,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
                     val chapter = line.number("chapter_index").toInt()
                     val start = line.number("start_ms")
                     HorizontalDivider()
-                    TextButton({
+                    TextButton(tactile(if (chapter == state.index) TactileKind.Tap else TactileKind.Select) {
                         val back = state.beforeAlignment ?: BookAudioPosition(state.index, vm.bookPlayback.positionMs.value)
                         vm.bookPlayback.selectChapter(chapter, state.playing, start, back)
                         transcript()

@@ -372,7 +372,7 @@ private fun ColumnScope.BookPlayerTransport(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
-            onClick = tactile { previousChapter?.let { vm.bookPlayback.selectChapter(it.index, bookState.playing) } },
+            onClick = tactile(TactileKind.Select) { previousChapter?.let { vm.bookPlayback.selectChapter(it.index, bookState.playing) } },
             enabled = previousChapter != null && !bookState.loading,
             modifier = Modifier.size(48.dp).testTag("book-audio-prev"),
         ) {
@@ -432,7 +432,7 @@ private fun ColumnScope.BookPlayerTransport(
             enabled = activeChapter != null && !bookState.loading && bookState.canSeek,
         )
         IconButton(
-            onClick = tactile { vm.bookPlayback.nextChapter() },
+            onClick = tactile(TactileKind.Select, vm.bookPlayback::nextChapter),
             modifier = Modifier.size(48.dp).testTag("book-audio-next"),
             enabled = bookState.chapters.isNotEmpty() && bookState.index < bookState.chapters.lastIndex && !bookState.loading,
         ) {
@@ -441,7 +441,9 @@ private fun ColumnScope.BookPlayerTransport(
     }
 
     if (bookState.beforeAlignment != null) {
-        TextButton(onClick = vm.bookPlayback::returnFromAlignment, modifier = Modifier.testTag("book-playback-return")) {
+        val kind = if (bookState.beforeAlignment.chapter == bookState.index) TactileKind.Tap else TactileKind.Select
+        TextButton(onClick = tactile(kind, vm.bookPlayback::returnFromAlignment), modifier = Modifier.testTag("book-playback-return"),
+            enabled = bookState.canSeek && !bookState.loading) {
             Text(stringResource(R.string.books_align_return))
         }
     }
@@ -494,6 +496,7 @@ private fun BookSeekSection(vm: MusicViewModel, bookState: BookPlaybackState) {
         bookState.chapters.audioTimeRemaining(bookState.index)
     }
     val timeline = remember(bookState.chapters) { BookTimeline(bookState.chapters) }
+    val chapterAt = remember(timeline) { { ms: Long -> timeline.locate(ms).first } }
     var whole by rememberSaveable { mutableStateOf(false) }
     val showBook = whole && timeline.available && bookState.activeChapter?.hidden == false
     val duration = if (showBook) timeline.total else durationMs
@@ -503,15 +506,16 @@ private fun BookSeekSection(vm: MusicViewModel, bookState: BookPlaybackState) {
         val maxRange = duration.coerceAtLeast(0L).toFloat()
         PlaybackSlider(
             value = (scrubMs ?: actual.toFloat()).coerceIn(0f, maxRange),
+            segmentAt = if (showBook) chapterAt else null,
             onValueChange = { scrubMs = it },
             onValueChangeFinished = {
                 scrubMs?.let {
-                    feedback(TactileKind.Tap)
-                    if (showBook) {
-                        val (index, position) = timeline.locate(it.toLong())
-                        if (index != bookState.index) vm.bookPlayback.selectChapter(index, bookState.playing, position)
-                        else vm.bookPlayback.seekTo(position)
-                    } else vm.bookPlayback.seekTo(it.toLong())
+                    val (index, position) = if (showBook) timeline.locate(it.toLong()) else bookState.index to it.toLong()
+                    if (index != bookState.index) vm.bookPlayback.selectChapter(index, bookState.playing, position)
+                    else {
+                        feedback(TactileKind.Tap)
+                        vm.bookPlayback.seekTo(position)
+                    }
                 }
                 scrubMs = null
             },

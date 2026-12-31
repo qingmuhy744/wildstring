@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -43,6 +44,7 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
     enabled: Boolean,
     modifier: Modifier = Modifier,
     bufferedValue: Float = valueRange.start,
+    segmentAt: ((Long) -> Int)? = null,
     onValueChange: (Float?) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
@@ -54,6 +56,9 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
     val thumbFill = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (enabled) 1f else 0.6f)
     val thumbStroke = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant
     val currentValue = value.coerceIn(valueRange)
+    val latestValue by rememberUpdatedState(currentValue)
+    val preview by rememberUpdatedState(onValueChange)
+    val finish by rememberUpdatedState(onValueChangeFinished)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
     val fraction = (currentValue - valueRange.start) / span
     val bufferedFraction = ((bufferedValue - valueRange.start) / span).coerceIn(0f, 1f)
@@ -61,9 +66,13 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
     val time = stringResource(R.string.playback_progress_time, formatTime(currentValue.toLong()), formatTime(valueRange.endInclusive.toLong()))
     fun valueAt(x: Float, width: Float): Float =
         valueRange.start + (x / width).coerceIn(0f, 1f) * span
+    fun previewValue(from: Float, target: Float) {
+        if (segmentAt != null && segmentAt(from.toLong()) != segmentAt(target.toLong())) feedback(TactileKind.Select)
+        preview(target)
+    }
     fun commitValue(target: Float) {
-        onValueChange(target)
-        onValueChangeFinished()
+        previewValue(latestValue, target)
+        finish()
     }
     var focused by remember { mutableStateOf(false) }
     val gestureModifier = if (!enabled) Modifier
@@ -79,25 +88,32 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
             if (event.action == KeyEvent.ACTION_DOWN) {
                 val target = (currentValue + step).coerceIn(valueRange)
                 if (target != currentValue) commitValue(target)
+                else if (event.repeatCount == 0) feedback(TactileKind.Reject)
             }
             true
         }
         .onFocusChanged { focused = it.isFocused }
         .focusable()
-        .pointerInput(valueRange, span) {
+        .pointerInput(valueRange, segmentAt, feedback) {
             detectTapGestures { offset -> commitValue(valueAt(offset.x, size.width.toFloat())) }
         }
-        .pointerInput(valueRange, span, feedback) {
-            // Use the same number of detents for a song and a long audiobook.
+        .pointerInput(valueRange, segmentAt, feedback) {
+            // Whole books use real chapter boundaries in place of the evenly spaced detents.
             fun detent(x: Float) = ((x / size.width).coerceIn(0f, 1f) * 20).toInt()
+            var previous = 0f
             detectHorizontalDragGestures(
-                onDragStart = { offset -> onValueChange(valueAt(offset.x, size.width.toFloat())) },
-                onDragCancel = { onValueChange(null) },
-                onDragEnd = { onValueChangeFinished() },
+                onDragStart = { offset ->
+                    previous = valueAt(offset.x, size.width.toFloat())
+                    previewValue(latestValue, previous)
+                },
+                onDragCancel = { preview(null) },
+                onDragEnd = { finish() },
             ) { change, _ ->
                 change.consume()
-                if (detent(change.previousPosition.x) != detent(change.position.x)) feedback(TactileKind.ScrollTick)
-                onValueChange(valueAt(change.position.x, size.width.toFloat()))
+                if (segmentAt == null && detent(change.previousPosition.x) != detent(change.position.x)) feedback(TactileKind.ScrollTick)
+                val target = valueAt(change.position.x, size.width.toFloat())
+                previewValue(previous, target)
+                previous = target
             }
         }
     Box(modifier.height(WildStringSizes.touchTarget).fillMaxWidth().semantics {

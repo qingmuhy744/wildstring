@@ -81,9 +81,11 @@ internal fun ColumnScope.PdfWritingWindow(
         catch (_: Exception) { null }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    val feedback = LocalTactileFeedback.current
     Box(Modifier.weight(.68f).fillMaxWidth().clipToBounds()) {
         AndroidView(
-            factory = { PdfPageView(it, bitmap, pens, { region = it }, {}, {}, {}, ink, false, magnified = true) },
+            factory = { PdfPageView(it, bitmap, pens, { region = it }, {}, {}, {}, ink, false,
+                magnified = true, feedback = feedback) },
             modifier = Modifier.fillMaxSize().testTag("pdf-writing").onSizeChanged {
                 if (it.width > 0 && it.height > 0) lens.viewport = it.height.toFloat() / it.width
             },
