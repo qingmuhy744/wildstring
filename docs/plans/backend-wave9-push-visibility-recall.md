@@ -16,6 +16,8 @@
 
 - 联调补充：Zhi 口令去首尾空白、group_ 走 topic，Worker 可选等待新查询。增加 plugin_test、provider 集成与歌词扫描用例，守住旧同版本冲突和乐观锁，允许确认重编号替换，检查 429 冷却、重扫、同发行版应用和歌手评分。
 
+- WASM 宿主复用编译产物与按代理隔离的连接池。核对 plugin_test 的默认节奏断言，补交互 350ms、后台最小 1s 和自定义间隔、代理隔离、热编译基准。合成 4.2 MiB 来宾仅用 CompilationCache 时仍会重复解码和校验，须一并测量复用已编译模块的路径。
+
 ## 验收（按 AGENTS.md §3 定级）
 按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
 

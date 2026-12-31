@@ -586,7 +586,7 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 	keyword := strings.TrimSpace(title + " " + artist)
 	interval := 5 * time.Second
 	if interactive {
-		interval = 800 * time.Millisecond
+		interval = pluginWasmDefaultPace
 	}
 	ctx = pluginLookupContext(ctx, "", interval, interactive)
 	search, err := s.callPlugin(ctx, p, "search", keyword)

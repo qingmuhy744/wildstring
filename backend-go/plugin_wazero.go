@@ -31,7 +31,7 @@ const (
 	pluginWasmMaxRedirects    = 3
 	pluginWasmFetchTimeout    = 15 * time.Second
 	pluginWasmInvokeTimeout   = 50 * time.Second
-	pluginWasmDefaultPace     = 800 * time.Millisecond
+	pluginWasmDefaultPace     = 350 * time.Millisecond
 
 	pluginFetchOK             int32 = 0
 	pluginFetchInvalidRequest int32 = -1
@@ -56,6 +56,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 type wasmHostOptions struct {
+	pluginID   string
 	allowHosts []string
 	proxyMode  string
 	proxyURL   string
@@ -137,6 +138,31 @@ func hostAllowed(u *url.URL, allowHosts []string) bool {
 	return slices.Contains(allowHosts, hostname)
 }
 
+var wasmTransports sync.Map // [proxy mode, proxy URL] -> *http.Transport
+var wasmBaseTransport = sync.OnceValue(func() *http.Transport {
+	return podcastHTTP().Transport.(*http.Transport)
+})
+
+func wasmTransport(mode, raw string) *http.Transport {
+	key := [2]string{mode, raw}
+	if existing, ok := wasmTransports.Load(key); ok {
+		return existing.(*http.Transport)
+	}
+	tr := wasmBaseTransport().Clone()
+	tr.ResponseHeaderTimeout = pluginWasmFetchTimeout
+	switch mode {
+	case "environment":
+		tr.Proxy = http.ProxyFromEnvironment
+	case "custom":
+		if proxy, err := parseProviderProxy(raw); err == nil && proxy != nil {
+			tr.Proxy = http.ProxyURL(proxy)
+			tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+		}
+	}
+	actual, _ := wasmTransports.LoadOrStore(key, tr)
+	return actual.(*http.Transport)
+}
+
 func newWasmHTTPClient(opts wasmHostOptions) *http.Client {
 	timeout := pluginWasmFetchTimeout
 	if opts.testFetchTimeout > 0 {
@@ -161,20 +187,7 @@ func newWasmHTTPClient(opts wasmHostOptions) *http.Client {
 			return dialer.DialContext(ctx, network, target)
 		}
 	} else {
-		client := podcastHTTP()
-		transport = client.Transport.(*http.Transport)
-		transport.ResponseHeaderTimeout = timeout
-		switch opts.proxyMode {
-		case "environment":
-			transport.Proxy = http.ProxyFromEnvironment
-		case "custom":
-			if parsed, err := parseProviderProxy(opts.proxyURL); err == nil && parsed != nil {
-				transport.Proxy = http.ProxyURL(parsed)
-				transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
-			}
-		default:
-			transport.Proxy = nil
-		}
+		transport = wasmTransport(opts.proxyMode, opts.proxyURL)
 	}
 	return &http.Client{
 		Transport: transport,
@@ -249,10 +262,6 @@ func (h *wasmFetchHost) waitPace(ctx context.Context) int32 {
 		if err := h.opts.paceFn(ctx); err != nil {
 			if ctx.Err() != nil {
 				return pluginFetchNetworkError
-			}
-			var apiErr apiError
-			if errors.As(err, &apiErr) && (apiErr.code == "source_plugin_rate_limited" || apiErr.code == "lyric_scan_paused") {
-				return pluginFetchRateLimited
 			}
 			return pluginFetchRateLimited
 		}
@@ -419,6 +428,45 @@ func validateWsAllocExport(compiled wazero.CompiledModule) bool {
 		len(results) == 1 && results[0] == api.ValueTypeI32
 }
 
+var wasmCompilation = wazero.NewCompilationCache()
+var wasmRuntimeConfig = wazero.NewRuntimeConfig().
+	WithCompilationCache(wasmCompilation).
+	WithMemoryLimitPages(pluginWasmMaxMemoryPages).
+	WithCloseOnContextDone(true)
+
+// CompileModule decodes and validates the binary even on a compilation cache
+// hit. Reuse only immutable guest code, never the runtime or its host bindings.
+var wasmModules sync.Map // plugin ID -> *wasmGuest
+
+type wasmGuest struct {
+	sync.Mutex
+	binary []byte
+	module wazero.CompiledModule
+}
+
+func compileWasmGuest(ctx context.Context, rt wazero.Runtime, id string, binary []byte) (wazero.CompiledModule, error) {
+	value, _ := wasmModules.LoadOrStore(id, &wasmGuest{})
+	guest := value.(*wasmGuest)
+	guest.Lock()
+	defer guest.Unlock()
+	if guest.module != nil && bytes.Equal(guest.binary, binary) {
+		return guest.module, nil
+	}
+	compiled, err := rt.CompileModule(ctx, binary)
+	if err != nil || !validateWsAllocExport(compiled) {
+		return nil, failure(422, "source_plugin_invalid_wasm")
+	}
+	guest.binary, guest.module = binary, compiled
+	return compiled, nil
+}
+
+func closeWasmResources() {
+	wasmTransports.Range(func(_, value any) bool { value.(*http.Transport).CloseIdleConnections(); return true })
+	wasmTransports.Clear()
+	wasmModules.Clear()
+	_ = wasmCompilation.Close(context.Background())
+}
+
 // callWasmPlugin executes a v3 WASM plugin module using wazero with JSON-over-stdin/stdout
 // and the wildstring.http_fetch host import defined by contracts/plugin-abi-v3.md.
 func callWasmPlugin(ctx context.Context, wasmBytes []byte, payload []byte, opts wasmHostOptions, timeout time.Duration) (json.RawMessage, error) {
@@ -440,10 +488,7 @@ func callWasmPlugin(ctx context.Context, wasmBytes []byte, payload []byte, opts 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cfg := wazero.NewRuntimeConfig().
-		WithMemoryLimitPages(pluginWasmMaxMemoryPages).
-		WithCloseOnContextDone(true)
-	rt := wazero.NewRuntimeWithConfig(runCtx, cfg)
+	rt := wazero.NewRuntimeWithConfig(runCtx, wasmRuntimeConfig)
 	defer rt.Close(context.Background())
 
 	if _, err := wasi_snapshot_preview1.Instantiate(runCtx, rt); err != nil {
@@ -466,12 +511,9 @@ func callWasmPlugin(ctx context.Context, wasmBytes []byte, payload []byte, opts 
 		return nil, failure(502, "source_plugin_worker_failed")
 	}
 
-	compiled, err := rt.CompileModule(runCtx, wasmBytes)
+	compiled, err := compileWasmGuest(runCtx, rt, opts.pluginID, wasmBytes)
 	if err != nil {
-		return nil, failure(422, "source_plugin_invalid_wasm")
-	}
-	if !validateWsAllocExport(compiled) {
-		return nil, failure(422, "source_plugin_invalid_wasm")
+		return nil, err
 	}
 
 	stdout := &limitedBuffer{limit: pluginWasmMaxOutputBytes}

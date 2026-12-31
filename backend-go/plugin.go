@@ -576,7 +576,7 @@ func (s *server) invokePlugin(ctx context.Context, p pluginConfig, method string
 	stateDir := filepath.Join(s.media.Name(), state)
 	options, ok := ctx.Value(pluginRateKey{}).(pluginRateOptions)
 	if !ok {
-		options = pluginRateOptions{interactive: true, interval: 800 * time.Millisecond}
+		options = pluginRateOptions{interactive: true, interval: pluginWasmDefaultPace}
 	}
 	timeout := max(50*time.Second, 30*time.Second+options.interval*6)
 	settings, credentials, _, err := s.loadProviders(ctx, s.db, false)
@@ -607,6 +607,7 @@ func (s *server) invokePlugin(ctx context.Context, p pluginConfig, method string
 			interval = pluginWasmDefaultPace
 		}
 		hostOpts := wasmHostOptions{
+			pluginID:   p.Manifest.ID,
 			allowHosts: p.Manifest.Network.AllowHosts,
 			proxyMode:  settings.ProxyMode,
 			proxyURL:   credentials.ProxyURL,
