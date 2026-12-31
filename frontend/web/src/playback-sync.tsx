@@ -10,7 +10,7 @@ import { Icon } from './icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, eventId, streamUrl, time, type Track } from './api';
-import { musicWindow, type PlaybackMode } from './playback-state';
+import { musicWindow, sameQueueOrder, type PlaybackMode } from './playback-state';
 import type { Player } from './player';
 import i18n from './i18n';
 
@@ -212,6 +212,10 @@ export function PlaybackSync({
   const prevVersionRef = useRef<string | null>(null);
   const accept = useRef<(saved: SharedPlayback) => Promise<void>>(async () => {});
   const dismiss = useRef<(version: number) => void>(() => {});
+  const syncQueue = useRef(() => {});
+  useEffect(() => {
+    syncQueue.current();
+  }, [player.queueEntries]);
 
   const triggerAutoDismiss = (version: number) => {
     if (isClosing) return;
@@ -386,6 +390,7 @@ export function PlaybackSync({
         if (!controller.signal.aborted) setBusy(false);
       }
     };
+    let sentEntries: Player['queueEntries'] = [];
     const publish = (claim = false) => {
       serial = serial.then(async () => {
         if (!armed || controller.signal.aborted || playbackSyncMode(userId) === 'off' || applying)
@@ -409,6 +414,7 @@ export function PlaybackSync({
             current.queue.some((track) => episodeId(track.id))
           )
             return;
+          sentEntries = current.queueEntries;
           const result = await api<SharedPlayback>('/playback/state', {
             method: 'PUT',
             signal: controller.signal,
@@ -445,6 +451,17 @@ export function PlaybackSync({
           writing = false;
         }
       });
+    };
+    // Completing or editing a paused queue emits no media event. Reuse the
+    // armed session and its version only while the same entry is still live.
+    syncQueue.current = () => {
+      const { queueEntries, index } = latest.current;
+      if (
+        armed &&
+        sentEntries.some((entry) => entry.id === queueEntries[index]?.id) &&
+        !sameQueueOrder(sentEntries, queueEntries)
+      )
+        publish();
     };
     let refreshPending = false;
     const onPlaybackChanged = (event: Event) => {

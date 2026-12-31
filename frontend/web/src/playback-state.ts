@@ -57,6 +57,10 @@ export const MUSIC_QUEUE_LIMIT = 100;
 export const COLLECTION_LIMIT = 5000;
 export type HeartBatch = { library: string; recommended: boolean };
 
+export function sameQueueOrder(previous: { id: number }[], next: { id: number }[]) {
+  return previous.length === next.length && previous.every((entry, i) => entry.id === next[i].id);
+}
+
 export function musicWindow(total: number, selected: number) {
   const offset = total > MUSIC_QUEUE_LIMIT ? selected : 0;
   return { offset, count: Math.min(total - offset, MUSIC_QUEUE_LIMIT), index: selected - offset };

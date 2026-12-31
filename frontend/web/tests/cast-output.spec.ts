@@ -1134,6 +1134,81 @@ async function openCastFixture(page: Page) {
   };
 }
 
+for (const endedFirst of [true, false]) {
+  test(`投放已起播的页末曲，音箱在补齐${endedFirst ? '前' : '后'}播完都接下一首`, async ({
+    page,
+  }) => {
+    const { trigger, speaker, state } = await openCastFixture(page);
+    const commands: CastCommandPayload[] = [];
+    await page.route('**/api/v1/cast/commands', (route) => {
+      commands.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, command_id: commands.length } });
+    });
+    await login(page);
+    const { items } = await (await page.request.get('/api/v1/tracks')).json();
+    const tracks = Array.from({ length: 149 }, (_, i) =>
+      i === 49 || i === 50 ? items[i - 49] : { ...items[0], id: `other-${i}`, title: `合成 ${i}` },
+    );
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/v1/tracks?*', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const offset = Number(query.get('offset'));
+      const limit = Number(query.get('limit'));
+      if (limit === 100) await blocked;
+      await route.fulfill({
+        json: { items: tracks.slice(offset, offset + limit), offset, limit, total: tracks.length },
+      });
+    });
+    const end = () =>
+      sendCastState(page, {
+        ...state,
+        state: 'stopped',
+        stop_reason: 'ended',
+        track_id: items[0].id,
+      });
+    try {
+      await page.getByRole('button', { name: '刷新曲库' }).click();
+      await page.locator('.track-row .track-title').nth(49).dispatchEvent('click');
+      await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+      await trigger.click();
+      await speaker.click();
+      await page.keyboard.press('Escape');
+      await expect
+        .poll(() => commands[0])
+        .toMatchObject({
+          action: 'play_queue',
+          track_ids: [items[0].id],
+        });
+      await sendCastState(page, { ...state, state: 'playing', track_id: items[0].id });
+      if (endedFirst) {
+        await end();
+        await expect(page.locator('.player .play-button')).toHaveAttribute('aria-pressed', 'false');
+        expect(commands).toHaveLength(1);
+      }
+    } finally {
+      release();
+    }
+    if (!endedFirst) {
+      await expect(page.locator('.player').getByRole('button', { name: '播放队列' })).toContainText(
+        '100',
+      );
+      expect(commands).toHaveLength(1);
+      await end();
+    }
+    await expect
+      .poll(() => commands[1])
+      .toMatchObject({
+        action: 'play_queue',
+        start_index: 1,
+        track_ids: tracks.slice(49).map((track) => track.id),
+      });
+    expect((await audio(page)).paused).toBe(true);
+  });
+}
+
 test('把音乐切到音箱不会发布本机暂停接续，切回后主动暂停仍可接续', async ({ page }) => {
   const { trigger, speaker, local, compact } = await openCastFixture(page);
   const writes: string[] = [];
@@ -1675,8 +1750,17 @@ for (const edit of ['play-next', 'append'] as const) {
     for (const [index, title] of expected.entries()) {
       await expect(rows.nth(index)).toContainText(title);
     }
-    await expect(rows.nth(edit === 'play-next' ? 3 : 1)).toHaveAttribute('aria-current', 'true');
+    const selected = rows.nth(edit === 'play-next' ? 3 : 1);
+    await expect(selected).toHaveAttribute('aria-current', 'true');
     await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6);
+    if (edit === 'play-next') {
+      // The active song also appears twice earlier in this queue.
+      await page.reload();
+      await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+      await expect(selected).toHaveAttribute('aria-current', 'true');
+      await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6);
+      expect((await audio(page)).paused).toBe(true);
+    }
   });
 }
 

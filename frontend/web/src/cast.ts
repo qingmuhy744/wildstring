@@ -181,7 +181,13 @@ async function getCastTrack(trackId: string, signal?: AbortSignal): Promise<Trac
 }
 
 const CAST_QUEUE_LIMIT = 500;
-type QueueCursor = { tracks: Track[]; index: number; entryIds?: number[]; windowStart?: number };
+type QueueCursor = {
+  tracks: Track[];
+  index: number;
+  entryIds?: number[];
+  windowStart?: number;
+  partial?: boolean;
+};
 type Handoff = QueueCursor & { positionMs: number };
 type UncommittedCastPlayback = {
   targetId: string;
@@ -673,6 +679,7 @@ export function useCast(userId: string, player: Player) {
       ) {
         const live = getLiveQueue();
         if (live && live.tracks[live.index]?.id === activeState.track_id) {
+          const sent = queueRef.current;
           const nextIndex = live.index + 1;
           const nextTrack = live.tracks[nextIndex];
           if (nextTrack?.podcast_id) {
@@ -681,6 +688,15 @@ export function useCast(userId: string, player: Player) {
               ? live.tracks.map((track, idx) => ({ id: live.entryIds![idx], track }))
               : undefined;
             void playerRef.current.advanceCastMixedEpisode(live.tracks, nextIndex, entries);
+          } else if (
+            sent?.partial &&
+            sent.index === sent.tracks.length - 1 &&
+            sent.entryIds?.[sent.index] === live.entryIds?.[live.index]
+          ) {
+            // The bridge only received the loaded prefix. Do not restart the
+            // speaker when the rest arrives. Continue on its confirmed EOF.
+            musicEndHandled.current = true;
+            void stepRemote(1, true);
           }
         }
       }
@@ -854,7 +870,7 @@ export function useCast(userId: string, player: Player) {
         (isCurrent ? isCurrent() : true) &&
         (musicIntent === null || playerRef.current.isPodcastIntentCurrent(musicIntent));
       if (!isPhase1Valid()) return false;
-      let activeQueue = queue;
+      let activeQueue = playerRef.current.fillingQueue ? { ...queue, partial: true } : queue;
       if (reconcileAutoAdvance) {
         const live = reconcileAutoAdvance();
         if (!live.valid) return await live.retry();
@@ -1768,13 +1784,22 @@ export function useCast(userId: string, player: Player) {
   );
 
   const stepRemote = useCallback(
-    async (delta: -1 | 1) => {
-      if (!activeDevice) return;
+    async (delta: -1 | 1, automatic = false): Promise<void> => {
+      if (!activeDevice || (automatic && playerRef.current.stopAfterCurrent())) return;
       const sent = queueRef.current;
       const live = getLiveQueue();
       if (live) {
         const curTrack = live.tracks[live.index];
-        const targetIndex = live.index + delta;
+        const targetIndex = live.tracks.some((track) => track.podcast_id)
+          ? live.index + delta
+          : playerRef.current.musicStep(
+              live.tracks,
+              live.index,
+              delta,
+              automatic,
+              () => void stepRemote(delta, automatic),
+            );
+        if (targetIndex === undefined) return;
         const targetTrack = live.tracks[targetIndex];
         if (targetTrack?.podcast_id) {
           await playQueueOnDevice(
@@ -1803,6 +1828,7 @@ export function useCast(userId: string, player: Player) {
         const canUseBareStep =
           !!sent &&
           sent.index === live.index &&
+          sentTargetIndex === targetIndex &&
           sent.tracks.length === live.tracks.length &&
           live.tracks.every((item, idx) => sent.tracks[idx]?.id === item.id) &&
           inWindow &&
