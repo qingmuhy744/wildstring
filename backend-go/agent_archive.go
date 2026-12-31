@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/http"
 	"slices"
 	"strings"
@@ -67,10 +66,14 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 			kinds[kind] = kind != "note" || notesAllowed
 		}
 	}
+	bookVector, podcastVector, err := s.archiveVectors(r.Context(), u, q, kinds)
+	if err != nil {
+		return result, err
+	}
 	// Keep one extra candidate per kind to report truncation without a count scan.
 	groups := map[string][]map[string]any{}
 	if kinds["ebook"] || kinds["audiobook"] || kinds["note"] {
-		hits, err := s.agentArchiveBooks(r, u, q, kinds, limit+1)
+		hits, err := s.agentArchiveBooks(r, u, q, kinds, limit+1, bookVector)
 		if err != nil {
 			return result, err
 		}
@@ -80,26 +83,12 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 		}
 	}
 	if kinds["podcast"] {
-		rows, err := s.db.Query(r.Context(), archivePodcasts, u.ID, q, limit+1)
+		hits, err := s.podcastContentMatches(r.Context(), u.ID, q, podcastVector, limit+1)
 		if err != nil {
 			return result, err
 		}
-		groups["podcast"], err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
-			var hit map[string]any
-			var seg object
-			var aliases map[string]string
-			if err := row.Scan(&hit, &seg, &aliases); err != nil {
-				return nil, err
-			}
-			if seg == nil {
-				hit["snippet"] = html.UnescapeString(hit["snippet"].(string))
-			} else if speaker := reviewedSpeaker(seg, aliases); speaker != "" {
-				hit["speaker"] = trimText(speaker, 80)
-			}
-			return hit, nil
-		})
-		if err != nil {
-			return result, err
+		for _, hit := range hits {
+			groups["podcast"] = append(groups["podcast"], hit)
 		}
 	}
 	if kinds["lyrics"] {
@@ -133,24 +122,6 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 		}
 	}
 }
-
-// One match per episode, preferring the first precise timestamp over show notes.
-const archivePodcasts = `
- SELECT jsonb_strip_nulls(jsonb_build_object('kind','podcast','podcast_id',p.id,'podcast_title',left(p.title,200),
-   'episode_id',e.id,'episode_title',left(coalesce(e.metadata->>'title',''),200),'start_sec',seg->'start',
-   'snippet',substr(body,greatest(1,strpos(lower(body),lower($2))-20),240))),seg,t.speaker_map_json
- FROM podcast_displayed_access a JOIN podcast_shows p ON p.id=a.show_id JOIN podcast_episodes e ON e.show_id=p.id
- LEFT JOIN podcast_episode_transcripts t ON t.episode_id=e.id AND t.status='ready'
- LEFT JOIN LATERAL (
-   SELECT seg FROM jsonb_array_elements(coalesce(nullif(nullif(t.polished_segments_json,'null'),'[]'),t.raw_segments_json)) seg
-   WHERE strpos(lower(seg->>'text'),lower($2))>0 LIMIT 1
- ) matched ON true
- CROSS JOIN LATERAL (SELECT regexp_replace(e.metadata->>'description','<[^>]+>','','g') AS notes) plain
- CROSS JOIN LATERAL (SELECT coalesce(seg->>'text',
-   CASE WHEN strpos(lower(notes),lower($2))>0 THEN notes
-        WHEN strpos(lower(e.metadata->>'title'),lower($2))>0 THEN e.metadata->>'title' END) AS body) excerpt
- WHERE a.user_id=$1 AND body IS NOT NULL
- ORDER BY e.published_at DESC,e.id LIMIT $3`
 
 const archiveLyrics = `
  WITH visible AS (` + displayedTracks + `)

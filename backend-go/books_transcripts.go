@@ -137,6 +137,9 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	if queued > 0 {
+		s.workerQueue.notify()
+	}
 	writeJSON(w, http.StatusOK, object{
 		"queued":  queued,
 		"skipped": len(unique) - queued,

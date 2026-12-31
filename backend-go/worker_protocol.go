@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -122,12 +123,16 @@ func (node workerIdentity) heartbeat(ctx context.Context, tx pgx.Tx, caps *worke
 		key, _ := json.Marshal([]any{sample.GPU.Name, *sample.GPU.Total})
 		hardware = nullIfEmpty(string(key))
 	}
-	_, err := tx.Exec(ctx, `UPDATE transcription_workers SET last_seen_at=now(),protocol_version=$2,capabilities_json=coalesce($3,capabilities_json),
+	tag, err := tx.Exec(ctx, `UPDATE transcription_workers SET last_seen_at=now(),protocol_version=$2,capabilities_json=coalesce($3,capabilities_json),
  telemetry=coalesce($4,telemetry),sampled_at=CASE WHEN $4::jsonb IS NULL THEN sampled_at ELSE now() END,
  hardware_key=coalesce($5,hardware_key),
  hardware_since=CASE WHEN $5::text IS NOT NULL AND hardware_key IS NOT NULL AND (
     hardware_key::jsonb->>0 <> $5::jsonb->>0 OR round((hardware_key::jsonb->>1)::numeric/1024)<>round(($5::jsonb->>1)::numeric/1024))
-    THEN now() ELSE coalesce(hardware_since,created_at) END WHERE id=$1`, node.ID, computeProtocolVersion, caps, sample, hardware)
+    THEN now() ELSE coalesce(hardware_since,created_at) END WHERE id=$1 AND revoked_at IS NULL
+ AND EXISTS (SELECT FROM users u WHERE u.id=owner_user_id AND u.enabled AND u.profile='owner' AND u.password_hash IS NOT NULL)`, node.ID, computeProtocolVersion, caps, sample, hardware)
+	if err == nil && tag.RowsAffected() == 0 {
+		return failure(401, "invalid_worker_token")
+	}
 	return err
 }
 
@@ -183,9 +188,11 @@ func (s *server) nextWorkerJob(ctx context.Context, tx pgx.Tx, node string, c wo
  AND (NOT $3 OR j.mode='after_chunk') AND ($4 OR j.mode!='after_chunk')
  AND (j.mode!='dedicated' OR j.target_worker=$5)
  AND (j.track_id IS NULL OR EXISTS (SELECT 1 FROM worker_libraries g WHERE g.library_id=t.library_id AND g.worker_id=$5))
- AND ((j.book_id IS NULL AND j.job_type!='text_embed') OR EXISTS (
- SELECT FROM worker_book_libraries g WHERE g.worker_id=$5 AND g.library_id=
- CASE WHEN j.job_type='text_embed' THEN j.extra_options_json->>'library_id' ELSE bk.library_id END))
+ AND CASE WHEN j.job_type='text_embed' AND j.extra_options_json->>'kind'='podcast' THEN EXISTS (
+   SELECT FROM podcast_embedding_access a WHERE a.worker_id=$5 AND a.library_id=j.extra_options_json->>'library_id')
+ ELSE (j.book_id IS NULL AND j.job_type!='text_embed') OR EXISTS (
+   SELECT FROM worker_book_libraries g WHERE g.worker_id=$5 AND g.library_id=
+   CASE WHEN j.job_type='text_embed' THEN j.extra_options_json->>'library_id' ELSE bk.library_id END) END
  ORDER BY CASE WHEN j.job_type!='text_embed' THEN 1 WHEN j.extra_options_json->>'purpose'='query' THEN 0 ELSE 2 END,
  j.batch_id IS NOT NULL,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, c.Types, c.Prefetch, c.Priority, c.Switch, node).Scan(&job)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -225,19 +232,49 @@ const reclaimLeases = `UPDATE compute_jobs SET
  worker_id=NULL,worker_name=NULL,lease_expires_at=NULL,prefetched=false,switch_chunk=NULL,progress_chunk=0,total_chunks=0,version=version+1,updated_at=now()
  WHERE status='running' AND lease_expires_at<now()`
 
+// Subscribe before checking the queue, then release the transaction while
+// waiting. Every idle worker rechecks its own capabilities and permissions.
+type workerQueueSignal struct {
+	mu      sync.Mutex
+	changed chan struct{}
+}
+
+func (q *workerQueueSignal) subscribe() <-chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.changed == nil {
+		q.changed = make(chan struct{})
+	}
+	return q.changed
+}
+
+func (q *workerQueueSignal) notify() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.changed != nil {
+		close(q.changed)
+		q.changed = nil
+	}
+}
+
 func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, node workerIdentity) error {
 	var body struct {
 		Version      int                `json:"protocol_version"`
 		Name         string             `json:"worker_name"`
+		WaitSec      *int               `json:"wait_sec"`
 		Capabilities workerCapabilities `json:"capabilities"`
 		Telemetry    *workerSample      `json:"telemetry"`
 	}
 	body.Version = computeProtocolVersion
+	body.WaitSec = new(int)
 	if err := decodeWorker(w, r, &body); err != nil {
 		return err
 	}
 	if body.Version != computeProtocolVersion {
 		return failure(426, "unsupported_worker_protocol_version")
+	}
+	if body.WaitSec == nil || *body.WaitSec < 0 || *body.WaitSec > 25 {
+		return failure(422, "invalid_wait_sec")
 	}
 	c := body.Capabilities
 	raw, _ := json.Marshal(c)
@@ -262,46 +299,66 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 			return failure(409, "worker_capability_required")
 		}
 	}
-	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
+	if name := strings.TrimSpace(body.Name); name != "" {
+		node.Name = trimText(name, 80)
 	}
-	defer tx.Rollback(ctx)
 	var stored *workerCapabilities
 	if temporary {
 		c.Switch = node.Caps.Switch
 	} else {
 		stored = &c
 	}
-	if err = node.heartbeat(ctx, tx, stored, body.Telemetry); err != nil {
-		return err
+	ctx := r.Context()
+	deadline := time.Now().Add(time.Duration(*body.WaitSec) * time.Second)
+	for {
+		var changed <-chan struct{}
+		if *body.WaitSec > 0 {
+			changed = s.workerQueue.subscribe()
+		}
+		claimed, err := s.claimReadyJob(ctx, w, node, c, stored, body.Telemetry)
+		if err != nil || claimed {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			w.WriteHeader(204)
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Until(deadline)):
+		case <-changed:
+		}
+	}
+}
+
+func (s *server) claimReadyJob(ctx context.Context, w http.ResponseWriter, node workerIdentity, c workerCapabilities, stored *workerCapabilities, sample *workerSample) (bool, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if err = node.heartbeat(ctx, tx, stored, sample); err != nil {
+		return false, err
 	}
 	if _, err = tx.Exec(ctx, reclaimLeases, maxTranscriptionAttempts); err != nil {
-		return err
+		return false, err
 	}
 	job, err := s.nextWorkerJob(ctx, tx, node.ID, c)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if job.ID == "" && slices.Contains(c.Types, "text_embed") {
 		if err = s.queueEmbeddingDocuments(ctx, tx, node.ID); err != nil {
-			return err
+			return false, err
 		}
 		job, err = s.nextWorkerJob(ctx, tx, node.ID, c)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	if job.ID == "" {
-		if err = tx.Commit(ctx); err != nil {
-			return err
-		}
-		w.WriteHeader(204)
-		return nil
-	}
-	if name := strings.TrimSpace(body.Name); name != "" {
-		node.Name = string([]rune(name)[:min(len([]rune(name)), 80)])
+		return false, tx.Commit(ctx)
 	}
 	_, err = tx.Exec(ctx, `UPDATE compute_jobs SET status='running',stage=CASE WHEN job_type='text_embed' THEN 'embedding' ELSE 'downloading' END,worker_id=$2,worker_name=$3,lease_expires_at=now()+$4::interval,
  switch_chunk=CASE WHEN $5 THEN (SELECT progress_chunk FROM compute_jobs WHERE worker_id=$2 AND status='running' AND stage='transcribing'
@@ -310,16 +367,16 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
  started_at=coalesce(started_at,now()),attempt_count=attempt_count+1,version=version+1,updated_at=now(),
  fail_idempotency_key=NULL,retry_at=NULL,error_code=NULL,error_detail=NULL WHERE id=$1`, job.ID, node.ID, node.Name, defaultTranscriptionLease, c.Priority, c.Prefetch)
 	if err != nil {
-		return err
+		return false, err
 	}
 	result := object{"job_id": job.ID, "job_type": job.Kind, "lease_sec": int(defaultTranscriptionLease.Seconds())}
 	if job.Kind == "text_embed" {
 		if err = tx.Commit(ctx); err != nil {
-			return err
+			return false, err
 		}
 		result["items"] = job.items
 		writeJSON(w, 200, result)
-		return nil
+		return true, nil
 	}
 	url := "/api/v1/podcasts/transcription-jobs/" + job.ID + "/audio"
 	result["nas_audio_url"], result["audio_fetch_mode"] = url, "nas_only"
@@ -328,7 +385,7 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 	case job.Book != "":
 		var snap chapterSnapshot
 		if err = json.Unmarshal(job.Options, &snap); err != nil {
-			return err
+			return false, err
 		}
 		result["book_id"], result["chapter_index"], result["extract_voiceprints"] = job.Book, job.Chapter, false
 		result["extra_options"] = object{"content_mode": snap.Mode}
@@ -336,14 +393,14 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 	case job.Track != "":
 		var payload object
 		if err = json.Unmarshal(job.Options, &payload); err != nil {
-			return err
+			return false, err
 		}
 		for _, key := range []string{"track_title", "track_artists", "lyrics_mode", "lyrics_text", "lyrics_line_ids", "lyrics_lead_ms"} {
 			result[key] = payload[key]
 		}
 		var snap alignmentPayload
 		if err = json.Unmarshal(job.Options, &snap); err != nil {
-			return err
+			return false, err
 		}
 		result["track_id"], result["audio_duration_sec"] = job.Track, float64(snap.Snapshot.Duration)/1000
 	default:
@@ -351,7 +408,7 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 		var duration *float64
 		err = tx.QueryRow(ctx, `SELECT nullif(upstream_audio,''),(metadata->>'duration_seconds')::float8,relative_path FROM podcast_episodes WHERE id=$1`, job.Episode).Scan(&upstream, &duration, &local)
 		if err != nil {
-			return err
+			return false, err
 		}
 		compact := "1"
 		if c.Compact != nil && !*c.Compact {
@@ -364,13 +421,13 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 		if job.Kind == "voiceprint_only" {
 			var segments json.RawMessage
 			if err = tx.QueryRow(ctx, `SELECT coalesce(polished_segments_json,raw_segments_json) FROM podcast_episode_transcripts WHERE episode_id=$1`, job.Episode).Scan(&segments); err != nil {
-				return err
+				return false, err
 			}
 			result["input_segments"] = segments
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return err
+		return false, err
 	}
 	if local != "" {
 		if f, e := s.media.Open(local); e == nil {
@@ -384,7 +441,7 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 		s.publishTranscription(ctx, job.ID, "")
 	}
 	writeJSON(w, 200, result)
-	return nil
+	return true, nil
 }
 
 func (s *server) transcriptionJobProgress(w http.ResponseWriter, r *http.Request, node workerIdentity) error {

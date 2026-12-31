@@ -61,7 +61,7 @@ func TestAgentArchiveBooks(t *testing.T) {
 	all := map[string]bool{"ebook": true, "audiobook": true, "note": true}
 	search := func(kinds map[string]bool, limit int) []map[string]any {
 		t.Helper()
-		hits, err := s.agentArchiveBooks(httptest.NewRequestWithContext(ctx, "GET", "/", nil), u, "stamp", kinds, limit)
+		hits, err := s.agentArchiveBooks(httptest.NewRequestWithContext(ctx, "GET", "/", nil), u, "stamp", kinds, limit, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +112,7 @@ func TestAgentArchiveBooks(t *testing.T) {
 	}
 	exec(`INSERT INTO book_personal_items SELECT 'hidden-'||i,'reader','txt','bookmarks',
  '{"note":"Stamp listen hidden","kind":"audio","chapter_index":2,"position_ms":2500,"updated_at":220}'::jsonb,now() FROM generate_series(1,2) i`)
-	if hits, err := s.agentArchiveBooks(httptest.NewRequestWithContext(ctx, "GET", "/", nil), u, "listen", map[string]bool{"note": true}, 2); err != nil || len(hits) != 1 || hits[0]["snippet"] != "Stamp listen" {
+	if hits, err := s.agentArchiveBooks(httptest.NewRequestWithContext(ctx, "GET", "/", nil), u, "listen", map[string]bool{"note": true}, 2, ""); err != nil || len(hits) != 1 || hits[0]["snippet"] != "Stamp listen" {
 		t.Errorf("valid bookmark displaced: %v %v", hits, err)
 	}
 	exec(`UPDATE book_personal_items SET state=jsonb_set(state,'{note}',to_jsonb(repeat('长',360)||'stamp'||repeat('长',360))) WHERE id='anno'`)
@@ -153,7 +153,12 @@ func TestAgentArchiveBookVectors(t *testing.T) {
  '{"raw":[{"start":0,"text":"original"}],"polished":[{"start":1.25,"text":"canopy"}]}' FROM generate_series(0,1) n;
  INSERT INTO transcription_workers(id,owner_user_id,name,token_prefix,token_hash,capabilities_json,last_seen_at)
  VALUES('node','reader','Unit','mock','mock',$1,now());
- INSERT INTO worker_book_libraries VALUES ('node','shelf'),('node','revoked');`, pgx.QueryExecModeSimpleProtocol, string(caps))
+ INSERT INTO worker_book_libraries VALUES ('node','shelf'),('node','revoked');
+ INSERT INTO podcast_library_members(library_id,user_id) VALUES('family','reader');
+ INSERT INTO podcast_shows(id,title,metadata) VALUES('show','Radio','{}');
+ INSERT INTO podcast_library_shows(library_id,show_id) VALUES('family','show');
+ INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES('episode','show','',now(),'{"description":"forest"}');
+ INSERT INTO worker_podcast_libraries VALUES('node','family');`, pgx.QueryExecModeSimpleProtocol, string(caps))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +173,10 @@ func TestAgentArchiveBookVectors(t *testing.T) {
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE book_embeddings SET embedding=$1::public.vector WHERE content<>'tree first'`, string(encoded)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO podcast_embeddings(episode_id,kind,chunk,content,embedding_model,embedding)
+  VALUES('episode','notes',0,'forest',$1,$2::public.vector)`, embeddingModel, string(encoded)); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -191,16 +200,20 @@ func TestAgentArchiveBookVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hits, err := s.agentArchiveBooks(req, u, "tree", map[string]bool{"ebook": true, "audiobook": true, "note": true}, 12)
-	if err != nil || len(hits) != 4 || hits[0]["snippet"] != "tree second" || hits[0]["match_kind"] != "exact" || hits[1]["snippet"] != "tree first" ||
-		hits[2]["snippet"] != "canopy" || hits[2]["chapter_title"] != "Part 1" || hits[2]["start_sec"] != 1.25 ||
-		hits[3]["snippet"] != "orchard" || hits[3]["match_kind"] != "semantic" || hits[3]["block_index"] != 0.0 {
+	result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"tree","kinds":["ebook","audiobook","note","podcast"]}`), true)
+	if err != nil || len(result.Items) != 5 || result.Items[0]["snippet"] != "forest" || result.Items[0]["match_kind"] != "semantic" {
+		t.Fatalf("shared podcast and book query failed: %v %+v", err, result)
+	}
+	hits := result.Items[1:]
+	if hits[0]["snippet"] != "tree second" || hits[0]["match_kind"] != "exact" || hits[3]["snippet"] != "tree first" ||
+		hits[1]["snippet"] != "canopy" || hits[1]["chapter_title"] != "Part 1" || hits[1]["start_sec"] != 1.25 ||
+		hits[2]["snippet"] != "orchard" || hits[2]["match_kind"] != "semantic" || hits[2]["block_index"] != 0.0 {
 		t.Fatalf("archive RRF or isolation failed %v %v", err, hits)
 	}
 	if _, err := s.db.Exec(ctx, `UPDATE user_note_settings SET allow_worker_note_processing=false WHERE user_id='reader'`); err != nil {
 		t.Fatal(err)
 	}
-	if hits, err := s.agentArchiveBooks(req, u, "orchard", map[string]bool{"note": true}, 10); err != nil || len(hits) != 1 || hits[0]["match_kind"] != "exact" {
-		t.Fatalf("private keyword fallback %v %v", err, hits)
+	if result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"orchard","kinds":["note"]}`), true); err != nil || len(result.Items) != 1 || result.Items[0]["match_kind"] != "exact" {
+		t.Fatalf("private keyword fallback %v %v", err, result)
 	}
 }
