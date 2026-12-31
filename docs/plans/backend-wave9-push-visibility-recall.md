@@ -1,0 +1,21 @@
+状态：已确认
+
+# 后端通知、检索与阅读
+
+## 目标
+统一三种推送，扩展播客混合检索、助手可见内容、前文回顾和 ws。
+
+## 不碰的边界
+只改 backend-go、contracts 和 docs/architecture，保留旧路由和双字段，前端与发布文档不动。
+
+## 方案
+- 沿用 Telegram 目标、加密与投递队列，幂等增列，按渠道派发。播客复用 text_embed、授权、查询优先和 RRF，内容或授权改变即失效。
+- MCP 准入按 mcp-design 六条核对。get_track 与 search_archive 的摘录无法连续读歌词，管理工具排除普通成员，书目摘要不能按进度看正文。优先扩展原工具或合并为按类型分页的只读入口，已知 ID 一次一页，无写入、外链、模型或原件。服务端解析 ID、过滤当前可见库、按本人进度封顶，额外区分 personal:read、books:text 与 notes:read，缺 scope 拒绝，跨库隐藏。限制单页、避免逐对象全库扫描。记录真实目录增量、成功/失败大小、双传输行为。
+- 回顾只读坐标前文。ws 复用已有鉴权与 JSON 输出。
+- 旧断言涉及 agent_deliveries_test、agent_archive{,_books}_test、agent_test、agent_music_{tools,parity}_test、agent_oauth_test、mcp_stdio_test、book_embeddings_test、worker_protocol_test、ws_test。核对目录预算、旧授权和回退，保留 Web agent-platform、mcp-oauth、podcast-compute 的旧调用。
+
+## 验收（按 AGENTS.md §3 定级）
+按 L3 后端与兼容范围执行 make check-fast、make check、make test-tools、make go-test-pg GO_TEST_FLAGS='-count=1 -race' 和 Web 回归。
+
+## 风险与回滚
+增量列保留原始目标，索引可重建。回退应用时须先暂停新渠道投递。确认契约和测试后在末次提交删除本计划。
