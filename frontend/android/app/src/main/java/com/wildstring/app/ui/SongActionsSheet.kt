@@ -70,6 +70,7 @@ internal fun SongActionsSheet(
     onToggleLyrics: () -> Unit,
     onSelect: () -> Unit,
     onFeature: (String) -> Unit,
+    onSplit: () -> Unit,
     onPlaylist: () -> Unit,
     onRemove: (Playlist) -> Unit,
 ) {
@@ -84,6 +85,15 @@ internal fun SongActionsSheet(
     val artists = track.artists.filter(String::isNotBlank)
     val phoneLyrics = target.phoneLyrics?.takeIf { current && !track.isPodcast }
     val canEdit = state.canEditMusic(track.libraryId)
+    val splitAction: @Composable () -> Unit = {
+        if (state.canSplit(track)) {
+            SongActionRow(
+                if (track.isSplit) R.string.unsplit_title else R.string.track_split_title,
+                if (track.isSplit) Icons.AutoMirrored.Filled.Undo else Icons.Default.ContentCut,
+                onClick = onSplit,
+            )
+        }
+    }
     val loved = (if (current) shownTrack else state.tracks.firstOrNull { it.id == track.id })?.loved ?: track.loved
     val likeLabel = stringResource(if (loved) R.string.song_unlike else R.string.song_like)
     val likeIcon = if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder
@@ -156,6 +166,7 @@ internal fun SongActionsSheet(
                     if (canEdit) {
                         SongActionRow(R.string.track_edit, Icons.Default.Edit) { onFeature("metadata") }
                         SongActionRow(R.string.lyrics_edit_timing, Icons.Default.Lyrics) { onFeature("lyrics") }
+                        splitAction()
                     }
                 }
             }
@@ -232,6 +243,7 @@ internal fun SongActionsSheet(
                     ActionCell(stringResource(R.string.lyrics_edit_timing), Icons.Default.Lyrics) { onFeature("lyrics") }
                 }
             }
+            splitAction()
             if (!fromPlayer && state.activePlaylist?.kind == "manual") {
                 val label = stringResource(R.string.playlist_remove_track)
                 TextButton({ removal = state.activePlaylist }, Modifier.fillMaxWidth().heightIn(min = 48.dp)

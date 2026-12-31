@@ -1,0 +1,36 @@
+<resources>
+    <string name="track_split_title">Split hidden tracks and medleys</string>
+    <string name="track_split_analyzing">Analyzing audio…</string>
+    <string name="track_split_waveform">Audio waveform, %1$s</string>
+    <string name="track_split_no_waveform">No waveform available. Check the times below.</string>
+    <string name="track_split_silence">Silent gaps (%1$d) · %2$s total. The segment times determine what is kept.</string>
+    <string name="track_split_expected">Expected segments</string>
+    <string name="track_split_rescan">Selecting a count rescans the audio and replaces your edits.</string>
+    <string name="track_split_auto">Auto</string>
+    <string name="track_split_numbering">Track numbering</string>
+    <string name="track_split_part">Subtracks %1$s.1</string>
+    <string name="track_split_sequential">Sequential %1$s, %2$s</string>
+    <string name="track_split_needs_number">Set the source track number to use sequential numbering.</string>
+    <string name="track_split_manual">No reliable cut found. Split a segment in half or adjust the times manually.</string>
+    <string name="track_split_single">Split a segment in half to create at least two tracks.</string>
+    <string name="track_split_too_short">Splitting requires at least 10 seconds of audio.</string>
+    <string name="track_split_preview_hint">Preview 3 seconds on each side of a cut. The buttons move shared cuts together. Type to change one edge.</string>
+    <string name="track_split_segment">Segment %1$d</string>
+    <string name="track_split_name">Title</string>
+    <string name="track_split_version">Version (optional)</string>
+    <string name="track_split_bad_name">Enter a title of 1 to 1,000 characters.</string>
+    <string name="track_split_bad_version">Use up to 80 characters for the version.</string>
+    <string name="track_split_bisect">Split in half</string>
+    <string name="track_split_remove">Remove segment %1$d</string>
+    <string name="track_split_start">Start (ms)</string>
+    <string name="track_split_end">End (ms)</string>
+    <string name="track_split_preview">Preview around %1$s</string>
+    <string name="track_split_stop">Stop preview</string>
+    <string name="track_split_earlier">Move %1$s earlier by %2$s seconds</string>
+    <string name="track_split_later">Move %1$s later by %2$s seconds</string>
+    <string name="track_split_seconds">%1$s s</string>
+    <string name="track_split_invalid">Check titles, versions and times. Use 2 to 12 non-overlapping segments of at least 5 seconds each.</string>
+    <string name="track_split_create">Create tracks</string>
+    <string name="track_split_submit">Create tracks (%1$d)</string>
+    <string name="track_split_submitting">Creating tracks…</string>
+</resources>

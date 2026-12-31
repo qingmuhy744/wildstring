@@ -1,0 +1,10 @@
+<resources>
+    <string name="edition_default">原版</string>
+    <string name="edition_switch">切换版本</string>
+    <string name="edition_split_group">已拆分为 %1$d 首</string>
+    <string name="edition_play_mother">播放原长母带</string>
+    <string name="lib_mgmt_field_version">版本说明</string>
+    <string name="lib_mgmt_field_part_number">子曲号</string>
+    <string name="lib_mgmt_version_limit">版本最多 80 字。</string>
+    <string name="lib_mgmt_part_range">子曲号应为 1–999。</string>
+</resources>

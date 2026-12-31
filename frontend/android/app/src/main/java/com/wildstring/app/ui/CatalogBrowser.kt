@@ -75,12 +75,12 @@ internal data class TrackSelection(
         if (track.id in exceptions) exceptions - track.id else exceptions + (track.id to track))
 
     suspend fun resolve(window: com.wildstring.app.data.CatalogWindow, total: Int,
-        load: suspend () -> List<Track>): List<Track> {
+        editions: Map<String, String> = emptyMap(), load: suspend () -> List<Track>): List<Track> {
         if (!all) return exceptions.values.toList()
         val tracks = if (window.pages.values.sumOf { it.tracks.size } == total)
             window.pages.toSortedMap().values.flatMap { it.tracks }
         else load()
-        return tracks.filterNot { it.id in exceptions }.distinctBy { it.id }
+        return tracks.map { it.activeEdition(editions) }.filterNot { it.id in exceptions }.distinctBy { it.id }
     }
 }
 
@@ -225,13 +225,14 @@ internal data class TrackSelection(
                             if (track == null) {
                                 CatalogPlaceholder(vm, state, index)
                             } else {
-                                val display = tracksById[track.id] ?: track
+                                val active = track.activeEdition(state.albumEditions)
+                                val display = tracksById[active.id] ?: active
                                 if (state.discs.size > 1 && state.sort in listOf("title", "track_number")) {
                                     state.discs.firstOrNull { it.offset == index }?.let { disc ->
                                         DiscHeading(disc)
                                     }
                                 }
-                                TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, albumArtist = albumArtist, select = { select(display) },
+                                TrackRow(vm, track, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, albumArtist = albumArtist, select = { select(display) },
                                     checked = selection?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
                             }
                         }

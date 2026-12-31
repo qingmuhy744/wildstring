@@ -1,0 +1,36 @@
+<resources>
+    <string name="track_split_title">拆分隐藏曲与串烧</string>
+    <string name="track_split_analyzing">正在分析音频…</string>
+    <string name="track_split_waveform">音频波形，全长 %1$s</string>
+    <string name="track_split_no_waveform">暂无波形，可直接核对分段时间。</string>
+    <string name="track_split_silence">标出了 %1$d 处静音，共 %2$s。实际剔除范围以各段起止时间为准。</string>
+    <string name="track_split_expected">期望段数</string>
+    <string name="track_split_rescan">选择段数将重新扫描，替换当前编辑。</string>
+    <string name="track_split_auto">自动</string>
+    <string name="track_split_numbering">编号方式</string>
+    <string name="track_split_part">子曲号 %1$s.1</string>
+    <string name="track_split_sequential">顺延曲号 %1$s、%2$s</string>
+    <string name="track_split_needs_number">请先为母轨设置曲号，才能顺延编号。</string>
+    <string name="track_split_manual">未找到可靠切点。可先平分一段，或手动调整起止时间。</string>
+    <string name="track_split_single">至少需要两段，可用「平分此段」增加切点。</string>
+    <string name="track_split_too_short">音频不足 10 秒，无法拆成两段。</string>
+    <string name="track_split_preview_hint">可试听切点前后各 3 秒。微调时相接的两段一起移动，输入毫秒只改当前端点。</string>
+    <string name="track_split_segment">第 %1$d 段</string>
+    <string name="track_split_name">标题</string>
+    <string name="track_split_version">版本说明（选填）</string>
+    <string name="track_split_bad_name">标题需为 1 至 1000 个字符。</string>
+    <string name="track_split_bad_version">版本说明最多 80 个字符。</string>
+    <string name="track_split_bisect">平分此段</string>
+    <string name="track_split_remove">移除第 %1$d 段</string>
+    <string name="track_split_start">起点（毫秒）</string>
+    <string name="track_split_end">终点（毫秒）</string>
+    <string name="track_split_preview">试听 %1$s 附近</string>
+    <string name="track_split_stop">停止试听</string>
+    <string name="track_split_earlier">%1$s 提前 %2$s 秒</string>
+    <string name="track_split_later">%1$s 推后 %2$s 秒</string>
+    <string name="track_split_seconds">%1$s 秒</string>
+    <string name="track_split_invalid">请核对标题、版本与时间。需按顺序设置 2 至 12 段，每段至少 5 秒且不重叠。</string>
+    <string name="track_split_create">生成曲目</string>
+    <string name="track_split_submit">生成 %1$d 首曲目</string>
+    <string name="track_split_submitting">正在生成曲目…</string>
+</resources>

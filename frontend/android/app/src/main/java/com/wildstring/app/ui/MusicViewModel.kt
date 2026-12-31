@@ -83,6 +83,7 @@ data class MusicState(
     val collection: String? = null, val collectionId: String? = null, val activePlaylist: Playlist? = null,
     val tracks: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
     val addedTracks: List<Track> = emptyList(),
+    val albumEditions: Map<String, String> = emptyMap(),
     val home: HomeRecommendations? = null, val homeError: String? = null,
     val artists: List<Artist> = emptyList(), val playlists: List<Playlist> = emptyList(),
     val current: Track? = null, val playing: Boolean = false, val buffering: Boolean = false,
@@ -347,7 +348,7 @@ class MusicViewModel @Inject constructor(
     private val browseIndices = mutableMapOf<String, BrowseIndex>()
     private var progressJob: Job? = null
     private var handoffJob: Job? = null
-    private data class CatalogSource(val query: CatalogQuery, val generation: Long, val revision: Long, val server: ServerRequestState?, val owner: String?)
+    private data class CatalogSource(val query: CatalogQuery, val generation: Long, val revision: Long, val server: ServerRequestState?, val owner: String?, val editions: Map<String, String>)
     private data class CatalogPlayback(
         val source: CatalogSource, val total: Int, val offset: Int, val tracks: List<Track>,
         val entryIds: List<String>, val local: List<Track>? = null,
@@ -360,7 +361,7 @@ class MusicViewModel @Inject constructor(
     private var collectionPlaybackJob: Job? = null
     private val queueAdditionLock = Mutex()
     private fun catalogSource() = CatalogSource(query().copy(offset = 0), loadGeneration, repository.cache.catalogRevision,
-        repository.session.requestState(), repository.session.cacheScope())
+        repository.session.requestState(), repository.session.cacheScope(), mutable.value.albumEditions)
 
     private var localOnlyPlaybackEpoch = 0L
     // Queue edits bump localOnlyPlaybackEpoch before any lock; exclude cast.queueEditRevision so
@@ -414,7 +415,10 @@ class MusicViewModel @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CatalogPage>?) = size > 24
     }
     private fun query() = navigation.page.query
-    private fun MusicState.withPage(page: CatalogPage) = copy(tracks = page.tracks.map { track -> track.copy(loved = optimisticFavorites[track.id] ?: repository.knownTracks[track.id]?.loved ?: track.loved) }, albums = page.albums, artists = page.artists,
+    private fun MusicState.withPage(page: CatalogPage) = copy(tracks = page.tracks.map { row ->
+        val track = row.activeEdition(albumEditions)
+        track.copy(loved = optimisticFavorites[track.id] ?: repository.knownTracks[track.id]?.loved ?: track.loved)
+    }, albums = page.albums, artists = page.artists,
         addedTracks = page.addedTracks.orEmpty(), playlists = page.playlists, total = page.total, discs = page.discs.orEmpty(), hasContent = true)
     private fun MusicState.withWindow(value: CatalogWindow): MusicState {
         val ordered = value.pages.toSortedMap().values
@@ -1057,6 +1061,8 @@ class MusicViewModel @Inject constructor(
         val next = current.copy(tab = target.tab, kind = target.kind, title = target.title, query = target.query, offset = target.offset,
             collection = target.collection, collectionId = target.collectionId, activePlaylist = target.playlist, role = target.role, sort = target.sort, order = target.order, albumFilter = target.albumFilter, discs = emptyList(),
             tagFilter = target.tagFilter, genreFilter = target.genreFilter, labelFilter = target.labelFilter, artistLibraryId = target.artistLibraryId,
+            albumEditions = if (target.collectionId == current.collectionId && target.albumFilter == current.albumFilter &&
+                target.collection == current.collection) current.albumEditions else emptyMap(),
             contentKey = target.key, selectedLibraryId = target.libraryId, canGoBack = canGoBack, error = null, catalogAccessDenied = false,
             window = CatalogWindow(), rangeLoading = emptySet(), rangeErrors = emptyMap(), browseIndex = browseIndices[target.key],
             tracks = emptyList(), addedTracks = emptyList(), albums = emptyList(), artists = emptyList(), playlists = emptyList(), total = 0, hasContent = false, loading = true)
@@ -1805,12 +1811,12 @@ class MusicViewModel @Inject constructor(
         return true
     }
 
-    private suspend fun playbackPage(query: CatalogQuery, total: Int, offset: Int): List<Track> {
-        val page = repository.playbackPage(query, offset, MUSIC_QUEUE_LIMIT)
+    private suspend fun playbackPage(source: CatalogSource, total: Int, offset: Int): List<Track> {
+        val page = repository.playbackPage(source.query, offset, MUSIC_QUEUE_LIMIT)
         require(page.offset == offset && page.total == total && page.items.size == minOf(total - offset, MUSIC_QUEUE_LIMIT)) {
             AppLanguage.string(R.string.repo_collection_changed)
         }
-        return page.items
+        return page.items.map { it.activeEdition(source.editions) }
     }
 
     /** Only mutate the edges of this timeline. Media3 keeps the live item, clock and transport state. */
@@ -1839,7 +1845,7 @@ class MusicViewModel @Inject constructor(
         castSession.queueFill = viewModelScope.launch {
             try {
                 val tracks = window.local?.slice(target)
-                    ?: playbackPage(source.query, window.total, target.first).take(target.count())
+                    ?: playbackPage(source, window.total, target.first).take(target.count())
                 require(target.all { it !in window.range || tracks[it - target.first].id == window.tracks[it - window.offset].id }) {
                     AppLanguage.string(R.string.repo_collection_changed)
                 }
@@ -1878,6 +1884,15 @@ class MusicViewModel @Inject constructor(
         return true
     }
 
+    fun playEdition(primary: Track, edition: Track, index: Int) {
+        mutable.update { state ->
+            val editions = if (primary.id == edition.id) state.albumEditions - primary.id
+                else state.albumEditions + (primary.id to edition.id)
+            state.copy(albumEditions = editions).withWindow(state.window)
+        }
+        playCollection(edition.id, index)
+    }
+
     fun playCollection(startId: String? = null, startIndex: Int? = null, onStarted: () -> Unit = {}) {
         if (mutable.value.collecting && collectionPlaybackJob?.isActive != true) return
         cancelCollectionPlayback()
@@ -1891,12 +1906,12 @@ class MusicViewModel @Inject constructor(
                 if (state.total == 0) { notify(AppLanguage.string(R.string.vm_collection_empty_music)); return@launch }
                 val query = source.query
                 val position = if (startId == null) 0 else startIndex ?: state.window.pages.entries.firstNotNullOfOrNull { (base, page) ->
-                    page.tracks.indexOfFirst { it.id == startId }.takeIf { it >= 0 }?.let { base + it }
+                    page.tracks.indexOfFirst { it.activeEdition(source.editions).id == startId }.takeIf { it >= 0 }?.let { base + it }
                 } ?: throw IOException(AppLanguage.string(R.string.repo_collection_changed))
-                val visible = state.window.trackAt(position)
+                val visible = state.window.trackAt(position)?.activeEdition(source.editions)
                 if (startId != null && visible != null && visible.id != startId) throw IOException(AppLanguage.string(R.string.repo_collection_changed))
                 if (startId != null && query.tab == "search" && query.collection == null && query.query.isNotBlank()) {
-                    val track = visible ?: playbackPage(query, state.total, position).first()
+                    val track = visible ?: playbackPage(source, state.total, position).first()
                     require(track.id == startId) { AppLanguage.string(R.string.repo_collection_changed) }
                     if (playSearchResult(c, track, source, epoch)) onStarted()
                     return@launch
@@ -1909,10 +1924,10 @@ class MusicViewModel @Inject constructor(
                 while (offset > target.first && state.window.trackAt(offset - 1) != null) offset--
                 while (end < target.last && state.window.trackAt(end + 1) != null) end++
                 val tracks = if (visible != null && (startId != null || offset..end == target)) {
-                    (offset..end).map { checkNotNull(state.window.trackAt(it)) }
+                    (offset..end).map { checkNotNull(state.window.trackAt(it)).activeEdition(source.editions) }
                 } else {
                     offset = target.first
-                    playbackPage(query, state.total, offset)
+                    playbackPage(source, state.total, offset)
                 }
                 val index = startId?.let { position - offset }
                 require(index == null || tracks.getOrNull(index)?.id == startId) { AppLanguage.string(R.string.repo_collection_changed) }
@@ -2189,7 +2204,7 @@ class MusicViewModel @Inject constructor(
         val items = withContext(Dispatchers.IO) { page.items.mediaItems(repository, heart) }
         if (source != catalogSource() || epoch != localPlaybackEpoch) return false
         return playPrepared(page.items, null, true, null, false, items) {
-            catalogPlayback = CatalogPlayback(source.copy(query = query), page.total, page.offset, page.items, items.map { it.mediaId })
+            catalogPlayback = CatalogPlayback(source.copy(query = query, editions = emptyMap()), page.total, page.offset, page.items, items.map { it.mediaId })
         }
     }
 
@@ -2345,6 +2360,17 @@ class MusicViewModel @Inject constructor(
             }
         }
     }
+    internal suspend fun refreshSplitCatalog(owner: String?, motherId: String, children: List<String>) {
+        invalidateCatalog(owner)
+        // Keep the playing master and its queue entry, but update the action offered by its menu.
+        repository.knownTracks[motherId]?.let { old ->
+            val master = repository.rememberPlaybackTrack(old.copy(splitChildren = children))
+            cast.updateRemoteTrack(master)
+            mutable.update { if (it.current?.id == motherId) it.copy(current = master) else it }
+        }
+        load()
+    }
+
     private fun showFavorite(track: Track) {
         val published = repository.publishFavorite(track)
         cast.updateRemoteTrack(published)

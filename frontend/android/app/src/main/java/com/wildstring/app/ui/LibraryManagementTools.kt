@@ -53,6 +53,7 @@ private val mainFields = mapOf(
 )
 private val numberFields = mapOf(
     "track_number" to R.string.lib_mgmt_field_track_number,
+    "part_number" to R.string.lib_mgmt_field_part_number,
     "disc_number" to R.string.lib_mgmt_field_disc_number,
 )
 private val creditFields = mapOf(
@@ -61,7 +62,7 @@ private val creditFields = mapOf(
     "composers" to R.string.lib_mgmt_field_composers,
     "arrangers" to R.string.lib_mgmt_field_arrangers,
 )
-private val metadataFields = mainFields + numberFields + creditFields
+private val metadataFields = mainFields + numberFields + creditFields + ("version" to R.string.lib_mgmt_field_version)
 private val peopleFields = creditFields.keys + setOf("artists", "album_artists")
 
 private fun fieldText(value: JsonElement?): String = when {
@@ -73,17 +74,27 @@ private fun fieldText(value: JsonElement?): String = when {
 // Punctuation belongs to the name, including slashes in AC/DC.
 private fun artistNames(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
-private fun fieldValue(key: String, text: String): JsonElement = when {
+internal fun fieldValue(key: String, text: String): JsonElement = when {
     key in peopleFields -> JsonArray().apply { artistNames(text).forEach { add(it) } }
     text.isBlank() -> JsonNull.INSTANCE
     key in numberFields -> JsonPrimitive(text.trim().toInt())
     else -> JsonPrimitive(text.trim())
 }
 
-private fun fieldError(key: String, text: String): Int? = when {
+internal fun fieldError(key: String, text: String): Int? = when {
     key == "title" && text.isBlank() -> R.string.metadata_title_required
+    key == "version" -> text.trim().let { if (it.codePointCount(0, it.length) > 80) R.string.lib_mgmt_version_limit else null }
+    key == "part_number" -> if (text.isNotBlank() && text.trim().toIntOrNull() !in 1..999) R.string.lib_mgmt_part_range else null
     key in numberFields && text.isNotBlank() && text.trim().toIntOrNull() !in 1..99999 -> R.string.lib_mgmt_number_range_error
     else -> null
+}
+
+// PUT replaces the complete override set, including fields outside this form.
+internal fun metadataUpdate(record: JsonObject, changed: Map<String, JsonElement>, restore: Set<String>): JsonObject {
+    val overrides = record.getAsJsonObject("overrides").deepCopy()
+    restore.forEach { overrides.remove(it) }
+    changed.forEach { (key, value) -> overrides.add(key, value) }
+    return obj("version" to record["version"], "overrides" to overrides)
 }
 
 @Composable
@@ -342,11 +353,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
         canSave = dirty && errors.isEmpty(),
         save = {
             val record = checkNotNull(original)
-            // PUT replaces the complete override set, including fields outside this form.
-            val overrides = record.getAsJsonObject("overrides").deepCopy()
-            restore.forEach { overrides.remove(it) }
-            changed.forEach { (key, value) -> overrides.add(key, value) }
-            original = vm.repository.api().objectPut(url, obj("version" to record["version"], "overrides" to overrides))
+            original = vm.repository.api().objectPut(url, metadataUpdate(record, changed, restore))
             edits.clear()
             restore = emptySet()
             vm.load()
@@ -372,7 +379,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
                 OutlinedTextField(
                     value = value,
                     onValueChange = { edits[key] = it; action.message = null },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("metadata-$key"),
                     label = { Text(stringResource(label)) },
                     enabled = !action.busy && !restoring,
                     singleLine = key !in peopleFields,
@@ -404,6 +411,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
             }
         } else mainFields.forEach { (key, label) -> field(key, label) }
         EditorColumns(split, primary = {
+            field("version", R.string.lib_mgmt_field_version)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 numberFields.forEach { (key, label) ->
                     Column(Modifier.weight(1f)) { field(key, label) }
