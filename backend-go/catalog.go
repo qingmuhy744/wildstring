@@ -29,6 +29,8 @@ const visibleTracks = `
 const displayedTracks = visibleTracks + ` AND EXISTS (SELECT FROM user_library_access g WHERE g.library_id=l.id AND g.user_id=$1 AND g.displayed)`
 const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_id,
 	'cover_id',music_cover_id(library_id,cover_path),
+	'version',metadata->'version','part_number',metadata->'part_number',
+	'split_source_id',metadata->'split_source_id','split_children',coalesce(metadata->'split_children','[]'::jsonb),
 	'path',coalesce(nullif(metadata->>'relative_path',''),relative_path),
 	'label',coalesce(metadata->>'label',''),'catalog_number',coalesce(metadata->>'catalog_number',''),
 	'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
@@ -116,9 +118,12 @@ func page(items any, total, limit, offset int) object {
 	return object{"items": items, "total": total, "limit": limit, "offset": offset}
 }
 
+const albumTrackOrder = `coalesce((metadata->>'disc_number')::int,1),(metadata->>'track_number')::int NULLS LAST,
+	coalesce((metadata->>'part_number')::int,0),sort_key COLLATE "C",id`
+
 const albumListing = `SELECT metadata->>'album_id' AS id,min(metadata->>'album_sort_key') AS sort_key,
 	jsonb_build_object('id',metadata->>'album_id','title',coalesce(nullif(min(metadata->>'album'),''),'未命名专辑'),
-	'library_id',(array_agg(library_id ORDER BY (cover_path IS NOT NULL) DESC,coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),id))[1],
+	'library_id',(array_agg(library_id ORDER BY (cover_path IS NOT NULL) DESC,` + albumTrackOrder + `))[1],
 	'artists',coalesce(nullif((array_agg(metadata->'album_artists' ORDER BY id))[1],'null'::jsonb),'[]'::jsonb),
 	'track_count',count(*),'duration_ms',sum((metadata->>'duration_ms')::bigint),
 	'cover_track_id',(array_agg(id ORDER BY (cover_path IS NOT NULL) DESC,id))[1],
@@ -245,6 +250,43 @@ func hasCatalogFilter(q url.Values) bool {
 	return q.Get("tag") != "" || q.Get("genre") != "" || q.Get("label") != "" || q.Get("exact") == "true"
 }
 
+// Both pagination and disc summaries must see the same physical tracks.
+// A partial split (missing, unavailable or filtered children) never hides its master.
+func foldedAlbumListing(listing string) string {
+	return `WITH physical AS (` + listing + `),
+	masters AS (
+		SELECT id,metadata->'split_children' AS children,` + trackJSON + ` AS mother
+		FROM physical m
+		WHERE jsonb_array_length(metadata->'split_children') >= 2
+		  AND metadata->>'status'='available'
+		  AND NOT EXISTS (
+			SELECT FROM jsonb_array_elements_text(m.metadata->'split_children') c(child)
+			WHERE NOT EXISTS (SELECT FROM physical t WHERE t.id=c.child AND t.library_id=m.library_id
+			  AND t.metadata->>'split_source_id'=m.id AND t.metadata->>'status'='available'))
+	), ranked AS (
+		SELECT *,first_value(id) OVER slot AS primary_id,row_number() OVER slot AS pos
+		FROM physical
+		WHERE id NOT IN (SELECT id FROM masters)
+		WINDOW slot AS (PARTITION BY library_id,coalesce(disc,1),number,coalesce((metadata->>'part_number')::int,0),
+			lower(normalize(btrim(metadata->>'title'),NFKC)),
+			CASE WHEN number>0 AND metadata->>'status'='available'
+				AND coalesce(jsonb_array_length(metadata->'split_children'),0)=0 THEN NULL ELSE id END
+			ORDER BY coalesce(metadata->>'version','') ~ '纯享|剪辑' DESC,sort_key COLLATE "C",id)
+	), variants AS (
+		SELECT primary_id,jsonb_agg(` + trackJSON + ` ORDER BY pos) AS alternates
+		FROM ranked WHERE pos>1 GROUP BY primary_id
+	), groups AS (
+		SELECT r.primary_id,jsonb_build_object('mother_track',m.mother,'child_ids',m.children) AS split_group
+		FROM masters m JOIN ranked r ON r.id=m.children->>0
+	)
+	SELECT r.id,sort_key,relative_path,library_id,cover_path,loved,play_count,listened_ms,last_played_at,
+		duration_ms,disc,number,added_at,metadata ||
+		CASE WHEN alternates IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('alternates',alternates) END ||
+		CASE WHEN split_group IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('split_group',split_group) END AS metadata
+	FROM ranked r LEFT JOIN variants USING (primary_id) LEFT JOIN groups USING (primary_id)
+	WHERE pos=1`
+}
+
 func catalogOrder(r *http.Request, kind string) (string, error) {
 	q := r.URL.Query()
 	sort, order := q.Get("sort"), q.Get("order")
@@ -255,9 +297,9 @@ func catalogOrder(r *http.Request, kind string) (string, error) {
 	switch {
 	case kind == "tracks" && sort == "track_number":
 		if order == "desc" {
-			return "coalesce(disc,1) DESC, number DESC NULLS LAST, sort_key,id", nil
+			return "coalesce(disc,1) DESC, number DESC NULLS LAST,coalesce((metadata->>'part_number')::int,0) DESC,sort_key COLLATE \"C\",id", nil
 		}
-		return "coalesce(disc,1),number NULLS LAST,sort_key,id", nil
+		return albumTrackOrder, nil
 	case kind == "tracks" && (sort == "added_at" || sort == "duration_ms"):
 		column = sort
 	case kind == "tracks" && sort == "name":
@@ -266,7 +308,7 @@ func catalogOrder(r *http.Request, kind string) (string, error) {
 		column = `document->'artists'->>0`
 	case sort == "" || sort == "title":
 		if kind == "tracks" && (r.PathValue("album") != "" || q.Get("album_id") != "") {
-			return "coalesce(disc,1),coalesce(number,2147483647),sort_key COLLATE \"C\",id", nil
+			return albumTrackOrder, nil
 		}
 		column = `sort_key COLLATE "C"`
 	case kind != "artists" && (sort == "play_count" || sort == "listened_ms" || sort == "last_played_at"):
@@ -282,7 +324,11 @@ func catalogOrder(r *http.Request, kind string) (string, error) {
 			order = "asc"
 		}
 	}
-	return column + " " + order + " NULLS LAST,sort_key COLLATE \"C\",id", nil
+	tie := `sort_key COLLATE "C",id`
+	if kind == "tracks" && (r.PathValue("album") != "" || q.Get("album_id") != "") {
+		tie = albumTrackOrder
+	}
+	return column + " " + order + " NULLS LAST," + tie, nil
 }
 
 func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kind string) error {
@@ -305,6 +351,13 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 	var total int
 	var items []json.RawMessage
 	q := r.URL.Query()
+	albumID := r.PathValue("album")
+	if albumID == "" {
+		albumID = q.Get("album_id")
+	}
+	if kind == "tracks" && albumID != "" && q.Get("fold_editions") == "1" {
+		listing = foldedAlbumListing(listing)
+	}
 	fastTracks := kind == "tracks" && !hasCatalogFilter(q) &&
 		q.Get("q") == "" &&
 		r.PathValue("artist") == "" && q.Get("artist_id") == "" &&
@@ -394,10 +447,6 @@ func (s *server) listCatalog(w http.ResponseWriter, r *http.Request, u user, kin
 	}
 	if kind == "tracks" {
 		discs := []object{}
-		albumID := r.PathValue("album")
-		if albumID == "" {
-			albumID = q.Get("album_id")
-		}
 		if albumID != "" {
 			dir := "ASC"
 			if q.Get("order") == "desc" {

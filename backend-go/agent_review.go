@@ -140,9 +140,8 @@ func (s *server) agentReview(w http.ResponseWriter, r *http.Request, u user) err
 	var releaseLock json.RawMessage
 	err = s.db.QueryRow(ctx, `WITH visible AS (`+displayedTracks+` AND `+canEditMusic+`),
 	matched AS (
-	 SELECT v.id, row_number() OVER (ORDER BY coalesce((metadata->>'disc_number')::int,1),
-	  coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",v.id)-1 pos
-	 FROM visible v JOIN jsonb_object_keys($8::jsonb) p(id) ON p.id=v.id),
+	 SELECT v.id, row_number() OVER (ORDER BY `+albumTrackOrder+`)-1 pos
+	 FROM visible v JOIN jsonb_object_keys($8::jsonb) p(track_id) ON p.track_id=v.id),
 	paging AS (SELECT coalesce((SELECT pos/$6::bigint*$6 FROM matched WHERE id=$5),$7::bigint) start)
 	SELECT (SELECT count(*) FROM matched),start,
 	 ARRAY(SELECT id FROM matched ORDER BY pos LIMIT $6 OFFSET start),

@@ -5,6 +5,7 @@
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
 | GET | `/api/v1/tracks?q=&limit=50&offset=0` | 分页查询当前曲库中 available 的文件；limit 为 1–200，offset 不小于 0 |
+| GET | `/api/v1/albums/{album_id}/tracks` | 按专辑分页，支持 `fold_editions=1`，返回各碟统计和偏移 |
 | GET | `/api/v1/tracks/{id}` | 按内部曲目 ID 查询，含 available、missing、unreadable 状态；不存在返回 404 |
 | GET | `/api/v1/albums?q=&limit=50&offset=0` | 分页查询专辑；limit 为 1–100 |
 | GET | `/api/v1/albums/{album_id}` | 单张专辑详情，与专辑曲目列表共用可选参数 `include_unavailable`（默认 `false`）。默认仅聚合可用曲目，全不可用时返回 404。传 `true` 时纳入 `missing` 和 `unreadable`，全不可用仍返回聚合资料和独立简介。无可见成员仍返回 404 |
@@ -16,6 +17,15 @@
 分页结果包含 `items`、`total`、`limit`、`offset`。歌曲和专辑的 q 对标题、艺人、专辑与专辑艺人的归一化文本做字面子串匹配；艺人列表的 q 只匹配贡献者名称。支持中文、Unicode NFKC 与大小写折叠；`%`、`_` 不作为通配符。当前没有拼音搜索、简繁互转、模糊搜索或语义检索。
 
 曲目浏览、播放与推荐结果中的 `label` 和 `catalog_number` 没有值时返回空字符串。编辑资料时仍可用 `null` 明确清空。Android 读取历史响应和本机缓存时同时接受省略字段和显式空值。
+
+## 版本与分轨折叠
+
+曲目包含版本说明 `version`、子曲号 `part_number` 和母轨 ID `split_source_id`，缺省均为 null。`split_children` 按生成顺序列出子轨 ID，缺省为 `[]`。详见[分轨与撤销](library-management.md#分析与分轨)。
+
+`GET /api/v1/albums/{album_id}/tracks?fold_editions=1` 与 `GET /api/v1/tracks?album_id=…&fold_editions=1` 在筛选后、分页前折叠。未指定专辑或未启用折叠时，仍返回全部匹配的物理曲目。专辑播放队列可按折叠后的 `total` 逐页获取。每个 `discs[]` 的 `track_count`、`duration_ms` 和从零开始的 `offset` 均以展示行计算。
+
+- 母轨列出的所有子轨都在同库、当前结果内可用且指回母轨时，隐藏母轨。第一首子轨附带 `split_group: {mother_track,child_ids}`。缺少子轨时保留母轨。
+- 同库、同碟、同正曲号、同子曲号且标题相同的版本只显示一行。缺省碟号按 1，缺省子曲号按 0。优先使用版本说明带「纯享」或「剪辑」的曲目，其他版本放入 `alternates`。候选项与母轨均含可直接点播的 `id`、`title`、`duration_ms` 和 `version`。
 
 ## 专辑资料
 
@@ -41,7 +51,7 @@
 
 `GET /api/v1/artists` 接受最长 1024 字符的 `q`。默认按名称子串分页。传 `exact=true` 时在分页前按规范化名称精确匹配，空白或缺省 `q` 返回空页。两种模式均遵守 `role`、可用状态与 `X-Wildstring-Library` 的库范围。
 
-`/tracks`、`/albums/{id}/tracks`、`/artists/{id}/tracks` 均接受 `sort=title|play_count|listened_ms|last_played_at`，默认 `title`。专辑曲目在默认值下保持碟号／曲号；选择统计排序时优先按当前登录用户的对应指标倒序，再按专辑曲序处理相同指标。普通用户与管理员的统计独立，非法 sort 返回 422。统计排序仍支持相同的 limit／offset 分页，不使用字母索引。
+`/tracks`、`/albums/{id}/tracks`、`/artists/{id}/tracks` 均接受 `sort=title|track_number|play_count|listened_ms|last_played_at`，默认 `title`。专辑默认排序和 `track_number` 排序依次比较碟号、曲号（缺省排在最后）、子曲号、标题排序键和 ID；选择统计排序时优先按当前登录用户的对应指标倒序，再按专辑曲序处理相同指标。普通用户与管理员的统计独立，非法 sort 返回 422。统计排序仍支持相同的 limit／offset 分页，不使用字母索引。
 
 已登录的 `GET /api/v1/auth/status` 返回 `capabilities: ["rich_metadata_filters"]`，用于识别以下富元数据筛选能力。
 

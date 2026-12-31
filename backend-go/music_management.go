@@ -27,6 +27,9 @@ func (s *server) registerMusicManagement(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/manage/library/folders", s.protected(s.musicSourceFolders))
 	mux.HandleFunc("POST /api/v1/manage/library/import/preview", s.protected(s.musicImportPreview))
 	mux.HandleFunc("POST /api/v1/manage/library/import", s.protected(s.musicImportSelection))
+	for _, action := range []string{"split/analyze", "split", "unsplit"} {
+		mux.HandleFunc("POST /api/v1/manage/tracks/{track}/"+action, s.protected(s.musicSplit(action)))
+	}
 	mux.HandleFunc("POST /api/v1/manage/tag-writeback/preview", s.protected(s.previewTagWriteback))
 	mux.HandleFunc("POST /api/v1/manage/reorganize-files/preview", s.protected(s.previewMusicReorganize))
 	mux.HandleFunc("POST /api/v1/manage/jobs", s.protected(s.createMusicJob))

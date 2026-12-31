@@ -29,7 +29,8 @@ Web 管理中心进入概览、导入与整理或任务记录时读取一次，�
 
 - `GET /tracks/{id}/metadata`：返回 `{track_id, album_id, version, observed, overrides, effective}`。
 - `PUT /tracks/{id}/metadata`：提交 `{version, overrides}`；`overrides` 为完整的人工覆盖集合，移除键即恢复该字段的文件观测值。
-- Android 单曲表单提供 `title`、`artists`、`album`、`album_artists`、`vocalists`、`lyricists`、`composers`、`arrangers`、`track_number`、`disc_number`。完整覆盖字段以 [Overrides](../backend-go/music_edits.go) 为准，客户端只修改选定字段并保留其他人工覆盖。艺人使用真实字符串数组，网页和 Android 每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；编号为 1–99999 整数或 null，标题不能为空。
+- Android 单曲表单提供 `title`、`artists`、`album`、`album_artists`、`vocalists`、`lyricists`、`composers`、`arrangers`、`track_number`、`disc_number`。完整覆盖字段以 [Overrides](../backend-go/music_edits.go) 为准，客户端只修改选定字段并保留其他人工覆盖。艺人使用真实字符串数组，网页和 Android 每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；曲号、碟号和总数为 1–99999 整数或 null，标题不能为空。
+- `overrides.version` 是版本说明，最多 80 字，空串或 null 清空。它与顶层整数 `version`（编辑版本）独立。`part_number` 是 1–999 的整数，null 清空。导入、重扫及写回遵循[文件名与标签映射](../docs/architecture/metadata-field-mapping.md#编号)。需要为已有文件补录这两个字段时，对目标库执行全量扫描。分轨关系只由分轨接口维护。
 - 版本冲突返回 409，未知/跨库 ID 返回 404，未知字段或错误类型返回 422。编辑版本在人工保存或文件观测值变化时递增，未变化的全量重扫不制造冲突。
 
 文件观测值与人工覆盖分别保存；事务中更新 `tracks` 的生效字段、搜索文本和专辑 ID，因此歌曲、艺人、专辑、收藏与普通/规则歌单查询共用生效值。重扫更新观测值再应用覆盖，保留曲目 ID、收藏/歌单引用和收听记录。变更艺人/专辑名称可能改变其派生聚合 ID，不改变歌曲 ID。
@@ -67,12 +68,27 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 - `GET /tracks/{track_id}/file-info`（以及面向普通有权限曲库访客的 `GET /api/v1/tracks/{track_id}/file-info`）：读取源文件名（`source_filename`）、当前托管库相对路径（`path`）、建议路径（`suggested_path`）、对齐状态（`in_sync`、`file_exists`）及格式大小信息；宿主机物理路径字段（`absolute_path`、`full_path`、`library_root`、`source_path`）仅对 `owner` 返回真实值，普通账号统一返回 `null`。
 - `POST /tracks/{track_id}/reorganize-file`：显式重组织单曲托管文件，核对文件版本并移动音频及同名附属文件，保留曲目 ID 并更新路径映射；路径不变时返回 `already_organized`。
 
+### 分析与分轨
+
+以下路径以 `/api/v1/manage` 为前缀。按曲目所属库校验管理员权限（含担任该库管理员的所有者），可用 `X-Wildstring-Library` 进一步限定库。非管理员返回 403，不可见或跨库返回 404。仅处理本地独立副本库中可用且未进回收站的 FLAC、MP3、M4A/MP4。远端库、硬链接库、文件有额外硬链接、文件版本不符或状态不允许时返回 409。操作不写导入源。
+
+1. `POST /tracks/{track}/split/analyze` 可无正文，或提交 `{"expected_parts":3}`，期望段数为 2–8。返回 `{track_id,title,duration_ms,numbering_default,waveform,mode,segments,trimmed_silences}`。波形为 120 个按峰值归一到 0–1 的 RMS 值。每段含从 1 开始的 `index`、`title`、`version`、`track_number`、`part_number`、`start_ms`、`end_ms`。每段裁去的静音用 `{start_ms,end_ms,duration_ms}` 表示。
+   - `silence` 按 20 毫秒窗口检测连续至少 2.5 秒、低于 −45 dBFS 的静音。建议区间跳过静音，保留不足 15 秒的首尾留白。
+   - `medley` 在静音不足时按期望段数或标题中的 `+`、`/` 分隔项寻找能量谷底。切点与两端至少相隔 35 秒。名称个数吻合时预填子标题，将公共现场版等后缀填入版本说明。
+   - `manual` 表示没有可靠切点。建议仅供编辑，分析不写文件。读取上限为 4 小时的单声道 2 kHz PCM，超时 30 秒。分析失败返回 409 `split_analysis_failed`。
+2. `POST /tracks/{track}/split` 提交 `{numbering,segments:[{title,version?,start_ms,end_ms}]}`。时间为整数毫秒，区间左闭右开，必须在曲长内、顺序排列、互不重叠。允许留空隙。共 2–12 段，每段至少 5000 毫秒，标题必填，版本说明可省略。参数错误返回 422。
+   - `subtrack` 保留母曲号，子曲号按 1 至 N 编排。`sequential` 从母曲号顺延，子曲号为空，要求母轨有曲号，同碟后续目标曲号已占用返回 409 `split_track_number_occupied`。分析建议末曲顺延，其他位置用子曲号。
+   - 生成独立托管文件，FLAC 保留采样率、声道和位深，MP3/M4A 复制音频流，实际边界受编码帧限制。文件写入独立标题、版本及编号。子轨继承专辑、艺人、封面、流派和发行信息。返回 `{mother_track_id,items}`，子轨按请求顺序排列。母带文件原样保留，目录可[按专辑折叠](library-api.md#版本与分轨折叠)。对已分轨的母轨或子轨再次分轨返回 409 `track_already_split`。
+3. `POST /tracks/{track}/unsplit` 用母轨或任一子轨 ID 撤销整组。核对全部子轨归属、可用状态和文件版本，在事务内删除子轨记录并清除母轨关联，提交后清理暂存的子轨文件。组不完整时拒绝并恢复已暂存文件。返回 `{mother_track_id,removed}`，其中 `removed` 是移除的子轨数。
+
+巡检按同碟曲位区分子曲号与版本说明，母子关系也会排除曲序冲突和同名版本误报。隐藏曲、隐藏彩蛋和顺延子轨可超过声明的曲目总数。
+
 ### 显式写回托管副本标签
 
 管理中心的「音乐库与导入 → 歌曲信息」使用 `X-Wildstring-Library` 指定一个启用的本地独立副本库。仅该库管理员（含所有者）可操作。`GET /overview` 中 `deployment.source_readonly` 始终为真，`metadata_writeback` 仅在选中本地 `copy` 库时为真。无权限返回 403，不可见的库或曲目返回 404。网盘库和 `gdrive/` 曲目返回 409 `remote_storage_read_only`，硬链接库返回 409 `managed_copy_required`。
 
 1. `POST /api/v1/manage/tag-writeback/preview` 只读预览。指定 `scope` 为 `library`、`album`（搭配 `album_id`）或 `tracks`（搭配 `track_ids`，去重前 1–500 个）。仅处理该库中可用、未移入回收站的歌曲。显式 ID 必须全部命中。无效组合返回 422 `invalid_writeback_scope`。
-2. 默认只写非空文字资料。`include_cover`、`include_lyrics` 默认均为假，选中才嵌入当前有效封面或歌词，缺失时保留原内容。见[格式范围](../docs/architecture/metadata-field-mapping.md#6-写回与验证)。
+2. 默认只写非空文字资料。版本说明与子曲号支持清除，预览字段分别为 `subtitle`、`partnumber`。`include_cover`、`include_lyrics` 默认均为假，选中才嵌入当前有效封面或歌词，缺失时保留原内容。见[格式范围](../docs/architecture/metadata-field-mapping.md#6-写回与验证)。
 3. 响应包含 `counts`（`total`、`changed`、`unchanged`、`unsupported`、`conflicts`、`errors`）、逐曲 `items`（`id`、`title`、`path`、`status`、变化的 `fields` 与可选原因 `code`）和 SHA-256 `preview_token`。令牌绑定库、范围、选项、歌曲、路径、大小、修改时间、有效资料及版本、所选封面与歌词和差异。预览后外部编辑或变更选项须重新预览。
 4. 明确确认后向 `POST /api/v1/manage/jobs` 提交 `{"kind":"tag_writeback","tag_writeback":{"scope":"tracks","track_ids":["a"],"preview_token":"…"}}`，内层保留预览时全部选项。过期返回 409 `tag_preview_changed`，通过则返回 202。与同库其他任务互斥。
 5. `GET /api/v1/manage/jobs/{id}` 查看进度与逐曲结果。执行前再核对权限和预览，过期令牌使任务失败。执行中 `result.counts` 以 `written` 代替 `changed`，结束后 `result.items` 区分 `written`、`unchanged`、`unsupported`、`conflict`、`failed`。单曲冲突或失败会使任务以 `completed_with_errors` 结束。已成功的曲目保留结果，重试先重新预览。
