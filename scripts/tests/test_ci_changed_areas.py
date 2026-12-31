@@ -179,29 +179,6 @@ def test_android_build_inputs_require_release_checks(path):
     }
 
 
-@pytest.mark.parametrize(
-    ("files", "expected"),
-    [
-        (["docs/releasing.md", "paseo.json", ".github/dependabot.yml"], set()),
-        (["backend-go/main.go", "backend-go/go.mod"], {"go"}),
-        (
-            ["frontend/android/app/src/main/Main.kt", "frontend/android/app/build.gradle.kts"],
-            {"java-kotlin"},
-        ),
-        (["scripts/check_ui_tokens.py", "scripts/uv.lock"], {"python"}),
-        (["frontend/web/src/App.tsx", "frontend/web/package-lock.json"], {"javascript-typescript"}),
-        ([".github/workflows/ci.yml", ".github/actions/ci-container/action.yml"], {"actions"}),
-        ([".github/codeql/config.yml"], set(areas.BUILD_MODES)),
-        (
-            ["scripts/serve_web_tests.py", "benchmarks/k6/suite.js"],
-            {"python", "javascript-typescript"},
-        ),
-    ],
-)
-def test_codeql_scans_the_changed_languages(files, expected):
-    assert areas.codeql_languages(files) == expected
-
-
 @pytest.mark.skipif(
     shutil.which("git") is None, reason="the test image has no git; the host run covers this"
 )
@@ -232,7 +209,7 @@ def test_the_script_reads_a_real_diff(tmp_path):
         capture_output=True,
         text=True,
     ).stdout
-    assert workflow_outputs(out) == ({"android"}, {"java-kotlin": "manual"})
+    assert workflow_outputs(out) == ({"android"}, areas.BUILD_MODES)
     (tmp_path / "backend-go").mkdir()
     (tmp_path / "backend-go/x.go").write_text("x\n")
     git("add", "-A")
@@ -246,5 +223,5 @@ def test_the_script_reads_a_real_diff(tmp_path):
     ).stdout
     assert workflow_outputs(out) == (
         {"backend", "web", "visual", "android", "container"},
-        {"go": "manual", "java-kotlin": "manual"},
+        areas.BUILD_MODES,
     )
