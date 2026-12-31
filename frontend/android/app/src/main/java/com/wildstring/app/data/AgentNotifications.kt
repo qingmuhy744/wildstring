@@ -6,7 +6,7 @@ internal const val NOTIFICATION_TARGETS = "notification-targets"
 internal const val NOTIFICATION_PREFERENCES = "notification-preferences"
 
 internal fun notificationTarget(kind: String, name: String, direct: Boolean, fields: Map<String, String>): JsonObject {
-    val body = jsonBody("kind" to kind, "name" to name.trim(), "enabled" to true,
+    val body = jsonBody("kind" to kind, "name" to name.trim(), "enabled" to (kind != "telegram"),
         "proxy_mode" to if (direct) "direct" else "inherit")
     val keys = when (kind) {
         "zhi" -> listOf("server_url", "target_key", "aes_key")

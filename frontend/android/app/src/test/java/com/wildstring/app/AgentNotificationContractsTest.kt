@@ -37,7 +37,7 @@ class AgentNotificationContractsTest {
                 assertEquals("River", body.text("name"))
                 assertEquals(kind, body.text("kind"))
                 assertEquals("direct", body.text("proxy_mode"))
-                assertTrue(body.flag("enabled"))
+                assertEquals(kind != "telegram", body.flag("enabled"))
                 for (key in keys) assertEquals(fields.getValue(key), body.text(key))
                 if (kind == "telegram") assertTrue(body.getAsJsonPrimitive("topic_id").isNumber)
             }
