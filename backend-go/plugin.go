@@ -316,8 +316,10 @@ func (s *server) importPlugin(w http.ResponseWriter, r *http.Request, u user) er
 		if err != nil {
 			return err
 		}
-		// Package versions are comparable only within the same ABI.
-		if previous.Version != version || (previous.Manifest.APIVersion == manifest.APIVersion &&
+		// Early ABI 3 packages used the ABI version before switching to a
+		// separate 0.x release series. Still require explicit CAS replacement.
+		renumbered := previous.Manifest.Version == "3.0.0" && strings.HasPrefix(manifest.Version, "0.")
+		if previous.Version != version || (!renumbered && previous.Manifest.APIVersion == manifest.APIVersion &&
 			semver.Compare("v"+manifest.Version, "v"+previous.Manifest.Version) <= 0) {
 			return failure(409, "source_plugin_version_conflict")
 		}
@@ -534,6 +536,25 @@ func (s *server) deletePlugin(w http.ResponseWriter, r *http.Request, u user) er
 }
 
 func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, value any) (json.RawMessage, error) {
+	var cooling bool
+	if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM go_plugin_pacing WHERE plugin_id=$1 AND cooldown_until>now())", p.Manifest.ID).Scan(&cooling); err != nil {
+		return nil, err
+	}
+	if cooling {
+		return nil, failure(429, pluginRateLimited)
+	}
+	result, err := s.invokePlugin(ctx, p, method, value)
+	var problem apiError
+	if !errors.As(err, &problem) || problem.code != pluginRateLimited {
+		return result, err
+	}
+	// The plugin ABI returns only a code, without a Retry-After header.
+	_, err = s.db.Exec(ctx, `INSERT INTO go_plugin_pacing(plugin_id,cooldown_until) VALUES($1,now()+interval '15 minutes')
+	 ON CONFLICT(plugin_id) DO UPDATE SET cooldown_until=excluded.cooldown_until WHERE go_plugin_pacing.cooldown_until<=now()`, p.Manifest.ID)
+	return nil, errors.Join(failure(429, pluginRateLimited), err)
+}
+
+func (s *server) invokePlugin(ctx context.Context, p pluginConfig, method string, value any) (json.RawMessage, error) {
 	if p.Manifest.APIVersion == 2 || p.Manifest.Runtime == "python" {
 		return nil, failure(422, "python_plugin_runtime_removed")
 	}

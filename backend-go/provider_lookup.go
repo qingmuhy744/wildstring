@@ -605,6 +605,7 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 		return nil, err
 	}
 	type pluginCandidate struct {
+		Release  string `json:"release_id"`
 		ID       string `json:"id"`
 		URL      string `json:"source_url"`
 		Cover    string `json:"cover_url"`
@@ -634,9 +635,8 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 		match := object{}
 		if normalize(remoteText(candidate.Fields["title"])) == normalize(title) {
 			score := 0.75
-			rawArtists := remoteItems(candidate.Fields["artists"])
-			for _, name := range rawArtists {
-				if normalize(remoteText(name)) == normalize(artist) && artist != "" {
+			for _, name := range stringList(candidate.Fields["artists"]) {
+				if normalize(name) == normalize(artist) && artist != "" {
 					score += 0.15
 					break
 				}
@@ -648,6 +648,9 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 		}
 		if len(match) == 0 && !interactive {
 			continue
+		}
+		if release := strings.TrimSpace(candidate.Release); release != "" && len(release) <= 256 {
+			match["release_id"] = release
 		}
 		result = append(result, providerCandidate{id, candidate.URL, candidate.Cover, candidate.Fields, match})
 	}

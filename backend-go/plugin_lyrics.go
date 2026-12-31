@@ -354,7 +354,7 @@ func (s *server) processPluginLyrics(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = s.lookupPluginLyrics(ctx, job, trackID, actor, plugins)
+	_, err = s.lookupPluginLyrics(ctx, job, trackID, actor, plugins)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
@@ -362,26 +362,27 @@ func (s *server) processPluginLyrics(ctx context.Context) error {
 	return errors.Join(err, statusErr)
 }
 
-func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, pluginIDs []string) error {
+func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, pluginIDs []string) ([]string, error) {
+	var limited []string
 	var role string
 	err := s.db.QueryRow(ctx, "SELECT profile FROM users WHERE id=$1 AND enabled", actor).Scan(&role)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	t, err := findEditableTrack(ctx, s.db, []any{actor, role, ""}, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var track struct {
 		Title   string
 		Artists []string
 	}
 	if err := json.Unmarshal(t.Metadata, &track); err != nil {
-		return err
+		return nil, err
 	}
 	var lyricVersion int
 	if err := s.db.QueryRow(ctx, "SELECT lyrics_version FROM tracks WHERE id=$1", id).Scan(&lyricVersion); err != nil {
-		return err
+		return nil, err
 	}
 	found := 0
 	warnings := []string{}
@@ -392,7 +393,12 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 		}
 		raw, err := s.callPlugin(ctx, p, "search", strings.TrimSpace(track.Title+" "+strings.Join(track.Artists, " ")))
 		if err != nil {
-			warnings = append(warnings, "source_plugin_worker_failed")
+			if providerRequestError(err).Code == pluginRateLimited {
+				limited = append(limited, pluginID)
+				warnings = append(warnings, pluginRateLimited)
+			} else {
+				warnings = append(warnings, "source_plugin_worker_failed")
+			}
 			continue
 		}
 		var candidates []json.RawMessage
@@ -440,6 +446,11 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			}
 			lyrics, err := s.callPlugin(ctx, p, "lyrics", candidate)
 			if err != nil {
+				if providerRequestError(err).Code == pluginRateLimited {
+					limited = append(limited, pluginID)
+					warnings = append(warnings, pluginRateLimited)
+					break
+				}
 				warnings = append(warnings, "source_plugin_no_lyrics")
 				continue
 			}
@@ -483,7 +494,7 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			}
 			if _, err := s.db.Exec(ctx, `INSERT INTO plugin_lyric_candidates(id,track_id,job_id,data,normalized)
 				VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, candidateID, id, job, metadata, full); err != nil {
-				return err
+				return nil, err
 			}
 			found++
 		}
@@ -491,9 +502,12 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 	status := "completed"
 	if found == 0 {
 		status = "no_match"
+		if len(limited) > 0 {
+			status = "failed"
+		}
 	}
 	_, err = s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status=$2,warnings=$3 WHERE id=$1", job, status, warnings)
-	return err
+	return limited, err
 }
 
 func (s *server) applyPluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
