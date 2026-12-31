@@ -2,9 +2,12 @@ package main
 
 import (
 	"io"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dhowden/tag"
 )
@@ -185,6 +188,76 @@ func musicTagNumber(value string) any {
 	}
 	return n
 }
+
+var musicPartPrefix = regexp.MustCompile(`^([0-9]{1,5})[-.]([0-9]{1,3})\.\s*(.+)$`)
+
+func musicBracketSuffix(title string) (string, string) {
+	title = strings.TrimSpace(title)
+	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}, {"[", "]"}, {"［", "］"}, {"【", "】"}} {
+		body, ok := strings.CutSuffix(title, pair[1])
+		if !ok {
+			continue
+		}
+		start := strings.LastIndex(body, pair[0])
+		if start < 0 || strings.TrimSpace(body[:start]) == "" {
+			break
+		}
+		if suffix := strings.TrimSpace(body[start+len(pair[0]):]); suffix != "" {
+			return strings.TrimSpace(body[:start]), suffix
+		}
+	}
+	return title, ""
+}
+
+func musicVersionSuffix(title string) (string, string) {
+	name, version := musicBracketSuffix(title)
+	switch version {
+	case "纯享版", "Live 纯享版", "人工纯享版", "人工剪辑", "剪辑版", "纯享剪辑", "隐藏曲", "隐藏彩蛋":
+		return name, version
+	}
+	return title, ""
+}
+
+// Use the source name for fallbacks, even after a managed copy is reorganized.
+func (tags musicAudioTags) observeTrack(next map[string]any, path string) {
+	stem := strings.TrimSpace(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	track := musicTagNumber(tags.first("track", "tracknumber"))
+	part, _ := strconv.Atoi(tags.first("partnumber"))
+	if match := musicPartPrefix.FindStringSubmatch(stem); match != nil {
+		n, _ := strconv.Atoi(match[1])
+		p, _ := strconv.Atoi(match[2])
+		if n > 0 && p > 0 && strings.TrimSpace(match[3]) != "" {
+			stem = strings.TrimSpace(match[3])
+			if track == nil {
+				track = n
+			}
+			if part == 0 {
+				part = p
+			}
+		}
+	}
+	title, source := tags.first("title"), "tag"
+	if title == "" {
+		title, source = stem, "filename"
+	}
+	version := tags.first("subtitle", "version", "tit3")
+	if version == "" {
+		title, version = musicVersionSuffix(title)
+		if version == "" && source == "tag" {
+			_, version = musicVersionSuffix(stem)
+		}
+	}
+	next["title"], next["title_source"] = title, source
+	next["track_number"], next["disc_number"] = track, musicTagNumber(tags.first("disc", "discnumber"))
+	next["version"], next["part_number"] = nil, nil
+	if version != "" && utf8.RuneCountInString(version) <= musicVersionLimit {
+		next["version"] = version
+	}
+	if part >= 1 && part <= musicPartLimit {
+		next["part_number"] = part
+	}
+}
+
 func musicTagDate(value string) any {
 	value = strings.TrimSpace(value)
 	if len(value) != 4 && len(value) != 7 && len(value) != 10 {

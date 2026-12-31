@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -102,6 +103,16 @@ type importEntry struct {
 	format string
 	id     string
 }
+
+const insertImportedTrack = `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
+	VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+
+const updateImportedTrack = ` ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
+	size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
+	metadata=excluded.metadata||jsonb_strip_nulls(jsonb_build_object('added_at',tracks.metadata->'added_at',
+		'split_source_id',tracks.metadata->'split_source_id','split_children',tracks.metadata->'split_children')),
+	lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,
+	cover_path=excluded.cover_path`
 
 func importMusic(ctx context.Context, db *pgxpool.Pool, defaultMediaDir, library, sourceDir string) error {
 	var found bool
@@ -254,10 +265,7 @@ func importMusic(ctx context.Context, db *pgxpool.Pool, defaultMediaDir, library
 			batch := &pgx.Batch{}
 			seenArtists := make(map[string]struct{}, len(toInsert)*2)
 			for _, p := range toInsert {
-				batch.Queue(`INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
-					size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
-					metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`,
+				batch.Queue(insertImportedTrack+updateImportedTrack,
 					p.id, p.library, p.relative, p.sizeBytes, p.mtimeNs, p.sortKey, p.searchText, p.metadata, p.lyrics, p.coverPath, p.sourceDigest)
 				batch.Queue("DELETE FROM track_artists WHERE track_id=$1", p.id)
 				for _, a := range p.artists {
@@ -355,10 +363,7 @@ func commitPreparedTrack(ctx context.Context, db musicImportDatabase, media stri
 		}
 		return tx.Commit(ctx)
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
-		size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
-		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`,
+	_, err = tx.Exec(ctx, insertImportedTrack+updateImportedTrack,
 		p.id, p.library, p.relative, p.sizeBytes, p.mtimeNs, p.sortKey, p.searchText, p.metadata, p.lyrics, p.coverPath, p.sourceDigest)
 	if err != nil {
 		return err
@@ -565,11 +570,6 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		tags.probe["lyrics"] = nativeInfo.Lyrics
 	}
 
-	title, titleSource := tags.first("title"), "tag"
-	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
-		titleSource = "filename"
-	}
 	artist, albumArtist, album := tags.first("artist"), tags.first("album_artist"), tags.first("album")
 	artistNames, albumArtists := tags.artistLists()
 	if overrides.artist != "" {
@@ -643,22 +643,16 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 		res.err = err
 		return res
 	}
-	number := func(key string) any {
-		value, _, _ := strings.Cut(tags.first(key), "/")
-		if n, err := strconv.Atoi(value); err == nil && n > 0 {
-			return n
-		}
-		return nil
-	}
 	metadata := object{
-		"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": browseSortKey(album),
+		"album": album, "album_id": albumID, "album_sort_key": browseSortKey(album),
 		"artists": artistNames, "album_artists": albumArtists, "artist_credit": artist, "album_artist_credit": albumArtist,
-		"track_number": number("track"), "disc_number": number("disc"), "track_total": nil, "disc_total": nil,
 		"duration_ms": int64(nativeInfo.Duration * 1000), "format": format, "codec": nativeInfo.Codec, "sample_rate": nativeInfo.SampleRate, "channels": nativeInfo.Channels, "bitrate_kbps": nativeInfo.BitRate / 1000,
-		"size_bytes": finalInfo.Size(), "relative_path": name, "status": "available", "has_cover": false, "added_at": time.Now().UTC(),
+		"size_bytes": finalInfo.Size(), "relative_path": cmp.Or(overrides.sourceName, name), "status": "available", "has_cover": false, "added_at": time.Now().UTC(),
 		"composers": []string{}, "lyricists": []string{}, "arrangers": []string{}, "vocalists": []string{}, "genres": []string{}, "tags": []string{},
 		"release_date": nil, "original_date": nil, "external_ids": object{}, "description": "",
 	}
+	tags.observeTrack(metadata, stringField(metadata, "relative_path"))
+	title := stringField(metadata, "title")
 	for key, value := range tags.details() {
 		metadata[key] = value
 	}
@@ -666,9 +660,6 @@ func prepareTrackImport(ctx context.Context, source *os.Root, media, managed, li
 	for field := range metadataArrays {
 		names, _ := metadata[field].([]string)
 		searchTerms = append(searchTerms, names...)
-	}
-	if overrides.sourceName != "" {
-		metadata["relative_path"] = overrides.sourceName
 	}
 	sidecar, err := readSidecarWithTags(source, name, tags.probe)
 	if err != nil {
@@ -800,14 +791,11 @@ func importTrack(ctx context.Context, db musicImportDatabase, source *os.Root, m
 			return err
 		}
 	}
-	query := `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path,source_sha256)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+	query := insertImportedTrack
 	if overrides.addOnly {
 		query += ` ON CONFLICT DO NOTHING`
 	} else {
-		query += ` ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
-		size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
-		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END,cover_path=excluded.cover_path`
+		query += updateImportedTrack
 	}
 	result, err := tx.Exec(ctx, query,
 		p.id, p.library, p.relative, p.sizeBytes, p.mtimeNs, p.sortKey, p.searchText, p.metadata, p.lyrics, p.coverPath, p.sourceDigest)

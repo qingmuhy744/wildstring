@@ -132,6 +132,7 @@ func editFLACComments(block []byte, tags map[string][]string) ([]byte, []string,
 		}
 	}
 	old := map[string][]string{}
+	changed := map[string]bool{}
 	for range le.Uint32(block[start:]) {
 		if len(data) < 4 || le.Uint32(data) > uint32(len(data)-4) {
 			return nil, nil, invalid
@@ -146,6 +147,11 @@ func editFLACComments(block []byte, tags map[string][]string) ([]byte, []string,
 			k = "tracktotal"
 		case "totaldiscs":
 			k = "disctotal"
+		case "version", "tit3":
+			if wanted["subtitle"] != nil {
+				k = "subtitle"
+				changed[k] = true
+			}
 		}
 		if wanted[k] != nil {
 			if k == "tracknumber" || k == "discnumber" {
@@ -163,7 +169,6 @@ func editFLACComments(block []byte, tags map[string][]string) ([]byte, []string,
 	if len(data) > 0 {
 		return nil, nil, invalid
 	}
-	changed := map[string]bool{}
 	for _, key := range slices.Sorted(maps.Keys(wanted)) {
 		if !slices.Equal(wanted[key], old[key]) {
 			field := key

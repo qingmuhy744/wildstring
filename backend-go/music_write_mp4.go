@@ -20,6 +20,7 @@ var mp4MusicAtoms = map[string]string{
 	"composer": "\xa9wrt", "genre": "\xa9gen", "date": "\xa9day", "track": "trkn",
 	"disc": "disk", "compilation": "cpil", "lyrics": "\xa9lyr", "cover": "covr",
 	"artists": "ARTISTS", "albumartists": "ALBUMARTISTS", "lyricist": "LYRICIST",
+	"subtitle": "SUBTITLE", "partnumber": "PARTNUMBER",
 }
 
 type mp4Box struct {
@@ -213,6 +214,9 @@ func (m *mp4MusicFile) parseItem(r io.ReaderAt, data []byte, item mp4Box) (strin
 		if name == "" || (mp4MusicAtoms[name] != "" && (mean != "com.apple.iTunes" || len(mp4MusicAtoms[name]) == 4)) {
 			return "", nil
 		}
+		if (name == "version" || name == "tit3") && mean != "com.apple.iTunes" {
+			return "", nil
+		}
 		key = name
 	}
 	for _, part := range parts {
@@ -331,6 +335,11 @@ func writeMP4Tags(src *os.File, dst io.Writer, tags map[string][]string, cover [
 	changed := map[string][]string{}
 	for key, values := range tags {
 		old := uniqueMusicTagValues(m.values[key])
+		if key == "subtitle" && (len(m.values["version"]) > 0 || len(m.values["tit3"]) > 0) {
+			changed[key] = values
+			m.extras[key] = append(m.extras[key], m.extras["version"]...)
+			m.extras[key] = append(m.extras[key], m.extras["tit3"]...)
+		}
 		if (key == "track" || key == "disc") && len(old) > 0 && !strings.Contains(values[0], "/") {
 			if _, total, ok := strings.Cut(old[0], "/"); ok {
 				values = []string{values[0] + "/" + total}
@@ -349,11 +358,17 @@ func writeMP4Tags(src *os.File, dst io.Writer, tags map[string][]string, cover [
 	keys := slices.Sorted(maps.Keys(changed))
 	var items [][]byte
 	for _, item := range m.items {
+		if item.key == "version" || item.key == "tit3" {
+			item.key = "subtitle"
+		}
 		if _, edited := changed[item.key]; !edited {
 			items = append(items, item.raw)
 		}
 	}
 	for _, key := range keys {
+		if len(changed[key]) == 0 && key != "cover" && len(m.extras[key]) == 0 {
+			continue
+		}
 		item, err := mp4EncodeItem(key, changed[key], cover, m.extras[key])
 		if err != nil {
 			return nil, err

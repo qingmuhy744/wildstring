@@ -64,11 +64,16 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 		_, _ = f.Seek(0, io.SeekStart)
 	}
 	tags := readMusicAudioTags(f, format, probe.Format.Tags)
-	title, album := tags.first("title"), tags.first("album")
+	metadata := object{}
+	tags.observeTrack(metadata, name)
+	missingTitle := metadata["title_source"] == "filename"
+	delete(metadata, "title_source")
+	album := tags.first("album")
 	artists, albumArtists := tags.artistLists()
 	if cue != nil {
-		if title == "" {
-			title = cue.Songs[0].Title
+		if missingTitle && cue.Songs[0].Title != "" {
+			metadata["title"] = cue.Songs[0].Title
+			missingTitle = false
 		}
 		if len(artists) == 0 && cue.Songs[0].Artist != "" {
 			artists = []string{cue.Songs[0].Artist}
@@ -81,9 +86,8 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 		}
 	}
 	issues := []string{}
-	if title == "" {
+	if missingTitle {
 		issues = append(issues, "missing_title")
-		title = strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
 	}
 	if len(artists) == 0 {
 		artists = albumArtists
@@ -200,7 +204,7 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 		}
 		stage.Close()
 	}
-	metadata := object{"title": title, "artists": artists, "album": album, "album_artists": albumArtists, "track_number": nil, "disc_number": nil}
+	metadata["artists"], metadata["album"], metadata["album_artists"] = artists, album, albumArtists
 	for key, value := range portableFields {
 		metadata[key] = value
 	}

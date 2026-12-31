@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,7 @@ import (
 )
 
 var rebindTagFields = map[string]string{
+	"subtitle": "version", "version": "version", "tit3": "version", "partnumber": "part_number",
 	"title": "title", "artist": "artists", "artists": "artists", "album": "album", "albumartist": "album_artists", "albumartists": "album_artists", "album_artist": "album_artists",
 	"track": "track_number", "tracknumber": "track_number", "disc": "disc_number", "discnumber": "disc_number",
 	"tracktotal": "track_total", "totaltracks": "track_total", "disctotal": "disc_total", "totaldiscs": "disc_total",
@@ -129,7 +131,11 @@ func musicFLACEquivalent(ctx context.Context, managed, source *os.File, effectiv
 		if !ok {
 			return nil, "unsupportedTags"
 		}
-		changes[field] = object{"value": old, "source": newTags[key]}
+		sourceValue := newTags[key]
+		if field == "version" {
+			sourceValue = cmp.Or(newTags["subtitle"], newTags["version"], newTags["tit3"])
+		}
+		changes[field] = object{"value": old, "source": sourceValue}
 		credit := ""
 		if key == "artist" {
 			credit = "artist_credit"
