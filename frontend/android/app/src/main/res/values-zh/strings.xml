@@ -632,6 +632,10 @@
     <string name="crash_reports_count">共 %1$d 条崩溃记录</string>
     <string name="crash_share">分享</string>
     <string name="crash_clear">清空</string>
+    <string name="crash_recovery_title">检测到连续闪退</string>
+    <string name="crash_recovery_desc">撒野近期连续异常退出。你可以先复制或分享下方崩溃日志，然后继续重试，或退出登录回到连接页。</string>
+    <string name="crash_recovery_continue">继续尝试进入</string>
+    <string name="crash_recovery_sign_out">退出登录并返回连接页</string>
     <string name="abs_player_quality_original">原音</string>
     <string name="agent_plat_err_ai_content_filtered">模型服务过滤了本次输出。请调整问题范围后再恢复，恢复可能产生费用。</string>
     <string name="agent_plat_err_ai_output_incomplete">模型输出未完成，请提高输出 Token 上限或缩小问题范围。</string>

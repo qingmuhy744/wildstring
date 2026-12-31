@@ -101,4 +101,24 @@ class CrashHandlerTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun crashLoopDetectionTracksWindowAndThreshold() {
+        val baseTime = 1_700_000_000_000L
+        val firstCount = CrashHandler.nextConsecutiveCrashCount(0, 0L, baseTime)
+        assertEquals(1, firstCount)
+        assertFalse(CrashHandler.shouldEnterRecoveryMode(firstCount, baseTime, baseTime + 1_000L))
+
+        val secondTime = baseTime + CrashHandler.CRASH_LOOP_WINDOW_MS
+        val secondCount = CrashHandler.nextConsecutiveCrashCount(firstCount, baseTime, secondTime)
+        assertEquals(2, secondCount)
+        assertTrue(CrashHandler.shouldEnterRecoveryMode(secondCount, secondTime, secondTime + 5_000L))
+
+        val expiredCheckTime = secondTime + CrashHandler.CRASH_LOOP_WINDOW_MS + 1L
+        assertFalse(CrashHandler.shouldEnterRecoveryMode(secondCount, secondTime, expiredCheckTime))
+
+        val resetCount = CrashHandler.nextConsecutiveCrashCount(secondCount, secondTime, expiredCheckTime)
+        assertEquals(1, resetCount)
+        assertFalse(CrashHandler.shouldEnterRecoveryMode(resetCount, expiredCheckTime, expiredCheckTime))
+    }
 }

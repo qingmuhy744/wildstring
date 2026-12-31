@@ -632,6 +632,10 @@
     <string name="crash_reports_count">%1$d crash reports</string>
     <string name="crash_share">Share</string>
     <string name="crash_clear">Clear</string>
+    <string name="crash_recovery_title">Repeated crash detected</string>
+    <string name="crash_recovery_desc">WildString exited unexpectedly multiple times. You can copy or share the crash log below, continue retrying, or sign out to return to the login screen.</string>
+    <string name="crash_recovery_continue">Continue anyway</string>
+    <string name="crash_recovery_sign_out">Sign out and return to login</string>
     <string name="abs_player_quality_original">Original</string>
     <string name="agent_plat_err_ai_content_filtered">Model service filtered this output. Please adjust the scope of your prompt before resuming; resuming may incur fees.</string>
     <string name="agent_plat_err_ai_output_incomplete">Model output incomplete. Please increase output token limit or narrow the question scope.</string>

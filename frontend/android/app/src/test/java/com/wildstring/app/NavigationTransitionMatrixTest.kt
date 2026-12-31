@@ -18,7 +18,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import com.wildstring.app.ui.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -178,5 +182,82 @@ class NavigationTransitionMatrixTest {
         val nav = LibraryNavigation()
         render { LibraryScreenDisplay(nav, true, nav::pop, {}, { Destination() }, { Source() }) }
         verifyPushAndPop(canvas, { nav.layers.add(LibraryLayer.Assistant) }, nav::pop)
+    }
+
+    @Test fun catalogResetDuringTransitionDoesNotReuseSaveableStateKey() {
+        val nav = LibraryNavigation().apply { reset() }
+        var tick by mutableIntStateOf(0)
+        render {
+            LibraryNavDisplay(nav, motion = true, onBack = nav::pop, podcastPage = {}, shelf = {}) { page ->
+                Box(Modifier.fillMaxSize().testTag("page-${page.id}")) {
+                    Box(Modifier.testTag("tick-$tick"))
+                }
+            }
+        }
+        compose.onNodeWithTag("page-5").assertIsDisplayed()
+        compose.runOnIdle {
+            nav.resetCatalog(nav.page.query)
+            Snapshot.sendApplyNotifications()
+        }
+        repeat(30) { frame ->
+            if (frame == 2) {
+                compose.runOnIdle {
+                    tick++
+                    Snapshot.sendApplyNotifications()
+                }
+            }
+            clock.advanceTimeByFrame()
+        }
+        compose.onNodeWithTag("page-9").assertIsDisplayed()
+        compose.onNodeWithTag("page-5").assertDoesNotExist()
+    }
+
+    @Test fun replacingPodcastShowInPlaceDoesNotReuseSaveableStateKey() {
+        val panes = NavBackStack<PodcastPane>(PodcastPane.Subscriptions, PodcastPane.Show("show-a"))
+        render {
+            val provider = entryProvider<PodcastPane> {
+                entry(PodcastPane.Subscriptions, contentKey = PodcastPane.Subscriptions.contentKey) { Source() }
+                entry<PodcastPane.Show>(clazzContentKey = { it.contentKey }) { show ->
+                    Box(Modifier.fillMaxSize().testTag(show.contentKey))
+                }
+                entry<PodcastPane.Publisher>(clazzContentKey = { it.contentKey }) { pub ->
+                    Box(Modifier.fillMaxSize().testTag(pub.contentKey))
+                }
+            }
+            val entries = rememberDecoratedNavEntries(
+                entries = panes.map(provider),
+                entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+            )
+            PageDisplay(entries, motion = true, foreground = true, onBack = {})
+        }
+        compose.onNodeWithTag("podcast:show-a").assertIsDisplayed()
+        compose.runOnIdle {
+            panes[panes.lastIndex] = PodcastPane.Show("show-b")
+            Snapshot.sendApplyNotifications()
+        }
+        repeat(30) { clock.advanceTimeByFrame() }
+        compose.onNodeWithTag("podcast:show-b").assertIsDisplayed()
+        compose.onNodeWithTag("podcast:show-a").assertDoesNotExist()
+    }
+
+    @Test fun evictingDeepCatalogEntryDoesNotReuseSaveableStateKey() {
+        val nav = LibraryNavigation().apply { select("library") }
+        repeat(20) { index ->
+            nav.open(nav.page.query.copy(collection = "albums", collectionId = "album-$index"))
+        }
+        assertEquals(20, nav.depth)
+        render {
+            LibraryNavDisplay(nav, motion = true, onBack = nav::pop, podcastPage = {}, shelf = {}) { page ->
+                Box(Modifier.fillMaxSize().testTag("page-${page.id}"))
+            }
+        }
+        var latestId = 0L
+        compose.runOnIdle {
+            nav.open(nav.page.query.copy(collection = "albums", collectionId = "album-20"))
+            latestId = nav.page.id
+            Snapshot.sendApplyNotifications()
+        }
+        repeat(30) { clock.advanceTimeByFrame() }
+        compose.onNodeWithTag("page-$latestId").assertIsDisplayed()
     }
 }
