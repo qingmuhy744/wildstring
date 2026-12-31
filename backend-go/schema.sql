@@ -1,3 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 CREATE TABLE IF NOT EXISTS users (
     id text PRIMARY KEY, username text UNIQUE NOT NULL, password_hash text NOT NULL,
     profile text NOT NULL CHECK (profile IN ('owner','user')),

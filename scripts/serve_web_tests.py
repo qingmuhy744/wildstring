@@ -218,7 +218,7 @@ def main() -> None:
 @contextmanager
 def test_postgres():
     password = secrets.token_hex(16)
-    image = os.environ.get("WILDSTRING_GO_PG_IMAGE", "postgres:16-alpine")
+    image = os.environ.get("WILDSTRING_GO_PG_IMAGE", "pgvector/pgvector:pg16")
     container = subprocess.check_output(
         [
             "docker",
