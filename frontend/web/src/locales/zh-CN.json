@@ -1141,6 +1141,27 @@
     "title": "稍等，连接一下。",
     "unreachable": "无法连接音乐服务。"
   },
+  "desktop": {
+    "title": "服务器与缓存",
+    "url": "服务器地址",
+    "test": "测试连接",
+    "connected": "连接成功",
+    "add": "添加并使用",
+    "select": "切换",
+    "current": "当前服务器",
+    "delete": "删除",
+    "remove": "删除 {{name}}",
+    "confirmRemove": "从本机删除 {{url}}？该服务器的登录信息和音频缓存也会删除。",
+    "confirmClear": "删除当前服务器在本机缓存的全部音频？",
+    "storage": "音频缓存 · {{size}}",
+    "limit": "上限（MB）",
+    "apply": "保存上限",
+    "save": "缓存当前音频",
+    "saving": "正在保存音频…",
+    "clear": "清空缓存",
+    "unavailable": "无法读取桌面配置，请重新连接。",
+    "playFailed": "无法播放缓存，请重新保存音频。"
+  },
   "continuousBrowse": {
     "alphabetRailAria": "首字母定位",
     "contentChanged": "曲库内容已变化，请重新加载列表。",

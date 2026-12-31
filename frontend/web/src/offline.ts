@@ -62,7 +62,7 @@ export function offlineErrorMessage(error: string): string {
     : error;
 }
 
-const DB = 'wildstring-offline-v1';
+export const offlineDatabase = 'wildstring-offline-v1';
 const STORE = 'tracks';
 const SESSION = 'wildstring:offline-account';
 const MAX_ITEMS = 1000;
@@ -100,7 +100,7 @@ function changed() {
 }
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 1);
+    const request = indexedDB.open(offlineDatabase, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'key' });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(new Error(i18n.t('offlineStore.openStorageFailed')));

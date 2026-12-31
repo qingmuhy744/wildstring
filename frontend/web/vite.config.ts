@@ -56,6 +56,8 @@ ${css}
             '/',
             ...publicFiles,
             ...Object.keys(bundle)
+              // Only the native shell loads this optional bridge.
+              .filter((name) => !name.startsWith('assets/desktop-bridge-'))
               .filter((name) => /\.(js|css|svg|ico|png)$/.test(name))
               .map((name) => `/${name}`),
           ];

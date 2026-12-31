@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DesktopButton, desktopEnabled } from './desktop';
 import { Icon } from './icons';
 
 interface InstallPrompt extends Event {
@@ -21,7 +22,7 @@ window.addEventListener('appinstalled', () => {
 
 let update: ServiceWorker | null = null;
 const changed = new EventTarget();
-if ('serviceWorker' in navigator) {
+if (!desktopEnabled && 'serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     const registration = await navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
@@ -94,6 +95,8 @@ export function DesktopInstall({
     });
     waiting.postMessage('apply-update');
   }
+
+  if (desktopEnabled) return compact ? null : <DesktopButton />;
 
   let message = t('settings.desktopBrowser');
   if (waiting) message = t(playing ? 'settings.updatePaused' : 'settings.updateReady');

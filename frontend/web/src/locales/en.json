@@ -1141,6 +1141,27 @@
     "title": "Hold on, connecting.",
     "unreachable": "Can't reach the music service."
   },
+  "desktop": {
+    "title": "Servers and cache",
+    "url": "Server URL",
+    "test": "Test connection",
+    "connected": "Connected",
+    "add": "Add and switch",
+    "select": "Switch",
+    "current": "Current server",
+    "delete": "Delete",
+    "remove": "Delete {{name}}",
+    "confirmRemove": "Remove {{url}} from this device? Its sign-in data and cached audio will also be deleted.",
+    "confirmClear": "Delete all audio cached on this device for the current server?",
+    "storage": "Audio cache · {{size}}",
+    "limit": "Limit (MB)",
+    "apply": "Save limit",
+    "save": "Cache current audio",
+    "saving": "Saving audio…",
+    "clear": "Clear cache",
+    "unavailable": "Couldn’t read desktop settings. Please reconnect.",
+    "playFailed": "Couldn’t play this cached file. Try saving it again."
+  },
   "continuousBrowse": {
     "alphabetRailAria": "Alphabet index jump",
     "contentChanged": "Library content has changed, please reload the list.",
