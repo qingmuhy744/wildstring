@@ -458,3 +458,60 @@ test('一级入口保存歌曲搜索、排序与滚动，重选音乐才回到�
   await expect(search).toHaveValue('');
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
 });
+
+test('刷新、前进后退恢复当前首屏，失权和退出清理滚动记录', async ({ page }) => {
+  await login(page);
+  const top = () => page.evaluate(() => scrollY);
+  const rows = page.locator('.track-row');
+  await page.evaluate(() => window.scrollTo(0, 1200));
+  await page.reload();
+  await expect(rows).toHaveCount(50);
+  await expect.poll(top).toBe(1200);
+  await section(page, '主页');
+  await page.goBack();
+  await expect.poll(top).toBe(1200);
+  await page.evaluate(() => window.scrollTo(0, 850));
+  await page.goForward();
+  await expect(page.getByRole('region', { name: '主页', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect.poll(top).toBe(850);
+  const saves = () =>
+    page.evaluate(() =>
+      Object.keys(sessionStorage).filter((key) => key.startsWith('wildstring:catalog-scroll')),
+    );
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  expect((await saves()).length).toBeGreaterThan(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('wildstring:library-access-changed')));
+  await expect.poll(saves).toEqual([]);
+  await page.evaluate(() => {
+    window.scrollTo(0, 630);
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  expect((await saves()).length).toBeGreaterThan(0);
+  await page
+    .getByRole('button', { name: '退出登录', exact: true })
+    .filter({ visible: true })
+    .click();
+  await expect(page.getByLabel('账号', { exact: true })).toBeVisible();
+  expect(await saves()).toEqual([]);
+});
+
+test('深滚动刷新只恢复到第一页底部，用户可继续加载', async ({ page }) => {
+  await login(page);
+  const end = page.locator('.browse-boundary').last();
+  await end.scrollIntoViewIfNeeded();
+  await expect(page.locator('.track-row').nth(50)).toBeAttached();
+  await page.evaluate(() => window.scrollTo(0, 4200));
+  const offsets: number[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/tracks')) offsets.push(Number(url.searchParams.get('offset')));
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(1000);
+  await expect(end).toBeInViewport();
+  await page.waitForLoadState('networkidle');
+  expect(offsets).toEqual([0]);
+  await end.getByRole('button').click();
+  await expect.poll(() => offsets).toContain(50);
+});

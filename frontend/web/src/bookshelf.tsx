@@ -13,8 +13,13 @@ import { hasRole, type Role, type UploadResult } from './sharing';
 import { ActionLabel } from './action-label';
 import { PdfContents, PdfReader } from './pdf-reader';
 import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
-import { bookBackLabel, pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useRestoreScroll,
+  bookBackLabel,
+  pushWorkspaceDetail,
+  workspaceLocationChanged,
+} from './workspace-history';
+import { useEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { usePlaybackPosition } from './playback-state';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, NetworkError, time } from './api';
@@ -367,6 +372,7 @@ export function Bookshelf({
   renderAssistant,
   owner,
   audioSession,
+  restoreScroll,
   initialLibraryId = '',
   spaceBack,
   libraryFilter,
@@ -379,6 +385,7 @@ export function Bookshelf({
 }: {
   owner: boolean;
   audioSession: BookAudioSession;
+  restoreScroll: RefObject<number | null>;
   initialLibraryId?: string;
   spaceBack?: ReactNode;
   libraryFilter?: ReactNode;
@@ -445,6 +452,12 @@ export function Bookshelf({
   const [error, setError] = useState('');
   const [staleNotice, setStaleNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  useRestoreScroll(
+    restoreScroll,
+    !!loadedLibraries &&
+      !loading &&
+      (!new URLSearchParams(location.search).has('book') || !!selected),
+  );
   const [openActions, setOpenActions] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [shelfView, setShelfView] = useState<'series' | 'flat'>('series');

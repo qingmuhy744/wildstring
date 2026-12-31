@@ -29,6 +29,7 @@ import {
   pushWorkspaceDetail,
   resetWorkspaceDetail,
   workspaceLocationChanged,
+  useRestoreScroll,
 } from './workspace-history';
 import { copyTextToClipboard } from './clipboard';
 import { PodcastDownloadDialog } from './podcast-download-settings';
@@ -218,6 +219,7 @@ function safeParseDate(str?: string | null): number {
 }
 
 interface PodcastsProps {
+  restoreScroll: React.RefObject<number | null>;
   sharingFeedback: React.ReactNode;
   favorites: EpisodeFavorites;
   userId: string;
@@ -314,6 +316,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   queuedEpisodeIds = [],
   focusPodcastId = null,
   onFocusHandled,
+  restoreScroll,
   onNotice: showNotice,
   onPlayTrack,
   onQueueTrack,
@@ -601,6 +604,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       }
     },
     [cancelDetail, episodeQuery, t],
+  );
+
+  const route = new URLSearchParams(location.search);
+  useRestoreScroll(
+    restoreScroll,
+    !loading &&
+      (!route.has('show') || !!selectedDetail) &&
+      (!route.has('publisher') || !!publisherView),
   );
 
   const loadedEpisodes = useRef('');

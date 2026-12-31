@@ -1,4 +1,21 @@
+import { useLayoutEffect, type RefObject } from 'react';
 import type { TFunction } from 'i18next';
+
+// History entries contain the route. Store just the offset when leaving by reload or Back.
+export const scrollPrefix = 'wildstring:catalog-scroll:';
+export function clearCatalogScroll() {
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith(scrollPrefix)) sessionStorage.removeItem(key);
+  }
+}
+
+export function useRestoreScroll(top: RefObject<number | null>, ready: boolean) {
+  useLayoutEffect(() => {
+    if (!ready || top.current === null) return;
+    window.scrollTo({ top: top.current, behavior: 'instant' });
+    top.current = null;
+  }, [ready, top]);
+}
 
 export const workspaceLocationChanged = 'wildstring:workspace-location';
 
