@@ -14,7 +14,7 @@ Go 服务提供现有 Web、Android 和 MCP 客户端使用的接口。PostgreSQ
 
 在仓库根目录创建仅自己可读的 `.env.go`，设置独立的 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD`。后者用于首次创建 `admin`，须为 12 至 128 个字符。若要迁移 SQLite，先按[迁移步骤](#从-python-sqlite-迁移)操作，跳过新装。
 
-[Compose 文件](../deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.2` 和 `postgres:16-alpine`。如使用镜像站，在 `.env.go` 中分别将 `WILDSTRING_GO_IMAGE` 和 `WILDSTRING_GO_PG_IMAGE` 设为带标签或摘要的完整镜像地址。私有镜像需先用 `docker login` 登录相应仓库。Compose 默认仅监听 `127.0.0.1:18791`，可用 `WILDSTRING_GO_PORT` 修改端口。
+[Compose 文件](../deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.3` 和 `postgres:16-alpine`。如使用镜像站，在 `.env.go` 中分别将 `WILDSTRING_GO_IMAGE` 和 `WILDSTRING_GO_PG_IMAGE` 设为带标签或摘要的完整镜像地址。私有镜像需先用 `docker login` 登录相应仓库。Compose 默认仅监听 `127.0.0.1:18791`，可用 `WILDSTRING_GO_PORT` 修改端口。
 
 ```bash
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait

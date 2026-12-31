@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.12.2](docs/releases/v0.12.2.md)** · 修复 Android `v0.12.1` 登录后闪退并新增连续闪退恢复页与 API 30+ 脱敏退出记录；Web 统一清零页内按钮阴影、隔离触屏 `:hover`、修复手机竖屏下拉栏与横屏头尾挤压；落地**点歌即播**、**四入口切页上下文记忆**和**共享封面缓存与懒加载**（同专辑首屏传输下降 98%）。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
+**升级到 [v0.12.3](docs/releases/v0.12.3.md)** · 修复 Android `v0.12.2` 并发修改与播客榜单重复键闪退，消除切页头像/封面/书架闪烁与重复请求；统一通知设置等次级页的暖砂卡片分组与按钮容器；Web 音乐上传支持实时字节进度/速率/ETA、站内切页不中断、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端改为单次流式落盘配合同设备硬链接。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.2`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.3`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -77,7 +77,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.12.2](docs/releases/v0.12.2.md)** · 修复 Android 登录后重复 `SaveableState` Key 闪退并新增连续闪退恢复页与 API 30+ 脱敏退出摘要；Web 清零页内按钮阴影、全量隔离触屏 `:hover` 并修复手机竖/横屏排版；新增点歌即播（慢队列 `366 ms → 32 ms`）、四入口切页记忆与共享封面按视口加载（同专辑首屏传输 `-98%`）。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.12.3](docs/releases/v0.12.3.md)** · 修复 Android 并发修改与播客榜单重复键闪退并消除切页闪烁/重复请求；统一通知设置等功能次级页暖砂卡片分组与按钮容器；Web 音乐上传升级为实时字节进度、站内续传、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端实现流式单次落盘与同设备硬链接。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
