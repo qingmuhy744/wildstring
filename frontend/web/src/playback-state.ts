@@ -197,6 +197,7 @@ export function savePlayback(userId: string, state: SavedPlayback) {
         tracks: state.tracks.map((track) => ({
           id: track.id,
           album_id: track.album_id,
+          cover_id: track.cover_id,
           library_id: track.library_id,
           title: track.title,
           artists: track.artists,

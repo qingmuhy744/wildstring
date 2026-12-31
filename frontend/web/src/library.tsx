@@ -1382,7 +1382,9 @@ export function Library({
     setAlbum(null);
     clearSearch();
   }
-  async function openTrackAlbum(track: Pick<Track, 'id' | 'album_id' | 'album' | 'artists'>) {
+  async function openTrackAlbum(
+    track: Pick<Track, 'id' | 'album_id' | 'album' | 'artists' | 'cover_id'>,
+  ) {
     if (!track.album_id) return;
     navigationRequest.current?.abort();
     const previousLocation = rememberLocation();
@@ -1396,6 +1398,7 @@ export function Library({
       track_count: 0,
       duration_ms: 0,
       cover_track_id: track.id,
+      cover_id: track.cover_id,
     });
     setAlbumLoading(true);
     setLyricsOpen(false);
@@ -2585,6 +2588,7 @@ export function Library({
                     <Cover
                       key={`${headingCover}-${revision}`}
                       trackId={headingCover}
+                      coverId={(album ?? selectedArtist ?? activePlaylist)?.cover_id}
                       entityId={headingId}
                       kind={headingKind}
                       size={320}
@@ -2874,7 +2878,12 @@ export function Library({
                             aria-label={t('library.viewArtistAria', { name: item.name })}
                             onClick={() => openArtist(item)}
                           >
-                            <Cover trackId={item.cover_track_id} entityId={item.id} size={320} />
+                            <Cover
+                              trackId={item.cover_track_id}
+                              coverId={item.cover_id}
+                              entityId={item.id}
+                              size={320}
+                            />
                             <strong>{item.name}</strong>
                             <small>
                               {t('library.artistCardStats', {
@@ -2910,6 +2919,7 @@ export function Library({
                             {item.kind !== 'favorites' && item.cover_track_id ? (
                               <Cover
                                 trackId={item.cover_track_id}
+                                coverId={item.cover_id}
                                 entityId={item.id}
                                 kind="playlist"
                                 size={320}
@@ -2991,6 +3001,7 @@ export function Library({
                             <Cover
                               key={`${item.id}-${revision}`}
                               trackId={item.cover_track_id}
+                              coverId={item.cover_id}
                               entityId={item.id}
                               size={320}
                             />
@@ -3258,7 +3269,6 @@ export function Library({
           onClose={() => setEditingAlbum(null)}
           onSaved={async (savedAlbumId?: string) => {
             refreshLibrary();
-            setRevision((v) => v + 1);
             const targetId = savedAlbumId || editingAlbum.id;
             if (album && (album.id === editingAlbum.id || album.id === targetId)) {
               try {

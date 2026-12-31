@@ -1,6 +1,12 @@
 import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
+import {
+  api,
+  ApiError,
+  NetworkError,
+  type AlbumCoverUpdate,
+  type AlbumMetadataRecord,
+} from './api';
 import { EditHistory } from './edit-history';
 import { Artwork } from './ui/artwork';
 import { Icon } from './icons';
@@ -35,6 +41,10 @@ const labels = {
 const albumPath = '/manage/metadata/albums';
 const readAlbum = (id: string) =>
   api<AlbumMetadataRecord>(`${albumPath}?album_id=${encodeURIComponent(id)}`);
+
+function notifyCovers(covers: AlbumCoverUpdate['covers']) {
+  window.dispatchEvent(new CustomEvent('wildstring:artwork-updated', { detail: { covers } }));
+}
 
 type CoverTarget = Pick<AlbumMetadataRecord, 'membership' | 'has_custom_cover'> &
   Partial<Pick<AlbumMetadataRecord, 'tracks' | 'discs'>>;
@@ -201,7 +211,7 @@ export function AlbumEditor({
 
   const existingCoverUrl =
     hasOriginalCover && record?.cover_track_id
-      ? `/api/v1/tracks/${record.cover_track_id}/cover?size=768&t=${record.tracks[0]?.metadata_version || 1}`
+      ? `/api/v1/tracks/${record.cover_track_id}/cover?size=768&t=${record.cover_version}`
       : null;
 
   async function closeEditor() {
@@ -289,7 +299,8 @@ export function AlbumEditor({
     try {
       if (coverDeleted && snapshot?.has_custom_cover) {
         const query = new URLSearchParams({ expected_membership: snapshot.membership });
-        await api(`${path}?${query}`, { method: 'DELETE' });
+        const result = await api<AlbumCoverUpdate>(`${path}?${query}`, { method: 'DELETE' });
+        notifyCovers(result.covers);
         setCoverDeleted(false);
       }
       if (newCoverFile && snapshot) {
@@ -297,10 +308,11 @@ export function AlbumEditor({
         form.append('file', newCoverFile);
         form.append('save_sidecar', String(saveSidecar));
         form.append('expected_membership', snapshot.membership);
-        await api(path, {
+        const result = await api<AlbumCoverUpdate>(path, {
           method: 'POST',
           body: form,
         });
+        notifyCovers(result.covers);
         setNewCoverFile(null);
       }
     } catch (reason) {
@@ -521,7 +533,8 @@ export function AlbumEditor({
               setRecord(null);
               setRevision((value) => value + 1);
             }}
-            onRestored={async () => {
+            onRestored={async (_, covers) => {
+              if (covers) notifyCovers(covers);
               await onSaved(albumId);
               onClose();
             }}

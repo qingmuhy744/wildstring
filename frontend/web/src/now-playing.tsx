@@ -95,7 +95,7 @@ export function NowPlaying({
   queueOpenRef.current = queueOpen;
   const casting = !!cast.activeTargetId;
   const current = (casting ? cast.activeTrack : null) ?? player.current;
-  const artworkUrl = current && coverUrl(current.id, 768, current.cover_url);
+  const artworkUrl = current && coverUrl(current.id, 768, current.cover_url, current.cover_id);
   const { backdrop, paint } = useArtworkBackdrop(artworkUrl);
   const queueIndex = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
   const queueLength = casting ? (cast.remoteQueue?.tracks.length ?? 0) : player.queue.length;
@@ -328,6 +328,7 @@ export function NowPlaying({
                 >
                   <Cover
                     trackId={current.id}
+                    coverId={current.cover_id}
                     entityId={current.podcast_id}
                     size={768}
                     className="fullscreen-cover"
@@ -549,6 +550,7 @@ export function NowPlaying({
           </button>
           <Cover
             trackId={current.id}
+            coverId={current.cover_id}
             entityId={current.podcast_id}
             size={768}
             source={current.cover_url}

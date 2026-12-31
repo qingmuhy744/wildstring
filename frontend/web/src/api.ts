@@ -32,6 +32,7 @@ export interface Track {
   catalog_number?: string;
   description: string;
   cover_url?: string;
+  cover_id?: string | null;
   track_number: number | null;
   disc_number: number | null;
   album: string | null;
@@ -280,6 +281,13 @@ export const streamUrl = (track: Track) => {
   }
   return `/api/v1/tracks/${encodeURIComponent(track.id)}/stream`;
 };
+export function musicCoverUrl(trackId: string, coverId: Track['cover_id'], size: number) {
+  if (coverId === null) return '';
+  const path = coverId
+    ? `covers/${encodeURIComponent(coverId)}`
+    : `tracks/${encodeURIComponent(trackId)}/cover`;
+  return `/api/v1/${path}?size=${size <= 96 ? 96 : size <= 320 ? 320 : 768}`;
+}
 export const time = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const hours = Math.floor(seconds / 3600);
@@ -289,6 +297,7 @@ export const time = (seconds: number) => {
 };
 
 export interface Album {
+  cover_id?: string | null;
   library_id?: string;
   label?: string;
   release_date?: string | null;
@@ -317,6 +326,8 @@ export interface AlbumMetadataTrack {
   has_cover: boolean;
   custom_cover?: string | null;
 }
+
+export type AlbumCoverUpdate = { covers: Record<string, string | null> };
 
 export interface AlbumMetadataRecord {
   cover_version: string;
@@ -361,6 +372,7 @@ export interface Lyrics {
 }
 
 export interface Artist {
+  cover_id?: string | null;
   id: string;
   name: string;
   track_count: number;
@@ -382,6 +394,7 @@ export interface SmartDefinition {
   limit: number;
 }
 export interface Playlist {
+  cover_id?: string | null;
   id: string;
   name: string;
   kind: 'manual' | 'smart' | 'favorites';

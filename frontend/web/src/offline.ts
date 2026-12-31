@@ -1,5 +1,5 @@
 import { bindPreferences, readPreference, writePreference } from './user-preferences';
-import { streamUrl, type Track, type User } from './api';
+import { musicCoverUrl, streamUrl, type Track, type User } from './api';
 import i18n from './i18n';
 
 export type DownloadState = 'queued' | 'downloading' | 'paused' | 'failed' | 'complete';
@@ -496,12 +496,16 @@ async function download(record: OfflineTrack, used: number, currentGeneration: n
       throw new OfflineDownloadError('download_incomplete');
     next.total = next.bytes;
     try {
-      const cover = await fetch(`/api/v1/tracks/${record.track.id}/cover?size=320`, {
-        signal: controller.signal,
-        headers: { 'X-Wildstring-Account': record.userId },
-      });
-      const coverSize = Number(cover.headers.get('content-length'));
-      if (cover.ok && coverSize > 0 && coverSize < 5 * 1024 * 1024) next.cover = await cover.blob();
+      const url = musicCoverUrl(record.track.id, record.track.cover_id, 320);
+      if (url) {
+        const cover = await fetch(url, {
+          signal: controller.signal,
+          headers: { 'X-Wildstring-Account': record.userId },
+        });
+        const coverSize = Number(cover.headers.get('content-length'));
+        if (cover.ok && coverSize > 0 && coverSize < 5 * 1024 * 1024)
+          next.cover = await cover.blob();
+      }
     } catch {
       /* Artwork is optional; a complete audio download remains usable. */
     }
