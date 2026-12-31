@@ -394,26 +394,44 @@ async function albumEditor(page: Page, title?: string) {
   return dialog;
 }
 
-test('仅换专辑封面不写元数据', async ({ page }) => {
+test('仅换专辑封面不写元数据，重传后专辑和播放条立即更新', async ({ page }) => {
   const album = (await (await page.request.get('/api/v1/albums')).json()).items[0];
   const path = '/api/v1/manage/metadata/albums';
   const base = await (await page.request.get(`${path}?album_id=${album.id}`)).json();
   const cover = await page.request.get(`/api/v1/tracks/${base.cover_track_id}/cover`);
   expect(cover.ok()).toBe(true);
+  await page.getByRole('button', { name: `播放 ${base.tracks[0].title}`, exact: true }).click();
+  const playing = page.locator('.playing-art .ws-art-loaded img');
+  await expect(playing).toHaveAttribute('src', `/api/v1/covers/${album.cover_id}?size=96`);
   let writes = 0;
   await page.route(`**${path}`, async (route) => {
     if (route.request().method() === 'PUT') writes++;
     await route.continue();
   });
-  const dialog = await albumEditor(page);
   try {
-    await dialog.locator('input[type=file]').setInputFiles({
-      name: 'cover.png',
-      mimeType: cover.headers()['content-type'],
-      buffer: await cover.body(),
-    });
-    await dialog.getByRole('button', { name: '保存专辑' }).click();
-    await expect(dialog).toBeHidden();
+    let previous = album.cover_id;
+    for (let i = 0; i < 2; i++) {
+      const dialog = await albumEditor(page);
+      await dialog.locator('input[type=file]').setInputFiles({
+        name: 'cover.png',
+        mimeType: cover.headers()['content-type'],
+        buffer: await cover.body(),
+      });
+      await dialog.getByRole('button', { name: '保存专辑' }).click();
+      await expect(dialog).toBeHidden();
+      const updated = await (await page.request.get(`/api/v1/albums/${album.id}`)).json();
+      expect(updated.cover_id).not.toBe(previous);
+      const url = `/api/v1/covers/${updated.cover_id}`;
+      await expect(page.locator('.album-card .ws-art-loaded img').first()).toHaveAttribute(
+        'src',
+        url + '?size=320',
+      );
+      await expect(playing).toHaveAttribute('src', url + '?size=96');
+      previous = updated.cover_id;
+    }
+    await page.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect(page.locator('.now-playing-text')).toContainText(base.tracks[1].title);
+    await expect(playing).toHaveAttribute('src', `/api/v1/covers/${previous}?size=96`);
     expect(writes).toBe(0);
   } finally {
     await page.request.delete(`/api/v1/manage/albums/${album.id}/cover`, { headers });

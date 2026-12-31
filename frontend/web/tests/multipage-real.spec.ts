@@ -324,3 +324,85 @@ test('普通歌单跨页置顶、整单复制并去重，重新读取全部 257 
     await page.request.delete(base + '?version=' + current.version, { headers });
   }
 });
+
+test('同专辑首屏共享一次封面传输，滚动按需显示，单曲覆盖独立刷新', async ({ page }) => {
+  const transfers = () =>
+    page.evaluate(
+      () =>
+        (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(
+          (entry) => {
+            const url = new URL(entry.name);
+            return (
+              entry.transferSize > 0 &&
+              url.searchParams.get('size') === '96' &&
+              /^\/api\/v1\/(covers\/[^/]+|tracks\/[^/]+\/cover)$/.test(url.pathname)
+            );
+          },
+        ).length,
+    );
+  await loginLargeLibrary(page);
+  const rows = page.locator('.track-row');
+  const images = rows.locator('.cover .ws-art-loaded img');
+  await expect(images.nth(2)).toBeVisible();
+  expect(await transfers()).toBe(1);
+  const original = await images.first().getAttribute('src');
+  await expect(images.nth(1)).toHaveAttribute('src', original!);
+  const visible = await rows.evaluateAll(
+    (items) => items.filter((row) => row.getBoundingClientRect().top < innerHeight).length,
+  );
+  expect(await rows.locator('.cover img').count()).toBeLessThanOrEqual(visible + 4);
+  const far = rows.nth(39);
+  await expect(far.locator('img')).toHaveCount(0);
+  await far.scrollIntoViewIfNeeded();
+  await expect(far.locator('.ws-art-loaded img')).toHaveAttribute('src', original!);
+  await expect(rows.first().locator('.cover img')).toHaveCount(0);
+  expect(await transfers()).toBe(1);
+
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const track = await far.getAttribute('data-browse-id');
+  const png = await page.evaluate(() => {
+    const image = document.createElement('canvas');
+    image.width = 96;
+    image.height = 48;
+    image.getContext('2d')!.fillRect(0, 0, 96, 48);
+    return image.toDataURL().split(',')[1];
+  });
+  const upload = await page.request.post('/api/v1/agent/uploads/cover', {
+    headers,
+    multipart: {
+      file: { name: 'test.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') },
+    },
+  });
+  expect(upload.ok()).toBe(true);
+  const created = await page.request.post('/api/v1/agent/drafts', {
+    headers,
+    data: {
+      kind: 'cover',
+      title: '单曲封面',
+      payload: { track_id: track, upload_asset_id: (await upload.json()).asset_id },
+    },
+  });
+  expect(created.ok()).toBe(true);
+  const { id, version, preview_digest } = await created.json();
+  const draft = '/api/v1/agent/drafts/' + id;
+  const applied = await page.request.post(draft + '/accept', {
+    headers,
+    data: { version, preview_digest, idempotency_key: id },
+  });
+  expect(applied.ok()).toBe(true);
+  try {
+    await page.reload();
+    await expect(rows).toHaveCount(50);
+    await expect(far).toHaveAttribute('data-browse-id', track!);
+    await far.scrollIntoViewIfNeeded();
+    const custom = far.locator('.ws-art-loaded img');
+    await expect(custom).toHaveJSProperty('naturalHeight', 48);
+    await expect(custom).not.toHaveAttribute('src', original!);
+    const neighbor = rows.nth(38).locator('.ws-art-loaded img');
+    await expect(neighbor).toHaveAttribute('src', original!);
+    await expect(neighbor).toHaveJSProperty('naturalHeight', 96);
+  } finally {
+    const reverted = await page.request.post(draft + '/revert', { headers, data: { version } });
+    expect(reverted.ok()).toBe(true);
+  }
+});

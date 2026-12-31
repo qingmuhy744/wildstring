@@ -247,12 +247,19 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
 });
 
 test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async ({ page }, info) => {
+  // This fixture normally shares one asset. Give each song a distinct image for the color test.
+  await page.route('**/api/v1/tracks?*', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const track of json.items) track.cover_id = track.id;
+    await route.fulfill({ response, json });
+  });
   await login(page);
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items as {
     id: string;
     title: string;
   }[];
-  await page.route('**/tracks/*/cover?size=768', (route) => {
+  await page.route('**/covers/*?size=*', (route) => {
     const red = route.request().url().includes(tracks[0].id);
     return route.fulfill({
       contentType: 'image/svg+xml',
@@ -273,10 +280,7 @@ test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async
   await dialog.getByRole('button', { name: '下一首', exact: true }).click();
   await expect.poll(sampleBackdrop).toEqual([40, 106, 189, 255]);
   await page.screenshot({ path: `../../artifacts/album-blue-${info.project.name}.png` });
-  await page.unroute('**/tracks/*/cover?size=768');
-  await page.route('**/tracks/*/cover?size=768', (route) =>
-    route.fulfill({ status: 404, body: '' }),
-  );
+  await page.route('**/covers/*?size=768', (route) => route.fulfill({ status: 404, body: '' }));
   await dialog.getByRole('button', { name: '上一首', exact: true }).click();
   await expect(dialog.locator('.fullscreen-cover img')).toHaveCount(0);
   await expect.poll(sampleBackdrop).toEqual([0, 0, 0, 0]);

@@ -282,6 +282,8 @@ export function TrackList({
               <Cover
                 key={`${track.id}-${revision}`}
                 trackId={track.id}
+                coverId={track.cover_id}
+                source={track.cover_url}
                 entityId={track.podcast_id}
               />
             )}

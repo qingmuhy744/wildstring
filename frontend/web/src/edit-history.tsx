@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
+import {
+  api,
+  ApiError,
+  NetworkError,
+  type AlbumCoverUpdate,
+  type AlbumMetadataRecord,
+} from './api';
 import { changedFields, type Values } from './edit-recovery';
 import { Pagination } from './track-list';
 import { errorText, localDate } from './workspace-ui';
@@ -36,7 +42,7 @@ type Props = {
   dirty: boolean;
   busy: boolean;
   setBusy: (busy: boolean) => void;
-  onRestored: (kind: Kind) => Promise<void>;
+  onRestored: (kind: Kind, covers?: AlbumCoverUpdate['covers']) => Promise<void>;
   onReload: () => void;
 } & (
   | {
@@ -181,9 +187,12 @@ function HistoryComparison({ entry, path, editor }: { entry: Entry; path: string
           : lyrics
             ? { version: lyrics.version, file_version: lyrics.file_version }
             : { version: editor.track?.version ?? editor.album?.album_metadata_version };
-      await api(`${path}/restore`, { method: 'POST', body: JSON.stringify({ target, ...guard }) });
+      const result = await api<Partial<AlbumCoverUpdate>>(`${path}/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ target, ...guard }),
+      });
       restored = true;
-      await editor.onRestored(entry.object_kind);
+      await editor.onRestored(entry.object_kind, result.covers);
     } catch (reason) {
       const conflict = reason instanceof ApiError && reason.status === 409;
       setReloadRequired(restored || conflict || reason instanceof NetworkError);

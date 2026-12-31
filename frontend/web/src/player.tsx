@@ -27,6 +27,7 @@ import {
   streamUrl,
   time,
   type PlaybackPlan,
+  type AlbumCoverUpdate,
   type Track,
 } from './api';
 import { Artwork } from './ui/artwork';
@@ -447,6 +448,38 @@ export function usePlayer(userId: string) {
   const playAfterSeek = useRef(false);
   const suppressSeekCheckpoint = useRef(false);
   const current = queue[index];
+  const refreshCovers = useEffectEvent((event: Event) => {
+    const covers: AlbumCoverUpdate['covers'] | undefined =
+      event instanceof CustomEvent ? event.detail?.covers : undefined;
+    if (covers) {
+      if (!queue.some((track) => Object.hasOwn(covers, track.id))) return;
+      setQueueEntries((items) =>
+        items.map((item) =>
+          Object.hasOwn(covers, item.track.id)
+            ? {
+                ...item,
+                track: {
+                  ...item.track,
+                  cover_id: covers[item.track.id],
+                  has_cover: covers[item.track.id] !== null,
+                },
+              }
+            : item,
+        ),
+      );
+    } else if (current && !current.podcast_id && !usingOfflineAccess()) {
+      // Review and undo can also change text. Keep playing if the refresh fails.
+      void api<Track>(`/tracks/${encodeURIComponent(current.id)}`)
+        .then(refreshTrack)
+        .catch(() => {});
+    }
+  });
+  useEffect(() => {
+    const update = (event: Event) => refreshCovers(event);
+    window.addEventListener('wildstring:artwork-updated', update);
+    return () => window.removeEventListener('wildstring:artwork-updated', update);
+  }, []);
+
   const playbackRate = current?.podcast_id ? podcastPlaybackRate : 1;
   const [podcastDetail, setPodcastDetail] = useState<PodcastPlaybackOrder | null>(null);
   const [podcastPreference, setPodcastPreference] =
@@ -2873,7 +2906,7 @@ export function useSystemMediaSession(player: Player, books: BookAudioSession) {
         album: track.album || '',
         artwork:
           track.has_cover || track.cover_url
-            ? [{ src: coverUrl(track.id, 512, track.cover_url) }]
+            ? [{ src: coverUrl(track.id, 512, track.cover_url, track.cover_id) }]
             : [],
       });
     } else navigator.mediaSession.metadata = null;
@@ -3404,6 +3437,7 @@ export function PlayerBar({
               {current ? (
                 <Cover
                   trackId={current.id}
+                  coverId={current.cover_id}
                   entityId={current.podcast_id}
                   source={current.cover_url}
                 />

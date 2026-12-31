@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { musicCoverUrl } from './api';
 import { offlineCover, usingOfflineAccess } from './offline';
 import { Artwork, type ArtworkKind } from './ui/artwork';
 
@@ -8,12 +9,12 @@ export const rememberPodcastCover = (trackId: string, url: string) => {
   if (url) podcastCovers.set(trackId, url);
 };
 
-export const coverUrl = (trackId: string, size = 320, source = '') => {
+export const coverUrl = (trackId: string, size = 320, source = '', coverId?: string | null) => {
   if (source) return source;
   const custom = podcastCovers.get(trackId);
   if (custom) return custom;
   if (trackId.startsWith('podcast_ep_')) return '';
-  return `/api/v1/tracks/${encodeURIComponent(trackId)}/cover?size=${size}`;
+  return musicCoverUrl(trackId, coverId, size);
 };
 
 // Paint once when the visible artwork loads. The tiny canvas is scaled by CSS,
@@ -41,8 +42,14 @@ export function useArtworkBackdrop(source?: string) {
   };
 }
 
+// Native lazy loading can fetch a whole page of compact rows. Observe the
+// fixed-size placeholder before assigning an image URL or reading offline data.
+const visibility = new WeakMap<Element, (near: boolean) => void>();
+let observer: IntersectionObserver | undefined;
+
 export function Cover({
   trackId,
+  coverId,
   entityId = trackId,
   kind = trackId.startsWith('podcast_ep_') ? 'podcast' : 'music',
   size = 96,
@@ -51,6 +58,7 @@ export function Cover({
   onImage,
 }: {
   trackId: string;
+  coverId?: string | null;
   entityId?: string;
   kind?: ArtworkKind;
   size?: number;
@@ -58,45 +66,58 @@ export function Cover({
   source?: string;
   onImage?: (image: HTMLImageElement) => void;
 }) {
-  const [revision, setRevision] = useState(0);
+  const placeholder = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  const eager = size >= 768;
+  const near = eager || visible;
   useEffect(() => {
-    const changed = () => setRevision((v) => v + 1);
-    window.addEventListener('wildstring:artwork-updated', changed);
-    return () => window.removeEventListener('wildstring:artwork-updated', changed);
-  }, []);
+    if (eager) return;
+    const node = placeholder.current!;
+    observer ??= new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          visibility.get(entry.target)?.(entry.isIntersecting);
+        }
+      },
+      { rootMargin: '120px 0px' },
+    );
+    visibility.set(node, setVisible);
+    observer.observe(node);
+    return () => {
+      visibility.delete(node);
+      observer!.unobserve(node);
+    };
+  }, [eager]);
+  const url = coverUrl(trackId, size, source, coverId);
   const [local, setLocal] = useState('');
-  const [failed, setFailed] = useState('');
+  const [failed, setFailed] = useState<string>();
+  const offline = !source && (!navigator.onLine || usingOfflineAccess() || failed === url);
   useEffect(() => {
-    if (source) {
-      setLocal('');
-      return;
-    }
-    if (failed.startsWith('blob:') || (navigator.onLine && !usingOfflineAccess() && !failed))
-      return;
+    setLocal('');
+    if (!near || !offline) return;
     let live = true;
-    let url = '';
+    let blobUrl = '';
     void offlineCover(trackId).then((blob) => {
       if (blob && live) {
-        url = URL.createObjectURL(blob);
-        setLocal(url);
+        blobUrl = URL.createObjectURL(blob);
+        setLocal(blobUrl);
       }
     });
     return () => {
       live = false;
-      if (url) URL.revokeObjectURL(url);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
-  }, [trackId, failed, source]);
-  const url = coverUrl(trackId, size, source);
-  const src = source || local || (url && revision ? `${url}&revision=${revision}` : url);
+  }, [near, trackId, offline, url]);
+  const src = near ? local || url : '';
   return (
-    <span className={`cover ${className}`} aria-hidden="true">
+    <span ref={placeholder} className={`cover ${className}`} aria-hidden="true">
       <Artwork
         entityId={entityId}
         kind={kind}
         src={src}
-        loading={size >= 768 ? 'eager' : 'lazy'}
+        loading="eager"
         onImage={onImage}
-        onError={() => setFailed(src)}
+        onError={() => setFailed(url)}
       />
     </span>
   );
