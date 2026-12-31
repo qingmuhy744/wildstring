@@ -87,6 +87,8 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.AnnotatedString
@@ -582,7 +584,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
     val remoteTrackId = castState.remoteTrackId
     val shownTrack = castState.displayedTrack(state.current)
     val hasPlayback = shownTrack != null || remoteTrackId != null
-    val playerState = if (remoteTrackId == null) state else state.copy(
+    val playerState = if (remoteTrackId == null) {
+        if (castState.isCasting && state.playbackError != null) state.copy(playbackError = null) else state
+    } else state.copy(
         current = shownTrack,
         playing = castState.activeState?.state == "playing",
         buffering = castState.activeState?.state == "buffering",
@@ -682,19 +686,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
         }
     }
     val mutationSnackbar = remember { SnackbarHostState() }
-    val directNotice = castState.directPlaybackNotice?.takeIf {
-        !castState.busy && (bookState.casting || castState.bookTrack == null)
-    }
-    val retryLabel = stringResource(R.string.retry)
-    LaunchedEffect(directNotice) {
-        // The open output picker already presents the failure with its local-output action.
-        if (directNotice == null || outputPicker != null) return@LaunchedEffect
-        val failed = castState.activeState
-        val result = mutationSnackbar.showSnackbar(directNotice, retryLabel, duration = SnackbarDuration.Short)
-        if (result == SnackbarResult.ActionPerformed && vm.cast.state.value.activeState === failed) {
-            if (castState.bookTrack != null) vm.bookPlayback.togglePlay() else vm.toggle()
-        }
-    }
     val context = LocalContext.current
     var crashReportOpen by rememberSaveable { mutableStateOf(false) }
     val crashDetectedMessage = stringResource(R.string.crash_detected_message)
@@ -811,6 +802,29 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
     val showPlayer = expanded && hasPlayback
     val showBookPlayer = bookExpanded && bookState.book != null
     val playerOpen = showPlayer || showBookPlayer
+    val retryStart = castState.retryStart
+    val failure = when {
+        castState.isCasting -> castState.directPlaybackNotice
+        useBook -> bookState.error
+        else -> state.playbackError
+    }
+    val retryLabel = stringResource(R.string.retry)
+    val localPlayerOpen = playerOpen && retryStart == null
+    val failedItem: Any? = retryStart ?: if (useBook) bookState.book?.id to bookState.index else state.entryId
+    var presented by remember(failure, failedItem) { mutableStateOf(false) }
+    LaunchedEffect(failure, failedItem, outputPicker, localPlayerOpen, castState.busy) {
+        if (failure == null || castState.busy || presented) return@LaunchedEffect
+        // An expanded local player or an open picker already owns the retry action.
+        presented = true
+        if (outputPicker != null || localPlayerOpen) return@LaunchedEffect
+        if (mutationSnackbar.showSnackbar(failure, retryLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+            when {
+                retryStart != null -> vm.cast.retryStart(retryStart)
+                useBook -> vm.bookPlayback.retryPlayback(bookState)
+                else -> vm.retryPlayback(state.entryId)
+            }
+        }
+    }
     LaunchedEffect(playerOpen) {
         if (playerOpen) {
             playerFocus.requestFocus()
@@ -2444,6 +2458,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (tabletWindow) 400.dp else 370.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
             }
         }
+        state.playbackError?.let { PlaybackErrorNotice(it) { vm.retryPlayback(state.entryId) } }
     }
     if (artworkPreview) ArtworkPreview(vm, track, dismissArtwork)
 }
@@ -2691,7 +2706,7 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
     }
 }
 
-/** Mode, previous, play/pause, next and queue; also shows the playback error. */
+/** Mode, previous, play/pause, next and queue. */
 @Composable
 private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean, castState: com.wildstring.app.cast.CastUiState?, phone: Boolean) {
     val casting = castState?.isCasting == true && state.current?.isPodcast != true
@@ -2703,7 +2718,7 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
             IconButton(tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(30.dp)) }
             FilledIconButton(
                 tactile(vm::toggle),
-                Modifier.size(if (compact) 56.dp else 64.dp),
+                Modifier.size(if (compact) 56.dp else 64.dp).testTag("music-play-pause"),
                 enabled = castState?.waitingForDirectStart != true,
                 colors = playbackButtonColors(),
             ) {
@@ -2747,7 +2762,7 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                 )
             }
         }
-        val castErr = if (casting) {
+        val castErr = if (casting && !castState.busy) {
             when {
                 castState.errorCode == "device_offline" -> stringResource(R.string.cast_device_offline)
                 castState.directPlaybackNotice != null -> null
@@ -2755,12 +2770,29 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                 else -> null
             }
         } else null
-        when {
-            castErr != null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(castErr, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                TextButton({ vm.selectCastLocal() }) { Text(stringResource(R.string.cast_back_to_local)) }
+        if (castErr != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(castErr, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton({ vm.selectCastLocal() }) { Text(stringResource(R.string.cast_back_to_local)) }
+        }
+    }
+}
+
+@Composable
+internal fun PlaybackErrorNotice(message: String, retry: () -> Unit) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp).padding(top = 64.dp),
+        contentAlignment = Alignment.TopCenter) {
+        Surface(
+            modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().testTag("playback-error")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            shape = WildStringShapes.card,
+            color = MaterialTheme.colorScheme.errorContainer,
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton(tactile(retry)) {
+                    Text(stringResource(R.string.retry), color = MaterialTheme.colorScheme.onErrorContainer)
+                }
             }
-            else -> state.playbackError?.let { ErrorMessage(it) { vm.toggle() } }
         }
     }
 }

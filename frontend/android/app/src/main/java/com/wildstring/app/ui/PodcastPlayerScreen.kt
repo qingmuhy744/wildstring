@@ -408,6 +408,7 @@ internal fun PodcastPlayerScreen(
                 )
             }
         }
+        state.playbackError?.let { PlaybackErrorNotice(it) { vm.retryPlayback(state.entryId) } }
     }
     if (preview) ArtworkPreview(vm, track) { preview = false }
 }
@@ -947,28 +948,6 @@ private fun PodcastPlayerControls(
                         Text(if (progressConflict) stringResource(R.string.pod_prog_conflict_resolution_notice) else progressMessage.orEmpty(),
                             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         if (progressConflict) TextButton(tactile(vm.podcastProgress::useLocalProgress)) { Text(stringResource(R.string.podcast_use_local_progress)) }
-                    }
-                }
-            }
-            state.playbackError?.let { message ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    shape = WildStringShapes.card,
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            message,
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        TextButton(tactile(vm::toggle)) {
-                            Text(stringResource(R.string.pod_player_retry))
-                        }
                     }
                 }
             }

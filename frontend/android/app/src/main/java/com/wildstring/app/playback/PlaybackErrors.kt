@@ -5,6 +5,26 @@ import androidx.media3.datasource.HttpDataSource
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 
+/** Sampled by the existing player clocks. A seek or newly buffered audio restarts the read timeout. */
+internal class PlaybackBuffering(private val timeoutMs: Int) {
+    private var entry: String? = null
+    private var position = 0L
+    private var buffered = 0L
+    private var since = 0L
+
+    fun stalled(waitingFor: String?, positionMs: Long, bufferedMs: Long, nowMs: Long): Boolean {
+        if (entry != waitingFor || position != positionMs || buffered != bufferedMs) {
+            entry = waitingFor
+            position = positionMs
+            buffered = bufferedMs
+            since = nowMs
+        }
+        return entry != null && nowMs - since >= timeoutMs
+    }
+
+    fun reset() { entry = null }
+}
+
 private val PODCAST_GENERIC get() = AppLanguage.string(R.string.pb_err_podcast_generic)
 private val TRACK_GENERIC get() = AppLanguage.string(R.string.pb_err_track_generic)
 private val PODCAST_UPSTREAM get() = AppLanguage.string(R.string.pb_err_podcast_upstream)

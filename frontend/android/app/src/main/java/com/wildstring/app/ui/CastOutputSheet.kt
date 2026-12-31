@@ -99,7 +99,7 @@ internal fun CastDevicePill(cast: CastUiState, tag: String, onCast: () -> Unit) 
         }
     }
     val error = if (cast.errorCode == "device_offline") stringResource(R.string.cast_device_offline) else cast.error
-    if (!error.isNullOrBlank() && cast.directPlaybackNotice == null) {
+    if (!error.isNullOrBlank() && !cast.busy && cast.directPlaybackNotice == null) {
         Text(error, color = colors.error, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -262,7 +262,12 @@ private fun CastDeviceList(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
-                    if (castState.isCasting) {
+                    val retry = castState.retryStart
+                    if (retry != null && castState.directPlaybackNotice != null) {
+                        TextButton(onClick = { vm.cast.retryStart(retry) }, enabled = !castState.busy) {
+                            Text(stringResource(R.string.retry), color = colors.onErrorContainer)
+                        }
+                    } else if (castState.isCasting) {
                         TextButton(onClick = { vm.selectCastLocal() }) {
                             Text(stringResource(R.string.cast_back_to_local), color = colors.onErrorContainer)
                         }

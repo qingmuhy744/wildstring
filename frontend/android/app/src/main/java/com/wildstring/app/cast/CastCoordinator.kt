@@ -23,6 +23,10 @@ import com.wildstring.app.data.extractHttpErrorDetail
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.podcastEpisodeId
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -47,6 +51,20 @@ private val INITIAL_SEEK_WARNINGS = mapOf(
     "dlna_initial_seek_failed" to R.string.cast_initial_seek_failed,
     "dlna_initial_seek_timeout" to R.string.cast_initial_seek_timeout,
 )
+
+internal fun directDlnaError(error: Exception, seeking: Boolean = false, starting: Boolean = false): String {
+    val cause = if (error is DlnaConnectionException) error.cause else error
+    val failure = if (starting) R.string.cast_speaker_start_failed else R.string.cast_err_command_failed
+    return AppLanguage.string(when (cause) {
+        is ConnectException, is NoRouteToHostException, is UnknownHostException -> R.string.cast_speaker_offline
+        is InterruptedIOException -> R.string.cast_speaker_timeout
+        is DlnaSoapFaultException -> if (seeking || cause.code in setOf("710", "711")) {
+            R.string.cast_speaker_seek_rejected
+        } else failure
+        is java.io.IOException -> R.string.cast_speaker_disconnected
+        else -> failure
+    })
+}
 
 private enum class BridgeCommandResult { APPLIED, STARTED_WITHOUT_SEEK, UNAVAILABLE, FAILED }
 
@@ -235,6 +253,7 @@ data class CastUiState(
     internal val startingPlayback: Boolean = false,
     val error: String? = null,
     val errorCode: String? = null,
+    internal val retryStart: (() -> Unit)? = null,
 ) {
     val hasOnlineNodes: Boolean get() = nodes.any { it.online }
     val isCasting: Boolean get() = activeTarget != null
@@ -247,12 +266,7 @@ data class CastUiState(
         get() = activeTarget is ActiveCastTarget.LocalDlna && startingPlayback
 
     internal val directPlaybackNotice: String?
-        get() = when (activeState?.error) {
-            DirectDlnaController.MUSIC_START_STALLED, DirectDlnaController.PODCAST_RESUME_STALLED,
-            DirectDlnaController.BOOK_RESUME_STALLED, DirectDlnaController.BOOK_SEEK_FAILED ->
-                error.takeIf { errorCode == "dlna_failed" && activeTarget is ActiveCastTarget.LocalDlna }
-            else -> null
-        }
+        get() = error.takeIf { errorCode == "dlna_failed" && retryStart != null && activeTarget is ActiveCastTarget.LocalDlna }
 
     internal val remoteTrackId: String?
         get() = activeState?.trackId?.takeIf { isCasting && !queueCleared && !it.startsWith("book_ch_") }
@@ -323,13 +337,16 @@ private fun CastUiState.withActivePlayback(
         DirectDlnaController.MUSIC_START_STALLED, DirectDlnaController.PODCAST_RESUME_STALLED,
         DirectDlnaController.BOOK_RESUME_STALLED -> AppLanguage.string(R.string.cast_resume_stalled)
         DirectDlnaController.BOOK_SEEK_FAILED -> AppLanguage.string(R.string.cast_book_seek_failed)
-        else -> playback?.error?.takeUnless { it.isBlank() || playbackErrorCode == null }
+        else -> if (playbackErrorCode != null && !playback?.error.isNullOrBlank()) {
+            AppLanguage.string(R.string.cast_err_command_failed)
+        } else null
     }
     val trackChanged = playback?.trackId != null && (
         activeState?.trackId != playback.trackId ||
             (playback.queueIndex != null && activeState.queueIndex != null && activeState.queueIndex != playback.queueIndex)
         )
     val playbackTrackId = playback?.trackId
+    val clearError = trackChanged || (playback?.state == "playing" && activeState?.state != "playing" && playback.error == null)
     val sameZeroTrack = playbackTrackId != null && (
         playbackTrackId == activeState?.trackId ||
             (activeState?.trackId == null && confirmedZeroTrackId == playbackTrackId)
@@ -383,8 +400,9 @@ private fun CastUiState.withActivePlayback(
         explicitStop = nextExplicitStop,
         stopPending = stopPending,
         lastTransitionAutomatic = nextAutomatic,
-        error = warning?.let { AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(it)) } ?: reportedError ?: error,
-        errorCode = warning ?: playbackErrorCode?.takeIf { reportedError != null } ?: errorCode,
+        error = warning?.let { AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(it)) } ?: reportedError ?: error.takeUnless { clearError },
+        errorCode = warning ?: playbackErrorCode?.takeIf { reportedError != null } ?: errorCode.takeUnless { clearError },
+        retryStart = retryStart.takeUnless { clearError },
     )
 }
 
@@ -470,6 +488,7 @@ class CastCoordinator(
             field = value
             autoAdvanceReevaluate = false
             preparingPodcast?.cancel()
+            mutable.update { if (it.retryStart == null) it else it.copy(error = null, errorCode = null, retryStart = null) }
         }
     @Volatile internal var queueEditRevision = 0L
         private set
@@ -527,7 +546,7 @@ class CastCoordinator(
         val token = ++nextBusyToken
         activeBusyToken = token
         mutable.update {
-            if (clearError) it.copy(busy = true, startingPlayback = startingPlayback, error = null, errorCode = null)
+            if (clearError) it.copy(busy = true, startingPlayback = startingPlayback, error = null, errorCode = null, retryStart = null)
             else it.copy(busy = true, startingPlayback = startingPlayback)
         }
         token
@@ -703,14 +722,17 @@ class CastCoordinator(
             if (epoch != snapshotEpoch) return
             applyBridgeSnapshot(snap, startStateRevision, startDeviceListEpoch)
             if (!silent) {
-                mutable.update { if (it.errorCode in INITIAL_SEEK_WARNINGS) it else it.copy(error = null, errorCode = null) }
+                mutable.update { if (it.errorCode == "bridge_failed") it.copy(error = null, errorCode = null) else it }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (epoch != snapshotEpoch) return
             if (!silent) {
-                mutable.update { it.copy(error = friendlyError(e), errorCode = "bridge_failed", loaded = true) }
+                mutable.update {
+                    if (it.directPlaybackNotice != null) it.copy(loaded = true)
+                    else it.copy(error = friendlyError(e), errorCode = "bridge_failed", loaded = true)
+                }
             } else {
                 mutable.update { it.copy(loaded = true) }
             }
@@ -869,7 +891,7 @@ class CastCoordinator(
                     queueCleared = false, clearedPlayback = null,
                     explicitSeekMs = null, confirmedZeroTrackId = null, explicitStop = false, stopPending = false,
                     lastTransitionAutomatic = false,
-                    error = null, errorCode = null,
+                    error = null, errorCode = null, retryStart = null,
                 )
             }
             if (target is ActiveCastTarget.LocalDlna) startDlnaPolling(target.device)
@@ -918,7 +940,7 @@ class CastCoordinator(
                     explicitSeekMs = null, confirmedZeroTrackId = null, explicitStop = false, stopPending = false,
                     lastTransitionAutomatic = true,
                     busy = false, startingPlayback = false,
-                    error = null, errorCode = null,
+                    error = null, errorCode = null, retryStart = null,
                 )
             }
         }
@@ -1559,7 +1581,15 @@ class CastCoordinator(
                     outcome.result == BridgeCommandResult.APPLIED || outcome.result == BridgeCommandResult.STARTED_WITHOUT_SEEK
                 }
                 is ActiveCastTarget.LocalDlna -> {
-                    val updated = runDirectStart(busyToken, stillValid, queue) {
+                    val updated = runDirectStart(busyToken, stillValid, queue, retry = {
+                        // The local queue still belongs to the previous item until the speaker confirms Play.
+                        if (track.bookClip != null) playBook(target, track, initialPosition, !pauseAfterStart)
+                        else selectQueueItem(
+                            queue.tracks, queue.index, initialPosition, queue.entryIds, entryStillValid,
+                            requestedMs = initialPosition, start = PodcastStart.RESUME, positionKnown = true,
+                            onCommitted = onCommitted,
+                        )
+                    }) {
                         dlnaController.playQueue(target.device, queue.tracks, queue.index, initialPosition, pauseAfterStart, ::proxySourceFor)
                     }
                     // Keep the initial book load busy through Pause. Publishing a playing
@@ -1640,7 +1670,9 @@ class CastCoordinator(
     }
 
     fun toggle(queueTracks: List<Track?>, activeIndex: Int, positionMs: Long, entryIds: List<String> = emptyList()) {
-        val playing = mutable.value.activeState?.state in listOf("playing", "buffering")
+        val current = mutable.value
+        val playing = current.activeState?.state in listOf("playing", "buffering")
+        if (!playing && current.retryStart != null) return retryStart(current.retryStart)
         setPlaying(!playing, queueTracks, activeIndex, positionMs, entryIds)
     }
 
@@ -1778,7 +1810,9 @@ class CastCoordinator(
                                         outcome.result != BridgeCommandResult.FAILED
                                     }
                                     is ActiveCastTarget.LocalDlna -> {
-                                        val updated = runDirectStart(busyToken, stillValid, resumeQueue) {
+                                        val updated = runDirectStart(busyToken, stillValid, resumeQueue, retry = {
+                                            setPlaying(true, queueTracks, activeIndex, position, entryIds, onStarting)
+                                        }) {
                                             dlnaController.resume(target.device)
                                         }
                                         localDlnaState = updated
@@ -2101,9 +2135,9 @@ class CastCoordinator(
                             busyToken = busyToken,
                             stillValid = seekOwned,
                         ) != BridgeCommandResult.FAILED
-                        is ActiveCastTarget.LocalDlna -> runDirectAction(busyToken = busyToken, stillValid = seekOwned) {
+                        is ActiveCastTarget.LocalDlna -> runDirectActionState(busyToken, seekOwned, seeking = true) {
                             dlnaController.seek(target.device, clamped)
-                        }
+                        } != null
                     }
                     if (!ok || !seekOwned()) {
                         if (seekOwned()) pausedSeekMs = null
@@ -2456,7 +2490,10 @@ class CastCoordinator(
                         }
                         is ActiveCastTarget.LocalDlna -> {
                             val nextQueue = active?.let { it.copy(index = it.index + delta) }
-                            val started = runDirectStart(busyToken, transportStillValid, nextQueue) {
+                            val started = runDirectStart(busyToken, transportStillValid, nextQueue, retry = {
+                                if (nextQueue != null) selectQueueItem(nextQueue.tracks, nextQueue.index, entryIds = nextQueue.entryIds)
+                                else step(delta)
+                            }) {
                                 if (delta > 0) dlnaController.next(target.device, ::proxySourceFor)
                                 else dlnaController.previous(target.device, ::proxySourceFor)
                             }
@@ -2651,20 +2688,32 @@ class CastCoordinator(
         busyToken: Long,
         stillValid: () -> Boolean,
         queue: CastQueue?,
+        retry: () -> Unit,
         block: suspend () -> CastPlaybackState,
     ): CastPlaybackState? {
-        val state = runDirectActionState(busyToken, stillValid, block) ?: return null
-        if (state.state == "playing" || state.state == "buffering") return state
+        val state = runDirectActionState(busyToken, stillValid, block = block)
+        if (state?.state == "playing" || state?.state == "buffering") return state
         if (stillValid()) {
-            unreconciledPlayback = null
-            mutable.update { it.copy(activeQueue = queue, podcastSessionId = null) }
+            if (state != null) unreconciledPlayback = null
+            mutable.update {
+                val failed = if (state == null) it else it.copy(activeQueue = queue, podcastSessionId = null)
+                failed.copy(retryStart = retry)
+            }
         }
         return null
+    }
+
+    internal fun retryStart(action: () -> Unit) {
+        val current = mutable.value
+        if (current.busy || current.retryStart !== action || current.directPlaybackNotice == null) return
+        mutable.value = current.copy(error = null, errorCode = null, retryStart = null)
+        action()
     }
 
     private suspend fun runDirectActionState(
         busyToken: Long? = null,
         stillValid: () -> Boolean = { true },
+        seeking: Boolean = false,
         block: suspend () -> CastPlaybackState,
     ): CastPlaybackState? {
         val ownedToken = if (busyToken == null) beginBusy(clearError = true) else null
@@ -2677,7 +2726,7 @@ class CastCoordinator(
         } catch (e: Exception) {
             if (stillValid()) {
                 mutable.update {
-                    it.copy(error = e.message ?: "DLNA error", errorCode = "dlna_failed")
+                    it.copy(error = directDlnaError(e, seeking, it.startingPlayback), errorCode = "dlna_failed")
                 }
             }
             null
@@ -2704,6 +2753,15 @@ class CastCoordinator(
                 val updated = runCatching { dlnaController.pollOnce(device, ::proxySourceFor) }.getOrNull()
                 if (updated != null) {
                     applyLocalDlnaState(updated)
+                    // Automatic music advances run in the poller, outside runDirectStart.
+                    if (updated.error == DirectDlnaController.MUSIC_START_STALLED || updated.error == "dlna_advance_failed") {
+                        mutable.update { current ->
+                            val queue = current.activeQueue
+                            if (current.activeState != updated || queue == null) return@update current
+                            val index = if (updated.state == "error") queue.index + 1 else queue.index
+                            current.copy(retryStart = { selectQueueItem(queue.tracks, index, entryIds = queue.entryIds) })
+                        }
+                    }
                 }
             }
         }

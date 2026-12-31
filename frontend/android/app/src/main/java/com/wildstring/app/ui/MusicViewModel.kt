@@ -29,6 +29,7 @@ import com.wildstring.app.playback.HeartBatch
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import com.wildstring.app.playback.heartBatch
 import com.wildstring.app.playback.PlaybackService
+import com.wildstring.app.playback.PlaybackBuffering
 import com.wildstring.app.playback.mediaItem
 import com.wildstring.app.playback.mediaItems
 import javax.inject.Inject
@@ -314,6 +315,7 @@ class MusicViewModel @Inject constructor(
     private val mutablePosition = MutableStateFlow(0L)
     val position = mutablePosition.asStateFlow()
     private val mutableBuffered = MutableStateFlow(0L)
+    private val buffering = PlaybackBuffering(repository.client.readTimeoutMillis)
     val buffered = mutableBuffered.asStateFlow()
     var controller: Player? = null
         private set
@@ -2031,6 +2033,10 @@ class MusicViewModel @Inject constructor(
     fun notify(message: String) { mutable.update { it.copy(mutationMessage = message) } }
     fun acknowledgeMessage(message: String) { mutable.update { if (it.mutationMessage == message) it.copy(mutationMessage = null) else it } }
     fun pausePlayback() { controller?.pause() }
+    internal fun retryPlayback(entryId: String?) {
+        val current = mutable.value
+        if (!cast.state.value.isCasting && current.entryId == entryId && current.playbackError != null) toggle()
+    }
     fun toggle() {
         if (bookPlayback.state.value.casting || cast.state.value.bookTrack != null) {
             bookPlayback.leaveForMusic()
@@ -2043,11 +2049,16 @@ class MusicViewModel @Inject constructor(
         }
         bumpLocalPlaybackEpoch()
         controller?.let {
-            if (it.playWhenReady) it.pause()
+            val stalled = it.playbackState == Player.STATE_BUFFERING && mutable.value.playbackError != null
+            if (it.playWhenReady && it.playerError == null && !stalled) it.pause()
             else {
                 bookPlayback.pause()
                 mutable.update { s -> s.copy(bookBarActive = false) }
-                if (it.playbackState == Player.STATE_IDLE) it.prepare()
+                if (stalled) {
+                    buffering.reset()
+                    it.stop()
+                }
+                if (stalled || it.playbackState == Player.STATE_IDLE) it.prepare()
                 it.play()
             }
         }
@@ -2510,11 +2521,16 @@ class MusicViewModel @Inject constructor(
             mutableBuffered.value = rawBuffered
         }
         val bookBarActive = refreshBookBar(mutable.value.bookBarActive, castSession, bookPlayback::pause)
-        mutable.update { it.copy(current = track, playing = c.isPlaying, buffering = c.playbackState == Player.STATE_BUFFERING,
+        val waiting = c.playbackState == Player.STATE_BUFFERING
+        val stalled = buffering.stalled(currentEntry.takeIf { waiting && c.playWhenReady && !cast.state.value.isCasting },
+            rawPos, rawBuffered, now)
+        val error = c.playerError?.let { com.wildstring.app.playback.playbackErrorMessage(it, podcast = id?.let(::podcastEpisodeId) != null) }
+            ?: if (stalled) AppLanguage.string(R.string.pb_err_buffering) else null
+        mutable.update { it.copy(current = track, playing = c.isPlaying, buffering = waiting && !stalled,
             bookBarActive = bookBarActive,
             duration = c.duration.takeIf { d -> d > 0 } ?: track?.durationMs ?: 0,
             queue = queue, heartBatch = item.heartBatch(), playbackQuality = c.mediaMetadata.description?.toString().orEmpty(), entryId = item?.mediaId, repeatMode = c.repeatMode, shuffle = c.shuffleModeEnabled,
-            playbackError = c.playerError?.let { error -> com.wildstring.app.playback.playbackErrorMessage(error, podcast = id?.let(::podcastEpisodeId) != null) }) }
+            playbackError = error) }
     }
     private fun loadPlaybackLyrics(id: String?) {
         if (id != lyricTrack) {

@@ -190,6 +190,7 @@ class BookPlayerLayoutTest {
             chapters = List(24) { BookAudioChapter(it, it, 0, 4_210_000, title = "第 ${it + 1} 章 · 回声与归途") },
         )
         var expanded by mutableStateOf(false)
+        var playbackError by mutableStateOf<String?>(null)
         var dark by mutableStateOf(false)
         var chaptersOpen by mutableStateOf(false)
         var castRequests = 0
@@ -202,7 +203,7 @@ class BookPlayerLayoutTest {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 val wide = maxWidth >= 840.dp && maxHeight >= 480.dp
                                 if (expanded) {
-                                    BookAudioPlayerScreen(vm, state, wide, chaptersOpen, cast,
+                                    BookAudioPlayerScreen(vm, state.copy(error = playbackError), wide, chaptersOpen, cast,
                                         { chaptersOpen = it }, { expanded = false }, {})
                                 } else Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
                                     BookMiniPlayer(vm, state, onCast = cast, onChapters = { chaptersOpen = true; expanded = true },
@@ -252,6 +253,12 @@ class BookPlayerLayoutTest {
                 compose.onNodeWithTag("book-player-chapters-open").assertIsDisplayed()
             }
             capture("book-player-$name")
+            compose.runOnIdle { playbackError = uiString(R.string.pb_err_book_generic) }
+            compose.onNodeWithText(uiString(R.string.retry)).assertIsDisplayed().assertHasClickAction()
+            assertEquals(play, compose.onNodeWithTag("book-audio-play-toggle").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            assertTrue(compose.onNodeWithTag("playback-error").fetchSemanticsNode().boundsInRoot.bottom <= play.top)
+            compose.runOnIdle { playbackError = null }
+            compose.onNodeWithTag("playback-error").assertDoesNotExist()
             compose.onNodeWithTag("player-cast-button").performClick()
             compose.onNodeWithTag("book-audio-sleep").assertIsSelected().performClick()
             compose.onNodeWithText(uiString(R.string.close)).performClick()

@@ -3,6 +3,7 @@ package com.wildstring.app
 import com.wildstring.app.data.Track
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.playback.estimateBufferedMs
+import com.wildstring.app.playback.PlaybackBuffering
 import com.wildstring.app.playback.legacyCacheKeyString
 import com.wildstring.app.playback.normalizedCacheKeyString
 import com.wildstring.app.ui.QueueRow
@@ -16,6 +17,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackQueueAndBufferingTest {
+    @Test fun onlyAnUnchangedBufferForAnEntireReadTimeoutIsStalled() {
+        val buffer = PlaybackBuffering(30_000)
+        assertFalse(buffer.stalled("a", 0, 0, 0))
+        assertFalse(buffer.stalled("a", 0, 0, 29_999))
+        assertFalse(buffer.stalled("a", 0, 400, 30_000))
+        assertFalse(buffer.stalled("a", 400, 400, 59_000))
+        assertTrue(buffer.stalled("a", 400, 400, 89_000))
+        assertFalse(buffer.stalled("b", 400, 400, 90_000))
+        assertFalse(buffer.stalled(null, 400, 400, 120_000))
+        assertFalse(buffer.stalled("b", 400, 400, 150_000))
+        assertTrue(buffer.stalled("b", 400, 400, 180_000))
+        buffer.reset()
+        assertFalse(buffer.stalled("b", 400, 400, 181_000))
+    }
+
     @Test fun automaticWindowKeepsHistoryAndReservesRoomForManualSongs() {
         assertEquals(0..99, musicWindow(257, 5))
         assertEquals(157..256, musicWindow(257, 256))
