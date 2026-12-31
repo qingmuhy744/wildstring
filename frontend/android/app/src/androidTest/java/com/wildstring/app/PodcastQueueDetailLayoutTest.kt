@@ -282,8 +282,13 @@ class PodcastQueueDetailLayoutTest {
                         kotlin.math.abs(playBounds.center.y - followBounds.center.y) <= 2f && playBounds.right < followBounds.left)
                     val episodesTop = compose.onNodeWithTag("podcast-episodes").fetchSemanticsNode().boundsInRoot.top
                     val overflowBounds = compose.onNodeWithTag("podcast-more-actions").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                    assertTrue("overflow action sits in the top bar above the episode list: overflow=$overflowBounds episodesTop=$episodesTop",
-                        overflowBounds.bottom <= episodesTop + 1f)
+                    if (width == 390) {
+                        assertTrue("phone overflow stays in the back bar above the episodes", overflowBounds.bottom <= episodesTop + 1f)
+                    } else {
+                        val cover = compose.onNodeWithTag("podcast-show-cover").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                        assertTrue("pad overflow shares the first row with the cover: $overflowBounds $cover",
+                            overflowBounds.left > cover.right && overflowBounds.center.y in cover.top..cover.bottom)
+                    }
                     compose.onNode(hasText(fixture.show.author) and hasAnyAncestor(hasTestTag("podcast-episodes")))
                         .assertIsDisplayed().assertHasClickAction()
                     compose.onNodeWithText(uiString(R.string.pod_pub_set)).assertDoesNotExist()

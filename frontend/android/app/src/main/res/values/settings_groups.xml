@@ -1,0 +1,5 @@
+<resources>
+    <string name="settings_diagnostics_group">Diagnostics and logs</string>
+    <string name="settings_version_group">Version information</string>
+    <string name="settings_route_more">More actions for %1$s</string>
+</resources>

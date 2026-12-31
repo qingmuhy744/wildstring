@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import kotlin.math.roundToInt
 import com.wildstring.app.ui.designsystem.ReaderColors
+import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.PdfColors.penColors
 
@@ -86,8 +87,8 @@ internal fun PdfToolbox(
         Surface(
             modifier = Modifier.offset { IntOffset(x, if (above) y - extra else y) }
                 .width(rail).height(barHeight).testTag("pdf-tools"),
-            shape = WildStringShapes.pill, color = scheme.surfaceContainerHigh,
-            shadowElevation = 3.dp,
+            shape = WildStringShapes.pill, color = scheme.surface,
+            border = BorderStroke(WildStringSizes.hairline, scheme.outlineVariant),
         ) {
             Box(Modifier.padding(4.dp)) {
                 val label = if (expanded) R.string.pdf_collapse else R.string.pdf_expand

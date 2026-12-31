@@ -1,0 +1,4 @@
+<resources>
+    <string name="pod_dl_personal">个人下载</string>
+    <string name="pod_dl_server">服务器策略</string>
+</resources>

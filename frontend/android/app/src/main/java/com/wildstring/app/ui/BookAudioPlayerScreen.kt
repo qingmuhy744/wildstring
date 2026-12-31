@@ -439,7 +439,7 @@ private fun ColumnScope.BookPlayerTransport(
                 if (!motionAllowed) {
                     playPauseIcon(bookState.playing)
                 } else {
-                    Crossfade(bookState.playing, animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(), label = "book-play-pause", content = playPauseIcon)
+                    Crossfade(bookState.playing, animationSpec = WildStringMotion.transport, label = "book-play-pause", content = playPauseIcon)
                 }
             }
         }
@@ -710,23 +710,18 @@ internal fun BookTabs(labels: List<String>, tab: Int, onSelect: (Int) -> Unit, m
     val highlight = if (LocalDarkAppearance.current) colors.onSurface.copy(alpha = .14f) else colors.surface
     val segmentWidth = 88.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(modifier.width(segmentWidth * labels.size)) {
-        // Allow for the segment padding and rounding across equal-width cells.
-        val labelSpace = maxWidth / labels.size - 16.dp
         val measurer = rememberTextMeasurer()
-        val style = with(LocalDensity.current) {
-            val longest = labels.maxOf { measurer.measure(it, BookTabStyle, softWrap = false).size.width }
-            if (longest <= labelSpace.toPx()) BookTabStyle else {
-                val scale = (labelSpace.toPx() / longest).coerceAtLeast(.6f)
-                BookTabStyle.copy(fontSize = (BookTabStyle.fontSize.toPx() * scale).toSp())
-            }
+        val longest = with(LocalDensity.current) {
+            labels.maxOf { measurer.measure(it, BookTabStyle, softWrap = false).size.width }.toDp()
         }
+        val cell = maxOf(maxWidth / labels.size, longest + 16.dp)
         Spacer(Modifier.matchParentSize().padding(vertical = 4.dp)
             .background(colors.onSurface.copy(alpha = .08f), WildStringShapes.pill))
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min).selectableGroup()) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).heightIn(min = 48.dp).height(IntrinsicSize.Min).selectableGroup()) {
             labels.forEachIndexed { i, label ->
                 val active = tab == i
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(WildStringShapes.pill)
+                    Modifier.width(cell).fillMaxHeight().clip(WildStringShapes.pill)
                         .selectable(active, role = Role.Tab) { onSelect(i) }
                         .testTag("book-tab-$i")
                         .padding(horizontal = 3.dp, vertical = 7.dp)
@@ -734,7 +729,7 @@ internal fun BookTabs(labels: List<String>, tab: Int, onSelect: (Int) -> Unit, m
                         .padding(horizontal = 3.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, Modifier.fillMaxWidth(), style = style,
+                    Text(label, Modifier.fillMaxWidth(), style = BookTabStyle,
                         color = if (active) colors.onPrimaryContainer else colors.onSurface.copy(alpha = .76f))
                 }
             }

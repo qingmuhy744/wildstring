@@ -87,7 +87,7 @@ internal object WildStringColors {
             surfaceContainerHighest = subtle,
             surfaceBright = if (dark) subtle else surface,
             surfaceDim = if (dark) background else subtle,
-            outline = if (dark) Color(0xFF888888) else Color(0xFF858585),
+            outline = if (dark) Color(0xFF575048) else Color(0xFFC9C1B7),
             outlineVariant = border,
             inverseSurface = if (dark) daySubtle else nightSubtle,
             inverseOnSurface = if (dark) dayText else nightText,

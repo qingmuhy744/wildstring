@@ -185,6 +185,9 @@ class TrackInfoNavigationTest {
                 captureBothThemes(vm, "smart-playlist-editor")
                 compose.onNodeWithTag("playlist-advanced").performScrollTo().performClick()
                 json.performTextReplacement("""{"any":[{"contains":{"tag":"Live acoustic"}}],"sort":"title"}""")
+                // Wait for the dialog's IME resize and caret auto-scroll before scrolling to the hint.
+                compose.waitForIdle()
+                InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 5_000)
                 compose.onNodeWithText(uiString(R.string.pl_tools_simple_mode_unavailable)).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("playlist-advanced").assertIsNotEnabled()
                 closePlaylistEditor()

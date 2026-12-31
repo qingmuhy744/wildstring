@@ -42,6 +42,8 @@ internal object WildStringMotion {
 
     val pageEnter = tween<IntOffset>(StageMs, easing = FastOutSlowInEasing)
     val pageExit = tween<IntOffset>(200, easing = FastOutSlowInEasing)
+    val seekPress = tween<Float>(150, easing = FastOutSlowInEasing)
+    val transport = tween<Float>(160, easing = FastOutSlowInEasing)
     val stage = tween<Float>(StageMs, easing = FastOutSlowInEasing)
     val readingPaneEnter = tween<Float>(StageMs, delayMillis = StageMs / 4, easing = FastOutSlowInEasing)
     val overlayEnter = tween<Float>(200)
@@ -59,7 +61,7 @@ internal object WildStringMotion {
     val refreshCycle = tween<Float>(1_100, easing = LinearEasing)
 
     fun AnimatedContentTransitionScope<*>.glyphChange(): ContentTransform =
-        ((fadeIn(stage) + scaleIn(stage, initialScale = .88f)) togetherWith fadeOut(stage)).using(null)
+        ((fadeIn(transport) + scaleIn(transport, initialScale = .88f)) togetherWith fadeOut(transport)).using(null)
 
     fun AnimatedContentTransitionScope<*>.trackChange(direction: Int): ContentTransform =
         ((fadeIn(stage) + slideInHorizontally(pageEnter) { direction * (it / 4) }) togetherWith

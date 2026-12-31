@@ -53,6 +53,7 @@ import com.wildstring.app.BuildConfig
 import kotlinx.coroutines.launch
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.WildStringSizes
 
 private val LocalSettingsFeedback = staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -263,7 +264,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         )
                         cloud.preferencesError?.let { message ->
                             Text(message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            TextButton({ vm.updatePodcastAutoContinue(autoContinue) }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.podcast_sync_retry)) }
+                            SettingsButton({ vm.updatePodcastAutoContinue(autoContinue) }, Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.podcast_sync_retry)) }
                         }
                     }
                     podcastPlayback?.let { playback ->
@@ -382,15 +383,15 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                 trailingContent = {
                                     when (packState) {
                                         ModelPackState.Downloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                        ModelPackState.Downloaded -> TextButton(
+                                        ModelPackState.Downloaded -> SettingsButton(
                                             onClick = { vm.handwritingModels.remove(lang) },
                                             modifier = Modifier.testTag("ink-model-remove-$lang"),
                                         ) { Text(stringResource(R.string.ink_model_remove)) }
-                                        is ModelPackState.Failed -> TextButton(
+                                        is ModelPackState.Failed -> SettingsButton(
                                             onClick = { vm.handwritingModels.download(lang) },
                                             modifier = Modifier.testTag("ink-model-retry-$lang"),
                                         ) { Text(stringResource(R.string.books_retry)) }
-                                        else -> TextButton(
+                                        else -> SettingsButton(
                                             onClick = { vm.handwritingModels.download(lang) },
                                             modifier = Modifier.testTag("ink-model-download-$lang"),
                                         ) { Text(stringResource(R.string.ink_model_download)) }
@@ -448,13 +449,13 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             when (dl) {
                                                 FontDownloadState.Downloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                                FontDownloadState.Downloaded -> TextButton(onClick = { vm.readerFonts.removeLocal(font) }) {
+                                                FontDownloadState.Downloaded -> SettingsButton(onClick = { vm.readerFonts.removeLocal(font) }) {
                                                     Text(stringResource(R.string.reader_fonts_remove_local))
                                                 }
-                                                is FontDownloadState.Failed -> TextButton(onClick = { vm.readerFonts.ensureDownloaded(font) }) {
+                                                is FontDownloadState.Failed -> SettingsButton(onClick = { vm.readerFonts.ensureDownloaded(font) }) {
                                                     Text(stringResource(R.string.books_retry))
                                                 }
-                                                FontDownloadState.NotDownloaded -> TextButton(onClick = { vm.readerFonts.ensureDownloaded(font) }) {
+                                                FontDownloadState.NotDownloaded -> SettingsButton(onClick = { vm.readerFonts.ensureDownloaded(font) }) {
                                                     Text(stringResource(R.string.reader_fonts_download))
                                                 }
                                             }
@@ -523,8 +524,10 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                 }
                 SettingsSection.About -> {
-                    SettingsGroup() {
+                    SettingsGroup(stringResource(R.string.update_title)) {
                         com.wildstring.app.update.UpdateSettings(updater)
+                    }
+                    SettingsGroup(stringResource(R.string.settings_diagnostics_group)) {
                         val logging by DiagnosticLog.enabled.collectAsStateWithLifecycle()
                         SettingsAction(stringResource(R.string.developer_options), Icons.Default.Code,
                             subtitle = stringResource(if (logging) R.string.diagnostics_active else R.string.diagnostics_idle),
@@ -535,6 +538,8 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             subtitle = stringResource(R.string.settings_crash_reports_summary),
                             tag = "crash-reports",
                         ) { crashReports = true }
+                    }
+                    SettingsGroup(stringResource(R.string.settings_version_group)) {
                         AboutBuild(
                             title = stringResource(R.string.about_client),
                             showLogo = true,
@@ -579,13 +584,13 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
 
 @Composable private fun AboutBuild(title: String, version: String, commitTime: String, sha: String, copy: (String) -> Unit, showLogo: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+    if (!showLogo) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (showLogo) Image(painterResource(R.drawable.ic_wildstring), null, Modifier.size(40.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-                Text(version, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = colors.onSurface)
+                Text(version, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace, color = colors.onSurface)
             }
         }
         if (commitTime.isNotBlank()) {
@@ -593,7 +598,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
             Text(
                 buildAnnotatedString {
                     append(label)
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.onSurface)) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum", color = colors.onSurface)) {
                         append(commitTime)
                     }
                 },
@@ -602,16 +607,14 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
             )
         }
         if (sha.isNotBlank()) {
-            Column(
-                Modifier.fillMaxWidth().testTag("about-hash-$title")
-                    .clip(WildStringShapes.row)
-                    .clickable(role = Role.Button) { copy(sha) }
-                    .defaultMinSize(minHeight = 48.dp)
-                    .padding(vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(stringResource(R.string.about_commit_hash), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Text(sha, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = colors.tertiary)
+            SettingsButton({ copy(sha) }, Modifier.fillMaxWidth().testTag("about-hash-$title")) {
+                Column(Modifier.weight(1f).padding(vertical = WildStringSpacing.related),
+                    verticalArrangement = Arrangement.spacedBy(WildStringSpacing.optical)) {
+                    Text(stringResource(R.string.about_commit_hash), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Text(sha, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = colors.onSurface)
+                }
+                Spacer(Modifier.width(WildStringSpacing.related))
+                Icon(Icons.Default.ContentCopy, stringResource(android.R.string.copy))
             }
         }
     }
@@ -665,6 +668,22 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
     }
 }
 
+@Composable
+internal fun SettingsButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick, modifier = modifier.heightIn(min = WildStringSizes.touchTarget), enabled = enabled,
+        shape = WildStringShapes.control, contentPadding = PaddingValues(horizontal = WildStringSpacing.group),
+        colors = if (destructive) destructiveOutlinedColors() else ButtonDefaults.outlinedButtonColors(),
+        content = content,
+    )
+}
+
 @Composable internal fun SettingsGroup(
     title: String? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -712,7 +731,7 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
     description: String? = null, change: (T) -> Unit, tag: String = title) {
     var open by rememberSaveable { mutableStateOf(false) }
     val feedback = LocalSettingsFeedback.current
-    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(value) }, leadingContent = { Icon(icon, null) },
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(value, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")) }, leadingContent = { Icon(icon, null) },
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) }, modifier = Modifier.testTag("setting-$tag").clickable { open = true })
     if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).testTag("setting-choices-$tag")) {
@@ -721,7 +740,7 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
                 Row(Modifier.fillMaxWidth().testTag("setting-option-$tag-$id").selectable(selected == id, role = Role.RadioButton, onClick = { feedback(); change(id); open = false })
                     .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected == id, onClick = null)
-                    Text(label, Modifier.padding(start = 16.dp))
+                    Text(label, Modifier.padding(start = 16.dp), style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
                 }
             }
         }
@@ -885,13 +904,13 @@ internal fun HapticSettings(enabled: Boolean, change: (Boolean) -> Unit) {
                         R.string.haptics_select to TactileKind.Select,
                         R.string.haptics_confirm to TactileKind.Confirm,
                     ).forEach { (label, kind) ->
-                        TextButton(onClick = { feedback(kind) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        SettingsButton(onClick = { feedback(kind) }, modifier = Modifier.fillMaxWidth().padding(top = WildStringSpacing.related)) {
                             Text(stringResource(label))
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { preview = false }) { Text(stringResource(R.string.done)) } },
+            confirmButton = { SettingsButton(onClick = { preview = false }) { Text(stringResource(R.string.done)) } },
         )
     }
 }

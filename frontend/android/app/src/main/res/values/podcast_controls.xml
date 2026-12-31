@@ -1,0 +1,4 @@
+<resources>
+    <string name="pod_dl_personal">My downloads</string>
+    <string name="pod_dl_server">Server policy</string>
+</resources>

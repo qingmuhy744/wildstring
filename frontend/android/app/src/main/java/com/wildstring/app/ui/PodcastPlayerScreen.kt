@@ -909,7 +909,7 @@ private fun PodcastPlayerControls(
                                 strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary,
                             )
                         } else {
-                            Icon(if (icon == PodcastTransportIcon.Pause) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(playIcon))
+                            Icon(if (icon == PodcastTransportIcon.Pause) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(playIcon).offset(x = if (icon == PodcastTransportIcon.Play) 1.dp else 0.dp))
                         }
                     }
                     Box(Modifier.size(playIcon).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {

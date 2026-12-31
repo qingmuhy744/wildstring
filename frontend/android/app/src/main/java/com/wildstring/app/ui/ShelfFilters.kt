@@ -202,7 +202,7 @@ private fun PhoneShelfBar(
                 ) {
                     Row(
                         Modifier.heightIn(min = WildStringSizes.filterChip)
-                            .then(if (filtered) Modifier.background(colors.primaryContainer, CircleShape) else Modifier)
+                            .background(if (filtered) colors.primaryContainer else colors.surfaceContainerHigh, CircleShape)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

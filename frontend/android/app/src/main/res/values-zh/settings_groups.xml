@@ -1,0 +1,5 @@
+<resources>
+    <string name="settings_diagnostics_group">诊断与日志</string>
+    <string name="settings_version_group">版本信息</string>
+    <string name="settings_route_more">%1$s 的更多操作</string>
+</resources>

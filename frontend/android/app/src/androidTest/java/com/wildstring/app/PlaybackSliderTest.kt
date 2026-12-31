@@ -62,7 +62,16 @@ class PlaybackSliderTest {
         slider.assertPlaybackProgress(5_000L, 10_000L)
         slider.performTouchInput { down(center); moveTo(centerRight) }
         compose.runOnIdle { assertTrue(checkNotNull(preview) > position) }
+        val chip = compose.onNodeWithTag("seek-preview-time", useUnmergedTree = true)
+        chip.assertIsDisplayed()
         slider.performTouchInput { cancel() }
+        chip.assertDoesNotExist()
+        repeat(4) {
+            slider.performTouchInput { down(center); moveTo(centerLeft) }
+            chip.assertIsDisplayed()
+            slider.performTouchInput { cancel() }
+            chip.assertDoesNotExist()
+        }
         slider.assertPlaybackProgress(5_000L, 10_000L)
         compose.runOnIdle { assertEquals(listOf(7_000f, 10_000f, 5_000f), seeks) }
     }

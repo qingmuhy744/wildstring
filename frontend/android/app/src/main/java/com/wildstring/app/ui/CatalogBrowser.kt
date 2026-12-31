@@ -246,7 +246,7 @@ internal data class TrackSelection(
                 phoneSongs -> songHeaderHeight
                 else -> CATALOG_TOOLBAR_HEIGHT
             }
-            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = railTop).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
+            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = railTop, bottom = if (state.current != null) 12.dp else 0.dp).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
                 jump = { offset ->
                     vm.ensureRange(offset, retry = true)
                     jumpJob?.cancel()

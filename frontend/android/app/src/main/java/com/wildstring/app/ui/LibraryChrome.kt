@@ -43,6 +43,7 @@ import com.wildstring.app.ui.designsystem.ControlStrip
     personal: (() -> Unit)? = null,
     openSearch: (() -> Unit)? = null,
     showSettings: Boolean = true,
+    homeSearch: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val title: @Composable () -> Unit = {
         val albumDetail = state.collection == "albums" || state.albumFilter != null
@@ -53,9 +54,20 @@ import com.wildstring.app.ui.designsystem.ControlStrip
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
-    val search: @Composable RowScope.() -> Unit = {
+    val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+    val search: @Composable RowScope.() -> Unit = homeSearch ?: {
         openSearch?.let { open ->
-            SearchButton(stringResource(R.string.search_music), Modifier.testTag("music-open-search"), open)
+            if (pad) Surface(
+                onClick = open, modifier = Modifier.weight(2f).height(com.wildstring.app.ui.designsystem.WildStringSizes.formControl).testTag("music-open-search"),
+                shape = WildStringShapes.control, color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Default.Search, null)
+                    Text(stringResource(R.string.search_music), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else SearchButton(stringResource(R.string.search_music), Modifier.testTag("music-open-search"), open)
         }
     }
     val actions: @Composable RowScope.() -> Unit = {
@@ -80,8 +92,10 @@ import com.wildstring.app.ui.designsystem.ControlStrip
     if (state.canGoBack) TopAppBar(title, navigationIcon = {
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_previous)) }
     }, actions = actions, colors = barColors, windowInsets = WindowInsets(0, 0, 0, 0))
-    else PageHeader(catalogTitle(state), Modifier.padding(start = 16.dp, end = 8.dp), search) {
-        Row(content = actions)
+    else Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+        val header = if (homeSearch != null) Modifier.widthIn(max = 1040.dp).padding(horizontal = 20.dp)
+            else Modifier.padding(start = 16.dp, end = 8.dp)
+        PageHeader(catalogTitle(state), header, search) { Row(content = actions) }
     }
 }
 

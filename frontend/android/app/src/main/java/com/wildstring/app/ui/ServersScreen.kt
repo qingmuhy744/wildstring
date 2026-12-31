@@ -28,6 +28,7 @@ import com.wildstring.app.data.ServerConfiguration
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.ServerRouteManager.RouteProbe
 import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -198,7 +199,7 @@ import kotlinx.coroutines.withContext
                             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selected == route.url, { scope.launch { manager.select(route.url); selected = session.manualRoute } }, enabled = !busy); Text(stringResource(R.string.srv_scr_manual_prefix, route.name) + if (session.activeRouteUrl == route.url) stringResource(R.string.srv_scr_current_suffix) else "") }
-                                    Text(route.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(route.url, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     probes[route.url]?.let { probe ->
                                         val line = when (probe) {
                                             is RouteProbe.Connected -> stringResource(R.string.srv_scr_test_ok, probe.latencyMs)
@@ -210,11 +211,9 @@ import kotlinx.coroutines.withContext
                                             RouteProbe.SessionExpired -> WarnColor
                                             is RouteProbe.Unreachable -> MaterialTheme.colorScheme.error
                                         }
-                                        Text(line, style = MaterialTheme.typography.bodySmall, color = tint)
+                                        Text(line, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = tint)
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton({ session.editRoutes(routes.toMutableList().apply { add(index - 1, removeAt(index)) }) }, enabled = index > 0 && !busy) { Icon(Icons.Default.ArrowUpward, contentDescription = stringResource(R.string.srv_scr_move_up)) }
-                                        IconButton({ session.editRoutes(routes.toMutableList().apply { add(index + 1, removeAt(index)) }) }, enabled = index < routes.lastIndex && !busy) { Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.srv_scr_move_down)) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related), verticalAlignment = Alignment.CenterVertically) {
                                         IconButton({ name = route.name; url = route.url; http = route.allowHttp }) { Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.srv_scr_rename_relogin)) }
                                         IconButton({
                                             val target = route
@@ -227,7 +226,44 @@ import kotlinx.coroutines.withContext
                                         }, enabled = route.url !in testing) {
                                             if (route.url in testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Default.NetworkCheck, contentDescription = stringResource(R.string.srv_scr_test))
                                         }
-                                        IconButton({ session.editRoutes(routes.filterNot { it.url == route.url }) }, enabled = session.activeRouteUrl != route.url && !busy) { Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.srv_scr_delete)) }
+                                        Box {
+                                            var expanded by remember(route.url) { mutableStateOf(false) }
+                                            IconButton({ expanded = true }, enabled = !busy, modifier = Modifier.testTag("route-more-$index")) {
+                                                Icon(Icons.Default.MoreVert, stringResource(R.string.settings_route_more, route.name))
+                                            }
+                                            DropdownMenu(expanded, { expanded = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.srv_scr_move_up)) },
+                                                    leadingIcon = { Icon(Icons.Default.ArrowUpward, null) },
+                                                    enabled = index > 0 && !busy,
+                                                    onClick = {
+                                                        expanded = false
+                                                        session.editRoutes(routes.toMutableList().apply { add(index - 1, removeAt(index)) })
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.srv_scr_move_down)) },
+                                                    leadingIcon = { Icon(Icons.Default.ArrowDownward, null) },
+                                                    enabled = index < routes.lastIndex && !busy,
+                                                    onClick = {
+                                                        expanded = false
+                                                        session.editRoutes(routes.toMutableList().apply { add(index + 1, removeAt(index)) })
+                                                    },
+                                                )
+                                                val canDelete = session.activeRouteUrl != route.url && !busy
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.srv_scr_delete)) },
+                                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null) },
+                                                    colors = MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error,
+                                                        leadingIconColor = MaterialTheme.colorScheme.error),
+                                                    enabled = canDelete,
+                                                    onClick = {
+                                                        expanded = false
+                                                        session.editRoutes(routes.filterNot { it.url == route.url })
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -24,8 +24,14 @@ import kotlinx.coroutines.*
 private data class Atmosphere(val image: ImageBitmap, val tint: Color)
 
 @Composable
-internal fun ArtworkBackdrop(vm: MusicViewModel, track: Track) {
+internal fun ArtworkBackdrop(vm: MusicViewModel, track: Track, lyrics: Boolean = false) {
     ArtworkBackdrop(vm, if (track.mayHaveCover) vm.repository.cover(track.id) else null)
+    if (lyrics) {
+        val base = MaterialTheme.colorScheme.background
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+            base.copy(alpha = .12f), base.copy(alpha = .42f), base.copy(alpha = .16f),
+        ))))
+    }
 }
 
 /** Draw a single blurred thumbnail under a neutral scrim. The foreground cover stays sharp. */

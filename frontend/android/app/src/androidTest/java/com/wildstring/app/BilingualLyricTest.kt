@@ -150,7 +150,7 @@ class BilingualLyricTest {
             LyricLine(2_000, "", words = listOf(LyricWord(2_000, 3_000, "海风"))),
             LyricLine(3_000, "尾声"),
         )))
-        compose.onNodeWithTag("lyric-line-1").assertTextEquals("♪")
+        compose.onNodeWithTag("lyric-line-1").assertContentDescriptionEquals(uiString(R.string.lib_mgmt_interlude))
         compose.onNodeWithTag("lyric-line-2").assertTextEquals("海风")
         val first = compose.onNodeWithTag("lyric-row-0").fetchSemanticsNode().boundsInRoot
         val last = compose.onNodeWithTag("lyric-row-3").fetchSemanticsNode().boundsInRoot

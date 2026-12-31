@@ -118,8 +118,8 @@ internal fun BookCoverCard(
         artwork()
         Row(Modifier.align(Alignment.TopEnd), content = badges)
         if (progress != null) Box(
-            Modifier.fillMaxWidth().height(WildStringSizes.taskProgress).align(Alignment.BottomStart)
-                .background(colors.surfaceContainerHigh).progressSemantics(progress),
+            Modifier.fillMaxWidth().height(WildStringSizes.bookProgress).align(Alignment.BottomStart)
+                .background(Color.Black.copy(alpha = .28f)).progressSemantics(progress),
         ) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(colors.primary))
         }
