@@ -1,0 +1,20 @@
+.desktop-bridge .ws-control-row > :is(span, input, label),
+.desktop-bridge .desktop-storage > strong {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.desktop-bridge label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.desktop-bridge input[type='number'] {
+  width: 6rem;
+}
+.desktop-bridge .desktop-storage {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.desktop-bridge audio {
+  width: 100%;
+}

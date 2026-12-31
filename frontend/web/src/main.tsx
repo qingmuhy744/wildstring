@@ -14,6 +14,7 @@ import { ServerOwner } from './library-context';
 import { Library } from './library';
 import { OAuthAuthorize } from './oauth-authorize';
 import { ThemeControl } from './theme';
+import { DesktopButton, desktopEnabled } from './desktop';
 import { DesktopHelpProvider } from './desktop-help';
 import { clearOfflineAccount, offlineUser, setOfflineAccount } from './offline';
 import { resetMusicUploadManager } from './upload-manager';
@@ -70,6 +71,7 @@ function Login({
       <div className="sign-in-panel">
         <div className="login-topbar">
           <Brand />
+          {desktopEnabled && <DesktopButton />}
           <ThemeControl />
         </div>
         <div className="sign-in-landscape" aria-hidden="true">
@@ -324,6 +326,7 @@ function App() {
         <Brand />
         <h1>{t('connection.title')}</h1>
         <p role="alert">{error}</p>
+        {desktopEnabled && <DesktopButton />}
         <button onClick={() => setRevision((value) => value + 1)}>{t('connection.retry')}</button>
       </main>
     );
@@ -332,6 +335,7 @@ function App() {
       <main className="connection-page">
         <Brand />
         <p role="status">{t('connection.connecting')}</p>
+        {desktopEnabled && <DesktopButton />}
       </main>
     );
   const isOAuthAuthorize = window.location.pathname.replace(/\/+$/, '') === '/oauth/authorize';
@@ -342,7 +346,7 @@ function App() {
     const timer = setTimeout(() => controller.abort(), 2000);
     let revoked = false;
     try {
-      if (navigator.onLine) {
+      if (desktopEnabled || navigator.onLine) {
         await api('/auth/logout', { method: 'POST', signal: controller.signal });
         revoked = true;
       }
@@ -400,6 +404,7 @@ function App() {
   );
 }
 
+const Desktop = desktopEnabled ? lazy(() => import('./desktop-bridge')) : null;
 const Gallery =
   (import.meta.env.DEV || import.meta.env.MODE === 'test') &&
   /^\/__ui-kit\/?$/.test(location.pathname)
@@ -415,7 +420,15 @@ createRoot(document.getElementById('root')!).render(
           </Suspense>
         ) : (
           <DesktopHelpProvider>
-            <App />
+            {Desktop ? (
+              <Suspense fallback={null}>
+                <Desktop>
+                  <App />
+                </Desktop>
+              </Suspense>
+            ) : (
+              <App />
+            )}
           </DesktopHelpProvider>
         )}
       </TooltipProvider>

@@ -2,6 +2,11 @@ import { chromium, expect } from '@playwright/test';
 import { expectSidebarAligned, login, personalSettings, section, test } from './helpers';
 
 test('桌面应用清单和本机图标完整，缓存仅包含页面资源', async ({ page }) => {
+  const desktopRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/\/(__wildstring_desktop\/|assets\/desktop-bridge-)/.test(request.url()))
+      desktopRequests.push(request.url());
+  });
   // Simulate a previous install without starting this build's service worker.
   await page.goto('/manifest.webmanifest');
   const previous = await page.evaluate(async () => {
@@ -70,6 +75,9 @@ test('桌面应用清单和本机图标完整，缓存仅包含页面资源', as
       paths: (await shell.keys()).map((request) => new URL(request.url).pathname),
     };
   });
+  expect(desktopRequests).toEqual([]);
+  expect(cached.paths.some((path) => path.includes('desktop-bridge-'))).toBe(false);
+  await expect(page.getByRole('button', { name: '服务器与缓存' })).toHaveCount(0);
   expect(cached.keys).toHaveLength(1);
   expect(cached.keys).not.toContain('wildstring-shell-fixture');
   expect(cached.paths).toEqual(
@@ -108,6 +116,7 @@ test('安装操作需要用户点击，取消后可再试，安装完成后隐�
   }
   expect(await offer('dismissed')).toBe(true);
   await personalSettings(page, 'about');
+  await expect(page.getByRole('button', { name: '服务器与缓存' })).toHaveCount(0);
   const install = page.getByRole('button', { name: '安装撒野' });
   await expect(install).toBeVisible();
   expect(await page.locator('body').getAttribute('data-prompted')).toBeNull();

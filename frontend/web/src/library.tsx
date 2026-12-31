@@ -97,6 +97,7 @@ import { TrackFileInfoDialog } from './track-file-info-dialog';
 import { clearCatalogScroll, resetWorkspaceDetail, scrollPrefix } from './workspace-history';
 import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
+import { desktopEnabled, useDesktopSession } from './desktop';
 import { DesktopInstall } from './desktop-install';
 import { TrackList, useTrackSelection } from './track-list';
 import { PlaylistTransferDialog, type PlaylistTransfer } from './playlist-transfer';
@@ -367,6 +368,8 @@ function AlbumDescription({ text }: { text: string }) {
     </div>
   );
 }
+
+const useMediaSession = desktopEnabled ? useDesktopSession : useSystemMediaSession;
 
 export function Library({
   onLogout,
@@ -807,7 +810,7 @@ export function Library({
     userId: currentUser.id,
     volume: player.volume,
   });
-  useSystemMediaSession(player, bookAudio);
+  useMediaSession(player, bookAudio);
   const playing = player.playing || player.wantsPlayback || bookAudio.playing || cast.playing;
   useEffect(() => {
     if (bookAudio.book) {
