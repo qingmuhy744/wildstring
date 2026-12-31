@@ -70,6 +70,13 @@ internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : D
                 BookAudioChapter(0, 0, 0L, 6_000L, title = "第一章 · 山路"),
                 BookAudioChapter(1, 0, 6_000L, 12_000L, title = "第二章 · 松林"),
             )))
+            path.endsWith("/books/cast_book/audiobook/transcripts/search") ->
+                json(BookSearchResult(listOf(BookTranscriptHit(1, 1.25, "松林里有鸟鸣。", "semantic")), semanticAvailable = true))
+            path.endsWith("/books/cast_book/audiobook/transcripts/0") ||
+                path.endsWith("/books/cast_book/audiobook/transcripts/1") ->
+                json(BookTranscript(false, false, false, null, listOf(
+                    ServerTranscriptSegment(1.25, 5.0, text = if (path.endsWith("/0")) "沿山路往北走。" else "松林里有鸟鸣。"),
+                )))
             path.endsWith("/books/cast_book/listening-progress") -> {
                 if (request.method == "PUT") {
                     val body = gson.fromJson(request.body.readUtf8(), com.google.gson.JsonObject::class.java)

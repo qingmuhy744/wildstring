@@ -1,0 +1,10 @@
+<resources>
+    <string name="book_search_worker_consent">Allow worker nodes to process my notes and queries for semantic search</string>
+    <string name="book_search_settings_load_failed">Could not load note settings.</string>
+    <string name="book_search_settings_save_failed">Could not save note settings.</string>
+    <string name="book_search_hybrid">Searched by keyword and meaning</string>
+    <string name="book_search_body_hybrid">Text searched by keyword and meaning. Other results use keywords only.</string>
+    <string name="book_search_keyword">Searched by keyword only</string>
+    <string name="book_search_semantic_match">Semantic match · %1$s</string>
+    <string name="book_search_transcripts">Search all chapters’ transcripts</string>
+</resources>

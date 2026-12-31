@@ -26,6 +26,7 @@ import com.wildstring.app.data.BookAlignment
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookAudiobookChapterEntity
 import com.wildstring.app.data.BookSummary
+import com.wildstring.app.data.BookTranscriptHit
 import com.wildstring.app.data.nextAudioChapter
 import com.wildstring.app.data.BookSync
 import com.wildstring.app.data.LongFormHandoff
@@ -74,6 +75,9 @@ data class BookPlaybackState(
     val canSeek: Boolean = true,
 ) {
     val activeChapter: BookAudioChapter? get() = chapters.getOrNull(index)
+
+    internal fun canSeekToTranscript(bookId: String, hit: BookTranscriptHit) =
+        book?.id == bookId && !loading && canSeek && chapters.getOrNull(hit.chapter)?.hidden == false
 }
 
 internal interface BookMediaTransport {
@@ -947,6 +951,15 @@ internal class BookPlaybackController(
             pause()
             seekTo(chapter.resolvedDurationMs)
         }
+    }
+
+    fun seekToTranscript(owner: RequestOwner, bookId: String, hit: BookTranscriptHit): Boolean {
+        val current = state.value
+        if (owner.profile == null || owner.profile != repository.session.cacheScope() ||
+            !transport.isConnected || !current.canSeekToTranscript(bookId, hit)) return false
+        val previous = current.beforeAlignment ?: BookAudioPosition(current.index, positionMs.value)
+        selectChapter(hit.chapter, current.playing, hit.positionMs, previous)
+        return true
     }
 
     fun returnFromAlignment() {

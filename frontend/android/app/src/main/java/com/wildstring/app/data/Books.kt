@@ -11,6 +11,7 @@ import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 import java.io.IOException
 import java.util.UUID
+import kotlin.math.roundToLong
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 
@@ -129,10 +130,30 @@ data class PdfSticky(
     @SerializedName("strokes") val strokes: List<PdfStroke>,
     @SerializedName("version") val version: Int,
 )
+data class BookSearchResult<T>(
+    @SerializedName("items") val items: List<T> = emptyList(),
+    @SerializedName("semantic_available") val semanticAvailable: Boolean = false,
+)
+data class EbookSearchHit(
+    @SerializedName("spine_index") val spine: Int,
+    @SerializedName("block_index") val block: Int,
+    @SerializedName("char_offset") val offset: Int,
+    @SerializedName("excerpt") val excerpt: String,
+    @SerializedName("match_kind") val matchKind: String = "exact",
+)
+data class BookTranscriptHit(
+    @SerializedName("chapter_index") val chapter: Int,
+    @SerializedName("start") val start: Double,
+    @SerializedName("text") val text: String,
+    @SerializedName("match_kind") val matchKind: String = "exact",
+) {
+    val positionMs: Long get() = (start * 1000).roundToLong()
+}
 data class PdfSearchHit(
     @SerializedName("page") val page: Int,
     @SerializedName("excerpt") val excerpt: String,
     @SerializedName("rects") val rects: List<List<Float>> = emptyList(),
+    @SerializedName("match_kind") val matchKind: String = "exact",
 )
 data class PdfInkNote(
     @SerializedName("page") val page: Int,

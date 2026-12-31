@@ -145,6 +145,13 @@ class BookReaderSelectionTest {
                 auditShot("ebook-ctrl-find")
                 val submit = compose.onNodeWithTag("ebook-search-submit")
                 val search = compose.onNodeWithTag("ebook-search-input")
+                val searchMode = compose.onNodeWithTag("book-search-status")
+                search.performTextReplacement("bridge")
+                submit.performClick()
+                compose.waitUntil(5_000) { searchMode.isDisplayed() }
+                searchMode.assertTextEquals(uiString(R.string.book_search_body_hybrid))
+                search.performTextReplacement("river")
+                searchMode.assertDoesNotExist()
                 submit.performClick()
                 compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.books_search_failed)).isDisplayed() }
                 search.assertTextContains("river").assertIsFocused()
@@ -152,6 +159,7 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.books_read_denied)).isDisplayed() }
                 search.assertTextContains("river").assertIsFocused()
                 submit.assertIsNotEnabled()
+                searchMode.assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.books_search_failed)).assertDoesNotExist()
             } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } }
         }
@@ -310,6 +318,15 @@ class BookReaderSelectionTest {
                 val models = compose.onNodeWithTag("books-note-models")
                 val noMatch = compose.onNodeWithText(uiString(R.string.search_notes_no_matches))
                 compose.waitUntil(5_000) { noMatch.isDisplayed() }
+                val mode = compose.onNodeWithTag("book-search-status")
+                mode.assertTextEquals(uiString(R.string.book_search_keyword))
+                val consent = compose.onNodeWithText(uiString(R.string.book_search_worker_consent))
+                compose.waitUntil(5_000) { consent.isDisplayed() }
+                consent.assertIsOff().performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.book_search_settings_save_failed)).isDisplayed() }
+                consent.assertIsOff().performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.book_search_hybrid)).isDisplayed() }
+                consent.assertIsOn()
                 val installed = compose.onNodeWithText(uiString(R.string.shelf_ink_check))
                 compose.waitUntil(10_000) { models.isDisplayed() || installed.isDisplayed() }
                 capture("shelf-note-empty")
@@ -344,11 +361,13 @@ class BookReaderSelectionTest {
                 releaseInkSearch.countDown()
                 val retry = compose.onNodeWithText(uiString(R.string.books_retry))
                 compose.waitUntil(5_000) { retry.isDisplayed() && hit.isDisplayed() }
+                mode.assertDoesNotExist()
                 search.assertTextContains("山间").assertIsFocused()
                 noMatch.assertDoesNotExist()
                 retry.performClick()
                 val synced = compose.onNodeWithTag("books-note-hit-synced")
                 compose.waitUntil(5_000) { synced.isDisplayed() }
+                mode.assertTextEquals(uiString(R.string.book_search_keyword))
                 hit.assertDoesNotExist()
                 search.assertTextContains("山间").assertIsFocused()
                 retry.assertDoesNotExist()
@@ -357,6 +376,8 @@ class BookReaderSelectionTest {
                 search.assertTextContains("受限").assertIsFocused()
                 retry.assertDoesNotExist()
                 synced.assertDoesNotExist()
+                mode.assertDoesNotExist()
+                consent.assertDoesNotExist()
 
                 if (phone) compose.onNodeWithTag("books-close-search").performClick() else search.performTextClearance()
                 compose.onNodeWithTag("books-search-mode-books").performClick()
@@ -756,6 +777,8 @@ class BookReaderSelectionTest {
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
         val firstInkSearch = java.util.concurrent.atomic.AtomicBoolean(true)
         val firstEbookSearch = java.util.concurrent.atomic.AtomicBoolean(true)
+        val firstConsentWrite = java.util.concurrent.atomic.AtomicBoolean(true)
+        val consent = java.util.concurrent.atomic.AtomicBoolean(false)
         val paired = """{"id":"paired","title":"$pairedTitle","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
             "progress_status":"in_progress","resume_kind":"listening",
             "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
@@ -781,7 +804,20 @@ class BookReaderSelectionTest {
                 path.endsWith("/notifications") -> json("""{"items":[],"total":0,"unread_count":3}""")
                 path.endsWith("/recommendations/home") -> json("""{"books":[$book,$paired],"resume_book":${if (withProgress) book else "null"}}""")
                 path.endsWith("/books") -> json(shelf ?: """{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
+                path.endsWith("/ebook/search") && request.requestUrl!!.queryParameter("q") == "bridge" ->
+                    json("""{"items":[],"semantic_available":true}""")
                 path.endsWith("/ebook/search") -> json("{}").setResponseCode(if (firstEbookSearch.getAndSet(false)) 503 else 403)
+                path.endsWith("/books/note-settings") -> {
+                    if (request.method == "PUT") {
+                        if (firstConsentWrite.getAndSet(false)) return json("{}").setResponseCode(503)
+                        val body = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                        if (body.get("sync_recognized_notes")?.asBoolean != true) return json("{}").setResponseCode(422)
+                        consent.set(body.get("allow_worker_note_processing").asBoolean)
+                    }
+                    json("""{"sync_recognized_notes":true,"allow_worker_note_processing":${consent.get()}}""")
+                }
+                path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "非常轻柔" ->
+                    json("""{"items":[],"semantic_available":${consent.get()},"total":0}""")
                 path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "受限" -> json("{}").setResponseCode(403)
                 path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "旧桥" ->
                     json("""{"items":[{"id":"river-hit","book_id":"river","book_title":"沿河而行","kind":"annotation_note",

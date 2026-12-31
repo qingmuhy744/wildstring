@@ -23,10 +23,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
+import com.wildstring.app.data.BookNoteSettings
+import com.wildstring.app.data.Repository
+import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.ui.designsystem.WildStringSizes
 import kotlin.math.roundToInt
 
 @Composable
@@ -52,15 +58,82 @@ private enum class ReaderTab(val label: Int) {
 }
 
 @Composable
-private fun PreferenceSwitch(name: Int, value: Boolean, hint: Int? = null, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(value, role = Role.Switch, onValueChange = change)
-        .heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun PreferenceSwitch(name: Int, value: Boolean, hint: Int? = null, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = change)
+        .heightIn(min = WildStringSizes.formControl).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(name), style = MaterialTheme.typography.bodyLarge)
             if (hint != null) Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(value, onCheckedChange = null)
+        Switch(value, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+internal fun BookNotePreferences(
+    repository: Repository,
+    owner: RequestOwner,
+    showSync: Boolean,
+    onSaved: () -> Unit = {},
+): Unit = key(owner) {
+    var settings by remember { mutableStateOf<BookNoteSettings?>(null) }
+    var failure by remember { mutableStateOf<Int?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var saving by remember { mutableStateOf(false) }
+    val feedback = LocalTactileFeedback.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(attempt) {
+        failure = null
+        try {
+            settings = repository.api().bookNoteSettings(owner)
+        } catch (cause: Exception) {
+            failure = cause.readerMessage(R.string.book_search_settings_load_failed)
+        }
+    }
+    val current = settings
+    if (current != null) {
+        fun save(next: BookNoteSettings, enabled: Boolean) {
+            if (saving) return
+            saving = true
+            failure = null
+            scope.launch {
+                try {
+                    settings = repository.api().updateBookNoteSettings(next, owner)
+                    feedback(if (enabled) TactileKind.ToggleOn else TactileKind.ToggleOff)
+                    onSaved()
+                } catch (cause: Exception) {
+                    failure = cause.readerMessage(R.string.book_search_settings_save_failed)
+                    if (failure == R.string.books_read_denied) settings = null
+                } finally {
+                    saving = false
+                }
+            }
+        }
+        if (showSync) {
+            PreferenceSwitch(R.string.ink_sync_notes, current.syncRecognizedNotes, R.string.ink_sync_notes_detail, !saving) {
+                save(current.copy(syncRecognizedNotes = it), it)
+            }
+        }
+        PreferenceSwitch(
+            if (showSync) R.string.ink_worker_notes else R.string.book_search_worker_consent,
+            current.allowWorkerNoteProcessing,
+            if (showSync) R.string.ink_worker_notes_detail else null,
+            enabled = !saving,
+        ) { save(current.copy(allowWorkerNoteProcessing = it), it) }
+    } else if (failure == null) {
+        Box(Modifier.fillMaxWidth().heightIn(min = WildStringSizes.formControl), contentAlignment = Alignment.Center) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+    failure?.let { message ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(message), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            if (message == R.string.book_search_settings_load_failed) {
+                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.books_retry)) }
+            }
+        }
     }
 }
 
@@ -149,19 +222,10 @@ internal fun PdfGestureSettings(
     val scope = rememberCoroutineScope()
     var cleared by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    var noteSettings by remember { mutableStateOf<com.wildstring.app.data.BookNoteSettings?>(null) }
-    var savingNoteSettings by remember { mutableStateOf(false) }
     val prefs = pens.gestures
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val tabs = ReaderTab.entries.filter { pad || it != ReaderTab.Pen }
     var tab by remember(pad) { mutableStateOf(ReaderTab.Turn) }
-    LaunchedEffect(tab, vm) {
-        if (tab == ReaderTab.Pen && vm != null) {
-            val owner = com.wildstring.app.data.RequestOwner(vm.repository.session.cacheScope())
-            runCatching { vm.repository.api().bookNoteSettings(owner) }
-                .onSuccess { noteSettings = it }
-        }
-    }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 600.dp).fillMaxHeight().wrapContentHeight(Alignment.Top),
             shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -203,26 +267,8 @@ internal fun PdfGestureSettings(
                                 PreferenceSwitch(R.string.ink_auto_recognize, prefs.autoRecognize, R.string.ink_auto_recognize_detail) {
                                     pens.update(prefs.copy(autoRecognize = it))
                                 }
-                                val currentNotes = noteSettings
-                                if (vm != null && currentNotes != null) {
-                                    fun saveNotes(next: com.wildstring.app.data.BookNoteSettings) {
-                                        if (savingNoteSettings) return
-                                        savingNoteSettings = true
-                                        noteSettings = next
-                                        scope.launch {
-                                            val owner = com.wildstring.app.data.RequestOwner(vm.repository.session.cacheScope())
-                                            runCatching { vm.repository.api().updateBookNoteSettings(next, owner) }
-                                                .onSuccess { noteSettings = it }
-                                                .onFailure { noteSettings = currentNotes }
-                                            savingNoteSettings = false
-                                        }
-                                    }
-                                    PreferenceSwitch(R.string.ink_sync_notes, currentNotes.syncRecognizedNotes, R.string.ink_sync_notes_detail) {
-                                        saveNotes(currentNotes.copy(syncRecognizedNotes = it))
-                                    }
-                                    PreferenceSwitch(R.string.ink_worker_notes, currentNotes.allowWorkerNoteProcessing, R.string.ink_worker_notes_detail) {
-                                        saveNotes(currentNotes.copy(allowWorkerNoteProcessing = it))
-                                    }
+                                if (vm != null) {
+                                    BookNotePreferences(vm.repository, RequestOwner(vm.repository.session.cacheScope()), showSync = true)
                                 }
                                 if (openModels != null) {
                                     TextButton({ close(); openModels("zh-Hans") }) {
