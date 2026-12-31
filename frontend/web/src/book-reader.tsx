@@ -590,6 +590,8 @@ export function BookReader({
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
+  const searchRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => searchRequest.current?.abort(), []);
   const [visibleEnd, setVisibleEnd] = useState<Anchor>();
   const hasAI = useModelConnections().models.length > 0;
   const [chatPinned, setChatPinned] = useState(() => readPreference('reader-chat-pinned') === '1');
@@ -1725,19 +1727,27 @@ export function BookReader({
                     className="book-search-form"
                     onSubmit={(event) => {
                       event.preventDefault();
+                      if (searchState === 'denied' || searchState === 'loading') return;
+                      event.currentTarget.querySelector('input')?.focus({ preventScroll: true });
+                      const request = new AbortController();
+                      searchRequest.current = request;
                       const submitted = query;
                       setSearchState('loading');
                       setSearchedQuery(null);
                       setMatches([]);
                       void api<{ items: Match[] }>(
                         prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
+                        { signal: request.signal },
                       )
                         .then((value) => {
+                          if (request.signal.aborted) return;
                           setMatches(value.items);
                           setSearchedQuery(submitted);
                           setSearchState('ready');
                         })
-                        .catch((cause: Error) => setSearchState(loadFailure(cause)));
+                        .catch((cause: Error) => {
+                          if (!request.signal.aborted) setSearchState(loadFailure(cause));
+                        });
                     }}
                   >
                     <input
@@ -1746,10 +1756,25 @@ export function BookReader({
                       placeholder={t('bookshelf.searchText')}
                       value={query}
                       required
-                      onChange={(event) => setQuery(event.target.value)}
+                      onChange={(event) => {
+                        searchRequest.current?.abort();
+                        setQuery(event.target.value);
+                        setMatches([]);
+                        setSearchedQuery(null);
+                        if (searchState !== 'denied') setSearchState('ready');
+                      }}
                     />
-                    <button type="submit" disabled={searchState === 'loading'}>
-                      {t(searchState === 'loading' ? 'bookshelf.loading' : 'bookshelf.search')}
+                    <button
+                      type="submit"
+                      disabled={searchState === 'loading' || searchState === 'denied'}
+                    >
+                      {t(
+                        searchState === 'loading'
+                          ? 'bookshelf.loading'
+                          : searchState === 'failed'
+                            ? 'bookshelf.retry'
+                            : 'bookshelf.search',
+                      )}
                     </button>
                   </form>
                   {(searchState === 'failed' || searchState === 'denied') && (

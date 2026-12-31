@@ -3,13 +3,15 @@ import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { type PodcastLibrary, libraryQuery } from './podcast-libraries';
-import { api } from './api';
+import { api, localizedErrorCodeMessage } from './api';
 import { Icon } from './icons';
 import type { DownloadQueueInfo, DownloadTaskItem } from './podcasts';
 type DownloadQueueView = 'active' | 'failed' | 'completed';
 
 const taskErrorExactKeys: Record<string, string> = {
   下载失败: 'podcastDownloads.errDownloadFailed',
+  下载任务已取消: 'podcastDownloads.errDownloadStopped',
+  podcast_download_too_large: 'podcastDownloads.errAudioTooLarge',
   下载已被停止: 'podcastDownloads.errDownloadStopped',
   播客音频超过大小限制: 'podcastDownloads.errAudioTooLarge',
   '源站域名被解析为 fake-ip 地址（198.18.0.0/15），请在服务端开启 WILDSTRING_PODCAST_ALLOW_FAKE_IP 或配置出站代理':
@@ -44,7 +46,7 @@ export function localizeTaskError(t: TFunction, error?: string | null): string {
   if (net) return t('podcastDownloads.errNetworkReason', { reason: net[1] });
   const exc = error.match(/^下载遇到异常: (.+)$/);
   if (exc) return t('podcastDownloads.errExceptionReason', { reason: exc[1] });
-  return error;
+  return localizedErrorCodeMessage(error) || t('podcastDownloads.defaultTaskError');
 }
 
 export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }) {
@@ -67,10 +69,16 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
           ? 'completed'
           : 'active');
 
+  const failedSummary =
+    queueInfo && queueInfo.total_pending === 0 && queueInfo.failed_count > 0
+      ? t('podcastDownloads.failedCount', { count: queueInfo.failed_count })
+      : null;
+
   const fetchQueue = async () => {
     try {
       const q = await api<DownloadQueueInfo>('/podcasts/downloads/queue' + query);
       setQueueInfo(q);
+      if (q.failed_count > 0) showNotice('');
       setQueueError(null);
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : t('podcastDownloads.loadStatusFailed'));
@@ -126,7 +134,19 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
     >
       <h2>{t('podcastDownloads.title')}</h2>
       <p className="muted">{t('podcastDownloads.description')}</p>
-      {notice && <p role="status">{notice}</p>}
+      {failedSummary && activeQueueView !== 'failed' ? (
+        <p role="status">
+          <button
+            type="button"
+            className="podcast-toolbar-btn"
+            onClick={() => setQueueView('failed')}
+          >
+            {failedSummary}
+          </button>
+        </p>
+      ) : (
+        notice && <p role="status">{notice}</p>
+      )}
       {queueInfo && (
         <div
           className="download-views"
@@ -177,7 +197,9 @@ export function PodcastDownloadManager({ library }: { library?: PodcastLibrary }
         {activeQueueView === 'failed' && queueInfo && queueInfo.failed.length > 0 && (
           <div className="queue-block">
             <h4>
-              <span>{t('podcastDownloads.failedCount', { count: queueInfo.failed.length })}</span>
+              <span role={failedSummary ? 'status' : undefined}>
+                {t('podcastDownloads.failedCount', { count: queueInfo.failed_count })}
+              </span>
               {canManage && (
                 <button
                   type="button"

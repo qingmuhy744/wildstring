@@ -186,6 +186,39 @@ test('点击侧边栏撒野品牌进入主页且不触发整页刷新', async ({
   }
 });
 
+test('播客下载队列只汇总一次失败并可查看各集原因', async ({ page }) => {
+  const failed = ['网络连接超时，源站响应过慢', 'internal_failure'].map((error, i) => ({
+    episode_id: 'ep-' + i,
+    episode_title: '第 ' + i + ' 集',
+    podcast_title: '测试播客',
+    status: 'failed',
+    error,
+  }));
+  await page.route('**/podcasts/downloads/queue*', (route) =>
+    route.fulfill({
+      json: { total_pending: 0, failed_count: failed.length, failed, recent_completed: [] },
+    }),
+  );
+  await login(page);
+  await manageTab(page, '下载管理');
+  const queue = page.locator('.podcast-download-content');
+  await queue.getByRole('button', { name: /进行中/ }).click();
+  await expect(queue.getByRole('status').filter({ hasText: '下载失败 (2)' })).toHaveCount(1);
+  await queue.getByRole('button', { name: '下载失败 (2)' }).click();
+  await expect(queue.locator('.queue-task-error')).toHaveText([
+    '网络连接超时，源站响应过慢',
+    '源站下载未成功，请检查网络或重试',
+  ]);
+  await expect(queue.getByRole('alert')).toHaveCount(0);
+  await page.route('**/podcasts/episodes/ep-0/download', (route) => {
+    expect(route.request().method()).toBe('POST');
+    failed.shift();
+    return route.fulfill({ json: {} });
+  });
+  await queue.getByRole('button', { name: '重试', exact: true }).first().click();
+  await expect(queue.getByRole('status')).toHaveText('下载失败 (1)');
+});
+
 test('管理中心播客下载管理近期已完成配色温润且高对比度', async ({ page }, info) => {
   if (info.project.name !== 'desktop') return;
   await page.route(
