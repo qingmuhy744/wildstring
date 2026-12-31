@@ -18,7 +18,135 @@ import (
 
 func (s *server) registerMusicUpload(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/manage/library/upload", s.mediaUpload(s.uploadMusic))
+	mux.HandleFunc("POST /api/v1/manage/library/upload/check", s.protected(s.checkMusicUploads))
 	mux.HandleFunc("PUT /api/v1/libraries/{library}", s.protected(s.updateLocalLibrary))
+}
+
+type uploadCheckItem struct {
+	RelativePath string `json:"relative_path"`
+	SizeBytes    int64  `json:"size_bytes"`
+}
+
+type uploadCheckInput struct {
+	Items []uploadCheckItem `json:"items"`
+}
+
+func (s *server) checkMusicUploads(w http.ResponseWriter, r *http.Request, u user) error {
+	if selectedLibrary(r) == "" {
+		return failure(422, "library_required")
+	}
+	ctx := r.Context()
+	var library string
+	var remoteAccount *string
+	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id
+	FROM libraries l JOIN user_library_access g ON g.library_id=l.id AND g.user_id=$1
+	LEFT JOIN music_library_storage st ON st.library_id=l.id
+	LEFT JOIN drive_music_libraries d ON d.library_id=l.id
+	WHERE l.enabled AND l.id=$3 AND g.role='manager' AND
+	((d.library_id IS NULL AND coalesce(st.mode,'copy')='copy') OR (d.library_id IS NOT NULL AND $2='owner'))`, catalogArgs(r, u)...).Scan(&library, &remoteAccount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(403, "library_access_required")
+	}
+	if err != nil {
+		return err
+	}
+	var input uploadCheckInput
+	if err := readJSON(w, r, &input); err != nil {
+		return err
+	}
+	if len(input.Items) > 2000 {
+		return failure(422, "invalid_request")
+	}
+	if len(input.Items) == 0 || remoteAccount != nil {
+		writeJSON(w, 200, object{"existing": []string{}})
+		return nil
+	}
+	type candidate struct {
+		id  string
+		raw string
+		sz  int64
+	}
+	candidates := make([]candidate, 0, len(input.Items))
+	ids := make([]string, 0, len(input.Items))
+	seenID := map[string]struct{}{}
+	for _, item := range input.Items {
+		if item.SizeBytes <= 0 {
+			continue
+		}
+		name := strings.ReplaceAll(strings.TrimSpace(item.RelativePath), "\\", "/")
+		if name == "" || name == "." || len(name) > 2048 {
+			continue
+		}
+		if _, err := filepath.Localize(name); err != nil {
+			continue
+		}
+		ext := strings.ToLower(path.Ext(name))
+		if ext == ".lrc" || ext == ".lryc" || ext == ".txt" || ext == ".wav" {
+			continue
+		}
+		kind := strings.TrimPrefix(ext, ".")
+		if mediaTypes[kind].media == "" {
+			continue
+		}
+		id := importID(library, "web-upload", name)
+		candidates = append(candidates, candidate{id: id, raw: item.RelativePath, sz: item.SizeBytes})
+		if _, ok := seenID[id]; !ok {
+			seenID[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		writeJSON(w, 200, object{"existing": []string{}})
+		return nil
+	}
+	type storedTrack struct {
+		sizeBytes    int64
+		relativePath string
+	}
+	rows, err := s.db.Query(ctx, `SELECT id,size_bytes,relative_path FROM tracks
+		WHERE library_id=$1 AND id=ANY($2) AND coalesce(metadata->>'status','available')='available'`, library, ids)
+	if err != nil {
+		return err
+	}
+	found := map[string]storedTrack{}
+	for rows.Next() {
+		var id, rel string
+		var sz int64
+		if err := rows.Scan(&id, &sz, &rel); err != nil {
+			rows.Close()
+			return err
+		}
+		found[id] = storedTrack{sizeBytes: sz, relativePath: rel}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	storage, release, _, err := s.musicStorageRoot(ctx, library)
+	if err != nil {
+		return err
+	}
+	defer release()
+	existing := []string{}
+	seenRaw := map[string]struct{}{}
+	for _, cand := range candidates {
+		if _, dup := seenRaw[cand.raw]; dup {
+			continue
+		}
+		match, ok := found[cand.id]
+		if !ok || match.sizeBytes != cand.sz {
+			continue
+		}
+		info, err := storage.Stat(match.relativePath)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		seenRaw[cand.raw] = struct{}{}
+		existing = append(existing, cand.raw)
+	}
+	writeJSON(w, 200, object{"existing": existing})
+	return nil
 }
 
 type localLibraryInput struct {

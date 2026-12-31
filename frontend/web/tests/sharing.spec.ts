@@ -767,3 +767,136 @@ test('管理工作台上传切离页面不中断，侧栏显示迷你进度并�
   await expect(uploader.getByText(/已导入 2/)).toBeVisible();
   await expect(pill).toHaveCount(0);
 });
+
+test('管理工作台上传前预检零字节跳过已导入文件', async ({ page }, info) => {
+  await login(page);
+  const libName = '预检去重-' + Date.now();
+  const created = await page.request.post('/api/v1/libraries', {
+    headers,
+    data: { name: libName, source_roots: [] },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const sampleAudio = await readFile(
+    new URL('../../../tests/fixtures/audio/silence.mp3', import.meta.url),
+  );
+  const folder = info.outputPath('preflight-dedup');
+  await mkdir(folder, { recursive: true });
+  const existingPath = folder + '/已存在.mp3';
+  const freshPath = folder + '/新歌曲.mp3';
+  await writeFile(existingPath, sampleAudio);
+  await writeFile(freshPath, sampleAudio);
+  try {
+    const seeded = await page.request.post('/api/v1/manage/library/upload?library_id=' + id, {
+      headers: { ...headers, 'X-Wildstring-Library': id },
+      multipart: {
+        file: {
+          name: '已存在.mp3',
+          mimeType: 'audio/mpeg',
+          buffer: sampleAudio,
+        },
+        relative_path: '已存在.mp3',
+      },
+    });
+    await expect(seeded).toBeOK();
+    expect((await seeded.json()).status).toBe('imported');
+
+    const checkResponses: string[][] = [];
+    const uploadedNames: string[] = [];
+    await page.route('**/api/v1/manage/library/upload/check?*', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      checkResponses.push(json.existing);
+      await route.fulfill({ response, json });
+    });
+    await page.route('**/api/v1/manage/library/upload?*', async (route) => {
+      const body = route.request().postDataBuffer()?.toString('utf8') ?? '';
+      if (body.includes('已存在.mp3')) uploadedNames.push('已存在.mp3');
+      if (body.includes('新歌曲.mp3')) uploadedNames.push('新歌曲.mp3');
+      await route.continue();
+    });
+
+    await page.reload();
+    await manageTab(page, '导入与整理');
+    await chooseOption(page.getByRole('combobox', { name: '选择音乐库' }), id);
+    const uploader = page.getByRole('region', { name: '上传音乐工作台' });
+    await expect(uploader).toBeVisible();
+    const chooser = page.waitForEvent('filechooser');
+    await uploader.getByRole('button', { name: '选择音频文件' }).click();
+    await (await chooser).setFiles([existingPath, freshPath]);
+    await uploader.getByRole('button', { name: '开始上传' }).click();
+
+    await expect(uploader.locator('.upload-item-row', { hasText: '已存在.mp3' })).toContainText(
+      '重复跳过',
+    );
+    await expect(uploader.locator('.upload-item-row', { hasText: '新歌曲.mp3' })).toContainText(
+      '已导入',
+    );
+    expect(checkResponses).toEqual([['已存在.mp3']]);
+    expect(uploadedNames).toEqual(['新歌曲.mp3']);
+  } finally {
+    await page.request.delete('/api/v1/libraries/' + id, { headers });
+  }
+});
+
+test('管理工作台单文件无进度断流自动超时跳过且不阻塞后续队列', async ({ page }, info) => {
+  const folder = info.outputPath('stall-watchdog');
+  await mkdir(folder, { recursive: true });
+  const files = ['卡住.mp3', '第二首.mp3', '第三首.mp3'].map((name) => folder + '/' + name);
+  for (let i = 0; i < files.length; i += 1) {
+    await writeFile(files[i], Buffer.alloc(32 * 1024, i + 1));
+  }
+  await login(page);
+  await manageTab(page, '导入与整理');
+  await page.route('**/api/v1/manage/library/upload/check?*', async (route) => {
+    await route.fulfill({ json: { existing: [] } });
+  });
+  let firstAttempts = 0;
+  let releaseStuck!: () => void;
+  const stuck = new Promise<void>((resolve) => {
+    releaseStuck = resolve;
+  });
+  await page.route('**/api/v1/manage/library/upload?*', async (route) => {
+    const body = route.request().postDataBuffer()?.toString('utf8') ?? '';
+    if (body.includes('卡住.mp3')) {
+      firstAttempts += 1;
+      if (firstAttempts === 1) {
+        await stuck;
+        await route.abort().catch(() => {});
+        return;
+      }
+      await route.fulfill({ json: { status: 'imported', id: 'stuck-fixed' } });
+      return;
+    }
+    await route.fulfill({
+      json: { status: 'imported', id: body.includes('第二首.mp3') ? 'ok-2' : 'ok-3' },
+    });
+  });
+
+  await page.clock.install();
+  try {
+    const uploader = page.getByRole('region', { name: '上传音乐工作台' });
+    const chooser = page.waitForEvent('filechooser');
+    await uploader.getByRole('button', { name: '选择音频文件' }).click();
+    await (await chooser).setFiles(files);
+    await uploader.getByRole('button', { name: '开始上传' }).click();
+
+    await expect(uploader.locator('.upload-item-row', { hasText: '第二首.mp3' })).toContainText(
+      '已导入',
+    );
+    await expect(uploader.locator('.upload-item-row', { hasText: '第三首.mp3' })).toContainText(
+      '已导入',
+    );
+    await page.clock.fastForward(46_000);
+
+    await expect(uploader.locator('.upload-item-row', { hasText: '卡住.mp3' })).toContainText(
+      '上传连接长时间无进度，已自动跳过，可稍后重试',
+    );
+    const retry = uploader.getByRole('button', { name: '重试失败项（1）' });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(uploader.getByText(/已导入 3/)).toBeVisible();
+  } finally {
+    releaseStuck();
+  }
+});

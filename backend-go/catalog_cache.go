@@ -151,6 +151,9 @@ func marshalBrowseIndexJSON(v any) ([]byte, error) {
 }
 
 func isCatalogMutationPath(path string) bool {
+	if path == "/api/v1/manage/library/upload/check" {
+		return false
+	}
 	return strings.HasPrefix(path, "/api/v1/manage/") ||
 		strings.HasPrefix(path, "/api/v1/libraries") ||
 		strings.HasPrefix(path, "/api/v1/tracks") ||
