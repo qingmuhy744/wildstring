@@ -624,7 +624,7 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
     .locator('.external-suggestion')
     .filter({ has: page.getByRole('heading', { name: outside.name, exact: true }) });
   await expect(card.getByRole('button', { name: /播放/ })).toHaveCount(0);
-  await expect(card.getByRole('link', { name: '查看 Last.fm 资料 ↗' })).toHaveAttribute(
+  await expect(card.getByRole('link', { name: '查看 Last.fm 资料' })).toHaveAttribute(
     'href',
     outside.source_url,
   );
@@ -670,7 +670,7 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   const other = panel
     .locator('.external-suggestion')
     .filter({ has: page.getByRole('heading', { name: '下一盒磁带的声音', exact: true }) });
-  await expect(other.getByRole('link', { name: '在 Apple Music 查看 ↗' })).toHaveAttribute(
+  await expect(other.getByRole('link', { name: '在 Apple Music 查看' })).toHaveAttribute(
     'href',
     'https://music.apple.com/tw/album/synthetic/1?i=2',
   );
@@ -716,7 +716,7 @@ test('推荐偏好的连接管理入口打开管理中心 AI 服务', async ({ p
   await page.getByRole('button', { name: '推荐偏好', exact: true }).click();
   await page
     .getByRole('region', { name: '主页' })
-    .getByRole('button', { name: '管理模型连接 ↗', exact: true })
+    .getByRole('button', { name: '管理模型连接', exact: true })
     .first()
     .click();
   const panel = page.getByRole('region', { name: '模型连接管理', exact: true });

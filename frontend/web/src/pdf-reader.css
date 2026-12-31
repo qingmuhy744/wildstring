@@ -6,19 +6,19 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.pdf-reader :is(header, footer),
-.pdf-reader :is(header, footer) > div,
+.pdf-reader > :is(header, footer),
+.pdf-reader > :is(header, footer) > div,
 .pdf-reader [role='alert'] {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.pdf-reader :is(header, footer) {
+.pdf-reader > :is(header, footer) {
   padding: 10px 16px;
   flex-wrap: wrap;
   justify-content: space-between;
 }
-.pdf-reader header strong {
+.pdf-reader > header strong {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
@@ -53,7 +53,7 @@
   overscroll-behavior: contain;
   text-align: center;
 }
-.pdf-search-pane {
+aside.pdf-search-pane {
   width: min(22rem, 38vw);
   min-width: 16rem;
   display: flex;
@@ -63,6 +63,9 @@
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
   min-height: 0;
+}
+.pdf-contents input[type='search'] {
+  font-size: var(--text-lg);
 }
 .pdf-search-form {
   display: flex;

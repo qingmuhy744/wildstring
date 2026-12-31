@@ -1,7 +1,7 @@
 import { ControlRow } from './ui/controls';
 import { toast } from './ui/feedback';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { useOverlayMotion, useSurfaceMotion } from './ui/motion';
+import { useSurfaceMotion } from './ui/motion';
 import { useLyricPreferences } from './lyric-preferences';
 import {
   memo,
@@ -88,7 +88,6 @@ export function NowPlaying({
     matchMedia('(orientation: landscape) and (max-height: 540px)').matches ? null : 'lyrics',
   );
   const present = useIsPresent();
-  const overlay = useOverlayMotion({ y: '100%' });
   // Music queue is a floating popover over the stage (like Apple Music); podcasts keep the docked list.
   const [queueOpen, setQueueOpen] = useState(false);
   const queueOpenRef = useRef(false);
@@ -186,7 +185,10 @@ export function NowPlaying({
   return (
     <>
       <motion.section
-        {...overlay}
+        initial={reducedMotion ? false : { y: '100%' }}
+        animate={{ y: '0%' }}
+        transition={surface.playerEnter}
+        exit={{ y: '100%', transition: surface.playerExit }}
         inert={!present}
         aria-hidden={!present || undefined}
         className="fullscreen-player"
@@ -323,6 +325,7 @@ export function NowPlaying({
                 <button
                   type="button"
                   className="playback-visual"
+                  data-playing={playing}
                   aria-label={t('nowPlaying.viewCoverLarge')}
                   onClick={() => setArtwork(true)}
                 >
@@ -546,7 +549,7 @@ export function NowPlaying({
             aria-label={t('nowPlaying.closeArtwork')}
             onClick={() => setArtwork(false)}
           >
-            ×
+            <Icon name="close" />
           </button>
           <Cover
             trackId={current.id}
@@ -655,7 +658,7 @@ const LyricRow = memo(function LyricRow({
           {active && line.words?.length ? (
             <LyricWords words={line.words} clock={clock} />
           ) : (
-            line.text || '♪'
+            line.text || <Icon name="music" />
           )}
           {showTranslation && line.translation && (
             <span className="lyric-translation">{line.translation}</span>
@@ -1003,7 +1006,7 @@ function LyricsPanel({
             aria-label={t('nowPlaying.reloadLyrics')}
             onClick={() => setRevision((value) => value + 1)}
           >
-            ↻
+            <Icon name="refresh" />
           </button>
         )}
       </ControlRow>

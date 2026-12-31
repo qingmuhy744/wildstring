@@ -21,6 +21,9 @@ test('从搜索框进入当前高亮歌曲并用左右键选择下一首播放',
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: '搜索音乐' });
   const input = dialog.getByRole('combobox', { name: '搜索音乐' });
+  await expect(input).toBeFocused();
+  await expect(dialog.getByRole('heading')).toHaveCount(0);
+  await expect(dialog).toHaveCSS('transition-duration', '0s');
   const footer = dialog.locator('footer');
   await input.fill('测试');
   await expect(footer).toContainText('Tab');

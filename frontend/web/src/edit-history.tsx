@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -169,12 +170,12 @@ function HistoryComparison({ entry, path, editor }: { entry: Entry; path: string
 
   async function restore(target: Target) {
     if (
-      !window.confirm(
+      !(await confirmAction(
         t(entry.object_kind === 'cover' ? 'editHistory.confirmCover' : 'editHistory.confirm', {
           kind: t(`editHistory.kind.${entry.object_kind}`),
           target: t(`editHistory.${target}`),
         }),
-      )
+      ))
     )
       return;
     editor.setBusy(true);

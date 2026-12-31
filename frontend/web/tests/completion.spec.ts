@@ -1,6 +1,6 @@
 import { chooseOption, section, test } from './helpers';
 import { expect, type Page, type BrowserContext } from '@playwright/test';
-import { audio, login } from './helpers';
+import { confirmWithKeyboard, audio, login } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 
 async function allTracks(page: Page) {
@@ -260,7 +260,7 @@ test('完整离线下载、断网刷新静态壳、Blob播放、删除及退出�
     path: `../../artifacts/offline-${info.project.name}.png`,
     fullPage: true,
   });
-  await page.getByRole('button', { name: '删除离线 晴天测试曲', exact: true }).click();
+  await confirmWithKeyboard(page.getByRole('button', { name: '删除离线 晴天测试曲', exact: true }));
   await expect.poll(() => downloads(page)).toBe(0);
   const logout = page
     .getByRole('button', { name: /退出登录/ })
@@ -363,7 +363,7 @@ test('离线暂停、Range续传、容量失败与重试', async ({ page }) => {
   await page.getByRole('button', { name: '继续下载', exact: true }).click();
   await ranged;
   await expect(page.getByLabel('离线保存', { exact: true })).toContainText('已离线保存');
-  await page.getByRole('button', { name: '删除离线 晴天测试曲', exact: true }).click();
+  await confirmWithKeyboard(page.getByRole('button', { name: '删除离线 晴天测试曲', exact: true }));
   await expect.poll(() => downloads(page)).toBe(0);
   await section(page, '歌曲');
   let release!: () => void;

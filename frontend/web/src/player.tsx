@@ -3248,7 +3248,7 @@ function BookSleepControl({ session }: { session: BookAudioSession }) {
           }
         }}
       >
-        ☾
+        <Icon name="dark" />
       </button>
       <div id={id} ref={panel} popover="auto" className="sleep-popover">
         <p>{label}</p>
@@ -3961,6 +3961,7 @@ function Timeline({
       <time>{time(position)}</time>
       <div
         className="seek-track"
+        data-dragging={previewing || undefined}
         style={{ '--played': duration ? (position / duration) * 100 + '%' : '0%' } as CSSProperties}
       >
         <input
@@ -4142,7 +4143,7 @@ export function SleepControl({ player }: { player: Player }) {
           }
         }}
       >
-        ☾
+        <Icon name="dark" />
       </button>
       <div id={id} ref={panel} popover="auto" className="sleep-popover">
         <p>{player.sleepLabel}</p>

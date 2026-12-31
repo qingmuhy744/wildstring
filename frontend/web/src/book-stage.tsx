@@ -1,6 +1,14 @@
 import { ControlRow, Select } from './ui/controls';
 import { useModelConnections } from './model-connection';
-import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ListeningRecap } from './book-listening-recap';
@@ -600,6 +608,7 @@ export default function BookStage({
 }) {
   const { t } = useTranslation();
   const { backdrop, paint } = useArtworkBackdrop(book.id);
+  const [coverRatio, setCoverRatio] = useState(1);
   const [back, setBack] = useState<{ index: number; ms: number }>();
   const [tab, setTab] = useState<'chapters' | 'original' | 'transcript' | 'recap'>('chapters');
   const { models } = useModelConnections();
@@ -654,7 +663,7 @@ export default function BookStage({
       </header>
       <div className="book-stage-layout">
         <section className="book-stage-left">
-          <div className="book-stage-art">
+          <div className="book-stage-art" style={{ '--cover-ratio': coverRatio } as CSSProperties}>
             <Artwork
               entityId={book.id}
               kind="audiobook"
@@ -664,7 +673,10 @@ export default function BookStage({
                   : undefined
               }
               loading="eager"
-              onImage={paint}
+              onImage={(image) => {
+                setCoverRatio(image.naturalWidth / image.naturalHeight);
+                paint(image);
+              }}
             />
           </div>
           <div>

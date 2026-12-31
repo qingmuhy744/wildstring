@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Button, ControlRow, ControlStrip, FilterPill, SegmentedControl } from './ui';
 import { SharingAccess, SpaceAccess } from './sharing-access';
 import { SharingSubmissions, BookTrash } from './sharing-submissions';
@@ -16,6 +17,7 @@ import { HelpText } from './desktop-help';
 import { importCounterHelp } from './help-content';
 import { SystemDiagnostics } from './system-diagnostics';
 import { ProviderSettings } from './providers';
+import type { Player } from './player';
 import { LyricScanDialog, LyricScanEntry } from './lyric-scans';
 import { UsersPanel } from './accounts';
 import { TranscodingSettings } from './transcoding-settings';
@@ -181,7 +183,7 @@ function HistoryCleanup() {
   const empty = report && Object.values(report.counts).every((count) => !count);
 
   async function run(preview: boolean) {
-    if (!preview && !window.confirm(t('historyCleanup.confirm'))) return;
+    if (!preview && !(await confirmAction(t('historyCleanup.confirm')))) return;
     setBusy(preview ? 'preview' : 'cleanup');
     setError('');
     try {
@@ -365,6 +367,7 @@ export type ManagementTab =
   | 'status';
 
 type ManagementActions = {
+  player: Player;
   revision: number;
   onEdit: (track: Track) => void;
   onChanged: () => void;
@@ -658,6 +661,7 @@ export function Management({
 }
 
 function ManagementContent({
+  player,
   revision,
   onEdit,
   onChanged,
@@ -886,6 +890,7 @@ function ManagementContent({
       )}
       {review?.type === 'lyric-scan' && (
         <LyricScanDialog
+          player={player}
           libraryId={scope?.selected?.id}
           batchId={review.batchId}
           onClose={() => setReview(undefined)}
@@ -939,9 +944,7 @@ function ManagementContent({
         <p role="alert" className="error">
           {error}
           {!readDenied && (
-            <button className="text-button" onClick={() => setTick((v) => v + 1)}>
-              {t('management.reload')}
-            </button>
+            <Button onClick={() => setTick((v) => v + 1)}>{t('management.reload')}</Button>
           )}
         </p>
       )}
@@ -1275,13 +1278,13 @@ function ManagementContent({
                                   </span>
                                 </div>
                                 {!scope?.selected && track.library_id && (
-                                  <button
-                                    className="text-button scope-link"
+                                  <Button
+                                    className="scope-link"
                                     onClick={() => scope?.choose(track.library_id!)}
                                   >
                                     {scope?.libraries.find((l) => l.id === track.library_id)?.name}
                                     <Icon name="chevron" />
-                                  </button>
+                                  </Button>
                                 )}
                                 {canManageMusic && canEditTrack(track) && (
                                   <button
@@ -1313,12 +1316,9 @@ function ManagementContent({
                               : 'management.tracksLoadFailed',
                           )}
                           {trackError !== 'denied' && (
-                            <button
-                              className="text-button"
-                              onClick={() => setTrackAttempt((n) => n + 1)}
-                            >
+                            <Button onClick={() => setTrackAttempt((n) => n + 1)}>
                               {t('management.reload')}
-                            </button>
+                            </Button>
                           )}
                         </p>
                       ) : (
@@ -1334,9 +1334,9 @@ function ManagementContent({
                       ) : focusedJob.error || focusedJob.unsupported ? (
                         <p className="error" role="alert">
                           {focusedJob.error || t('management.jobProgressUnavailable')}
-                          <button className="text-button" onClick={() => void focusedJob.reload()}>
+                          <Button onClick={() => void focusedJob.reload()}>
                             {t('management.refreshJobs')}
-                          </button>
+                          </Button>
                         </p>
                       ) : (
                         <p role="status">{t('common.loading')}</p>
@@ -1397,7 +1397,7 @@ function ManagementContent({
                         className="management-library-settings"
                         aria-label={t('management.librarySettingsAria')}
                       >
-                        {canManageMusic && <LyricScanEntry />}
+                        {canManageMusic && <LyricScanEntry player={player} />}
                         <section className="management-card">
                           <h2>{t('management.librarySettingsTitle')}</h2>
                           <form

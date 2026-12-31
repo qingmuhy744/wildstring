@@ -1,5 +1,13 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { audio, captureThemes, login, manageTab, section, test } from './helpers';
+import {
+  answerConfirmation,
+  audio,
+  captureThemes,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 
@@ -36,8 +44,8 @@ async function albumEditor(page: Page) {
 }
 
 async function restoreBefore(dialog: Locator) {
-  dialog.page().once('dialog', (prompt) => prompt.accept());
   await dialog.getByRole('button', { name: '恢复到修改前' }).click();
+  await answerConfirmation(dialog.page(), '确认');
 }
 
 test.beforeEach(async ({ page }) => login(page));
@@ -262,11 +270,11 @@ test('所有者先预览全服清理，确认后才提交执行请求', async ({
   await preview.click();
   await expect(panel).toContainText('3.0 MB');
   await capture(page, info, panel, 'cleanup');
-  page.once('dialog', (prompt) => prompt.dismiss());
   await execute.click();
+  await answerConfirmation(page, '取消');
   expect(runs).toEqual([true]);
-  page.once('dialog', (prompt) => prompt.accept());
   await execute.click();
+  await answerConfirmation(page, '确认');
   await expect(panel.getByRole('status')).toContainText('清理完成');
   await expect(execute).toHaveCount(0);
   expect(runs).toEqual([true, false]);

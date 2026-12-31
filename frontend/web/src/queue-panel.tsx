@@ -3,7 +3,7 @@ import { ControlRow, Select } from './ui/controls';
 import { Icon } from './icons';
 import { ReorderHandle } from './reorder-handle';
 import { motion, useIsPresent } from 'motion/react';
-import { useOverlayMotion } from './ui/motion';
+import { useOverlayMotion, useSurfaceMotion } from './ui/motion';
 import { useId, useRef, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist } from './api';
@@ -26,6 +26,7 @@ export function QueuePanel({
   embedded?: boolean;
 }) {
   const present = useIsPresent();
+  const { reorder } = useSurfaceMotion();
   const overlay = useOverlayMotion({ x: '100%' });
   const { t } = useTranslation();
   const instruction = useId();
@@ -138,7 +139,8 @@ export function QueuePanel({
         {t('queuePanel.reorderInstruction')}
       </p>
       {queue.length ? (
-        <ol
+        <motion.ol
+          layoutScroll
           ref={list}
           data-reorder-scroll={isPodcast ? undefined : ''}
           onKeyDown={(event) => {
@@ -163,7 +165,10 @@ export function QueuePanel({
           {entries.map((entry, i) => {
             const { track } = entry;
             return (
-              <li
+              <motion.li
+                layout={casting ? false : 'position'}
+                layoutDependency={entries}
+                transition={reorder}
                 key={entry.id}
                 aria-current={i === index ? 'true' : undefined}
                 className={i === index ? 'selected' : ''}
@@ -217,7 +222,7 @@ export function QueuePanel({
                         aria-label={t('queuePanel.moveUpIndex', { index: i + 1 })}
                         aria-describedby={instruction}
                       >
-                        ↑
+                        <Icon name="up" />
                       </button>
                       <button
                         className="icon-button"
@@ -226,7 +231,7 @@ export function QueuePanel({
                         aria-label={t('queuePanel.moveDownIndex', { index: i + 1 })}
                         aria-describedby={instruction}
                       >
-                        ↓
+                        <Icon name="down" />
                       </button>
                     </span>
                     <button
@@ -239,10 +244,10 @@ export function QueuePanel({
                     </button>
                   </>
                 )}
-              </li>
+              </motion.li>
             );
           })}
-        </ol>
+        </motion.ol>
       ) : (
         <EmptyState title={t('queuePanel.emptyHint')} />
       )}
@@ -310,7 +315,7 @@ export function QueuePanel({
                     })}
                     title={t('queuePanel.addToQueueTitle')}
                   >
-                    +
+                    <Icon name="add" />
                   </button>
                   <button
                     type="button"

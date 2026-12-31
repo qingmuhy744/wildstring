@@ -1,4 +1,4 @@
-import { ControlRow } from './ui/controls';
+import { Button, ControlRow, Switch } from './ui/controls';
 import { useVisiblePoll } from './visible-interval';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
@@ -212,17 +212,18 @@ export function IntakePanel({
           >
             <fieldset disabled={!preferences || savingPreferences} className="intake-settings">
               <label className="management-checkbox">
-                <input
-                  type="checkbox"
-                  checked={preferences?.enabled || false}
-                  onChange={(event) =>
-                    setPreferences((value) => value && { ...value, enabled: event.target.checked })
+                <Switch
+                  aria-label={t('intakePanel.enableAutoImport')}
+                  checked={preferences?.enabled ?? false}
+                  disabled={!preferences || savingPreferences}
+                  onCheckedChange={(enabled) =>
+                    setPreferences((value) => value && { ...value, enabled })
                   }
                 />
                 {t('intakePanel.enableAutoImport')}
               </label>
-              <details className="intake-advanced">
-                <summary>{t('intakePanel.advancedSettings')}</summary>
+              <fieldset className="intake-advanced">
+                <legend>{t('intakePanel.advancedSettings')}</legend>
                 <div className="intake-advanced-fields">
                   <label>
                     <HelpLabel hint="importInterval">{t('intakePanel.intervalSeconds')}</HelpLabel>
@@ -293,11 +294,11 @@ export function IntakePanel({
                     </div>
                   )}
                 </div>
-              </details>
+              </fieldset>
               <ControlRow className="intake-buttons">
-                <button className="primary" aria-busy={savingPreferences}>
+                <Button variant="primary" type="submit" loading={savingPreferences}>
                   {t(savingPreferences ? 'musicLibraries.saving' : 'intakePanel.saveSettings')}
-                </button>
+                </Button>
                 {preferencesFeedback && (
                   <span
                     className={preferencesFeedback.error ? 'error' : 'muted'}
@@ -321,7 +322,7 @@ export function IntakePanel({
           </div>
           <ControlRow size="lg" className="toolbar-actions">
             {onOpenSettings && (
-              <button onClick={onOpenSettings}>{t('organizeIntake.settings')} ↗</button>
+              <button onClick={onOpenSettings}>{t('organizeIntake.settings')}</button>
             )}
             <button disabled={busy} onClick={refresh}>
               {t('intakePanel.refreshReview')}

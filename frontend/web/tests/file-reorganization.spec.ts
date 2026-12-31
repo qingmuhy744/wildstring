@@ -3,7 +3,15 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Locator } from '@playwright/test';
-import { chooseOption, captureExperience, login, manageTab, section, test } from './helpers';
+import {
+  answerConfirmation,
+  chooseOption,
+  captureExperience,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 
 test('混合目录保护、恢复核对和只移动预览范围内的托管歌曲', async ({ page }, info) => {
   await login(page);
@@ -120,8 +128,8 @@ test('混合目录保护、恢复核对和只移动预览范围内的托管歌�
     await album.fill('草稿');
     await small.getByRole('button').click();
     await expect(album).toHaveValue('草稿');
-    page.once('dialog', (dialog) => dialog.dismiss());
     await mixed.getByRole('button').click();
+    await answerConfirmation(page, '取消');
     await expect(album).toHaveValue('草稿');
     await album.fill(initial);
     await panel.getByRole('button', { name: '重排全库文件' }).click();

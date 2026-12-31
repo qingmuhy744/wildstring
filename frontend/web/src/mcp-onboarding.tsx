@@ -26,7 +26,7 @@ export function McpOnboarding() {
     }
   }
   return (
-    <section className="mcp-onboarding" aria-label={t('mcpOnboarding.ariaLabel')}>
+    <section className="workspace-card mcp-onboarding" aria-label={t('mcpOnboarding.ariaLabel')}>
       <h3>{t('mcpOnboarding.title')}</h3>
       <p className="muted">{t('mcpOnboarding.subtitle')}</p>
       <div className="workspace-form">

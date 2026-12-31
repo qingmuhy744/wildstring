@@ -73,10 +73,9 @@ dialog.book-stage[open] {
 }
 .book-stage-art {
   --art-fit: contain;
-  height: clamp(132px, 40vh, 430px);
-  aspect-ratio: 1;
-  min-height: 120px;
-  max-width: 75%;
+  flex: none;
+  width: min(75%, calc(clamp(132px, 40vh, 430px) * var(--cover-ratio)));
+  aspect-ratio: var(--cover-ratio);
   border-radius: var(--radius-sm);
   position: relative;
   overflow: hidden;
@@ -222,16 +221,26 @@ dialog.book-stage[open] {
     flex: none;
   }
   .book-stage .book-stage-art {
-    width: 50px;
-    height: calc(var(--spacing) * 17);
-    min-height: 0;
-    max-width: none;
+    width: min(5rem, calc(var(--spacing) * 16 * var(--cover-ratio)));
+  }
+  .book-stage-left :is(h2, p) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .book-stage-left .book-audio {
     grid-column: 1/-1;
+    gap: 0.5rem;
   }
   .book-stage-left .book-audio-bar-options {
+    flex-direction: row;
+    gap: 0.5rem;
+  }
+  .book-stage-left .book-chapter-navigation .muted {
     display: none;
+  }
+  .book-stage-left .book-playback-settings .ws-select {
+    width: auto;
   }
   .book-stage-sheet {
     flex: 1;

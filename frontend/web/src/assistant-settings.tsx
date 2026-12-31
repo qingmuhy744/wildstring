@@ -5,11 +5,11 @@ import { api, type User } from './api';
 import { useModelConnections } from './model-connection';
 import type { AiAccess } from './agent-api';
 import { AgentConnections, AssistantPreferences, ToolCredentials } from './agent-settings';
-import { TelegramSettings } from './telegram-settings';
+import { NotificationSettings } from './telegram-settings';
 import { WorkspaceHeader, WorkspaceNotice, errorFeedback } from './workspace-ui';
 import { ResearchSettings, SearchService } from './assistant-research';
 export type AssistantSettingsTab =
-  'usage' | 'application' | 'telegram' | 'credentials' | 'history' | 'research';
+  'usage' | 'application' | 'push' | 'credentials' | 'history' | 'research';
 export function AssistantSettings({
   user,
   initialTab = 'usage',
@@ -33,7 +33,7 @@ export function AssistantSettings({
         {[
           ['usage', t('aiAccess.usage')],
           ['application', t('assistantSettings.tabApplication')],
-          ['telegram', t('assistantSettings.tabTelegram')],
+          ['push', t('assistantSettings.tabPush')],
           ['credentials', t('assistantSettings.tabCredentials')],
           ['history', t('assistantSettings.tabHistory')],
           ['research', t('assistantSettings.tabResearch')],
@@ -48,7 +48,7 @@ export function AssistantSettings({
         ))}
       </nav>
       {tab === 'usage' && <PersonalAiUsage />}
-      {tab === 'telegram' && <TelegramSettings />}
+      {tab === 'push' && <NotificationSettings />}
       {tab === 'credentials' && <ToolCredentials user={user} />}
       {tab === 'history' && <AssistantPreferences />}
       {tab === 'application' && <ApplicationPolicySettings />}

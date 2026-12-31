@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow, Select } from './ui/controls';
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Playlist, type SmartDefinition } from './api';
@@ -290,7 +291,7 @@ export function PlaylistEditor({
                         aria-label={t('playlistEditor.ruleDeleteAria', { index: index + 1 })}
                         onClick={() => setRows((current) => current.filter((_, i) => i !== index))}
                       >
-                        ×
+                        <Icon name="close" />
                       </button>
                     </div>
                   ))}

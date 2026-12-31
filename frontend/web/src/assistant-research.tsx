@@ -1,4 +1,5 @@
-import { ControlRow, Select } from './ui/controls';
+import { HoldButton } from './ui/confirmation';
+import { ControlRow, Select, Switch } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -102,7 +103,8 @@ export function SearchService() {
             void act(saveSearch, t('assistantResearch.searchSavedNotice'));
           }}
         >
-          <div className="workspace-form">
+          <fieldset className="workspace-form settings-group">
+            <legend>{t('assistantResearch.connection')}</legend>
             <label>
               <HelpLabel hint="searchService">{t('assistantResearch.searchService')}</HelpLabel>
               <Select
@@ -136,22 +138,11 @@ export function SearchService() {
                 }}
               />
             </label>
-            <label>
-              <HelpLabel hint="searchBudget">{t('assistantResearch.dailyBudget')}</HelpLabel>
-              <input
-                aria-label={t('assistantResearch.dailyBudgetAriaLabel')}
-                type="number"
-                min="0"
-                max="10000"
-                value={budget}
-                onChange={(e) => setBudget(Number(e.target.value))}
-              />
-            </label>
             <label className="workspace-check">
-              <input
-                type="checkbox"
+              <Switch
+                aria-label={t('assistantResearch.enableSearch')}
                 checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
+                onCheckedChange={setEnabled}
               />
               {t('assistantResearch.enableSearch')}
             </label>
@@ -166,13 +157,27 @@ export function SearchService() {
               />
               {t('assistantResearch.clearApiKey')}
             </label>
-          </div>
-          <p className="muted tnum">
-            {t('assistantResearch.requestsTodayInfo', {
-              count: search.value.requests_today,
-              timezone: search.value.timezone,
-            })}
-          </p>
+          </fieldset>
+          <fieldset className="workspace-form settings-group">
+            <legend>{t('assistantResearch.budget')}</legend>{' '}
+            <label>
+              <HelpLabel hint="searchBudget">{t('assistantResearch.dailyBudget')}</HelpLabel>
+              <input
+                aria-label={t('assistantResearch.dailyBudgetAriaLabel')}
+                type="number"
+                min="0"
+                max="10000"
+                value={budget}
+                onChange={(e) => setBudget(Number(e.target.value))}
+              />
+            </label>
+            <p className="muted tnum">
+              {t('assistantResearch.requestsTodayInfo', {
+                count: search.value.requests_today,
+                timezone: search.value.timezone,
+              })}
+            </p>
+          </fieldset>{' '}
           <ControlRow className="workspace-actions">
             <button className="primary" disabled={busy || !search.value}>
               {t('assistantResearch.saveSearchSettings')}
@@ -320,22 +325,21 @@ export function ResearchSettings() {
             >
               {t('assistantResearch.editMemory')}
             </button>
-            <button
+            <HoldButton
               disabled={busy}
-              onClick={() => {
-                if (confirm(t('assistantResearch.confirmDelete')))
-                  void act(async () => {
-                    await api(`/agent/memories/${memory.id}`, { method: 'DELETE' });
-                    if (editing?.id === memory.id) {
-                      setEditing(null);
-                      setContent('');
-                    }
-                    await memories.reload();
-                  }, t('assistantResearch.deleteSuccessNotice'));
+              onConfirm={() => {
+                void act(async () => {
+                  await api(`/agent/memories/${memory.id}`, { method: 'DELETE' });
+                  if (editing?.id === memory.id) {
+                    setEditing(null);
+                    setContent('');
+                  }
+                  await memories.reload();
+                }, t('assistantResearch.deleteSuccessNotice'));
               }}
             >
               {t('assistantResearch.deleteMemory')}
-            </button>
+            </HoldButton>
           </ControlRow>
         </article>
       ))}

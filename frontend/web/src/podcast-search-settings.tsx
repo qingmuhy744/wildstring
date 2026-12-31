@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -108,7 +109,7 @@ export function PodcastSearchSettings() {
                   disabled={busy || index === 0}
                   onClick={() => move(index, -1)}
                 >
-                  ↑
+                  <Icon name="up" />
                 </button>
                 <button
                   type="button"
@@ -116,7 +117,7 @@ export function PodcastSearchSettings() {
                   disabled={busy || index === regions.length - 1}
                   onClick={() => move(index, 1)}
                 >
-                  ↓
+                  <Icon name="down" />
                 </button>
                 <button
                   type="button"

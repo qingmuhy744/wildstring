@@ -91,7 +91,6 @@
 .song-identity .song-views button[aria-pressed='true'] {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 3px rgb(32 32 32 / 8%);
   font-weight: 600;
 }
 @media (hover: hover) and (pointer: fine) {

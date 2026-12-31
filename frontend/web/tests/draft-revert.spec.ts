@@ -395,7 +395,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   await expect(detail.getByRole('button', { name: '撤销此变更', exact: true })).toHaveCount(0);
   await maybeShot(page, detail, 'draft-reverted-1360');
 
-  await page.getByRole('button', { name: '← 返回草案列表', exact: true }).click();
+  await page.getByRole('button', { name: '返回草案列表', exact: true }).click();
   await page.getByRole('button', { name: '查看草案 统一《叶惠美》专辑艺人', exact: true }).click();
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
   await expect(detail).toContainText('将整批恢复为应用前的资料（含连带封面）');
@@ -405,12 +405,12 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   await detail.getByRole('button', { name: '确认撤销', exact: true }).click();
   await expect(detail).toContainText('已撤销');
 
-  await page.getByRole('button', { name: '← 返回草案列表', exact: true }).click();
+  await page.getByRole('button', { name: '返回草案列表', exact: true }).click();
   await page.getByRole('button', { name: '查看草案 导入测试曲目到托管目录', exact: true }).click();
   await expect(detail).toContainText('此记录暂不支持一键撤销。');
   await expect(detail.getByRole('button', { name: '撤销此变更', exact: true })).toHaveCount(0);
 
-  await page.getByRole('button', { name: '← 返回草案列表', exact: true }).click();
+  await page.getByRole('button', { name: '返回草案列表', exact: true }).click();
   await page.getByRole('button', { name: '已撤销', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '查看草案 补全《晴天》发行年份', exact: true }),

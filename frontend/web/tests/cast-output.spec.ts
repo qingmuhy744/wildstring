@@ -2075,9 +2075,7 @@ test.describe('播客投放书签', () => {
     await resetLocalEpisode(page, 'radio-6');
     await podcastCatalog(page);
     if (size)
-      await page
-        .getByRole('button', { name: '▶ 播放待播列表 (' + size + ')', exact: true })
-        .click();
+      await page.getByRole('button', { name: '播放待播列表 (' + size + ')', exact: true }).click();
     else {
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       await page.locator('.episode-play-btn').first().click();
@@ -2406,7 +2404,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播列表 (2)', exact: true }).click();
+      await page.getByRole('button', { name: '播放待播列表 (2)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused).toBe(false);
       await expect
         .poll(() => writes.some((w) => w.id === 'radio-6' && w.event === 'play'))
@@ -2763,7 +2761,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (1)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await pauseLocalEpisode(page, compact, 'radio-5');
 
@@ -2932,7 +2930,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await trigger.click();
     await speaker.click();
@@ -2955,7 +2953,7 @@ test.describe('播客投放书签', () => {
 
     await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
     const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
-    await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+    await row5.getByRole('button', { name: '已待播', exact: true }).click();
     await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
     await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
@@ -3376,7 +3374,7 @@ test.describe('播客投放书签', () => {
     await login(page);
     await resetLocalEpisode(page, 'radio-5');
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (1)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await pauseLocalEpisode(page, compact, 'radio-5');
 
@@ -3451,7 +3449,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
     const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
-    await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+    await row5.getByRole('button', { name: '已待播', exact: true }).click();
     await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
     await compact.getByRole('button', { name: '播放队列', exact: true }).click();
     await expect(queuePanel.getByRole('listitem')).toHaveCount(1);
@@ -3896,7 +3894,7 @@ test.describe('播客投放书签', () => {
       await login(page);
       await podcastCatalog(page);
       await page
-        .getByRole('button', { name: `▶ 播放待播列表 (${initialIds.length})`, exact: true })
+        .getByRole('button', { name: `播放待播列表 (${initialIds.length})`, exact: true })
         .click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
@@ -3962,7 +3960,7 @@ test.describe('播客投放书签', () => {
 
         await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
         const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
-        await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+        await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
         await sendCastState(page, {
           ...state,
@@ -3978,7 +3976,7 @@ test.describe('播客投放书签', () => {
           .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
         await expect.poll(() => radio5Reads).toBe(1);
 
-        await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+        await row5.getByRole('button', { name: '已待播', exact: true }).click();
         await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
         releaseB();
@@ -4284,7 +4282,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+      await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
 
@@ -4346,7 +4344,7 @@ test.describe('播客投放书签', () => {
 
         await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
         const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
-        await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+        await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
         await sendCastState(page, {
           ...state,
@@ -4368,7 +4366,7 @@ test.describe('播客投放书签', () => {
           position_ms: 900000,
         });
 
-        await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+        await row5.getByRole('button', { name: '已待播', exact: true }).click();
         await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
         releaseBAck();
@@ -4407,7 +4405,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -4558,7 +4556,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -4623,13 +4621,13 @@ test.describe('播客投放书签', () => {
 
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
-      await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+      await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
       await compact.getByRole('button', { name: '下一集', exact: true }).click();
       await expect.poll(() => radio5Reads).toBe(1);
       expect(commands).toHaveLength(1);
 
-      await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await row5.getByRole('button', { name: '已待播', exact: true }).click();
       await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
       releaseB();
@@ -5123,7 +5121,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -5181,7 +5179,7 @@ test.describe('播客投放书签', () => {
 
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
-      await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+      await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
       await sendCastState(page, {
         ...state,
@@ -5197,7 +5195,7 @@ test.describe('播客投放书签', () => {
         .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
       await expect.poll(() => bPlayCommands).toBe(1);
 
-      await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await row5.getByRole('button', { name: '已待播', exact: true }).click();
       await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
       releaseBAck();
@@ -5271,7 +5269,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+      await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
 
@@ -5331,7 +5329,7 @@ test.describe('播客投放书签', () => {
         await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
         const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
         const row3 = page.locator('.podcast-episode-row').filter({ hasText: '第 3 集' });
-        await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+        await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
         await expect(row3).toBeVisible();
 
         await sendCastState(page, {
@@ -5348,7 +5346,7 @@ test.describe('播客投放书签', () => {
           .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
         await expect.poll(() => bPlayCommands).toBe(1);
 
-        await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+        await row5.getByRole('button', { name: '已待播', exact: true }).click();
         await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
         if (takeover === 'music') {
@@ -5485,7 +5483,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+      await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
 
@@ -5554,7 +5552,7 @@ test.describe('播客投放书签', () => {
         await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
         const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
         const row3 = page.locator('.podcast-episode-row').filter({ hasText: '第 3 集' });
-        await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+        await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
         await expect(row3).toBeVisible();
 
         await sendCastState(page, {
@@ -5571,7 +5569,7 @@ test.describe('播客投放书签', () => {
           .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
         await expect.poll(() => bPlayCommands).toBe(1);
 
-        await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+        await row5.getByRole('button', { name: '已待播', exact: true }).click();
         await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
         await row3.locator('.episode-play-btn').click();
@@ -6041,7 +6039,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -6101,7 +6099,7 @@ test.describe('播客投放书签', () => {
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       const row5 = page.locator('.podcast-episode-row').filter({ hasText: '第 5 集' });
       const row3 = page.locator('.podcast-episode-row').filter({ hasText: '第 3 集' });
-      await expect(row5.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+      await expect(row5.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
       await expect(row3).toBeVisible();
 
       await sendCastState(page, {
@@ -6118,7 +6116,7 @@ test.describe('播客投放书签', () => {
         .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
       await expect.poll(() => bPlayCommands).toBe(1);
 
-      await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await row5.getByRole('button', { name: '已待播', exact: true }).click();
       await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
       await row3.locator('.episode-play-btn').click();
@@ -6212,7 +6210,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (4)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (4)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -6275,7 +6273,7 @@ test.describe('播客投放书签', () => {
 
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       const row4 = page.locator('.podcast-episode-row').filter({ hasText: '第 4 集' });
-      await expect(row4.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+      await expect(row4.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
       await sendCastState(page, {
         ...state,
@@ -6301,7 +6299,7 @@ test.describe('播客投放书签', () => {
         ),
       ).toBe(false);
 
-      await row4.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await row4.getByRole('button', { name: '已待播', exact: true }).click();
       await expect(row4.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
       releaseBAck();
@@ -6399,7 +6397,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播列表 (4)', exact: true }).click();
+    await page.getByRole('button', { name: '播放待播列表 (4)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -6459,7 +6457,7 @@ test.describe('播客投放书签', () => {
 
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       const row4 = page.locator('.podcast-episode-row').filter({ hasText: '第 4 集' });
-      await expect(row4.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+      await expect(row4.getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
       await sendCastState(page, {
         ...state,
@@ -6485,7 +6483,7 @@ test.describe('播客投放书签', () => {
         ),
       ).toBe(false);
 
-      await row4.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await row4.getByRole('button', { name: '已待播', exact: true }).click();
       await expect(row4.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
       releaseBAck();

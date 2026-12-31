@@ -147,7 +147,9 @@ export function PodcastFollowMenu({
                     {item.value === 'ignore'
                       ? t('podcastInbox.followOnly')
                       : t(`podcastInbox.${item.key}`)}
-                    <Menu.RadioItemIndicator aria-hidden="true">✓</Menu.RadioItemIndicator>
+                    <Menu.RadioItemIndicator aria-hidden="true">
+                      <Icon name="check" />
+                    </Menu.RadioItemIndicator>
                   </Menu.RadioItem>
                 ))}
               </Menu.RadioGroup>
@@ -491,6 +493,7 @@ export function PodcastInboxDialog({
                 disabled={starting !== null}
                 onClick={() => void playPending()}
               >
+                <Icon name="play" />
                 {t(starting === 'all' ? 'podcastInbox.preparing' : 'podcastInbox.playAll')}
               </button>
             )}
@@ -637,7 +640,7 @@ export function PodcastInboxDialog({
                         disabled={Boolean(conflict) || conflictBusy || index === 0}
                         onClick={() => void moveRow(index, index - 1)}
                       >
-                        ↑
+                        <Icon name="up" />
                       </button>
                       <button
                         type="button"
@@ -645,7 +648,7 @@ export function PodcastInboxDialog({
                         disabled={Boolean(conflict) || conflictBusy || index === rows.length - 1}
                         onClick={() => void moveRow(index, index + 1)}
                       >
-                        ↓
+                        <Icon name="down" />
                       </button>
                     </span>
                     {item.playable && (

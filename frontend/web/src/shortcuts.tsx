@@ -5,12 +5,14 @@ import './shortcuts.css';
 
 export function DesktopDialog({
   title,
+  hideTitle,
   close,
   children,
   className,
   busy = false,
 }: {
   title: string;
+  hideTitle?: boolean;
   close: () => void;
   children: ReactNode;
   className: string;
@@ -25,7 +27,7 @@ export function DesktopDialog({
         if (e.key === 'Escape') e.stopPropagation();
       }}
       closedby="any"
-      title={title}
+      title={hideTitle ? undefined : title}
       onClose={close}
       closeDisabled={busy}
     >

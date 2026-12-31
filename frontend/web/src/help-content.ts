@@ -14,8 +14,8 @@ export const hints = {
   get downloadSuffix(): string {
     return i18n.t('helpContent.downloadSuffix');
   },
-  get telegramQuiet(): string {
-    return i18n.t('helpContent.telegramQuiet');
+  get pushQuiet(): string {
+    return i18n.t('helpContent.pushQuiet');
   },
   get telegramTarget(): string {
     return i18n.t('helpContent.telegramTarget');

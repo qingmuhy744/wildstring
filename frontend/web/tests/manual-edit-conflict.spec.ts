@@ -1,4 +1,12 @@
-import { newTestShelf, captureExperience, login, manageTab, section, test } from './helpers';
+import {
+  answerConfirmation,
+  newTestShelf,
+  captureExperience,
+  login,
+  manageTab,
+  section,
+  test,
+} from './helpers';
 import { expect, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -1061,8 +1069,8 @@ for (const scenario of ['upload', 'delete', 'merge-upload', 'merge-delete'] as c
           await expect(dialog.getByRole('button', { name: '取消新选' })).toBeDisabled();
           await snapshot(page, info, 'album-cover-split-after-save', footer);
         }
-        page.once('dialog', (confirm) => confirm.accept());
         await footer.getByRole('button', { name: '关闭', exact: true }).click();
+        await answerConfirmation(page, '确认');
         expect(coverWrites).toEqual([]);
       }
       await refreshed;
@@ -1125,8 +1133,8 @@ test('封面失败后放弃封面，专辑详情刷新到已保存的新名称',
         res.url().endsWith(`/api/v1/albums/${current.album_id}?include_unavailable=true`) &&
         res.ok(),
     );
-    page.once('dialog', (confirm) => confirm.accept());
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await answerConfirmation(page, '确认');
     await refreshed;
     await expect(dialog).toBeHidden();
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
@@ -1214,14 +1222,14 @@ test('应用在线候选保留未提交的手工简介和关闭确认', async ({
       .getByRole('button', { name: '搜索', exact: true })
       .click();
     const candidate = page.getByRole('button', { name: /在线候选书名/ });
-    page.once('dialog', (prompt) => prompt.dismiss());
     await candidate.click();
+    await answerConfirmation(page, '取消');
     await expect(form.locator('input[name=title]')).toHaveValue('手工草稿书名');
     const saved = page.waitForResponse(
       (res) => res.url().endsWith(`${path}/metadata`) && res.request().method() === 'PATCH',
     );
-    page.once('dialog', (prompt) => prompt.accept());
     await candidate.click();
+    await answerConfirmation(page, '确认');
     expect((await saved).request().postDataJSON()).toEqual({
       title: '在线候选书名',
       metadata_version: base.metadata_version,
@@ -1299,8 +1307,8 @@ for (const decision of ['server', 'mine', 'discard'] as const) {
       if (decision === 'server')
         await snapshot(page, info, 'book-candidate-draft-conflict', recovery);
       if (decision === 'discard') {
-        page.once('dialog', (prompt) => prompt.accept());
         await recovery.getByRole('button', { name: '放弃草稿载入最新' }).click();
+        await answerConfirmation(page, '确认');
       } else {
         await recovery.getByRole('button', { name: `${choice}简介` }).click();
         await save.click();
@@ -1366,8 +1374,8 @@ for (const holdConflict of [false, true]) {
       await form.locator('input[name=title]').fill('迟到的本地更改');
       await form.getByRole('button', { name: '保存', exact: true }).click();
       await started.promise;
-      page.once('dialog', (dialog) => dialog.accept());
       await page.keyboard.press('Escape');
+      await answerConfirmation(page, '确认');
       await page.getByRole('button', { name: '返回书架', exact: true }).click();
       await page.route(
         `**/api/v1/books/${b}`,
@@ -1474,9 +1482,9 @@ for (const lyrics of [false, true]) {
       },
       { times: 1 },
     );
-    page.once('dialog', (prompt) => prompt.accept());
     try {
       await reload.click();
+      await answerConfirmation(page, '确认');
       await started.promise;
       await expect(save).toBeDisabled();
       await expect(dialog.getByRole('button', { name: '关闭歌曲编辑' })).toBeEnabled();

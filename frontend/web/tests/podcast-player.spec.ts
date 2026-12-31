@@ -360,7 +360,7 @@ test('单集右键和更多菜单可以立即播放、插入下一集、追加�
   ]);
   await menu.getByRole('menuitem', { name: '标为已听完', exact: true }).click();
   await expect(row(2)).toHaveClass(/completed/);
-  await expect(row(2)).toContainText('✓ 已听完');
+  await expect(row(2)).toContainText('已听完');
   await page.screenshot({
     path: `../../artifacts/podcast-completed-row-${info.project.name}.png`,
   });
@@ -1160,11 +1160,9 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
 
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   // The queue play action lives on the station list, not on a show page.
-  await expect(page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true })).toHaveCount(
-    0,
-  );
-  await page.getByRole('button', { name: '← 返回电台列表' }).click();
-  await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
+  await expect(page.getByRole('button', { name: '播放待播列表 (1)', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '返回电台列表' }).click();
+  await page.getByRole('button', { name: '播放待播列表 (1)', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-1/stream');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   await expect(page.getByText('顺着待播列表播放')).toBeVisible();
@@ -1201,7 +1199,7 @@ for (const lateRead of [false, true]) {
     await page.getByRole('button', { name: /全部单集/ }).click();
     const row = (n: number) =>
       page.locator('.podcast-episode-row').filter({ hasText: `第 ${n} 集` });
-    await expect(row(5).getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+    await expect(row(5).getByRole('button', { name: '已待播', exact: true })).toBeVisible();
 
     let releaseSave = () => {};
     const saveGate = new Promise<void>((resolve) => {
@@ -1248,7 +1246,7 @@ for (const lateRead of [false, true]) {
       .locator('.podcast-inbox-item strong');
     const expected = [6, 4].map((n) => `第 ${n} 集：给午后的一封声音来信`);
     try {
-      await row(5).getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await row(5).getByRole('button', { name: '已待播', exact: true }).click();
       await saving;
       await row(4).getByRole('button', { name: '+ 待播', exact: true }).click();
       await page.getByRole('button', { name: '待播列表', exact: true }).click();
@@ -1350,7 +1348,7 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
 
   // 1. Quick inline "+ 待播" edits the list and does not load a current episode.
   await row(6).getByRole('button', { name: '+ 待播', exact: true }).click();
-  await expect(row(6).getByRole('button', { name: '✓ 已待播', exact: true })).toHaveAttribute(
+  await expect(row(6).getByRole('button', { name: '已待播', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
@@ -1358,7 +1356,7 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
     page.locator('.player').getByRole('button', { name: '播放', exact: true }),
   ).toBeDisabled();
   await row(5).getByRole('button', { name: '+ 待播', exact: true }).click();
-  await expect(row(5).getByRole('button', { name: '✓ 已待播', exact: true })).toHaveAttribute(
+  await expect(row(5).getByRole('button', { name: '已待播', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
@@ -1373,8 +1371,8 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
     });
   }
 
-  // 2. Clicking "✓ 已待播" removes the episode from the queue
-  await row(5).getByRole('button', { name: '✓ 已待播', exact: true }).click();
+  // 2. Clicking "已待播" removes the episode from the queue
+  await row(5).getByRole('button', { name: '已待播', exact: true }).click();
   await expect(row(5).getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
   await row(4).getByRole('button', { name: '+ 待播', exact: true }).click();
 
@@ -1386,7 +1384,7 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
     '第 6 集：给午后的一封声音来信',
     '第 4 集：给午后的一封声音来信',
   ]);
-  await expect(dialog.getByRole('button', { name: '▶ 播放全部', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '播放全部', exact: true })).toBeVisible();
 
   // Reorder "第 4 集" above "第 6 集", reopen dialog, and verify manual order does not snap back to added_at
   const reorderSave = page.waitForResponse(
@@ -1435,8 +1433,8 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
     path: `../../artifacts/podcast-inbox-dialog-${info.project.name}.png`,
   });
 
-  // Start playing all pending episodes via "▶ 播放全部" (also verify bottom bar hides the lyrics/detail toggle button for podcasts)
-  await dialog.getByRole('button', { name: '▶ 播放全部', exact: true }).click();
+  // Start playing all pending episodes via "播放全部" (also verify bottom bar hides the lyrics/detail toggle button for podcasts)
+  await dialog.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-6/stream');
   await expect(page.locator('.lyrics-toggle')).toHaveCount(0);
@@ -1801,7 +1799,7 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
   await page.route('**/api/v1/podcasts/queue/resolve', (route) =>
     route.fulfill({ status: 503, json: { detail: 'temporary_failure' } }),
   );
-  await dialog.getByRole('button', { name: '▶ 播放全部' }).click();
+  await dialog.getByRole('button', { name: '播放全部' }).click();
   await expect(dialog.getByRole('alert')).toContainText('无法读取待播列表或单集');
 });
 
@@ -1821,7 +1819,7 @@ test('761px 播客页头含待播项时保持居中，读取单集失败不提�
   });
   await login(page);
   await section(page, '播客');
-  const play = page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true });
+  const play = page.getByRole('button', { name: '播放待播列表 (1)', exact: true });
   await expect(play).toBeVisible();
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion });

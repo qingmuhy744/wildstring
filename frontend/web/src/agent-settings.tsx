@@ -1,3 +1,4 @@
+import { confirmAction, HoldButton } from './ui/confirmation';
 import { Button, ControlRow, Input, Select, Switch } from './ui/controls';
 import { Icon } from './icons';
 import { useSpaces, hasRole } from './sharing';
@@ -240,8 +241,6 @@ export function AgentConnections() {
   }
   async function action(item: ManagedConnection, kind: 'test' | 'delete') {
     if (busy) return;
-    if (kind === 'delete' && !confirm(t('agentSettings.deleteConfirm', { name: item.name })))
-      return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -308,9 +307,9 @@ export function AgentConnections() {
                     >
                       {t('agentSettings.testCapabilities')}
                     </button>
-                    <button disabled={busy} onClick={() => void action(item, 'delete')}>
+                    <HoldButton disabled={busy} onConfirm={() => void action(item, 'delete')}>
                       {t('agentSettings.revokeConnection')}
-                    </button>
+                    </HoldButton>
                   </ControlRow>
                   {(item.capabilities || test?.id === item.id) && (
                     <Capabilities value={test?.id === item.id ? test.value : item.capabilities!} />
@@ -673,7 +672,7 @@ function OAuthConnections() {
   }
 
   async function revokeGrant(grant: OAuthGrant) {
-    if (!confirm(t('oauth.revokeGrantConfirm', { name: grant.client_name }))) return;
+    if (!(await confirmAction(t('oauth.revokeGrantConfirm', { name: grant.client_name })))) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -724,7 +723,7 @@ function OAuthConnections() {
   }
 
   async function deleteClient(item: OAuthClient) {
-    if (!confirm(t('oauth.deleteClientConfirm', { name: item.name }))) return;
+    if (!(await confirmAction(t('oauth.deleteClientConfirm', { name: item.name })))) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -741,7 +740,7 @@ function OAuthConnections() {
   }
 
   return (
-    <section className="oauth-section" aria-label={t('oauth.sectionAria')}>
+    <section className="workspace-card oauth-section" aria-label={t('oauth.sectionAria')}>
       <h3>{t('oauth.sectionTitle')}</h3>
       <p className="muted">{t('oauth.sectionSubtitle')}</p>
       <div className="oauth-endpoint-row">
@@ -953,7 +952,7 @@ export function ToolCredentials({ user }: { user: User }) {
     }
   }
   async function revoke(item: ToolCredential) {
-    if (!confirm(t('agentSettings.tokenRevokeConfirm', { name: item.name }))) return;
+    if (!(await confirmAction(t('agentSettings.tokenRevokeConfirm', { name: item.name })))) return;
     setBusy(true);
     setError('');
     try {
@@ -968,7 +967,7 @@ export function ToolCredentials({ user }: { user: User }) {
     }
   }
   return (
-    <section className="workspace-card" aria-label={t('agentSettings.credentialsAriaLabel')}>
+    <section className="credential-settings" aria-label={t('agentSettings.credentialsAriaLabel')}>
       <h2>{t('agentSettings.credentialsTitle')}</h2>
       <p className="muted">{t('agentSettings.credentialsSubtitle')}</p>
       <WorkspaceNotice error={error || list.error} notice={notice} unavailable={list.unsupported} />
@@ -976,108 +975,114 @@ export function ToolCredentials({ user }: { user: User }) {
         <>
           <OAuthConnections />
           <McpOnboarding />
-          {token && (
-            <div className="workspace-secret" role="status">
-              <strong>{t('agentSettings.tokenSecretNotice')}</strong>
-              <code>{token}</code>
-              <ControlRow className="workspace-actions">
-                <button onClick={() => void copyToken()}>{t('agentSettings.copyToken')}</button>
-                <button onClick={() => setToken('')}>{t('agentSettings.hideToken')}</button>
-              </ControlRow>
-            </div>
-          )}
-          <form onSubmit={(e) => void create(e)}>
-            <div className="workspace-form">
-              <label>
-                {t('agentSettings.credNameLabel')}
-                <input
-                  aria-label={t('agentSettings.credNameAriaLabel')}
-                  required
-                  maxLength={100}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <label>
-                {t('agentSettings.credExpiryLabel')}
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  max={365}
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
-                />
-              </label>
-              <fieldset className="span-all">
-                <legend>
-                  <HelpText hint="mcpScopes">{t('agentSettings.allowedScopesLegend')}</HelpText>
-                </legend>
-                <div className="workspace-check-grid">
-                  {Object.keys(scopeKeys)
-                    .filter(permitted)
-                    .map((key) => (
-                      <label className="workspace-check" key={key}>
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(key)}
-                          onChange={(e) =>
-                            setSelected((old) =>
-                              e.target.checked ? [...old, key] : old.filter((s) => s !== key),
-                            )
-                          }
-                        />
-                        {t(scopeKeys[key])}
-                      </label>
-                    ))}
-                </div>
-                {selected.includes('notes:read') && (
-                  <p className="muted">{t('agentSettings.notesDisclosure')}</p>
-                )}
-                {selected.includes('books:text') && (
-                  <p className="muted">{t('bookStage.textDisclosure')}</p>
-                )}
-                {selected.includes('books:review') && (
-                  <p className="muted">{t('bookStage.disclosure')}</p>
-                )}
-                {selected.includes('lyrics:review') && (
-                  <p className="muted">{t('lyricsRevision.disclosure')}</p>
-                )}
-                {selected.includes('media:upload') && (
-                  <p className="muted">{t('agentSettings.mediaDisclosure')}</p>
-                )}
-                {selected.includes('library:manage') && (
-                  <p className="muted">{t('transcriptReview.disclosure')}</p>
-                )}
-              </fieldset>
-              <div className="span-all">
-                <button className="primary" disabled={busy || !selected.length}>
-                  {t('agentSettings.generateCred')}
-                </button>
+          <section className="workspace-card">
+            <h3>{t('agentSettings.newCredential')}</h3>
+            {token && (
+              <div className="workspace-secret" role="status">
+                <strong>{t('agentSettings.tokenSecretNotice')}</strong>
+                <code>{token}</code>
+                <ControlRow className="workspace-actions">
+                  <button onClick={() => void copyToken()}>{t('agentSettings.copyToken')}</button>
+                  <button onClick={() => setToken('')}>{t('agentSettings.hideToken')}</button>
+                </ControlRow>
               </div>
-            </div>
-          </form>
-          <div>
-            {list.value?.items.map((item) => (
-              <div className="workspace-row" key={item.id}>
-                <div className="workspace-row-main">
-                  <strong>{item.name}</strong>
-                  <small>
-                    {item.scopes.map((s) => (scopeKeys[s] ? t(scopeKeys[s]) : s)).join(' · ')}
-                    <br />
-                    {t('agentSettings.expiresAt', { date: localDate(item.expires_at) })}
-                  </small>
-                </div>
-                {item.revoked_at ? (
-                  <StateBadge state="revoked" />
-                ) : (
-                  <button disabled={busy} onClick={() => void revoke(item)}>
-                    {t('agentSettings.revokeCred')}
+            )}
+            <form onSubmit={(e) => void create(e)}>
+              <div className="workspace-form">
+                <label>
+                  {t('agentSettings.credNameLabel')}
+                  <input
+                    aria-label={t('agentSettings.credNameAriaLabel')}
+                    required
+                    maxLength={100}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {t('agentSettings.credExpiryLabel')}
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={365}
+                    value={days}
+                    onChange={(e) => setDays(Number(e.target.value))}
+                  />
+                </label>
+                <fieldset className="span-all">
+                  <legend>
+                    <HelpText hint="mcpScopes">{t('agentSettings.allowedScopesLegend')}</HelpText>
+                  </legend>
+                  <div className="workspace-check-grid">
+                    {Object.keys(scopeKeys)
+                      .filter(permitted)
+                      .map((key) => (
+                        <label className="workspace-check" key={key}>
+                          <input
+                            type="checkbox"
+                            checked={selected.includes(key)}
+                            onChange={(e) =>
+                              setSelected((old) =>
+                                e.target.checked ? [...old, key] : old.filter((s) => s !== key),
+                              )
+                            }
+                          />
+                          {t(scopeKeys[key])}
+                        </label>
+                      ))}
+                  </div>
+                  {selected.includes('notes:read') && (
+                    <p className="muted">{t('agentSettings.notesDisclosure')}</p>
+                  )}
+                  {selected.includes('books:text') && (
+                    <p className="muted">{t('bookStage.textDisclosure')}</p>
+                  )}
+                  {selected.includes('books:review') && (
+                    <p className="muted">{t('bookStage.disclosure')}</p>
+                  )}
+                  {selected.includes('lyrics:review') && (
+                    <p className="muted">{t('lyricsRevision.disclosure')}</p>
+                  )}
+                  {selected.includes('media:upload') && (
+                    <p className="muted">{t('agentSettings.mediaDisclosure')}</p>
+                  )}
+                  {selected.includes('library:manage') && (
+                    <p className="muted">{t('transcriptReview.disclosure')}</p>
+                  )}
+                </fieldset>
+                <div className="span-all">
+                  <button className="primary" disabled={busy || !selected.length}>
+                    {t('agentSettings.generateCred')}
                   </button>
-                )}
+                </div>
               </div>
-            ))}
-          </div>
+            </form>
+          </section>
+          {!!list.value?.items.length && (
+            <section className="workspace-card">
+              <h3>{t('agentSettings.existingCredentials')}</h3>
+              {list.value.items.map((item) => (
+                <div className="workspace-row" key={item.id}>
+                  <div className="workspace-row-main">
+                    <strong>{item.name}</strong>
+                    <small>
+                      {item.scopes.map((s) => (scopeKeys[s] ? t(scopeKeys[s]) : s)).join(' · ')}
+                      <br />
+                      {t('agentSettings.expiresAt', { date: localDate(item.expires_at) })}
+                    </small>
+                  </div>
+                  {item.revoked_at ? (
+                    <StateBadge state="revoked" />
+                  ) : (
+                    <button disabled={busy} onClick={() => void revoke(item)}>
+                      {t('agentSettings.revokeCred')}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
         </>
       )}
     </section>
@@ -1102,7 +1107,7 @@ export function AssistantPreferences() {
     }
   }, [prefs.value]);
   async function act(clear = false) {
-    if (clear && !confirm(t('agentSettings.clearHistoryConfirm'))) return;
+    if (clear && !(await confirmAction(t('agentSettings.clearHistoryConfirm')))) return;
     setBusy(true);
     setError('');
     try {
@@ -1181,9 +1186,11 @@ export function AssistantPreferences() {
         >
           {t('agentSettings.saveRetention')}
         </button>
-        <button disabled={busy} onClick={() => void act(true)}>
+      </div>
+      <div className="settings-danger">
+        <Button variant="danger" disabled={busy} onClick={() => void act(true)}>
           {t('agentSettings.clearAllHistory')}
-        </button>
+        </Button>
       </div>
     </section>
   );

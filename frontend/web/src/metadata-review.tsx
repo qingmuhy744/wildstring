@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Feedback, LoadingPlaceholder, toast } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
@@ -332,8 +333,11 @@ export function MetadataReviewDialog({
       setError(errorFeedback(reason));
     }
   }
-  function close() {
-    if (!busy && (!Object.keys(edits).length || window.confirm(t('common.discardUnsavedChanges'))))
+  async function close() {
+    if (
+      !busy &&
+      (!Object.keys(edits).length || (await confirmAction(t('common.discardUnsavedChanges'))))
+    )
       onClose();
   }
   function focusTrack(id: string) {
@@ -849,11 +853,11 @@ export function MetadataReviewDialog({
                   <button
                     disabled={disabled}
                     aria-pressed={album.id === page?.album_id}
-                    onClick={() => {
+                    onClick={async () => {
                       if (album.id === page?.album_id && !page.batch_id) return;
                       if (
                         Object.keys(edits).length &&
-                        !window.confirm(t('common.discardUnsavedChanges'))
+                        !(await confirmAction(t('common.discardUnsavedChanges')))
                       )
                         return;
                       setEdits({});

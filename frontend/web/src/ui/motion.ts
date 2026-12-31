@@ -1,14 +1,25 @@
 import { useMemo } from 'react';
 import { useReducedMotion, type Transition, type MotionProps } from 'motion/react';
 
-// Critical damping for unit mass. Motion retains the current velocity on interruption.
-export const indicatorSpring = { type: 'spring', stiffness: 576, damping: 48, mass: 1 } as const;
+export const indicatorTransition = {
+  type: 'tween',
+  duration: 0.18,
+  ease: [0.23, 1, 0.32, 1],
+} as const;
 
 const instant = { duration: 0 } as const;
 export function useSurfaceMotion() {
   const reduced = useReducedMotion();
   return useMemo(() => {
-    if (reduced) return { enter: instant, exit: instant, drawer: instant };
+    if (reduced)
+      return {
+        enter: instant,
+        exit: instant,
+        drawer: instant,
+        playerEnter: instant,
+        playerExit: instant,
+        reorder: instant,
+      };
     const theme = getComputedStyle(document.documentElement);
     function transition(name: string, curve = 'out', factor = 1): Transition {
       // CSS minification can rewrite 280ms as .28s. Motion takes seconds.
@@ -24,6 +35,9 @@ export function useSurfaceMotion() {
       enter: transition('pop'),
       exit: transition('pop', 'out', 0.8),
       drawer: transition('drawer', 'drawer'),
+      playerEnter: transition('player-enter', 'drawer'),
+      playerExit: transition('player-exit', 'drawer'),
+      reorder: transition('reorder'),
     };
   }, [reduced]);
 }

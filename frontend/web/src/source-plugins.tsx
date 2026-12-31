@@ -1,4 +1,6 @@
-import { ControlRow } from './ui/controls';
+import { HoldButton } from './ui/confirmation';
+import { Button, ControlRow, Input } from './ui/controls';
+import { LyricsAlignment } from './lyrics-alignment';
 import { useSingleTrackSources, type SourceOption } from './single-track-sources';
 import { hints } from './help-content';
 import { HelpLabel } from './desktop-help';
@@ -9,6 +11,7 @@ import { ApiError, api, time, type Track } from './api';
 import { Icon } from './icons';
 import type { Player } from './player';
 import { PluginZipUpload } from './plugin-zip-upload';
+import { PluginQrLogin } from './plugin-qr';
 import './source-plugins.css';
 
 type Plugin = {
@@ -28,6 +31,8 @@ type Plugin = {
   license: string;
   config: Record<string, string>;
   configured_secrets: string[];
+  capabilities: string[];
+  auth_status: 'ok' | 'expired';
   settings: { key: string; label: string; type: string; required?: boolean }[];
 };
 type Feedback = { text: string; kind: 'pending' | 'success' | 'error'; retry?: boolean };
@@ -138,6 +143,7 @@ export function SourcePlugins() {
     } finally {
       pending.current = false;
       setOperation(null);
+      if (p.configured_secrets.length) loadList();
     }
   }
   async function run(
@@ -263,6 +269,17 @@ export function SourcePlugins() {
                     : t('sourcePlugins.statusDisabled')}
               </span>
             </header>
+            {p.auth_status === 'expired' && (
+              <p className="plugin-feedback" data-kind="error" role="status">
+                <strong>
+                  {t(
+                    p.capabilities.includes('qr_login')
+                      ? 'sourcePlugins.loginExpired'
+                      : 'sourcePlugins.credentialsExpired',
+                  )}
+                </strong>
+              </p>
+            )}
             {(!p.available || needsReplacement(p)) && (
               <p className="plugin-feedback" data-kind="error" role="status">
                 {needsReplacement(p)
@@ -324,32 +341,56 @@ export function SourcePlugins() {
                   />
                 </label>
                 {p.settings.map((field) => (
-                  <label key={field.key}>
-                    {field.type === 'secret' || field.type === 'url' ? (
-                      <HelpLabel hint={field.type === 'secret' ? 'savedSecret' : 'pluginUrl'}>
-                        {field.label}
-                      </HelpLabel>
-                    ) : (
-                      field.label
-                    )}
-                    <input
-                      type={
-                        field.type === 'secret' ? 'password' : field.type === 'url' ? 'url' : 'text'
-                      }
-                      value={values[p.id]?.[field.key] || ''}
-                      placeholder={
-                        p.configured_secrets.includes(field.key)
-                          ? t('sourcePlugins.secretPlaceholder')
-                          : ''
-                      }
-                      onChange={(e) =>
-                        setValues({
-                          ...values,
-                          [p.id]: { ...values[p.id], [field.key]: e.target.value },
-                        })
-                      }
-                    />
-                  </label>
+                  <div className="plugin-setting" key={field.key}>
+                    <label>
+                      {field.type === 'secret' || field.type === 'url' ? (
+                        <HelpLabel hint={field.type === 'secret' ? 'savedSecret' : 'pluginUrl'}>
+                          {field.label}
+                        </HelpLabel>
+                      ) : (
+                        field.label
+                      )}
+                      <Input
+                        type={
+                          field.type === 'secret'
+                            ? 'password'
+                            : field.type === 'url'
+                              ? 'url'
+                              : 'text'
+                        }
+                        value={values[p.id]?.[field.key] || ''}
+                        placeholder={
+                          p.configured_secrets.includes(field.key)
+                            ? t('sourcePlugins.secretPlaceholder')
+                            : ''
+                        }
+                        onChange={(e) =>
+                          setValues({
+                            ...values,
+                            [p.id]: { ...values[p.id], [field.key]: e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                    {p.capabilities?.includes('qr_login') &&
+                      field ===
+                        (p.settings.find((s) => s.key === 'cookie') ??
+                          p.settings.find((s) => s.type === 'secret')) && (
+                        <PluginQrLogin
+                          id={p.id}
+                          name={p.name}
+                          disabled={busy || !p.available || dirty(p)}
+                          onAuthorized={() => {
+                            setResults(({ [p.id]: _, ...rest }) => rest);
+                            setNotices((old) => ({
+                              ...old,
+                              [p.id]: { kind: 'success', text: t('sourcePlugins.qrSuccess') },
+                            }));
+                            loadList();
+                          }}
+                        />
+                      )}
+                  </div>
                 ))}
               </div>
               <ControlRow className="plugin-main-actions">
@@ -436,11 +477,10 @@ export function SourcePlugins() {
                     {t('sourcePlugins.exportZip')}
                   </a>
                   <div>
-                    <button
-                      className="plugin-uninstall"
+                    <HoldButton
                       aria-label={t('sourcePlugins.uninstallPluginAria', { name: p.name })}
                       disabled={busy || p.enabled || dirty(p)}
-                      onClick={() =>
+                      onConfirm={() =>
                         void run(
                           () =>
                             api(`/manage/source-plugins/${p.id}?version=${p.version}`, {
@@ -452,7 +492,7 @@ export function SourcePlugins() {
                       }
                     >
                       {t('sourcePlugins.uninstallPlugin')}
-                    </button>
+                    </HoldButton>
                     <small>
                       {p.enabled || dirty(p)
                         ? t('sourcePlugins.uninstallDisabledHint')
@@ -527,6 +567,10 @@ function inferCandidateQuality(candidate: LyricCandidate) {
   };
 }
 
+// Keep the first sung line consistent with sourceLyricLines in lyrics_alignment.go.
+const alignmentCredit =
+  /^(?:(?:作?词|作?曲|编曲|制作|出品|监制|录音|混音|母带|和声|合声|和音|配唱|电?吉他|木吉他|电?贝斯|贝司|爵士?鼓|鼓手?|弦乐|键盘|钢琴|笛|箫|琵琶|古筝|二胡|唢呐|打击乐|采样|合成器|企划|统筹|发行|版权|宣发|视觉|封面|文案|演唱|原唱|翻唱|人声|声乐|OP|SP|Lyrics?|Composed|Arranged|Producer|Produced|Mixed|Mastered|Recorded|Vocal|Music|Bass|Guitar|Drums?)[^:：]{0,48}[:：]|[\[(【]?\s*(?:hook|verse|chorus|bridge|intro|outro|pre-?chorus|interlude|solo)\s*(?:\d+\s*)?(?:[\])】]\s*)?[:：]?$|纯音乐[，,\s]*请欣赏$|instrumental$)|工作室|录音棚|Copyright|版权所有/i;
+
 function formatCandidateMs(ms: number | null): string {
   if (ms === null || ms === undefined) return '--:--';
   const totalSeconds = ms / 1000;
@@ -548,41 +592,48 @@ function InteractiveCandidateAudition({
   onOffsetChange: (offset: number) => void;
   trackId: string;
   track?: Track;
-  player?: Player;
+  player: Player;
 }) {
   const { t } = useTranslation();
-  const isCurrentTrack = player && player.current?.id === trackId;
-  const position = usePlaybackPosition(player?.position, isCurrentTrack);
-  const currentPosMs = isCurrentTrack ? position * 1000 - offset : null;
+  const isCurrentTrack = player.current?.id === trackId;
+  const position = usePlaybackPosition(player.position, isCurrentTrack);
+  const currentPosMs = isCurrentTrack ? Math.round(position * 1000) : null;
+  const firstTime = useMemo(
+    () =>
+      candidate.normalized.lines.find((line) => {
+        const primary = line.text.split('\n', 1)[0].trim();
+        return line.time_ms !== null && /\p{L}/u.test(primary) && !alignmentCredit.test(primary);
+      })?.time_ms,
+    [candidate.normalized.lines],
+  );
 
   const activeIndex = useMemo(() => {
     if (currentPosMs === null) return -1;
     let found = -1;
     for (let i = 0; i < candidate.normalized.lines.length; i++) {
       const line = candidate.normalized.lines[i];
-      if (line.time_ms !== null && line.time_ms <= currentPosMs) {
+      if (line.time_ms !== null && Math.max(0, line.time_ms + offset) <= currentPosMs) {
         found = i;
-      } else if (line.time_ms !== null && line.time_ms > currentPosMs) {
+      } else if (line.time_ms !== null && line.time_ms + offset > currentPosMs) {
         break;
       }
     }
     return found;
-  }, [currentPosMs, candidate.normalized.lines]);
+  }, [currentPosMs, candidate.normalized.lines, offset]);
 
   const listRef = useRef<HTMLDivElement>(null);
   const activeRowRef = useRef<HTMLDivElement>(null);
-  const following = isCurrentTrack && player.playing;
 
   useEffect(() => {
     const list = listRef.current;
     const row = activeRowRef.current;
-    if (!following || !list || !row) return;
+    if (!isCurrentTrack || !list || !row) return;
     const rowTop = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
     list.scrollTop += rowTop - (list.clientHeight - row.offsetHeight) / 2;
-  }, [activeIndex, following]);
+  }, [activeIndex, isCurrentTrack]);
 
   function handleSeek(lineTimeMs: number | null) {
-    if (lineTimeMs === null || !player) return;
+    if (lineTimeMs === null) return;
     const targetSeconds = Math.max(0, (lineTimeMs + offset) / 1000);
     if (player.current?.id !== trackId) {
       if (track) {
@@ -605,7 +656,6 @@ function InteractiveCandidateAudition({
   }
 
   function handleStartTrack() {
-    if (!player) return;
     if (track) {
       player.start([track], 0);
     } else {
@@ -633,11 +683,11 @@ function InteractiveCandidateAudition({
             {player.playing ? t('sourcePlugins.pause') : t('sourcePlugins.play')}
           </button>
         </div>
-      ) : player ? (
+      ) : (
         <button type="button" className="text-button" onClick={handleStartTrack}>
           {t('sourcePlugins.startAudition')}
         </button>
-      ) : null}
+      )}
 
       <ControlRow
         className="audition-offset-controls"
@@ -647,18 +697,25 @@ function InteractiveCandidateAudition({
         <label className="manual-offset-input">
           <span>{t('sourcePlugins.fineTune')}</span>
           <span className="manual-offset-value">
-            <input
+            <Input
               type="number"
               aria-label={t('sourcePlugins.offsetMilliseconds')}
-              min="-60000"
-              max="60000"
-              step="50"
+              min={-900000}
+              max={900000}
+              step="1"
               value={offset}
               onChange={(e) => onOffsetChange(Number(e.target.value))}
             />
             <span aria-hidden="true">ms</span>
           </span>
         </label>
+        {isCurrentTrack && firstTime != null && (
+          <Button
+            onClick={() => onOffsetChange(Math.round(player.playbackTime() * 1000) - firstTime)}
+          >
+            {t('sourcePlugins.alignFirstLine')}
+          </Button>
+        )}
         <div className="nudge-btn-group">
           <button
             type="button"
@@ -707,7 +764,7 @@ function InteractiveCandidateAudition({
       >
         {candidate.normalized.lines.slice(0, 300).map((line, idx) => {
           const isActive = idx === activeIndex;
-          const seekable = player && line.time_ms !== null;
+          const seekable = line.time_ms !== null;
           const RowContent = seekable ? 'button' : 'div';
           return (
             <div
@@ -723,7 +780,11 @@ function InteractiveCandidateAudition({
                 onClick={seekable ? () => handleSeek(line.time_ms) : undefined}
                 title={seekable ? t('sourcePlugins.seekLineTitle') : undefined}
               >
-                <span className="candidate-lyric-time">{formatCandidateMs(line.time_ms)}</span>
+                <span className="candidate-lyric-time">
+                  {formatCandidateMs(
+                    line.time_ms === null ? null : Math.max(0, line.time_ms + offset),
+                  )}
+                </span>
                 <span className="candidate-lyric-body">
                   <span className="candidate-lyric-text">
                     {line.text || t('sourcePlugins.interlude')}
@@ -753,7 +814,7 @@ export function OnlineLyrics({
 }: {
   trackId: string;
   track?: Track;
-  player?: Player;
+  player: Player;
   applied: () => void;
   showHeading?: boolean;
 }) {
@@ -766,6 +827,7 @@ export function OnlineLyrics({
   const previewId = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [offset, setOffset] = useState(0);
+  const [alignmentVersion, setAlignmentVersion] = useState<number>();
   const [filterMode, setFilterMode] = useState<'all' | 'word' | 'bilingual'>('all');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -849,13 +911,13 @@ export function OnlineLyrics({
     }
   }
 
-  async function applyCandidate(candidate: LyricCandidate) {
+  async function applyCandidate(candidate: LyricCandidate, align = false) {
     const { id } = candidate;
     setBusy(true);
     setMessage('');
     setNotice({ id, kind: 'pending', text: t('sourcePlugins.applyingLyrics') });
     try {
-      await api(`/manage/lyric-candidates/${id}/apply`, {
+      const { version } = await api<{ version: number }>(`/manage/lyric-candidates/${id}/apply`, {
         method: 'POST',
         body: JSON.stringify({
           version: candidate.lyrics_version,
@@ -863,6 +925,7 @@ export function OnlineLyrics({
           offset_ms: selectedId === id ? offset : 0,
         }),
       });
+      if (align) setAlignmentVersion(version);
     } catch (error) {
       setNotice({
         id,
@@ -895,6 +958,20 @@ export function OnlineLyrics({
       setBusy(false);
     }
   }
+  if (alignmentVersion !== undefined)
+    return (
+      <section className="online-lyrics">
+        <PluginFeedback value={notice} />
+        <LyricsAlignment
+          trackId={trackId}
+          candidateVersion={alignmentVersion}
+          onOpen={(open) => {
+            if (!open) setAlignmentVersion(undefined);
+          }}
+          onApplied={applied}
+        />
+      </section>
+    );
   const detachedNotice =
     notice && !visibleCandidates.some(({ candidate }) => candidate.id === notice.id);
   return (
@@ -1031,19 +1108,27 @@ export function OnlineLyrics({
                     match.version_mismatch
                       ? 'sourcePlugins.versionMismatchNotice'
                       : 'sourcePlugins.verifyVersion',
+                    {
+                      diff:
+                        match.duration_difference_ms === null
+                          ? '—'
+                          : time(match.duration_difference_ms / 1000).padStart(5, '0'),
+                    },
                   )}
                 </span>
               )}
               <strong>
                 {t('sourcePlugins.candidateMatch', { score: Math.round(match.score * 100) })}
               </strong>
-              <span>
-                {match.duration_difference_ms === null
-                  ? t('sourcePlugins.durationDiffUnknown')
-                  : t('sourcePlugins.durationDiff', {
-                      diff: (match.duration_difference_ms / 1000).toFixed(1),
-                    })}
-              </span>
+              {!match.version_mismatch && (
+                <span>
+                  {match.duration_difference_ms === null
+                    ? t('sourcePlugins.durationDiffUnknown')
+                    : t('sourcePlugins.durationDiff', {
+                        diff: (match.duration_difference_ms / 1000).toFixed(1),
+                      })}
+                </span>
+              )}
             </div>
             <div className="lyric-candidate-quality muted">
               <span>
@@ -1067,10 +1152,21 @@ export function OnlineLyrics({
             </div>
             {expanded && (
               <div className="lyric-candidate-preview" id={panelId} inert={saving}>
+                <ControlRow className="button-row">
+                  <Button
+                    disabled={busy || saved}
+                    onClick={() => void applyCandidate(candidate, true)}
+                  >
+                    {t('sourcePlugins.alignOnWorker')}
+                  </Button>
+                  <span className="muted">{t('sourcePlugins.alignAfterApply')}</span>
+                </ControlRow>
                 <InteractiveCandidateAudition
                   candidate={candidate}
                   offset={offset}
-                  onOffsetChange={setOffset}
+                  onOffsetChange={(value) =>
+                    setOffset(Math.min(900000, Math.max(-900000, Math.round(value))))
+                  }
                   trackId={trackId}
                   track={track}
                   player={player}

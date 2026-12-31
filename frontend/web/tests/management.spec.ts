@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page } from '@playwright/test';
 import {
+  answerConfirmation,
   chooseOption,
   audio,
   captureExperience,
@@ -174,8 +175,8 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
     await dialog.getByRole('button', { name: '保存修改', exact: true }).click();
     await expect(dialog.getByRole('alert')).toContainText('服务器上的信息已变化');
     await expect(dialog.getByText('服务器的新标题', { exact: true })).toBeVisible();
-    page.once('dialog', (confirm) => confirm.accept());
     await dialog.getByRole('button', { name: '放弃草稿载入最新', exact: true }).click();
+    await answerConfirmation(page, '确认');
     await expect(dialog.getByRole('textbox', { name: '歌名', exact: true })).toHaveValue(
       '服务器的新标题',
     );
@@ -531,7 +532,7 @@ test('自动导入设置、待整理快照、冲突反馈与手机布局', async
   ).json();
   try {
     await page.getByLabel('自动导入新音乐', { exact: true }).check();
-    await page.getByText('检查间隔与下载规则', { exact: true }).click();
+    await expect(page.getByRole('group', { name: '检查间隔与下载规则' })).toBeVisible();
     await page.getByLabel('检查间隔（秒）', { exact: true }).fill('15');
     await page.getByLabel('等待文件稳定（秒）', { exact: true }).fill('5');
     await page.getByLabel('同专辑有下载标记时整张等待（含 CD / Disc 子目录）').uncheck();

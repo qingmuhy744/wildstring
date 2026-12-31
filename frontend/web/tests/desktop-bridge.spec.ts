@@ -1,5 +1,12 @@
 import { expect, type Page } from '@playwright/test';
-import { assertLayoutInvariants, login, personalSettings, test, waitForEntrance } from './helpers';
+import {
+  confirmWithKeyboard,
+  assertLayoutInvariants,
+  login,
+  personalSettings,
+  test,
+  waitForEntrance,
+} from './helpers';
 
 const panelName = '服务器与缓存';
 const first = 'https://one.example.test';
@@ -219,7 +226,7 @@ test('系统按键与 Web 队列双向同步，断网重启只用缓存播放', 
   await expect.poll(playback).toMatchObject({ title, playing: false });
   await page.setViewportSize({ width: 800, height: 640 });
   await panel.screenshot({ path: info.outputPath('desktop-cache.png') });
-  await panel.getByRole('button', { name: '删除 ' + title }).click();
+  await confirmWithKeyboard(panel.getByRole('button', { name: '删除 ' + title }));
   await expect(panel.locator('audio')).toHaveCount(0);
   await expect(panel).not.toContainText(title);
 });

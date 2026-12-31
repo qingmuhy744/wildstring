@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Select } from './ui/controls';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -123,7 +124,9 @@ function Members({
   async function update(member: Member, role: string) {
     if (
       !role &&
-      !window.confirm(t('sharing.confirmRevoke', { username: member.username, name: space.name }))
+      !(await confirmAction(
+        t('sharing.confirmRevoke', { username: member.username, name: space.name }),
+      ))
     )
       return;
     setBusy(true);
@@ -235,7 +238,7 @@ function SpaceRow({
   }
   async function remove() {
     if (
-      !window.confirm(
+      !(await confirmAction(
         t(
           space.kind === 'music'
             ? 'musicLibraries.confirmDeleteLibrary'
@@ -244,7 +247,7 @@ function SpaceRow({
               : 'bookshelf.confirmDeleteLibrary',
           { name: space.name },
         ),
-      )
+      ))
     )
       return;
     setError('');

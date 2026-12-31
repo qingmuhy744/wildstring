@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
@@ -111,13 +112,13 @@ export function FolderMetadataEditor({
     );
   }
 
-  function canDiscard() {
+  async function canDiscard() {
     if (!selected || selected.mixed) return true;
     const dirty =
       recovery ||
       album !== (selected.album_variants[0] || '') ||
       artists !== selected.album_artist_variants.join(' / ');
-    return !dirty || window.confirm(t('common.discardUnsavedChanges'));
+    return !dirty || (await confirmAction(t('common.discardUnsavedChanges')));
   }
 
   function folderName(path: string) {
@@ -130,7 +131,7 @@ export function FolderMetadataEditor({
   }
 
   async function open(folder: string) {
-    if (folder === selected?.folder || !canDiscard()) return;
+    if (folder === selected?.folder || !(await canDiscard())) return;
     setBusy(true);
     setOpening(folder);
     setError('');
@@ -151,7 +152,7 @@ export function FolderMetadataEditor({
   }
 
   async function toggleMixed(detail: FolderDetail) {
-    if (!canDiscard()) return;
+    if (!(await canDiscard())) return;
     setBusy(true);
     setError('');
     setMessage('');
@@ -497,8 +498,9 @@ export function FolderMetadataEditor({
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => {
-                                    if (!window.confirm(t('common.discardUnsavedChanges'))) return;
+                                  onClick={async () => {
+                                    if (!(await confirmAction(t('common.discardUnsavedChanges'))))
+                                      return;
                                     loadDetail(latest ?? null);
                                     setError('');
                                   }}

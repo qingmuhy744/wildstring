@@ -40,16 +40,6 @@
     border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   }
 }
-.podcast-transport > .icon-button:active:not(:disabled),
-.podcast-transport > .play-button:active:not(:disabled) {
-  transform: scale(0.97);
-}
-@media (prefers-reduced-motion: reduce) {
-  .podcast-transport > .icon-button:active:not(:disabled),
-  .podcast-transport > .play-button:active:not(:disabled) {
-    transform: none;
-  }
-}
 .podcast-transport > .icon-button:disabled,
 .podcast-transport > .play-button:disabled {
   opacity: 0.35;
@@ -653,7 +643,7 @@
           var(--accent) var(--played),
           var(--border) var(--played)
         )
-        center / 100% 4px no-repeat;
+        center / 100% var(--seek-height) no-repeat;
       border-radius: var(--radius-pill);
     }
     .fullscreen-player[data-player-kind='podcast'] .timeline input:enabled::-webkit-slider-thumb {

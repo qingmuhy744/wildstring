@@ -552,7 +552,6 @@
     height: auto;
     aspect-ratio: 1;
     border-radius: var(--radius-md);
-    box-shadow: 0 6px 18px rgb(0 0 0 / 7%);
   }
   .album-layout .album-detail h1,
   .podcast-detail-view .podcast-meta-info h1 {

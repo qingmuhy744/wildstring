@@ -38,7 +38,10 @@ export function SettingsLayout({
     <section className="settings-center" aria-label={title}>
       <PageHeader className="settings-page-heading">
         <Button variant="ghost" className="settings-back" onClick={onBack}>
-          <span aria-hidden="true">←</span> {t('settings.backWorkspace')}
+          <span aria-hidden="true">
+            <Icon name="back" />
+          </span>{' '}
+          {t('settings.backWorkspace')}
         </Button>
         <h1 ref={heading} tabIndex={-1}>
           {title}

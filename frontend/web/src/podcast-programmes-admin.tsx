@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -132,13 +133,13 @@ export function PodcastProgrammesAdmin({
         { method: 'POST', body: JSON.stringify({ dry_run: true, podcast_id: podcast.id }) },
       );
       if (
-        !confirm(
+        !(await confirmAction(
           t('podcastProgrammesAdmin.confirmCleanCache', {
             title: podcast.title,
             count: preview.candidate_count,
             mb: (preview.candidate_bytes / 1048576).toFixed(1),
           }),
-        )
+        ))
       ) {
         return;
       }
@@ -167,12 +168,12 @@ export function PodcastProgrammesAdmin({
   async function deleteProgramme(podcast: PodcastSummary) {
     if (
       !library ||
-      !confirm(
+      !(await confirmAction(
         t('podcastProgrammesAdmin.confirmDeleteProgramme', {
           title: podcast.title,
           name: library.name,
         }),
-      )
+      ))
     ) {
       return;
     }

@@ -1,3 +1,4 @@
+import { HoldButton } from './ui/confirmation';
 import {
   use,
   useCallback,
@@ -302,144 +303,152 @@ function DesktopPanel({
         )
       }
     >
-      <ControlRow
-        as="form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void run('add', { url: url.trim() });
-        }}
-      >
-        <Input
-          data-initial-focus
-          type="url"
-          required
-          aria-label={t('desktop.url')}
-          placeholder={t('desktop.url')}
-          value={url}
-          disabled={!!busy}
-          onChange={(event) => {
-            setUrl(event.target.value);
-            setTested(false);
-            setError('');
+      <section>
+        <h3>{t('desktop.serversTitle')}</h3>
+        <ControlRow
+          as="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run('add', { url: url.trim() });
           }}
-        />
-        <Button disabled={!!busy || !url.trim()} onClick={() => run('test', { url: url.trim() })}>
-          {t('desktop.test')}
-        </Button>
-        <Button type="submit" variant="primary" disabled={!!busy || !url.trim()}>
-          {t('desktop.add')}
-        </Button>
-      </ControlRow>
-      {state?.servers.map((server) => (
-        <ControlRow key={server.id} size="sm">
-          <span>{server.url}</span>
-          {server.id === active ? (
-            <strong>{t('desktop.current')}</strong>
-          ) : (
-            <Button disabled={!!busy} onClick={() => run('select', { id: server.id })}>
-              {t('desktop.select')}
-            </Button>
-          )}
-          <Button
+        >
+          <Input
+            data-initial-focus
+            type="url"
+            required
+            aria-label={t('desktop.url')}
+            placeholder={t('desktop.url')}
+            value={url}
             disabled={!!busy}
-            variant="ghost"
-            aria-label={t('desktop.remove', { name: server.url })}
-            onClick={() => setConfirm({ action: 'remove', server })}
-          >
-            {t('desktop.delete')}
+            onChange={(event) => {
+              setUrl(event.target.value);
+              setTested(false);
+              setError('');
+            }}
+          />
+          <Button disabled={!!busy || !url.trim()} onClick={() => run('test', { url: url.trim() })}>
+            {t('desktop.test')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={!!busy || !url.trim()}>
+            {t('desktop.add')}
           </Button>
         </ControlRow>
-      ))}
-      {active && cache && (
-        <>
-          <ControlRow className="desktop-storage">
-            <strong>{t('desktop.storage', { size: formatBytes(cache.used_bytes) })}</strong>
-            {source && !cached && (
-              <Button
-                disabled={
-                  !!busy ||
-                  !cache.limit_mb ||
-                  cache.items.some(
-                    (item) => item.path === source || source.startsWith(item.path + '&'),
-                  )
-                }
-                onClick={() => run('cache', { path: source, title })}
-              >
-                {t('desktop.save')}
+        {state?.servers.map((server) => (
+          <ControlRow key={server.id} size="sm">
+            <span>{server.url}</span>
+            {server.id === active ? (
+              <strong>{t('desktop.current')}</strong>
+            ) : (
+              <Button disabled={!!busy} onClick={() => run('select', { id: server.id })}>
+                {t('desktop.select')}
               </Button>
             )}
-          </ControlRow>
-          <p className="muted">{cache.directory}</p>
-          <ControlRow
-            as="form"
-            size="sm"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run('limit', { limit_mb: Number(limit) });
-            }}
-          >
-            <label>
-              {t('desktop.limit')}
-              <Input
-                type="number"
-                min={0}
-                required
-                value={limit}
-                disabled={!!busy}
-                onChange={(event) => setLimit(event.target.value)}
-              />
-            </label>
-            <Button type="submit" disabled={!!busy || Number(limit) === cache.limit_mb}>
-              {t('desktop.apply')}
-            </Button>
             <Button
+              disabled={!!busy}
               variant="ghost"
-              disabled={!!busy || !cache.items.length}
-              onClick={() => setConfirm({ action: 'clear' })}
+              aria-label={t('desktop.remove', { name: server.url })}
+              onClick={() => setConfirm({ action: 'remove', server })}
             >
-              {t('desktop.clear')}
+              {t('desktop.delete')}
             </Button>
           </ControlRow>
-          {cached && (
-            <audio
-              ref={bindAudio}
-              key={cached.path}
-              aria-label={cached.title}
-              controls
-              autoPlay
-              src={cached.path}
-              onPlay={() => setPlayingCache(true)}
-              onPause={() => setPlayingCache(false)}
-              onError={() => setError(t('desktop.playFailed'))}
-            />
-          )}
-          {cache.items.map((item) => (
-            <ControlRow key={item.path} size="sm">
-              <span>
-                {item.title} <small className="muted">{formatBytes(item.size_bytes)}</small>
-              </span>
-              <Button
-                onClick={() => {
-                  if (cached === item) control('play_pause');
-                  else {
-                    if (!cached) control('pause');
-                    setPlayingCache(false);
-                    setPath(item.path);
+        ))}
+      </section>
+      {active && cache && (
+        <>
+          <section>
+            <h3>{t('desktop.policyTitle')}</h3>
+            <ControlRow className="desktop-storage">
+              <strong>{t('desktop.storage', { size: formatBytes(cache.used_bytes) })}</strong>
+              {source && !cached && (
+                <Button
+                  disabled={
+                    !!busy ||
+                    !cache.limit_mb ||
+                    cache.items.some(
+                      (item) => item.path === source || source.startsWith(item.path + '&'),
+                    )
                   }
-                }}
-              >
-                {t(cached === item && playingCache ? 'playerPage.pause' : 'playerPage.play')}
+                  onClick={() => run('cache', { path: source, title })}
+                >
+                  {t('desktop.save')}
+                </Button>
+              )}
+            </ControlRow>
+            <p className="muted">{cache.directory}</p>
+            <ControlRow
+              as="form"
+              size="sm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run('limit', { limit_mb: Number(limit) });
+              }}
+            >
+              <label>
+                {t('desktop.limit')}
+                <Input
+                  type="number"
+                  min={0}
+                  required
+                  value={limit}
+                  disabled={!!busy}
+                  onChange={(event) => setLimit(event.target.value)}
+                />
+              </label>
+              <Button type="submit" disabled={!!busy || Number(limit) === cache.limit_mb}>
+                {t('desktop.apply')}
               </Button>
               <Button
                 variant="ghost"
-                disabled={!!busy}
-                aria-label={t('desktop.remove', { name: item.title })}
-                onClick={() => run('evict', { path: item.path })}
+                disabled={!!busy || !cache.items.length}
+                onClick={() => setConfirm({ action: 'clear' })}
               >
-                {t('desktop.delete')}
+                {t('desktop.clear')}
               </Button>
             </ControlRow>
-          ))}
+          </section>
+          <section>
+            <h3>{t('desktop.itemsTitle')}</h3>
+            {cached && (
+              <audio
+                ref={bindAudio}
+                key={cached.path}
+                aria-label={cached.title}
+                controls
+                autoPlay
+                src={cached.path}
+                onPlay={() => setPlayingCache(true)}
+                onPause={() => setPlayingCache(false)}
+                onError={() => setError(t('desktop.playFailed'))}
+              />
+            )}
+            {cache.items.map((item) => (
+              <ControlRow key={item.path} size="sm">
+                <span>
+                  {item.title} <small className="muted">{formatBytes(item.size_bytes)}</small>
+                </span>
+                <Button
+                  onClick={() => {
+                    if (cached === item) control('play_pause');
+                    else {
+                      if (!cached) control('pause');
+                      setPlayingCache(false);
+                      setPath(item.path);
+                    }
+                  }}
+                >
+                  {t(cached === item && playingCache ? 'playerPage.pause' : 'playerPage.play')}
+                </Button>
+                <HoldButton
+                  disabled={!!busy}
+                  aria-label={t('desktop.remove', { name: item.title })}
+                  onConfirm={() => run('evict', { path: item.path })}
+                >
+                  {t('desktop.delete')}
+                </HoldButton>
+              </ControlRow>
+            ))}
+          </section>
         </>
       )}
       {confirm && (

@@ -1,4 +1,5 @@
 import {
+  answerConfirmation,
   inspectOptions,
   chooseOption,
   openBookLibrary,
@@ -141,6 +142,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await musicControls.scrollIntoViewIfNeeded();
   await visual(page, info, 'music');
   await musicControls.getByRole('button', { name: '清理缓存' }).click();
+  await answerConfirmation(page, '确认');
   await expect(musicControls.getByText('当前占用 0 MB')).toBeVisible();
   await musicControls.getByLabel('本机缓存上限（MB）').fill('0');
   await musicControls.getByRole('button', { name: '保存缓存上限' }).click();
@@ -240,6 +242,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await books.getByRole('button', { name: bookName, exact: true }).click();
   await expect(bookControls.getByRole('button', { name: '清理缓存' })).toBeEnabled();
   await bookControls.getByRole('button', { name: '清理缓存' }).click();
+  await answerConfirmation(page, '确认');
   await expect(bookControls.getByText('当前占用 0 MB')).toBeVisible();
 
   await manageTab(page, '存储与曲库');
@@ -290,7 +293,6 @@ test('可写 Drive 书库直传多轨有声书，配对原文后重新同步保�
   await section(page, '书架');
   await openBookLibrary(page, library_id);
   await chooseOption(page.getByRole('combobox', { name: '上传目标' }), library_id);
-  page.once('dialog', (entry) => entry.accept());
   const upload = page.getByRole('button', { name: '上传有声书' });
   await expect(upload).toBeVisible();
   await visual(page, info, 'audio-upload');
@@ -302,6 +304,7 @@ test('可写 Drive 书库直传多轨有声书，配对原文后重新同步保�
   const choose = async (button: typeof upload) => {
     const chooser = page.waitForEvent('filechooser');
     await button.click();
+    if (button === upload) await answerConfirmation(page, '确认');
     return chooser;
   };
   const response = page.waitForResponse((r) => r.url().endsWith('/audiobooks'));

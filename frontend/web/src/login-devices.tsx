@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -54,11 +55,11 @@ export function LoginDevices() {
 
   async function revoke(target?: LoginDevice) {
     if (
-      !window.confirm(
+      !(await confirmAction(
         target
           ? t('loginDevices.confirmOne', { device: target.device })
           : t('loginDevices.confirmOthers'),
-      )
+      ))
     )
       return;
     setRevoking(true);

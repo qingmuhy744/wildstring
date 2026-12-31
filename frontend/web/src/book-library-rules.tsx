@@ -1,4 +1,5 @@
-import { ControlRow } from './ui/controls';
+import { Icon } from './icons';
+import { ControlRow, Input, Button } from './ui/controls';
 import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -362,11 +363,11 @@ export function BookLibraryRules({
         )
       ) : (
         <>
-          <fieldset disabled={busy}>
+          <fieldset className="library-form-group" disabled={busy}>
             <legend>{t('bookRules.aliases')}</legend>
             {rows.map(([key, value], i) => (
               <div className="book-rule-alias-row" key={i}>
-                <input
+                <Input
                   aria-label={t('bookRules.alias')}
                   placeholder={t('bookRules.alias')}
                   maxLength={200}
@@ -376,8 +377,10 @@ export function BookLibraryRules({
                     setRows(rows.map((r, n) => (n === i ? [e.target.value, value] : r)));
                   }}
                 />
-                <span aria-hidden="true">→</span>
-                <input
+                <span aria-hidden="true">
+                  <Icon name="forward" />
+                </span>
+                <Input
                   aria-label={t('bookRules.canonical')}
                   placeholder={t('bookRules.canonical')}
                   maxLength={200}
@@ -387,14 +390,14 @@ export function BookLibraryRules({
                     setRows(rows.map((r, n) => (n === i ? [key, e.target.value] : r)));
                   }}
                 />
-                <button
+                <Button
                   onClick={() => {
                     changed();
                     setRows(rows.filter((_, n) => n !== i));
                   }}
                 >
                   {t('bookRules.remove')}
-                </button>
+                </Button>
               </div>
             ))}
             {duplicateAlias && (
@@ -402,7 +405,7 @@ export function BookLibraryRules({
                 {t('errors.book_rule_alias_invalid')}
               </p>
             )}
-            <button
+            <Button
               disabled={rows.length >= 256}
               onClick={() => {
                 changed();
@@ -410,14 +413,14 @@ export function BookLibraryRules({
               }}
             >
               {t('bookRules.addAlias')}
-            </button>
+            </Button>
           </fieldset>
-          <fieldset disabled={busy}>
+          <fieldset className="library-form-group" disabled={busy}>
             <legend>{t('bookRules.words')}</legend>
             <div className="rule-words">
               {words.map((word, i) => (
                 <div key={i}>
-                  <input
+                  <Input
                     aria-label={t('bookRules.word')}
                     value={word}
                     maxLength={60}
@@ -426,18 +429,18 @@ export function BookLibraryRules({
                       setWords(words.map((w, n) => (n === i ? e.target.value : w)));
                     }}
                   />
-                  <button
+                  <Button
                     onClick={() => {
                       changed();
                       setWords(words.filter((_, n) => n !== i));
                     }}
                   >
                     {t('bookRules.remove')}
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>
-            <button
+            <Button
               disabled={words.length >= 64}
               onClick={() => {
                 changed();
@@ -445,7 +448,7 @@ export function BookLibraryRules({
               }}
             >
               {t('bookRules.addWord')}
-            </button>
+            </Button>
           </fieldset>
           <label className="workspace-check">
             <input
@@ -468,16 +471,16 @@ export function BookLibraryRules({
             </p>
           )}
           <ControlRow className="workspace-actions">
-            <button disabled={busy || !valid} onClick={() => void submit(false)}>
+            <Button disabled={busy || !valid} onClick={() => void submit(false)}>
               {t(stale ? 'bookRules.repreview' : 'bookRules.preview')}
-            </button>
-            <button
-              className="primary"
+            </Button>
+            <Button
+              variant="primary"
               disabled={busy || occupied || !valid || stale || (apply && !preview)}
               onClick={() => void submit(true)}
             >
               {t('bookRules.save')}
-            </button>
+            </Button>
           </ControlRow>
           {apply && !preview && !stale && !occupied && (
             <p className="muted">{t('bookRules.previewFirst')}</p>

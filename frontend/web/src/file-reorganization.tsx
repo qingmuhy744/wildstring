@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,7 +23,7 @@ export function FileReorganization({
   onViewJob,
 }: {
   folder: string;
-  canDiscard: () => boolean;
+  canDiscard: () => Promise<boolean>;
   onCancel: () => void;
   onViewJob: (id: string) => void;
 }) {
@@ -55,7 +56,7 @@ export function FileReorganization({
   }, [folder, complete, retry]);
 
   async function start() {
-    if (!preview || !canDiscard()) return;
+    if (!preview || !(await canDiscard())) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -122,7 +123,9 @@ export function FileReorganization({
                 {preview.samples.map(({ old_path, new_path }) => (
                   <li key={old_path}>
                     <span>{old_path}</span>
-                    <span aria-hidden="true">→</span>
+                    <span aria-hidden="true">
+                      <Icon name="forward" />
+                    </span>
                     <strong title={new_path}>{new_path.split('/').slice(2).join('/')}</strong>
                   </li>
                 ))}

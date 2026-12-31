@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -120,7 +121,7 @@ export function LibrarySources({
   }
 
   async function purge(id: string) {
-    if (!canPurge || !confirm(t('librarySources.confirmPurge'))) return;
+    if (!canPurge || !(await confirmAction(t('librarySources.confirmPurge')))) return;
     setBusy(true);
     setError('');
     try {

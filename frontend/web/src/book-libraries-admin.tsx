@@ -1,4 +1,5 @@
-import { ControlRow, Select } from './ui/controls';
+import { confirmAction } from './ui/confirmation';
+import { ControlRow, Input, Select } from './ui/controls';
 import { InitialMember } from './sharing-access';
 import type { Role } from './sharing';
 import { useVisiblePoll } from './visible-interval';
@@ -393,7 +394,7 @@ export function BookLibraryManager({
   }
 
   async function deleteLibrary(library: BookLibrary) {
-    if (!window.confirm(t('bookshelf.confirmDeleteLibrary', { name: library.name }))) return;
+    if (!(await confirmAction(t('bookshelf.confirmDeleteLibrary', { name: library.name })))) return;
     setBusy(true);
     setError('');
     try {
@@ -628,63 +629,81 @@ export function BookLibraryManager({
               ? t('bookshelf.editLibraryTitle', { name: editing.name })
               : t('bookshelf.create')}
           </h3>
-          <label htmlFor={`${id}-name`}>{t('bookshelf.name')}</label>
-          <input
-            id={`${id}-name`}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-            maxLength={100}
-            disabled={formLocked}
-          />
-          {!editing && (
-            <InitialMember
-              value={initialMember}
-              onChange={setInitialMember}
+
+          <fieldset className="library-form-group">
+            <legend>{t('bookshelf.libraryBasics')}</legend>
+            <label htmlFor={`${id}-name`}>{t('bookshelf.name')}</label>
+            <Input
+              id={`${id}-name`}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={100}
               disabled={formLocked}
             />
-          )}
-          <label className="music-library-grant-option">
-            <input
-              type="checkbox"
-              checked={autoPair}
-              disabled={formLocked}
-              onChange={(event) => setAutoPair(event.target.checked)}
-            />
-            <span>{t('bookshelf.autoPairCheckbox')}</span>
-          </label>
-          {!editing && (
-            <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
-          )}
-          {!editing && backend === 'gdrive' && (
-            <DriveFields draft={drive} onChange={setDrive} disabled={formLocked} />
-          )}
+            {!editing && (
+              <InitialMember
+                value={initialMember}
+                onChange={setInitialMember}
+                disabled={formLocked}
+              />
+            )}
+          </fieldset>
+          <fieldset className="library-form-group">
+            <legend>{t('bookshelf.libraryStorage')}</legend>
+            {!editing && (
+              <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
+            )}
+            {!editing && backend === 'gdrive' && (
+              <DriveFields draft={drive} onChange={setDrive} disabled={formLocked} />
+            )}
+            {!editing && backend === 'local' && (
+              <>
+                <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
+                <Select
+                  aria-label={t('bookshelf.storage')}
+                  id={`${id}-mode`}
+                  value={storageMode}
+                  disabled={formLocked}
+                  onValueChange={(selectedValue) =>
+                    setStorageMode(selectedValue as 'copy' | 'hardlink')
+                  }
+                  items={[
+                    { value: 'copy', label: t('bookshelf.copy') },
+                    { value: 'hardlink', label: t('bookshelf.hardlink') },
+                  ]}
+                />
+                {storageMode === 'hardlink' && (
+                  <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
+                )}
+                <label htmlFor={`${id}-managed`}>{t('bookshelf.managedRoot')}</label>
+                <Input
+                  id={`${id}-managed`}
+                  value={managedRoot}
+                  onChange={(event) => setManagedRoot(event.target.value)}
+                  placeholder={t('musicLibraries.managedDirPlaceholder')}
+                  disabled={formLocked}
+                />
+                <button type="button" disabled={formLocked} onClick={() => setPicker('managed')}>
+                  {t('musicLibraries.browseManagedDir')}
+                </button>
+                <p className="muted">{t('bookshelf.managedDirHint')}</p>
+              </>
+            )}
+
+            {editing && (
+              <span className="storage-path">
+                {backend === 'gdrive'
+                  ? editing.remote?.root_folder_name || 'Google Drive'
+                  : [t(`bookshelf.${editing.storage_mode}`), editing.managed_root]
+                      .filter(Boolean)
+                      .join(' · ')}
+              </span>
+            )}
+          </fieldset>
           {backend === 'local' && (
-            <>
-              <label htmlFor={`${id}-metadata-mode`}>{t('bookshelf.intake.metadataMode')}</label>
-              <Select
-                aria-label={t('bookshelf.intake.metadataMode')}
-                id={`${id}-metadata-mode`}
-                className="book-intake-mode"
-                value={metadataMode}
-                onValueChange={(selectedValue) =>
-                  setMetadataMode(selectedValue as BookLibrary['external_metadata_mode'])
-                }
-                disabled={formLocked}
-                items={[
-                  { value: 'sanitized', label: t('bookshelf.intake.sanitized') },
-                  { value: 'off', label: t('bookshelf.intake.off') },
-                ]}
-              />
-              <label htmlFor={`${id}-ignore-rules`}>{t('bookshelf.intake.ignoreRules')}</label>
-              <textarea
-                id={`${id}-ignore-rules`}
-                value={ignoreRules}
-                onChange={(event) => setIgnoreRules(event.target.value)}
-                placeholder={t('bookshelf.intake.ignoreHint')}
-                rows={3}
-                disabled={formLocked}
-              />
+            <fieldset className="library-form-group">
+              <legend>{t('bookshelf.libraryImport')}</legend>
               <div className="library-folder-heading">
                 <label htmlFor={`${id}-sources`}>{t('bookshelf.sources')}</label>
                 <button type="button" disabled={formLocked} onClick={() => setPicker('source')}>
@@ -720,41 +739,48 @@ export function BookLibraryManager({
                   <p className="muted">{t('bookshelf.watchFoldersHint')}</p>
                 </fieldset>
               )}
-              {!editing && (
-                <>
-                  <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
-                  <Select
-                    aria-label={t('bookshelf.storage')}
-                    id={`${id}-mode`}
-                    value={storageMode}
-                    disabled={formLocked}
-                    onValueChange={(selectedValue) =>
-                      setStorageMode(selectedValue as 'copy' | 'hardlink')
-                    }
-                    items={[
-                      { value: 'copy', label: t('bookshelf.copy') },
-                      { value: 'hardlink', label: t('bookshelf.hardlink') },
-                    ]}
-                  />
-                  {storageMode === 'hardlink' && (
-                    <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
-                  )}
-                  <label htmlFor={`${id}-managed`}>{t('bookshelf.managedRoot')}</label>
-                  <input
-                    id={`${id}-managed`}
-                    value={managedRoot}
-                    onChange={(event) => setManagedRoot(event.target.value)}
-                    placeholder={t('musicLibraries.managedDirPlaceholder')}
-                    disabled={formLocked}
-                  />
-                  <button type="button" disabled={formLocked} onClick={() => setPicker('managed')}>
-                    {t('musicLibraries.browseManagedDir')}
-                  </button>
-                  <p className="muted">{t('bookshelf.managedDirHint')}</p>
-                </>
-              )}
-            </>
+            </fieldset>
           )}
+          <fieldset className="library-form-group">
+            <legend>{t('bookshelf.libraryRules')}</legend>
+            <label className="music-library-grant-option">
+              <input
+                type="checkbox"
+                checked={autoPair}
+                disabled={formLocked}
+                onChange={(event) => setAutoPair(event.target.checked)}
+              />
+              <span>{t('bookshelf.autoPairCheckbox')}</span>
+            </label>
+            {backend === 'local' && (
+              <>
+                <label htmlFor={`${id}-metadata-mode`}>{t('bookshelf.intake.metadataMode')}</label>
+                <Select
+                  aria-label={t('bookshelf.intake.metadataMode')}
+                  id={`${id}-metadata-mode`}
+                  className="book-intake-mode"
+                  value={metadataMode}
+                  onValueChange={(selectedValue) =>
+                    setMetadataMode(selectedValue as BookLibrary['external_metadata_mode'])
+                  }
+                  disabled={formLocked}
+                  items={[
+                    { value: 'sanitized', label: t('bookshelf.intake.sanitized') },
+                    { value: 'off', label: t('bookshelf.intake.off') },
+                  ]}
+                />
+                <label htmlFor={`${id}-ignore-rules`}>{t('bookshelf.intake.ignoreRules')}</label>
+                <textarea
+                  id={`${id}-ignore-rules`}
+                  value={ignoreRules}
+                  onChange={(event) => setIgnoreRules(event.target.value)}
+                  placeholder={t('bookshelf.intake.ignoreHint')}
+                  rows={3}
+                  disabled={formLocked}
+                />
+              </>
+            )}
+          </fieldset>
           {error && (
             <p role="alert" className="error">
               {error}
@@ -816,8 +842,9 @@ export function BookLibraryManager({
                     <button
                       type="button"
                       disabled={formLocked}
-                      onClick={() => {
-                        if (window.confirm(t('common.discardUnsavedChanges'))) show('edit', latest);
+                      onClick={async () => {
+                        if (await confirmAction(t('common.discardUnsavedChanges')))
+                          show('edit', latest);
                       }}
                     >
                       {t('editRecovery.discardConfig')}

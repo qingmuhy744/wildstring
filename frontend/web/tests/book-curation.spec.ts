@@ -413,7 +413,7 @@ test('待确认草案支持顶部队列切换、接受后自动进下一条、�
     await expect(detail).toContainText('此草案已拒绝。');
     await captureView('queue-last-rejected');
 
-    await page.getByRole('button', { name: '← 返回草案列表', exact: true }).click();
+    await page.getByRole('button', { name: '返回草案列表', exact: true }).click();
     await page.getByRole('button', { name: '处理记录', exact: true }).click();
     await page.getByRole('button', { name: '查看草案 同书旧草案甲', exact: true }).click();
     await expect(detail).toContainText('因同一书目已应用新草案，此旧草案已自动归档。');

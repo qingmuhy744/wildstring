@@ -113,12 +113,24 @@
     flex-basis: 12rem;
   }
 }
-.settings-content .management-card {
+.settings-content :is(.management-card, .workspace-card) {
   margin: 0 0 20px;
-  padding: 20px;
+  padding: clamp(16px, 2vw, 24px);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.settings-content :is(.management-card, .workspace-card) :is(.management-card, .workspace-card) {
+  margin: 0;
+  padding: 0;
   background: transparent;
-  border: 0;
-  border-radius: 0;
+}
+.settings-content :is(.management-card, .workspace-card) > :last-child {
+  margin-bottom: 0;
+}
+.settings-danger {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 .personal-settings .settings-content > .workspace-page {
   margin-top: 0;

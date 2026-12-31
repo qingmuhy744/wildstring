@@ -1,3 +1,5 @@
+import { Icon } from './icons';
+import { confirmAction } from './ui/confirmation';
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
@@ -440,12 +442,18 @@ export function LyricsEditor({
                 <div className="lyric-cue" aria-live="polite">
                   <small>{t('lyricsEditor.currentLine')}</small>
                   <p>
-                    {selected > 0 ? lines[selected - 1].text || '♪' : t('lyricsEditor.introCue')}
+                    {selected > 0
+                      ? lines[selected - 1].text || <Icon name="music" />
+                      : t('lyricsEditor.introCue')}
                   </p>
                   <small>{t('lyricsEditor.nextLine')}</small>
                   <p className="lyric-cue-next">
                     {lines[selected]?.text ||
-                      (selected >= lines.length ? t('lyricsEditor.allCompleted') : '♪')}
+                      (selected >= lines.length ? (
+                        t('lyricsEditor.allCompleted')
+                      ) : (
+                        <Icon name="music" />
+                      ))}
                   </p>
                 </div>
                 <ControlRow className="lyric-timing-actions">
@@ -498,7 +506,7 @@ export function LyricsEditor({
                         onClick={() => setSelected(index)}
                       >
                         <small>{String(index + 1).padStart(2, '0')}</small>
-                        <span>{line.text || '♪'}</span>
+                        <span>{line.text || <Icon name="music" />}</span>
                       </button>
                       <input
                         type="number"
@@ -583,7 +591,7 @@ export function LyricsEditor({
                   {preview?.lines.map((line, index) => (
                     <li key={index} className={index === activeLine ? 'timing-current' : ''}>
                       <span>{line.time_ms === null ? '—' : time(line.time_ms / 1000)}</span>
-                      <p>{line.text || '♪'}</p>
+                      <p>{line.text || <Icon name="music" />}</p>
                     </li>
                   ))}
                 </ol>
@@ -596,8 +604,8 @@ export function LyricsEditor({
                   <button
                     className="text-button"
                     disabled={formBusy}
-                    onClick={() => {
-                      if (window.confirm(t('common.discardUnsavedChanges'))) void load();
+                    onClick={async () => {
+                      if (await confirmAction(t('common.discardUnsavedChanges'))) void load();
                     }}
                   >
                     {t('lyricsEditor.reloadLyrics')}
@@ -733,8 +741,8 @@ export function LyricsEditor({
                         <button
                           type="button"
                           disabled={formBusy}
-                          onClick={() => {
-                            if (window.confirm(t('common.discardUnsavedChanges')))
+                          onClick={async () => {
+                            if (await confirmAction(t('common.discardUnsavedChanges')))
                               loadRecord(latest);
                           }}
                         >

@@ -508,7 +508,7 @@
 .music-discovery .discovery-track.is-current .track-title strong {
   color: var(--accent-text);
 }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .music-discovery .discovery-track:hover {
     background: var(--workspace-selected);
   }
@@ -968,12 +968,14 @@
 .home-row small {
   margin-top: 4px;
 }
-.home-grid .cover,
-.home-book-cover {
+.home-grid .cover {
   width: 100%;
   height: auto;
   aspect-ratio: 1;
   border-radius: var(--radius-sm);
+  margin-bottom: 4px;
+}
+.home-grid .home-book-cover {
   margin-bottom: 4px;
 }
 .home-row .home-book-cover {

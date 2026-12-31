@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from './ui/feedback';
@@ -50,7 +51,7 @@ export function MissingTracks({
       : playlistId.startsWith('favorites-')
         ? 'sharing.removeMissingFavorite'
         : 'sharing.removeMissingPlaylist';
-    if (!window.confirm(t(message, { title: item.title }))) return;
+    if (!(await confirmAction(t(message, { title: item.title })))) return;
     setRemoving(true);
     try {
       const query = playlistId ? '?' + new URLSearchParams(scope) : '';
@@ -169,13 +170,13 @@ function Replacement({
 
   async function replace(track: Track) {
     if (
-      !window.confirm(
+      !(await confirmAction(
         t('sharing.confirmReplace', {
           title: item.title,
           target: track.title,
           artist: track.artists.join(' / '),
         }),
-      )
+      ))
     )
       return;
     setSaving(true);

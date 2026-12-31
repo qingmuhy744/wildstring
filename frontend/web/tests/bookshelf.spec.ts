@@ -1,4 +1,6 @@
 import {
+  answerConfirmation,
+  confirmWithKeyboard,
   waitForEntrance,
   inspectOptions,
   chooseOption,
@@ -291,6 +293,125 @@ test('书架笔记和书内搜索区分关键词回退与语义匹配，改词�
   await expect(reader.getByRole('article')).toContainText('晨间正文');
 });
 
+test('前文回顾以选区起点截止，跨章返回恢复原来的滚动位置和字符锚点', async ({ page }) => {
+  await login(page);
+  const title = '河畔旧事';
+  const line = '🌙夜色里， 顾舟 站在桥上，后文不能泄露。';
+  const long = '水面上只剩远处的灯火。'.repeat(11);
+  const { id } = await uploadReaderFixture(
+    page,
+    title,
+    [
+      '第一章',
+      '小镇的渡口旁，顾舟第一次看到了海。',
+      '顾舟常去的旧书店已经打烊。',
+      '顾舟托人捎信。',
+      '桥边的顾舟听见了汽笛。',
+      '那封信落到了顾舟手里。',
+      '第二章',
+      ...Array.from({ length: 25 }, (_, i) => '窗外，树影映在水面上。' + (i + 1)),
+      line,
+      '新来的客人',
+      long,
+      ...Array.from({ length: 22 }, (_, i) => '风吹过长街。' + (i + 1)),
+    ].join('\n'),
+  );
+  await page.goto('/books/' + id + '/read');
+  const reader = page.getByRole('dialog', { name: title });
+  const viewport = reader.locator('.book-reader-viewport');
+  await expect(viewport).toContainText('第一次看到了海');
+  await reader.getByRole('button', { name: '下一章' }).click();
+  const origin = reader.getByText(line, { exact: true });
+  const progress = async () =>
+    (await page.request.get('/api/v1/books/' + id + '/reading-progress')).json();
+  const recall = reader.getByRole('button', { name: '前文回顾' });
+  const back = reader.getByRole('button', { name: '回到刚才读的位置' });
+  const dir = process.env.WILDSTRING_EXPERIENCE_SHOTS;
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') {
+      if (!dir) break;
+      await reader.getByRole('button', { name: '排版', exact: true }).click();
+      await reader.getByRole('button', { name: '深色阅读' }).click();
+      await reader.getByRole('button', { name: '排版', exact: true }).click();
+      await expect(reader.locator('.book-reader-drawer')).toHaveCount(0);
+    }
+    for (const width of [1360, 390]) {
+      const narrow = width < 900;
+      await page.setViewportSize({ width, height: narrow ? 844 : 900 });
+      await expect(origin).toBeVisible();
+      await origin.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const block_index = await viewport.evaluate((el) => {
+        const top = el.getBoundingClientRect().top;
+        const range = document.createRange();
+        const first = [...el.querySelectorAll<HTMLElement>('[data-block]')].find((block) => {
+          range.selectNodeContents(block);
+          return range.getBoundingClientRect().bottom > top;
+        });
+        return Number(first?.dataset.block);
+      });
+      const char_offset = 0;
+      await expect.poll(progress).toMatchObject({ spine_index: 1, block_index, char_offset });
+      const top = await viewport.evaluate((el) => el.scrollTop);
+      const size = await viewport.evaluate((el) => el.clientWidth);
+      await origin.evaluate((el) => {
+        const range = document.createRange();
+        const text = el.firstChild!;
+        const start = text.textContent!.indexOf(' 顾舟 ');
+        range.setStart(text, start);
+        range.setEnd(text, start + 4);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      });
+      const request = page.waitForResponse((response) => response.url().includes('/ebook/recall?'));
+      await recall.click();
+      const response = await request;
+      expect(response.status()).toBe(200);
+      expect(Object.fromEntries(new URL(response.url()).searchParams)).toEqual({
+        q: '顾舟',
+        spine_index: '1',
+        block_index: await origin.getAttribute('data-block'),
+        char_offset: '5',
+      });
+      const panel = reader.getByRole(narrow ? 'dialog' : 'complementary', { name: '前文回顾' });
+      await expect(panel.getByRole('status')).toHaveText('前文共提及 5 次');
+      await expect(panel.getByRole('heading', { name: '首次出场' })).toBeVisible();
+      await expect(panel.getByRole('heading', { name: '前文最近提及' })).toBeVisible();
+      await expect(panel).not.toContainText('后文不能泄露');
+      const hits = panel.getByRole('button', { name: /第一章/ });
+      await expect(hits).toHaveText([/第一次/, /那封信/, /汽笛/, /捎信/]);
+      if (narrow) expect(await viewport.evaluate((el) => el.clientWidth)).toBe(size);
+      else
+        expect(
+          (await viewport.boundingBox())!.x + (await viewport.boundingBox())!.width,
+        ).toBeLessThanOrEqual((await panel.boundingBox())!.x);
+      if (dir)
+        await page.screenshot({
+          path: join(dir, `book-recall-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
+      await hits.first().click();
+      await expect(panel).toBeHidden();
+      await expect(viewport).toContainText('第一次看到了海');
+      await expect.poll(progress).toMatchObject({ spine_index: 0, block_index: 1, char_offset: 7 });
+      await back.click();
+      await expect(back).toBeHidden();
+      await expect(origin).toBeInViewport();
+      await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(top);
+      await expect.poll(progress).toMatchObject({ spine_index: 1, block_index, char_offset });
+    }
+  }
+  await selectReaderText(page, long);
+  await expect(recall).toHaveCount(0);
+  await selectReaderText(page, '新来的客人');
+  await recall.click();
+  await expect(reader.getByText('前文未提及这段文字。')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reader.getByRole('dialog', { name: '前文回顾' })).toBeHidden();
+  await expect(origin).toBeInViewport();
+});
+
 test('目录、书签、批注与全文搜索跨章返回保留字符锚点', async ({ page }) => {
   await login(page);
   const { id } = await uploadReaderFixture(page, '山中三时');
@@ -373,6 +494,10 @@ test('目录、书签、批注与全文搜索跨章返回保留字符锚点', as
   await reader.locator('.book-jump-notice').getByRole('button', { name: '关闭' }).click();
   await expect(back).toHaveCount(0);
   await expect(body).toContainText('夜间正文');
+  await reader.getByRole('button', { name: /^笔记/ }).click();
+  const bookmark = reader.getByRole('button', { name: '删除 午后书签' });
+  await confirmWithKeyboard(bookmark);
+  await expect(bookmark).toHaveCount(0);
 });
 
 test('书架单行和双行接续操作与同名候选版本', async ({ page }) => {
@@ -946,7 +1071,11 @@ test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMob
     });
     await reader.getByLabel('自定义高亮颜色').fill('#892543');
     await reader.getByRole('button', { name: '保存', exact: true }).click();
-    await expect(reader.locator('mark[data-color="#892543"]')).toHaveText('午后正文。');
+    const recolored = reader.locator('mark[data-color="#892543"]');
+    await expect(recolored).toHaveText('午后正文。');
+    await recolored.click();
+    await confirmWithKeyboard(reader.getByRole('button', { name: '删除', exact: true }));
+    await expect(recolored).toHaveCount(0);
     const detailReads: string[] = [];
     await page.route(`**${prefix}`, (route) => {
       if (route.request().method() === 'GET') detailReads.push(route.request().url());
@@ -1556,6 +1685,15 @@ test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({
   await page.mouse.up();
   const mark = reader.getByRole('toolbar', { name: '批注' });
   await expect(mark).toBeVisible();
+  const dot = (await mark.getByRole('button', { name: '琥珀' }).boundingBox())!;
+  expect(Math.min(dot.width, dot.height)).toBeGreaterThanOrEqual(28);
+  await mark.getByRole('button', { name: '写批注' }).click();
+  await expect(mark.getByRole('textbox', { name: '批注想法' })).toBeFocused();
+  const editor = (await mark.boundingBox())!;
+  const stage = (await reader.locator('.book-reader-stage').boundingBox())!;
+  expect(editor.y).toBeGreaterThanOrEqual(stage.y);
+  expect(editor.y + editor.height).toBeLessThanOrEqual(stage.y + stage.height);
+  await mark.getByRole('button', { name: '取消' }).click();
   await page.screenshot({ path: info.outputPath('reader-multiline.png'), animations: 'disabled' });
   const saved = page.waitForResponse(
     (r) => r.url().endsWith('/annotations') && r.request().method() === 'POST',
@@ -1767,8 +1905,7 @@ test('服务端托管外部阅读字体上传、应用与删除', async ({ page 
       await expect(options.filter({ hasText: '测试书宋' })).toHaveCount(1);
     });
     await reader.getByRole('button', { name: '管理字体', exact: true }).click();
-    page.once('dialog', (d) => d.accept());
-    await dialog.getByRole('button', { name: '删除字体 测试书宋' }).click();
+    await confirmWithKeyboard(dialog.getByRole('button', { name: '删除字体 测试书宋' }));
     await expect(dialog.getByText('尚未上传外部阅读字体。')).toBeVisible();
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
     await inspectOptions(fontSelect, async (options) => {
@@ -1821,11 +1958,11 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
 
   await expect(page.getByRole('button', { name: '上传电子书', exact: true })).toBeDisabled();
   await chooseOption(page.getByRole('combobox', { name: '上传目标' }), id);
-  page.once('dialog', (entry) => entry.accept());
   const directTitle = `直传书目-${info.project.name}-${Date.now()}`;
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: '上传电子书', exact: true }).click(),
+    answerConfirmation(page, '确认'),
   ]);
   await chooser.setFiles({
     name: `${directTitle}.txt`,
@@ -2050,7 +2187,10 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
         return (await res.json()).items[0]?.note;
       })
       .toBe('关键段落批注');
-    await reader.getByRole('button', { name: '删除 这是一段' }).click();
+    const remove = reader.getByRole('button', { name: '删除 这是一段' });
+    await remove.click();
+    await expect(mark).toHaveCount(1);
+    await confirmWithKeyboard(remove);
     await expect(mark).toHaveCount(0);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '返回书架', exact: true }).click();
@@ -2100,6 +2240,15 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect(stage.getByRole('status')).toContainText('书库');
     await page.setViewportSize({ width: 935, height: 720 });
     await captureThemes(page, stage, info, 'book-stage-narrow');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(stage.getByRole('combobox', { name: '播放倍速' })).toBeInViewport();
+    await expect(stage.getByRole('combobox', { name: '睡眠定时' })).toBeInViewport();
+    expect(
+      await stage
+        .locator('.book-stage-left')
+        .evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    await captureExperience(page, 'book-stage', [390]);
     await expect(stage.getByRole('button', { name: '问 AI', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(stage).toBeHidden();
@@ -2537,6 +2686,13 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
     await page.getByRole('heading', { name: titles[0], exact: true }).scrollIntoViewIfNeeded();
   }
   await page.getByRole('button', { name: '编辑书籍' }).click();
+  const editor = page.getByRole('dialog', { name: '编辑书籍' });
+  await expect(editor.getByRole('heading', { level: 3 })).toHaveText([
+    '书目资料',
+    '搜刮书目',
+    '封面与载体',
+  ]);
+  await captureExperience(page, 'book-edit', [1360, 390]);
   await expect(page.getByRole('textbox', { name: '出版社' })).not.toBeVisible();
   await page.getByText('更多信息', { exact: true }).click();
   await expect(page.getByRole('textbox', { name: '出版社' })).toHaveValue('青山出版社');
@@ -2593,19 +2749,19 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   await page.getByRole('button', { name: '重新扫描' }).click();
   expect((await rescan).status()).toBe(200);
   await menu.click();
-  page.once('dialog', async (dialog) => {
-    expect(dialog.message()).toContain('保留导入源文件');
-    await dialog.dismiss();
-  });
   await page.getByRole('button', { name: '删除书目' }).click();
+  {
+    const message = await answerConfirmation(page, '取消');
+    expect(message).toContain('保留导入源文件');
+  }
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await menu.click();
-  page.once('dialog', (dialog) => dialog.accept());
   const deleted = page.waitForResponse(
     (response) =>
       response.url().endsWith(`/books/${id}`) && response.request().method() === 'DELETE',
   );
   await page.getByRole('button', { name: '删除书目' }).click();
+  await answerConfirmation(page, '确认');
   expect((await deleted).status()).toBe(204);
   await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
   await expect(card).toHaveCount(0);
@@ -2613,11 +2769,11 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   await manageTab(page, '书库与存储');
   const library = page.getByRole('region', { name: '书库与存储配置' });
   await library.getByRole('button', { name: title, exact: true }).click();
-  page.once('dialog', async (dialog) => {
-    expect(dialog.message()).toContain('导入源文件会保留');
-    await dialog.accept();
-  });
   await library.getByRole('button', { name: '删除书库', exact: true }).click();
+  {
+    const message = await answerConfirmation(page, '确认');
+    expect(message).toContain('导入源文件会保留');
+  }
   await expect(library.getByRole('button', { name: title, exact: true })).toHaveCount(0);
 });
 
@@ -2688,6 +2844,12 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
     await panel.getByRole('button', { name, exact: true }).click();
     await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
+    await expect(panel.locator('form > .library-form-group > legend')).toHaveText([
+      '书库信息',
+      '存储位置',
+      '导入来源',
+      '整理与配对',
+    ]);
     await capture('policy', '.music-library-manager form');
     const mode = panel.getByRole('combobox', { name: '外部侧车兼容' });
     const rules = panel.getByLabel('扫描忽略规则');
@@ -2760,8 +2922,8 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     await expect(panel.getByRole('alert')).toHaveText(/书库配置已变化/);
     await expect(rules).toHaveValue('*.nfo.txt\nlocal-draft.txt');
     await expect(panel.locator('.edit-recovery')).toContainText('Release.txt');
-    page.once('dialog', (confirm) => confirm.accept());
     await panel.getByRole('button', { name: '放弃草稿，载入最新配置', exact: true }).click();
+    await answerConfirmation(page, '确认');
     await expect(rules).toHaveValue('*.nfo.txt\nRelease.txt');
     await panel.getByRole('button', { name: '取消', exact: true }).click();
     await chooseOption(queue.getByRole('combobox', { name: '状态' }), 'ignored');
@@ -3257,12 +3419,12 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     expect(layout).toEqual({ withinViewport: true, buttonsFit: true });
     await capture('carrier-actions');
 
-    page.once('dialog', async (dialog) => {
-      expect(dialog.message()).toContain('有声书及其收听进度和书签会保留');
-      expect(dialog.message()).toContain('只读导入源文件保持原样');
-      await dialog.dismiss();
-    });
     await remove.click();
+    {
+      const message = await answerConfirmation(page, '取消');
+      expect(message).toContain('有声书及其收听进度和书签会保留');
+      expect(message).toContain('只读导入源文件保持原样');
+    }
     await expect(remove).toBeEnabled();
 
     await page.route(
@@ -3270,8 +3432,8 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
       (route) => route.fulfill({ status: 409, json: { detail: 'book_carrier_removal_invalid' } }),
       { times: 1 },
     );
-    page.once('dialog', (dialog) => dialog.accept());
     await remove.click();
+    await answerConfirmation(page, '确认');
     await expect(page.getByRole('dialog', { name: '编辑书籍' }).getByRole('alert')).toContainText(
       '只有同时拥有电子书和有声书时',
     );
@@ -3283,10 +3445,10 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     await expect(detail.getByRole('button', { name: '暂停收听', exact: true })).toBeVisible();
     await expect(player).toContainText(title);
     await detail.getByRole('button', { name: '编辑书籍' }).click();
-    page.once('dialog', (dialog) => dialog.accept());
     const [response] = await Promise.all([
       page.waitForResponse((result) => result.url().endsWith(`${bookPath}/carriers/ebook`)),
       remove.click(),
+      answerConfirmation(page, '确认'),
     ]);
     expect(response.status()).toBe(200);
     expect(await response.json()).toEqual({ id, removed_carrier: 'ebook', requeued_skipped: true });
@@ -3344,8 +3506,8 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
       player.getByRole('button', { name: '展开有声书播放器', exact: true }),
     ).toBeVisible();
     await detail.getByRole('button', { name: '编辑书籍' }).click();
-    page.once('dialog', (dialog) => dialog.accept());
     await actions.getByRole('button', { name: '移除有声书' }).click();
+    await answerConfirmation(page, '确认');
     await expect(page.getByRole('status').filter({ hasText: '已移除有声书。' })).toBeVisible();
     await expect(player.getByRole('button', { name: '展开有声书播放器', exact: true })).toHaveCount(
       0,
@@ -3662,7 +3824,19 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   await searchPane.getByRole('button', { name: /语义匹配.*Evening studies/ }).click();
   await expect(reader.getByRole('img', { name: '第 2 页' })).toBeVisible();
   await searchPane.getByRole('button', { name: '返回第 1 页' }).click();
-  await searchPane.getByRole('button', { name: '关闭' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const drawer = reader.getByRole('dialog', { name: '搜索' });
+  await expect(drawer.getByRole('searchbox')).toHaveValue('Dusk');
+  await expect(drawer.getByRole('searchbox')).toHaveCSS('font-size', '16px');
+  await expect(reader.locator('.pdf-viewport')).toHaveCSS('width', '390px');
+  await captureExperience(page, 'pdf-search-drawer', [390]);
+  await drawer.getByRole('button', { name: /Evening studies/ }).click();
+  await expect(drawer).toBeHidden();
+  await expect(reader.getByRole('img', { name: '第 2 页' })).toBeVisible();
+  await reader.getByRole('button', { name: '搜索', exact: true }).click();
+  await drawer.getByRole('button', { name: '返回第 1 页' }).click();
+  await expect(drawer).toBeHidden();
+  await page.setViewportSize({ width: 1024, height: 720 });
   await expect(stroke).toHaveCount(1);
   const zoomIn = reader.getByRole('button', { name: '放大' });
   for (let i = 0; i < 4; i++) await zoomIn.click();

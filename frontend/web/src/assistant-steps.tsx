@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentRun } from './agent-api';
@@ -56,7 +57,9 @@ export function AssistantSteps({ run, onDraft }: { run: AgentRun; onDraft: (id: 
         aria-expanded={open}
         onClick={() => setOpenOverride({ running, open: !open })}
       >
-        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span aria-hidden="true">
+          <Icon name={open ? 'down' : 'chevron'} />
+        </span>
         <span
           className={
             running ? 'assistant-steps-phase assistant-live-status' : 'assistant-steps-phase'
@@ -84,7 +87,15 @@ export function AssistantSteps({ run, onDraft }: { run: AgentRun; onDraft: (id: 
                     role="img"
                     aria-label={t(`assistant.timeline.${step.status}`)}
                   >
-                    {step.status === 'error' ? '!' : step.status === 'running' ? '◌' : '✓'}
+                    <Icon
+                      name={
+                        step.status === 'error'
+                          ? 'warning'
+                          : step.status === 'running'
+                            ? 'history'
+                            : 'check'
+                      }
+                    />
                   </span>
                   {draftId ? (
                     <button type="button" onClick={() => onDraft(draftId)}>

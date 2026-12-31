@@ -1,7 +1,7 @@
 import { chooseOption, inspectOptions, mockAssistantModel } from './helpers';
 import { section, test, manageTab, captureThemes } from './helpers';
 import { expect, type Page } from '@playwright/test';
-import { login } from './helpers';
+import { answerConfirmation, confirmWithKeyboard, login } from './helpers';
 
 test('回答逐步出现并渲染 Markdown，终态停止跟随且不加载外部图片', async ({ page }, info) => {
   await mockAssistantModel(page);
@@ -147,12 +147,12 @@ test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  page.once('dialog', (dialog) => dialog.accept());
-  await panel
-    .locator('article')
-    .filter({ hasText: original })
-    .getByRole('button', { name: '删除记忆', exact: true })
-    .click();
+  await confirmWithKeyboard(
+    panel
+      .locator('article')
+      .filter({ hasText: original })
+      .getByRole('button', { name: '删除记忆', exact: true }),
+  );
   await expect(panel.getByText(`${original}，保留发行年份`, { exact: true })).toHaveCount(0);
   await panel.getByLabel('启用长对话摘要').check();
   await manageTab(page, 'AI 服务');
@@ -219,8 +219,8 @@ test('联网回答来源可点击、历史摘要可查看并清除', async ({ pa
     path: `../../artifacts/050-verification/research-answer-${info.project.name}.png`,
     fullPage: true,
   });
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '清除摘要', exact: true }).click();
+  await answerConfirmation(page, '确认');
   await expect(page.getByText('已压缩较早对话 · 查看上下文摘要', { exact: true })).toHaveCount(0);
 });
 
@@ -371,8 +371,7 @@ test('真实后端：Gemini 四项连接自动适配，编辑时保留供应商�
     provider: 'gemini',
   });
   await expect(form.getByRole('button', { name: '添加连接' })).toBeVisible();
-  page.once('dialog', (dialog) => dialog.accept());
-  await row.getByRole('button', { name: '撤销', exact: true }).click();
+  await confirmWithKeyboard(row.getByRole('button', { name: '撤销', exact: true }));
   await expect(panel.getByText(name, { exact: true })).toHaveCount(0);
 });
 
@@ -426,8 +425,8 @@ test('新用户默认关闭 AI，所有者可授权、设置限额和恢复不�
     await captureThemes(page, form, info, 'ai-access-' + width, { viewport: true });
   }
   await limit.clear();
-  page.once('dialog', (dialog) => dialog.dismiss());
   await page.keyboard.press('Escape');
+  await answerConfirmation(page, '取消');
   await expect(limit).toHaveValue('');
   await save.click();
   await expect(row).toContainText('今日 0 / 不限');

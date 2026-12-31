@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow } from './ui/controls';
 import { copyTextToClipboard } from './clipboard';
 import { useEffect, useState } from 'react';
@@ -240,7 +241,9 @@ export function TrackFileInfoDialog({
             {!info.in_sync && (
               <div className="file-info-desync-box">
                 <div className="desync-header">
-                  <span className="desync-icon">⚠</span>
+                  <span className="desync-icon">
+                    <Icon name="warning" />
+                  </span>
                   <strong>{t('trackFileInfoDialog.desyncTitle')}</strong>
                 </div>
                 <p className="desync-hint">{t('trackFileInfoDialog.desyncHint')}</p>

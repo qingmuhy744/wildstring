@@ -1,3 +1,4 @@
+import { HoldButton } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
 import { LoadingPlaceholder } from './ui/feedback';
 import { useModelConnections } from './model-connection';
@@ -1212,6 +1213,7 @@ function GlobalDrafts({ selectedId, initialFilter, onChanged }: DraftProps) {
                 setSelected(null);
               }}
             >
+              <Icon name="back" />
               {t('agentWorkbench.backToList')}
             </button>
             {selectedIndex >= 0 && total > 1 && (
@@ -1790,7 +1792,8 @@ export function AgentTasks({
             </h2>
             <div className="workspace-form">
               {tab === 'schedules' && (
-                <>
+                <fieldset className="workspace-form span-all settings-group">
+                  <legend>{t('agentWorkbench.timing')}</legend>
                   <label>
                     {t('agentWorkbench.scheduleNameLabel')}
                     <input
@@ -1819,91 +1822,99 @@ export function AgentTasks({
                       onChange={(e) => setTimezone(e.target.value)}
                     />
                   </label>
-                </>
+                </fieldset>
               )}
-              <label>
-                {t('agentWorkbench.inspectionScope')}
-                <Select
-                  aria-label={t('agentWorkbench.inspectionScope')}
-                  value={scope}
-                  onValueChange={(selectedValue) => setScope(selectedValue as typeof scope)}
-                  items={[
-                    { value: 'recent', label: scopeNames.recent },
-                    { value: 'library', label: scopeNames.library },
-                    ...(editingSchedule?.parameters.track_ids != null
-                      ? [{ value: 'selection', label: scopeNames.selection }]
-                      : []),
-                  ]}
-                />
-              </label>
-              {scope !== 'library' && (
+              <fieldset className="workspace-form span-all settings-group">
+                <legend>{t('agentWorkbench.tracksGroup')}</legend>
                 <label>
-                  {t(
-                    scope === 'recent'
-                      ? 'agentWorkbench.recentTracksLabel'
-                      : 'agentWorkbench.maxTracksLabel',
-                  )}
-                  <input
-                    aria-label={t('agentWorkbench.maxTracksAriaLabel')}
-                    required
-                    type="number"
-                    min={1}
-                    max={5000}
-                    value={maxTracks}
-                    onChange={(e) => setMaxTracks(Number(e.target.value))}
+                  {t('agentWorkbench.inspectionScope')}
+                  <Select
+                    aria-label={t('agentWorkbench.inspectionScope')}
+                    value={scope}
+                    onValueChange={(selectedValue) => setScope(selectedValue as typeof scope)}
+                    items={[
+                      { value: 'recent', label: scopeNames.recent },
+                      { value: 'library', label: scopeNames.library },
+                      ...(editingSchedule?.parameters.track_ids != null
+                        ? [{ value: 'selection', label: scopeNames.selection }]
+                        : []),
+                    ]}
                   />
                 </label>
-              )}
-              {scope === 'library' && (
-                <p className="muted inspection-scope-note">
-                  {t('agentWorkbench.inspectLibraryHelp')}
-                </p>
-              )}
-              {availableConnections.length > 0 && (
-                <label className="workspace-check">
-                  <input
-                    type="checkbox"
-                    checked={useAI}
-                    onChange={(e) => setUseAI(e.target.checked)}
-                  />
-                  {t('agentWorkbench.useAiLabel')}
-                </label>
-              )}
-              {useAI && (
-                <>
+                {scope !== 'library' && (
                   <label>
-                    {tab === 'tasks'
-                      ? t('agentWorkbench.currentModelLabel')
-                      : t('agentWorkbench.scheduleModelLabel')}
-                    <Select
-                      aria-label={t('agentWorkbench.modelSelectAriaLabel')}
-                      required
-                      value={selectedConnectionAvailable ? connection : ''}
-                      onValueChange={setConnection}
-                      items={[
-                        { value: '', label: t('agentWorkbench.selectAiConnection') },
-                        ...availableConnections.map((c) => ({
-                          value: c.id,
-                          label: `${c.name} · ${c.model}`,
-                        })),
-                      ]}
-                    />
-                  </label>
-                  {!selectedConnectionAvailable && !connections.loading && (
-                    <p role="status">{t('agentWorkbench.selectAiConnectionHint')}</p>
-                  )}
-                  <label>
-                    {t('agentWorkbench.maxCallsLabel')}
+                    {t(
+                      scope === 'recent'
+                        ? 'agentWorkbench.recentTracksLabel'
+                        : 'agentWorkbench.maxTracksLabel',
+                    )}
                     <input
+                      aria-label={t('agentWorkbench.maxTracksAriaLabel')}
                       required
                       type="number"
                       min={1}
-                      max={100}
-                      value={maxCalls}
-                      onChange={(e) => setMaxCalls(Number(e.target.value))}
+                      max={5000}
+                      value={maxTracks}
+                      onChange={(e) => setMaxTracks(Number(e.target.value))}
                     />
                   </label>
-                </>
+                )}
+                {scope === 'library' && (
+                  <p className="muted inspection-scope-note">
+                    {t('agentWorkbench.inspectLibraryHelp')}
+                  </p>
+                )}
+              </fieldset>
+              {(availableConnections.length > 0 || useAI) && (
+                <fieldset className="workspace-form span-all settings-group">
+                  <legend>{t('agentWorkbench.modelGroup')}</legend>
+                  {availableConnections.length > 0 && (
+                    <label className="workspace-check">
+                      <input
+                        type="checkbox"
+                        checked={useAI}
+                        onChange={(e) => setUseAI(e.target.checked)}
+                      />
+                      {t('agentWorkbench.useAiLabel')}
+                    </label>
+                  )}
+                  {useAI && (
+                    <>
+                      <label>
+                        {tab === 'tasks'
+                          ? t('agentWorkbench.currentModelLabel')
+                          : t('agentWorkbench.scheduleModelLabel')}
+                        <Select
+                          aria-label={t('agentWorkbench.modelSelectAriaLabel')}
+                          required
+                          value={selectedConnectionAvailable ? connection : ''}
+                          onValueChange={setConnection}
+                          items={[
+                            { value: '', label: t('agentWorkbench.selectAiConnection') },
+                            ...availableConnections.map((c) => ({
+                              value: c.id,
+                              label: `${c.name} · ${c.model}`,
+                            })),
+                          ]}
+                        />
+                      </label>
+                      {!selectedConnectionAvailable && !connections.loading && (
+                        <p role="status">{t('agentWorkbench.selectAiConnectionHint')}</p>
+                      )}
+                      <label>
+                        {t('agentWorkbench.maxCallsLabel')}
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={maxCalls}
+                          onChange={(e) => setMaxCalls(Number(e.target.value))}
+                        />
+                      </label>
+                    </>
+                  )}
+                </fieldset>
               )}
               <div className="span-all workspace-inline">
                 <button
@@ -2163,22 +2174,19 @@ export function AgentTasks({
                       ? t('agentWorkbench.disableSchedule')
                       : t('agentWorkbench.enableSchedule')}
                   </button>
-                  <button
+                  <HoldButton
                     disabled={busy}
-                    onClick={() => {
-                      if (
-                        confirm(t('agentWorkbench.deleteScheduleConfirm', { name: schedule.name }))
-                      )
-                        void perform(
-                          `/agent/schedules/${schedule.id}`,
-                          'DELETE',
-                          null,
-                          t('agentWorkbench.scheduleDeletedNotice'),
-                        );
+                    onConfirm={() => {
+                      void perform(
+                        `/agent/schedules/${schedule.id}`,
+                        'DELETE',
+                        null,
+                        t('agentWorkbench.scheduleDeletedNotice'),
+                      );
                     }}
                   >
                     {t('agentWorkbench.deleteSchedule')}
-                  </button>
+                  </HoldButton>
                 </div>
               ))}
               {!schedules.value?.items.length && (

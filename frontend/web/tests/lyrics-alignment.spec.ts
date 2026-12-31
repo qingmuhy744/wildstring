@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { chooseOption, audio, captureThemes, login, test } from './helpers';
+import { answerConfirmation, chooseOption, audio, captureThemes, login, test } from './helpers';
 
 test('临时歌词校准可重新调度、试听、明确应用和恢复', async ({ page }, info) => {
   await login(page);
@@ -97,8 +97,8 @@ test('临时歌词校准可重新调度、试听、明确应用和恢复', async
     const applied = await read();
     expect(applied.effective.lines[1].words).toHaveLength(2);
     await dialog.getByRole('button', { name: '历史版本' }).click();
-    page.once('dialog', (prompt) => prompt.accept());
     await dialog.getByRole('button', { name: '恢复到修改前' }).click();
+    await answerConfirmation(page, '确认');
     await expect(field).toHaveValue(before.text);
     expect((await read()).effective).toEqual(before.effective);
   } finally {
@@ -147,8 +147,8 @@ test('没有歌词节点时可预览整体平移，保留原版或确认后从�
   await panel.getByRole('button', { name: '应用整体平移' }).click();
   await expect(dialog.getByLabel('歌词内容', { exact: true })).toHaveValue(/\[00:00.200\]/);
   await dialog.getByRole('button', { name: '历史版本' }).click();
-  page.once('dialog', (prompt) => prompt.accept());
   await dialog.getByRole('button', { name: '恢复到修改前' }).click();
+  await answerConfirmation(page, '确认');
   await expect(dialog.getByLabel('歌词内容', { exact: true })).toHaveValue(before.text);
   expect((await read()).effective).toEqual(before.effective);
 });

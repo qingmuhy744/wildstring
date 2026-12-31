@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ControlRow, Select } from './ui/controls';
 import { PodcastCover } from './podcast-cover';
 import { useEffect, useRef, useState } from 'react';
@@ -596,6 +597,7 @@ export function PodcastSearchPage({
           >
             {!urlMode && (
               <button type="button" className="podcast-search-back" onClick={returnToResults}>
+                <Icon name="back" />
                 {t('podcastSearch.backToResults')}
               </button>
             )}

@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { Button, ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -608,8 +609,11 @@ export function MusicUploader({
       <SharingDialog
         title={t('sharing.addTrack')}
         footer={actions}
-        onClose={() => {
-          if ((uploading || pending || failed) && !window.confirm(t('musicUploader.discard')))
+        onClose={async () => {
+          if (
+            (uploading || pending || failed) &&
+            !(await confirmAction(t('musicUploader.discard')))
+          )
             return;
           dialog.close();
         }}

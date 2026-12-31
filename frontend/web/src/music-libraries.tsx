@@ -1,3 +1,4 @@
+import { confirmAction } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
 import { InitialMember } from './sharing-access';
 import { hasRole, useSpaces, type Role } from './sharing';
@@ -266,7 +267,8 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   }
 
   async function deleteLibrary(item: MusicLibrary) {
-    if (!window.confirm(t('musicLibraries.confirmDeleteLibrary', { name: item.name }))) return;
+    if (!(await confirmAction(t('musicLibraries.confirmDeleteLibrary', { name: item.name }))))
+      return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -422,64 +424,74 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               ? t('musicLibraries.editLibraryTitle', { name: editing.name })
               : t('musicLibraries.newLibrary')}
           </h3>
-          <label htmlFor={`${id}-name`}>{t('musicLibraries.libraryName')}</label>
-          <input
-            id={`${id}-name`}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-            maxLength={100}
-            disabled={formLocked}
-          />
-          {!editing && (
-            <InitialMember
-              value={initialMember}
-              onChange={setInitialMember}
+          <fieldset className="library-form-group">
+            <legend>{t('musicLibraries.basicInfo')}</legend>
+            <label htmlFor={`${id}-name`}>{t('musicLibraries.libraryName')}</label>
+            <input
+              id={`${id}-name`}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={100}
               disabled={formLocked}
             />
-          )}
+            {!editing && (
+              <InitialMember
+                value={initialMember}
+                onChange={setInitialMember}
+                disabled={formLocked}
+              />
+            )}
+          </fieldset>
           {!editing && (
-            <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
-          )}
-          {!editing && backend === 'gdrive' && (
-            <DriveFields draft={drive} onChange={setDrive} disabled={formLocked} />
+            <fieldset className="library-form-group">
+              <legend>{t('musicLibraries.location')}</legend>
+              <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
+              {backend === 'gdrive' && (
+                <DriveFields draft={drive} onChange={setDrive} disabled={formLocked} />
+              )}
+            </fieldset>
           )}
           {backend === 'local' && (
             <>
-              <div className="library-folder-heading">
-                <label htmlFor={`${id}-folders`}>{t('musicLibraries.sourceFoldersLabel')}</label>
-                <button type="button" disabled={formLocked} onClick={() => setPicker('source')}>
-                  {t('musicLibraries.browseSourceFolders')}
-                </button>
-              </div>
-              <textarea
-                id={`${id}-folders`}
-                value={folders}
-                onChange={(event) => setFolders(event.target.value)}
-                required
-                rows={4}
-                disabled={formLocked}
-              />
-              <fieldset className="watch-folders" disabled={formLocked}>
-                <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
-                {parsedSources.map((root, index) => (
-                  <label className="music-library-grant-option" key={`${root}:${index}`}>
-                    <input
-                      type="checkbox"
-                      checked={!paused.includes(root)}
-                      onChange={(e) =>
-                        setPaused(
-                          e.target.checked ? paused.filter((p) => p !== root) : [...paused, root],
-                        )
-                      }
-                    />
-                    <span className="storage-path">{root}</span>
-                  </label>
-                ))}
-                <p className="muted">{t('musicLibraries.watchFoldersHint')}</p>
+              <fieldset className="library-form-group">
+                <legend>{t('musicLibraries.sourcesGroup')}</legend>
+                <div className="library-folder-heading">
+                  <label htmlFor={`${id}-folders`}>{t('musicLibraries.sourceFoldersLabel')}</label>
+                  <button type="button" disabled={formLocked} onClick={() => setPicker('source')}>
+                    {t('musicLibraries.browseSourceFolders')}
+                  </button>
+                </div>
+                <textarea
+                  id={`${id}-folders`}
+                  value={folders}
+                  onChange={(event) => setFolders(event.target.value)}
+                  required
+                  rows={4}
+                  disabled={formLocked}
+                />
+                <fieldset className="watch-folders" disabled={formLocked}>
+                  <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
+                  {parsedSources.map((root, index) => (
+                    <label className="music-library-grant-option" key={`${root}:${index}`}>
+                      <input
+                        type="checkbox"
+                        checked={!paused.includes(root)}
+                        onChange={(e) =>
+                          setPaused(
+                            e.target.checked ? paused.filter((p) => p !== root) : [...paused, root],
+                          )
+                        }
+                      />
+                      <span className="storage-path">{root}</span>
+                    </label>
+                  ))}
+                  <p className="muted">{t('musicLibraries.watchFoldersHint')}</p>
+                </fieldset>
               </fieldset>
               {!editing && (
-                <>
+                <fieldset className="library-form-group">
+                  <legend>{t('musicLibraries.managedGroup')}</legend>
                   <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
                   <Select
                     aria-label={t('bookshelf.storage')}
@@ -506,7 +518,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                     {t('musicLibraries.browseManagedDir')}
                   </button>
                   <p className="muted">{t('musicLibraries.managedDirHint')}</p>
-                </>
+                </fieldset>
               )}
             </>
           )}
@@ -575,8 +587,9 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                     <button
                       type="button"
                       disabled={formLocked}
-                      onClick={() => {
-                        if (window.confirm(t('common.discardUnsavedChanges'))) show('edit', latest);
+                      onClick={async () => {
+                        if (await confirmAction(t('common.discardUnsavedChanges')))
+                          show('edit', latest);
                       }}
                     >
                       {t('editRecovery.discardConfig')}

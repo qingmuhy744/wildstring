@@ -1,4 +1,5 @@
 import {
+  answerConfirmation,
   chooseOption,
   openBookLibrary,
   grantRole,
@@ -174,11 +175,11 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     await expect(page.getByRole('status').filter({ hasText: '已选 0 本' })).toBeVisible();
     await expect(cards).toHaveCount(3);
     await page.getByRole('button', { name: '全选当前' }).click();
-    page.once('dialog', async (dialog) => {
-      expect(dialog.message()).toContain('单载体书目会跳过');
-      await dialog.accept();
-    });
     await page.getByRole('button', { name: '移除电子书', exact: true }).click();
+    {
+      const message = await answerConfirmation(page, '确认');
+      expect(message).toContain('单载体书目会跳过');
+    }
     await expect(
       page.getByRole('status').filter({ hasText: '成功 1 本 · 跳过 2 本 · 失败 0 本' }),
     ).toBeVisible();
@@ -194,11 +195,11 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     await page.getByRole('button', { name: '返回书架', exact: true }).click();
     await page.getByRole('button', { name: '批量管理' }).click();
     await cards.and(grid.locator(`[data-book-id="${dual.id}"]`)).click();
-    page.once('dialog', async (dialog) => {
-      expect(dialog.message()).toContain('1 本书');
-      await dialog.accept();
-    });
     await page.getByRole('button', { name: '删除', exact: true }).click();
+    {
+      const message = await answerConfirmation(page, '确认');
+      expect(message).toContain('1 本书');
+    }
     await expect(page.locator('.book-player-bar')).toHaveCount(0);
     await expect(cards).toHaveCount(2);
 

@@ -1,6 +1,12 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  check: <path d="m4 12 5 5L20 6" />,
+  warning: <path d="M12 3 2 21h20L12 3Zm0 6v5m0 3v.1" />,
+  minus: <path d="M5 12h14" />,
+  back: <path d="M20 12H4l6-6m-6 6 6 6" />,
+  forward: <path d="M4 12h16l-6-6m6 6-6 6" />,
+  grip: <path d="M4 6h16M4 12h16M4 18h16" />,
   home: <path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" />,
   search: (
     <>

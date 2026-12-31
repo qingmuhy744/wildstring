@@ -350,7 +350,7 @@ export function AudioChapterDrawer({
           aria-label={t('bookshelf.chapters')}
           className={'icon-button' + (open ? ' active' : '')}
         >
-          ☷ <small>{chapters.length}</small>
+          <Icon name="queue" /> <small>{chapters.length}</small>
         </button>
         <aside
           id={id}
