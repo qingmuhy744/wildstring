@@ -211,7 +211,7 @@ internal fun CastNodesDialog(
                                             style = MaterialTheme.typography.titleSmall,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        TextButton(onClick = { revealed = null }) {
+                                        SettingsButton(onClick = { revealed = null }) {
                                             Text(stringResource(R.string.cast_acknowledge_token))
                                         }
                                     }
@@ -287,7 +287,7 @@ internal fun CastNodesDialog(
                                         color = colors.onErrorContainer,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    TextButton(onClick = { loadNodes() }) {
+                                    SettingsButton(onClick = { loadNodes() }) {
                                         Text(stringResource(R.string.retry), color = colors.onErrorContainer)
                                     }
                                 }
@@ -409,26 +409,23 @@ private fun CastNodeRow(
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(end = 8.dp),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (confirming) {
-                        TextButton(
-                            modifier = Modifier.heightIn(min = 48.dp),
+                        SettingsButton(
                             onClick = onConfirmRevoke,
                             enabled = !revoking,
                             destructive = true,
                         ) {
                             Text(stringResource(R.string.cast_confirm_revoke))
                         }
-                        TextButton(
-                            modifier = Modifier.heightIn(min = 48.dp),
+                        SettingsButton(
                             onClick = onCancelRevoke,
                             enabled = !revoking,
                         ) {
                             Text(stringResource(R.string.cancel))
                         }
                     } else {
-                        TextButton(
-                            modifier = Modifier.heightIn(min = 48.dp),
+                        SettingsButton(
                             onClick = onRequestRevoke,
                             destructive = true,
                         ) {

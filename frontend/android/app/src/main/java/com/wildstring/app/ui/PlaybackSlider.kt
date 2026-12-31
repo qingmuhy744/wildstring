@@ -1,14 +1,23 @@
 package com.wildstring.app.ui
 
 import android.view.KeyEvent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,9 +29,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -32,6 +45,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.data.formatTime
+import com.wildstring.app.ui.designsystem.WildStringMotion
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 
 /**
@@ -74,6 +89,12 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
         previewValue(latestValue, target)
         finish()
     }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val targetHeight = if (pressed) 11f else 5f
+    val thickness = if (LocalWaveformMotion.current && playbackMotionAllowed()) {
+        animateFloatAsState(targetHeight, WildStringMotion.seekPress, label = "seek-height").value
+    } else targetHeight
     var focused by remember { mutableStateOf(false) }
     val gestureModifier = if (!enabled) Modifier
     else Modifier
@@ -94,6 +115,20 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
         }
         .onFocusChanged { focused = it.isFocused }
         .focusable()
+        // Observe the whole press, including the transfer from tap to horizontal drag.
+        .pointerInput(interaction) {
+            awaitEachGesture {
+                val press = PressInteraction.Press(awaitFirstDown(false, PointerEventPass.Initial).position)
+                interaction.tryEmit(press)
+                try {
+                    while (awaitPointerEvent(PointerEventPass.Final).changes.any { it.pressed }) {
+                        // Keep the chip visible until every pointer is up.
+                    }
+                } finally {
+                    interaction.tryEmit(PressInteraction.Release(press))
+                }
+            }
+        }
         .pointerInput(valueRange, segmentAt, feedback) {
             detectTapGestures { offset -> commitValue(valueAt(offset.x, size.width.toFloat())) }
         }
@@ -134,7 +169,7 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
         }
     }.then(gestureModifier)) {
         Canvas(Modifier.matchParentSize()) {
-            val trackHeight = 5.dp.toPx()
+            val trackHeight = thickness.dp.toPx()
             val thumbRadius = 7.dp.toPx()
             val midY = size.height / 2f
             val left = thumbRadius
@@ -153,6 +188,23 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
             }
             drawCircle(thumbFill, thumbRadius, Offset(pin, midY))
             drawCircle(thumbStroke, thumbRadius, Offset(pin, midY), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        }
+        if (pressed && enabled) {
+            Surface(
+                modifier = Modifier.layout { measurable, constraints ->
+                    val chip = measurable.measure(constraints)
+                    val pin = 7.dp.toPx() + (constraints.maxWidth - 14.dp.toPx()) * fraction
+                    val x = (pin - chip.width / 2).toInt().coerceIn(0, constraints.maxWidth - chip.width)
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        chip.place(x, constraints.maxHeight / 2 - 16.dp.roundToPx() - chip.height)
+                    }
+                }.testTag("seek-preview-time").clearAndSetSemantics {},
+                shape = WildStringShapes.pill, color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            ) {
+                Text(formatTime(currentValue.toLong()), Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            }
         }
     }
 }

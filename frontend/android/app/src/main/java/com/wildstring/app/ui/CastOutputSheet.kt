@@ -264,15 +264,15 @@ private fun CastDeviceList(
                     )
                     val retry = castState.retryStart
                     if (retry != null && castState.directPlaybackNotice != null) {
-                        TextButton(onClick = { vm.cast.retryStart(retry) }, enabled = !castState.busy) {
+                        SettingsButton(onClick = { vm.cast.retryStart(retry) }, enabled = !castState.busy) {
                             Text(stringResource(R.string.retry), color = colors.onErrorContainer)
                         }
                     } else if (castState.isCasting) {
-                        TextButton(onClick = { vm.selectCastLocal() }) {
+                        SettingsButton(onClick = { vm.selectCastLocal() }) {
                             Text(stringResource(R.string.cast_back_to_local), color = colors.onErrorContainer)
                         }
                     } else {
-                        TextButton(onClick = onRefreshAll) {
+                        SettingsButton(onClick = onRefreshAll) {
                             Text(stringResource(R.string.retry), color = colors.onErrorContainer)
                         }
                     }
@@ -412,7 +412,7 @@ private fun BridgeNodeGroup(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(
+            SettingsButton(
                 onClick = onRefreshNode,
                 enabled = !busy,
             ) {

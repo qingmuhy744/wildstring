@@ -137,85 +137,98 @@ internal fun TrackInfoSheet(
                 enabled = track.isAvailable && download.enabled) { vm.download(listOf(track)) }
         }
     }) {
-        Row(Modifier.fillMaxWidth().testTag("music-sheet-header"), verticalAlignment = Alignment.CenterVertically) {
-            Cover(vm, track, track.title, Modifier.size(64.dp)
-                .testTag("music-sheet-cover").clearAndSetSemantics {})
-            Text(track.title, Modifier.weight(1f).padding(start = 14.dp).testTag("music-sheet-title").semantics { heading() },
-                fontFamily = FontFamily.Default, style = MaterialTheme.typography.titleLarge)
-            CopyMusicButton(track.title, R.string.info_copy_song)
+        TrackInfoGroup {
+            Row(Modifier.fillMaxWidth().testTag("music-sheet-header"), verticalAlignment = Alignment.CenterVertically) {
+                Cover(vm, track, track.title, Modifier.size(64.dp)
+                    .testTag("music-sheet-cover").clearAndSetSemantics {})
+                Text(track.title, Modifier.weight(1f).padding(start = 14.dp).testTag("music-sheet-title").semantics { heading() },
+                    fontFamily = FontFamily.Default, style = MaterialTheme.typography.titleLarge)
+                CopyMusicButton(track.title, R.string.info_copy_song)
+            }
         }
-        HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
-        MetadataField(if (separateCredit) R.string.track_info_credit else R.string.artists, tag = "credit") { field ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!separateCredit && track.artists.size > 1) {
-                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        track.artists.forEach { name -> MetadataLink(field, name) { follow { onArtist(name, "artist") } } }
+        TrackInfoGroup {
+            MetadataField(if (separateCredit) R.string.track_info_credit else R.string.artists, tag = "credit") { field ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (!separateCredit && track.artists.size > 1) {
+                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            track.artists.forEach { name -> MetadataLink(field, name) { follow { onArtist(name, "artist") } } }
+                        }
+                    } else {
+                        MetadataLink(field, artist, Modifier.weight(1f).testTag("header-artist"),
+                            header = true, enabled = track.artists.singleOrNull() == artist) { follow { onArtist(artist, "artist") } }
                     }
-                } else {
-                    MetadataLink(field, artist, Modifier.weight(1f).testTag("header-artist"),
-                        header = true, enabled = track.artists.singleOrNull() == artist) { follow { onArtist(artist, "artist") } }
+                    CopyMusicButton(artist, R.string.info_copy_artist)
                 }
-                CopyMusicButton(artist, R.string.info_copy_artist)
             }
-        }
-        track.album?.takeIf(String::isNotBlank)?.let { album ->
-            MetadataField(R.string.albums) { field ->
-                MetadataLink(field, album, Modifier.testTag("header-album"),
-                    header = true, enabled = !track.albumId.isNullOrBlank(), onClick = onAlbum)
+            track.album?.takeIf(String::isNotBlank)?.let { album ->
+                MetadataField(R.string.albums) { field ->
+                    MetadataLink(field, album, Modifier.testTag("header-album"),
+                        header = true, enabled = !track.albumId.isNullOrBlank(), onClick = onAlbum)
+                }
             }
-        }
-        credits.forEach { (label, role, names) ->
-            MetadataField(label) { field ->
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    names.forEach { name -> MetadataLink(field, name) { follow { onArtist(name, role) } } }
+            credits.forEach { (label, role, names) ->
+                MetadataField(label) { field ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        names.forEach { name -> MetadataLink(field, name) { follow { onArtist(name, role) } } }
+                    }
                 }
             }
         }
-        release.forEach { (label, value) ->
-            MetadataField(label) {
-                Text(value, Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        TrackInfoGroup {
+            release.forEach { (label, value) ->
+                MetadataField(label) {
+                    Text(value, Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                }
             }
-        }
-        if (!track.label.isNullOrBlank()) {
-            MetadataField(R.string.track_info_label) { field ->
-                MetadataLink(field, track.label,
-                    enabled = supportsRichMetadataFilters && track.label.codePointCount(0, track.label.length) <= 256,
-                ) { follow { onLabel(track.label) } }
+            if (!track.label.isNullOrBlank()) {
+                MetadataField(R.string.track_info_label) { field ->
+                    MetadataLink(field, track.label,
+                        enabled = supportsRichMetadataFilters && track.label.codePointCount(0, track.label.length) <= 256,
+                    ) { follow { onLabel(track.label) } }
+                }
             }
-        }
-        listOf(
-            Triple(R.string.track_info_genres, track.genres, onGenre),
-            Triple(R.string.track_info_tags, track.tags, onTag),
-        ).forEach { (label, values, navigate) ->
-            if (values.isNotEmpty()) MetadataField(label) { field ->
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    values.forEach { value ->
-                        if (supportsRichMetadataFilters && value.codePointCount(0, value.length) <= 128) {
-                            Box(Modifier.metadataTarget(field, value, tactile { follow { navigate(value) } }),
-                                contentAlignment = Alignment.Center) {
-                                Text(value, Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, WildStringShapes.pill)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+            listOf(
+                Triple(R.string.track_info_genres, track.genres, onGenre),
+                Triple(R.string.track_info_tags, track.tags, onTag),
+            ).forEach { (label, values, navigate) ->
+                if (values.isNotEmpty()) MetadataField(label) { field ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        values.forEach { value ->
+                            if (supportsRichMetadataFilters && value.codePointCount(0, value.length) <= 128) {
+                                Box(Modifier.metadataTarget(field, value, tactile { follow { navigate(value) } }),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(value, Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, WildStringShapes.pill)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else {
+                                Text(value, Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium)
                             }
-                        } else {
-                            Text(value, Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
             }
+            if (track.description.isNotBlank()) {
+                Text(track.description, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (!hasDetails) {
+                Text(stringResource(R.string.track_info_empty), Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (track.format.isNotBlank()) {
+                MetadataField(R.string.info_format) { Text(track.format.uppercase(), Modifier.padding(vertical = 6.dp)) }
+            }
         }
-        if (track.description.isNotBlank()) {
-            Text(track.description, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        }
-        if (!hasDetails) {
-            Text(stringResource(R.string.track_info_empty), Modifier.padding(vertical = 12.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        }
-        if (track.format.isNotBlank()) {
-            MetadataField(R.string.info_format) { Text(track.format.uppercase(), Modifier.padding(vertical = 6.dp)) }
-        }
+    }
+}
+
+@Composable
+private fun TrackInfoGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(vertical = 5.dp), shape = WildStringShapes.card,
+        color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(12.dp), content = content)
     }
 }
 

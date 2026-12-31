@@ -91,7 +91,8 @@ internal fun PodcastSpeechLayout(
                 submitted = true
             }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("speech-search")) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("speech-search"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (person != null) name.orEmpty() else stringResource(R.string.pod_speech_heading),
                     Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -128,7 +129,7 @@ internal fun PodcastSpeechLayout(
                             focus.clearFocus()
                             vm.playPodcastSpeech(hit)
                             if (!wide) close()
-                        }, enabled = canSeek, modifier = Modifier.heightIn(min = 48.dp).testTag("speech-play-${hit.episodeId}-${hit.startMs}"),
+                        }, enabled = canSeek, modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 48.dp).testTag("speech-play-${hit.episodeId}-${hit.startMs}"),
                             contentPadding = PaddingValues(horizontal = 12.dp)) {
                             Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
                             Text(formatTime(hit.startMs), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))

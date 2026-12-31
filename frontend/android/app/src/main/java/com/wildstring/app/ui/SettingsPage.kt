@@ -92,7 +92,7 @@ internal fun <T> SettingsTransition(
             ) { sidebar() }
         }) {
             SettingsTransition(section, motion, isDetail = { it != null },
-                containerColor = if (sidebar != null) MaterialTheme.colorScheme.surface else surface,
+                containerColor = surface,
                 modifier = Modifier.fillMaxSize().clipToBounds()) { displayed ->
                 pages.SaveableStateProvider(displayed?.name ?: "home") {
                     Box(

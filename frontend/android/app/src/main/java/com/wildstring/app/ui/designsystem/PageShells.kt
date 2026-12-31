@@ -115,16 +115,19 @@ internal fun <T> SegmentedControl(
         modifier.selectableGroup().clip(WildStringShapes.compact)
             .background(colors.surfaceContainerLow)
             .border(WildStringSizes.hairline, colors.outlineVariant, WildStringShapes.compact)
-            .padding(WildStringShapes.segmentInset)
+            .padding(horizontal = WildStringShapes.segmentInset)
             .horizontalScroll(rememberScrollState()),
     ) {
         options.forEach { (key, text) ->
             val active = key == selected
             Box(
-                Modifier.clip(WildStringShapes.segment)
-                    .then(if (active) Modifier.background(colors.surfaceBright) else Modifier)
-                    .testTag(tag(key)).selectable(active, role = Role.Tab) { onSelect(key) }
-                    .sizeIn(minWidth = WildStringSizes.touchTarget, minHeight = WildStringSizes.touchTarget)
+                Modifier.testTag(tag(key)).selectable(active, role = Role.Tab) { onSelect(key) }
+                    .heightIn(min = WildStringSizes.touchTarget)
+                    .padding(vertical = 4.dp)
+                    .background(if (active) {
+                        if (LocalDarkAppearance.current) colors.onSurface.copy(alpha = .14f) else colors.surface
+                    } else Color.Transparent, WildStringShapes.segment)
+                    .sizeIn(minWidth = WildStringSizes.touchTarget, minHeight = 40.dp)
                     .padding(horizontal = WildStringSpacing.group),
                 contentAlignment = Alignment.Center,
             ) {

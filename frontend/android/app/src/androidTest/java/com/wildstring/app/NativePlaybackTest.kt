@@ -454,6 +454,7 @@ class NativePlaybackTest {
         compose.waitUntil(10_000) { nav.isDisplayed() && mini.isDisplayed() }
         nav.assertHeightIsEqualTo(48.dp)
         mini.assertHeightIsEqualTo(52.dp)
+        assertEquals(4f, (nav.getBoundsInRoot().top - mini.getBoundsInRoot().bottom).value, .5f)
         val actions = listOf("mini-player-open", "mini-player-toggle", "mini-player-cast", "mini-player-queue")
         val bounds = actions.map { compose.onNodeWithTag(it).assertIsDisplayed().getBoundsInRoot() }
         assertTrue(bounds.zipWithNext().all { (left, right) -> left.right <= right.left })

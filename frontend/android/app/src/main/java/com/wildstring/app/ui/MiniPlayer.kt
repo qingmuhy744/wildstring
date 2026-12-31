@@ -109,7 +109,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
         vm.next()
     }
     MiniPlayerBar(
-        modifier = Modifier.fillMaxWidth().testTag("mini-player")
+        modifier = Modifier.fillMaxWidth()
             .trackSwipeGestures(
                 enabled = true,
                 onPrevious = previousTrack,
@@ -269,7 +269,8 @@ private fun MiniPlayerBar(
         Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
     } else Modifier
     Surface(
-        modifier = if (pad) modifier else modifier.then(bottomInset).padding(horizontal = 10.dp),
+        modifier = (if (pad) modifier else modifier.then(bottomInset).padding(horizontal = 10.dp).padding(bottom = 4.dp))
+            .testTag(if (book) "book-mini-player" else "mini-player"),
         color = if (pad) colors.surfaceContainer else colors.surface,
         border = if (pad) null else BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
         shape = if (pad) androidx.compose.ui.graphics.RectangleShape else WildStringShapes.pill,
@@ -445,7 +446,6 @@ internal fun BookMiniPlayer(
     MiniPlayerBar(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("book-mini-player")
             .trackSwipeGestures(
                 enabled = bookState.chapters.size > 1,
                 onPrevious = selectPrevious,

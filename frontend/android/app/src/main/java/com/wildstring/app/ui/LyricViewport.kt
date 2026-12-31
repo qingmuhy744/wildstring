@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -61,7 +63,7 @@ import kotlin.math.roundToInt
 import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private val LyricLine.sourceText: String
-    get() = text.ifBlank { words.orEmpty().joinToString("") { it.text }.ifBlank { "♪" } }
+    get() = text.ifBlank { words.orEmpty().joinToString("") { it.text } }
 
 /** Sorted start times with the last eligible source line at each boundary, including ties. */
 internal class LyricTimeline(lyrics: Lyrics) {
@@ -182,7 +184,7 @@ internal class LyricTimeline(lyrics: Lyrics) {
     val hasLanguageChips = hasTranslation || hasRomanization
     val browsing = !follow && lyrics.kind == "synced"
     val resumeFollow = @Composable {
-        IconButton({ follow = true }, Modifier.size(48.dp).testTag("lyric-resume-follow")) {
+        IconButton({ follow = true }, Modifier.size(48.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = .82f), WildStringShapes.pill).testTag("lyric-resume-follow")) {
             Icon(Icons.Default.MyLocation, stringResource(R.string.lyric_vp_resume_follow), tint = MaterialTheme.colorScheme.tertiary)
         }
     }
@@ -223,7 +225,9 @@ internal class LyricTimeline(lyrics: Lyrics) {
             val minimum = with(density) { 48.dp.roundToPx() }
             val tops = IntArray(lines.size + 1)
             lines.forEachIndexed { index, line ->
-                var height = padding + measurer.measure(line.sourceText, mainStyle, constraints = width).size.height
+                val source = line.sourceText
+                var height = padding + if (source.isBlank()) with(density) { mainStyle.lineHeight.roundToPx() }
+                    else measurer.measure(source, mainStyle, constraints = width).size.height
                 if (showTranslation && !line.translation.isNullOrBlank())
                     height += gap + measurer.measure(line.translation, secondaryStyle, constraints = width).size.height
                 if (showRomanization && !line.romanization.isNullOrBlank())
@@ -370,20 +374,34 @@ internal class LyricTimeline(lyrics: Lyrics) {
                 val line = lines[index]
                 // Only the line at the playback position is emphasized. Manual browsing moves the viewport.
                 val highlighted = active == index
+                val targetScale = if (highlighted) 1.06f else 1f
+                val emphasis = if (motionAllowed) animateFloatAsState(
+                    targetScale, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lyric-emphasis",
+                ) else null
+                val intensity = when {
+                    active < 0 || highlighted || lyrics.kind == "plain" -> 1f
+                    kotlin.math.abs(active - index) == 1 -> .72f
+                    else -> .5f
+                }
                 val target = line.timeMs?.takeIf { browsing && candidate == index }
                 val preview = if (target != null) Modifier.background(
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f), WildStringShapes.row,
                 ) else Modifier
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("lyric-row-$index")
                     .semantics { selected = highlighted }.then(preview), contentAlignment = Alignment.Center) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = sideInset, vertical = verticalInset),
+                    Column(Modifier.fillMaxWidth().padding(horizontal = sideInset, vertical = verticalInset)
+                        .graphicsLayer {
+                            scaleX = emphasis?.value ?: targetScale
+                            scaleY = scaleX
+                            alpha = intensity
+                        },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(lineGap)) {
                         val textModifier = Modifier.fillMaxWidth().then(if (line.timeMs != null) Modifier.combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClickLabel = toggleVisualsLabel, onLongClickLabel = viewArtworkLabel,
                             onLongClick = onArtwork, hapticFeedbackEnabled = false, onClick = onBlank) else Modifier)
-                        val originalColor = if (lyrics.kind == "plain" || highlighted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        val originalColor = MaterialTheme.colorScheme.onSurface
                         val secondaryColor = if (highlighted) MaterialTheme.colorScheme.onSurface.copy(alpha = .8f) else MaterialTheme.colorScheme.onSurfaceVariant
                         LyricLineText(
                             line = line,
@@ -435,15 +453,21 @@ private fun LyricLineText(
     modifier: Modifier,
 ) {
     val words = line.words
+    val source = line.sourceText
+    if (source.isBlank()) {
+        Box(modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.MusicNote, stringResource(R.string.lib_mgmt_interlude), tint = color)
+        }
+        return
+    }
     if (words.isNullOrEmpty() || !highlighted) {
-        Text(line.sourceText, modifier, style = style, color = color)
+        Text(source, modifier, style = style, color = color)
         return
     }
     val renderPosition = if (playing && smoothBase.longValue == position) smoothPosition.longValue else position
     val baseColor = MaterialTheme.colorScheme.onSurface
     val accentColor = MaterialTheme.colorScheme.tertiary
     // Word timestamps may omit spaces or punctuation. Tint the source without changing its layout.
-    val source = line.sourceText
     val text = buildAnnotatedString {
         append(source)
         var cursor = 0

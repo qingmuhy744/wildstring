@@ -43,7 +43,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -368,7 +370,7 @@ private fun PodcastUnifiedQueueBanner(
         }
         Surface(
             shape = WildStringShapes.card,
-            color = if (phone) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
+            color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(WildStringShapes.card)
@@ -443,7 +445,7 @@ private fun PodcastUnifiedQueueBanner(
                             ) {
                                 Text(
                                     pendingCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -577,7 +579,9 @@ private fun PodcastUnifiedQueueSheet(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-play-all-pending"),
             ) {
-                Text("▶ " + stringResource(R.string.podcast_play_all), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(WildStringSpacing.inline))
+                Text(stringResource(R.string.podcast_play_all), style = MaterialTheme.typography.labelLarge)
             }
         }
         val headerRow: @Composable (Boolean) -> Unit = { widePad ->
@@ -1406,69 +1410,66 @@ private fun PodcastDetailView(
         }
     }
 
+    val showActions: @Composable () -> Unit = {
+        Box {
+            IconButton(
+                onClick = { headerActionsExpanded = true },
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("podcast-more-actions"),
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.pod_scr_more_options))
+            }
+            DropdownMenu(
+                expanded = headerActionsExpanded,
+                onDismissRequest = { headerActionsExpanded = false },
+                modifier = Modifier.testTag("podcast-show-actions-menu"),
+            ) {
+                if (podcast.canEdit) DropdownMenuItem(
+                    text = { Text(stringResource(R.string.podcast_edit_info)) },
+                    leadingIcon = { Icon(Icons.Default.Edit, null) },
+                    onClick = { headerActionsExpanded = false; editingInfo = true },
+                )
+                podcast.managedLibrary?.let { library ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.podcast_sync_source)) },
+                        leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                        onClick = { headerActionsExpanded = false; onSync(library.id) },
+                        enabled = !loading,
+                    )
+                }
+                DropdownMenuItem(text = { Text(stringResource(R.string.pod_scr_share_show)) }, onClick = {
+                    headerActionsExpanded = false
+                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, podcast.title + " · " + podcast.feedUrl)
+                    context.startActivity(android.content.Intent.createChooser(intent, shareTitle))
+                }, leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) })
+                if (canEditPublisher) DropdownMenuItem(
+                    text = { Text(stringResource(R.string.pod_pub_set)) },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    onClick = { headerActionsExpanded = false; editingPublisher = true },
+                )
+                if (podcast.followed) DropdownMenuItem(text = { Text(stringResource(R.string.pod_scr_unfollow_show), color = MaterialTheme.colorScheme.error) }, onClick = {
+                    headerActionsExpanded = false
+                    onFollow()
+                }, leadingIcon = { Icon(Icons.Default.PersonOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
+            }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+        if (showBack) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showBack) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.pod_scr_back))
-                }
-                Text(
-                    text = podcast.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.pod_scr_back))
             }
-            Box {
-                IconButton(
-                    onClick = { headerActionsExpanded = true },
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("podcast-more-actions"),
-                ) {
-                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.pod_scr_more_options))
-                }
-                DropdownMenu(
-                    expanded = headerActionsExpanded,
-                    onDismissRequest = { headerActionsExpanded = false },
-                    modifier = Modifier.testTag("podcast-show-actions-menu"),
-                ) {
-                    if (podcast.canEdit) DropdownMenuItem(
-                        text = { Text(stringResource(R.string.podcast_edit_info)) },
-                        leadingIcon = { Icon(Icons.Default.Edit, null) },
-                        onClick = { headerActionsExpanded = false; editingInfo = true },
-                    )
-                    podcast.managedLibrary?.let { library ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.podcast_sync_source)) },
-                            leadingIcon = { Icon(Icons.Default.Refresh, null) },
-                            onClick = { headerActionsExpanded = false; onSync(library.id) },
-                            enabled = !loading,
-                        )
-                    }
-                    DropdownMenuItem(text = { Text(stringResource(R.string.pod_scr_share_show)) }, onClick = {
-                        headerActionsExpanded = false
-                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, podcast.title + " · " + podcast.feedUrl)
-                        context.startActivity(android.content.Intent.createChooser(intent, shareTitle))
-                    }, leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) })
-                    if (canEditPublisher) DropdownMenuItem(
-                        text = { Text(stringResource(R.string.pod_pub_set)) },
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                        onClick = { headerActionsExpanded = false; editingPublisher = true },
-                    )
-                    if (podcast.followed) DropdownMenuItem(text = { Text(stringResource(R.string.pod_scr_unfollow_show), color = MaterialTheme.colorScheme.error) }, onClick = {
-                        headerActionsExpanded = false
-                        onFollow()
-                    }, leadingIcon = { Icon(Icons.Default.PersonOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
-                }
-            }
+            Text(
+                text = podcast.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            showActions()
         }
 
         PodcastRefreshBox(loading, onRefresh, "podcast-detail-refresh", stringResource(R.string.pod_scr_refresh_episodes)) {
@@ -1477,12 +1478,7 @@ private fun PodcastDetailView(
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
                 item {
-                    DetailHeroShell(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        artworkId = podcast.id,
-                    ) { onArtwork ->
+                    PodcastHero(podcast.id) { onArtwork ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
@@ -1490,6 +1486,7 @@ private fun PodcastDetailView(
                             Box(
                                 modifier = Modifier
                                     .size(92.dp)
+                                    .testTag("podcast-show-cover")
                                     .clip(WildStringShapes.cover)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                 contentAlignment = Alignment.Center,
@@ -1532,6 +1529,7 @@ private fun PodcastDetailView(
                                     )
                                 }
                             }
+                            if (!showBack) showActions()
                         }
 
                         Spacer(Modifier.height(WildStringSpacing.group))
@@ -1656,7 +1654,7 @@ private fun PodcastDetailView(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        TextButton(
+                        FilledTonalButton(
                             onClick = { sortDescending = !sortDescending },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         ) {
@@ -1736,6 +1734,21 @@ private fun PodcastDetailView(
         confirmButton = { TextButton({ showDescription = false }) { Text(stringResource(R.string.pod_scr_close_btn)) } })
 }
 
+// Fade the artwork tint into the bounded detail pane on all four edges.
+@Composable
+private fun PodcastHero(id: String, content: @Composable ColumnScope.((android.graphics.Bitmap?) -> Unit) -> Unit) {
+    val canvas = MaterialTheme.colorScheme.background
+    val clear = canvas.copy(alpha = 0f)
+    DetailHeroShell(artworkId = id) { artwork ->
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.horizontalGradient(0f to canvas, .12f to clear, .88f to clear, 1f to canvas))
+                .background(Brush.verticalGradient(0f to canvas, .18f to clear, .65f to clear, 1f to canvas))
+                .padding(horizontal = WildStringSpacing.section, vertical = WildStringSpacing.group),
+        ) { content(artwork) }
+    }
+}
+
 internal data class EpisodeQueueButton(
     val labels: List<String>,
     val style: androidx.compose.ui.text.TextStyle,
@@ -1747,10 +1760,16 @@ private fun rememberEpisodeQueueButton(): EpisodeQueueButton {
     val queueLabels = listOf(stringResource(R.string.podcast_queue_add), stringResource(R.string.podcast_queue_added), stringResource(R.string.podcast_playing), stringResource(R.string.playback_paused))
     val queueStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
     val textMeasurer = rememberTextMeasurer(cacheSize = queueLabels.size)
-    val queueTextWidth = remember(textMeasurer, queueLabels, queueStyle) {
-        queueLabels.maxOf { textMeasurer.measure(it, queueStyle, maxLines = 1, softWrap = false).size.width }
+    val density = LocalDensity.current
+    val queueWidth = remember(textMeasurer, queueLabels, queueStyle, density) {
+        with(density) {
+            val widest = queueLabels.indices.maxOf { index ->
+                val label = textMeasurer.measure(queueLabels[index], queueStyle, maxLines = 1, softWrap = false)
+                label.size.width.toDp() + if (index == 1) 20.dp else 0.dp
+            }
+            (widest + 16.dp).coerceAtLeast(WildStringSizes.touchTarget)
+        }
     }
-    val queueWidth = (with(LocalDensity.current) { queueTextWidth.toDp() } + 16.dp).coerceAtLeast(48.dp)
     return remember(queueLabels, queueStyle, queueWidth) { EpisodeQueueButton(queueLabels, queueStyle, queueWidth) }
 }
 
@@ -1775,6 +1794,10 @@ private fun EpisodeQueueAction(
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
         modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
     ) {
+        if (isQueued && !isActive) {
+            Icon(Icons.Default.Check, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(WildStringSpacing.inline))
+        }
         Text(queueButton.labels[when { playing -> 2; isActive -> 3; isQueued -> 1; else -> 0 }], style = queueButton.style, maxLines = 1, softWrap = false)
     }
 }
@@ -1917,8 +1940,9 @@ internal fun EpisodeRowItem(
             ) {
                 FilledIconButton(
                     onClick = tactile(onPlay),
-                    modifier = Modifier.size(48.dp),
-                    shape = CircleShape,
+                    modifier = Modifier.size(WildStringSizes.touchTarget)
+                        .alpha(if (episode.completed && !isActive) .65f else 1f),
+                    shape = WildStringShapes.pill,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1960,7 +1984,6 @@ internal fun EpisodeRowItem(
                             Icons.Default.MoreVert,
                             contentDescription = stringResource(R.string.pod_scr_episode_actions_title, episode.title),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
                         )
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {

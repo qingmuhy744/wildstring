@@ -13,7 +13,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.snap
 import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -391,7 +394,11 @@ internal fun PdfReader(
                                     TextButton(
                                         { jump = true },
                                         Modifier.testTag("pdf-page-number").semantics { contentDescription = number },
-                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                        shape = WildStringShapes.pill,
+                                        border = if (pad) BorderStroke(WildStringSizes.hairline, MaterialTheme.colorScheme.outlineVariant) else null,
+                                        colors = if (pad) ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.surface)
+                                            else ButtonDefaults.textButtonColors(),
+                                        contentPadding = PaddingValues(horizontal = if (pad) 12.dp else 6.dp),
                                     ) {
                                         Text(
                                             "${page + 1} / $count",
@@ -447,8 +454,12 @@ internal fun PdfReader(
                     }
                 }
                 if (split) {
-                    Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Surface(
+                        Modifier.align(Alignment.BottomCenter).padding(8.dp),
+                        shape = WildStringShapes.pill,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(WildStringSizes.hairline, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ move(page - 1) }, enabled = page > 0) {
                                 Icon(Icons.Default.ChevronLeft, stringResource(R.string.pdf_previous))

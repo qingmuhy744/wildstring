@@ -41,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable
 internal fun MobileShortcuts(
@@ -241,13 +242,38 @@ internal fun SleepDialog(vm: MusicViewModel, dismiss: () -> Unit) {
     var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(timer.deadline) { while (timer.deadline != null) { now = android.os.SystemClock.elapsedRealtime(); kotlinx.coroutines.delay(1000) } }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.sleep_timer)) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(when { timer.entryId != null -> stringResource(R.string.sleep_end_pause); timer.deadline != null -> stringResource(R.string.sleep_remaining, ((timer.deadline!! - now).coerceAtLeast(0) + 59_999) / 60_000); else -> stringResource(R.string.not_enabled) })
-            Row { listOf(15, 30, 60).forEach { minutes -> TextButton({ vm.sleep.minutes(minutes); dismiss() }) { Text(stringResource(R.string.minutes_value, minutes)) } } }
-            var custom by remember { mutableStateOf("45") }
-            OutlinedTextField(custom, { custom = it.filter(Char::isDigit).take(3) }, label = { Text(stringResource(R.string.sleep_custom_minutes)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-            TextButton({ custom.toIntOrNull()?.takeIf { it in 1..240 }?.let { vm.sleep.minutes(it); dismiss() } }, enabled = custom.toIntOrNull() in 1..240) { Text(stringResource(R.string.sleep_pause_after)) }
-            TextButton({ vm.state.value.entryId?.let { vm.sleep.endOfTrack(it) }; dismiss() }, enabled = player.current != null) { Text(stringResource(R.string.sleep_end_stop)) }
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            val status = when {
+                timer.entryId != null -> stringResource(R.string.sleep_end_pause)
+                timer.deadline != null -> stringResource(R.string.sleep_remaining, ((timer.deadline!! - now).coerceAtLeast(0) + 59_999) / 60_000)
+                else -> stringResource(R.string.not_enabled)
+            }
+            Text(status, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+            val target = Modifier.heightIn(min = WildStringSizes.touchTarget)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                listOf(15, 30, 60).forEach { minutes ->
+                    FilledTonalButton({ vm.sleep.minutes(minutes); dismiss() }, target, shape = WildStringShapes.pill,
+                        contentPadding = PaddingValues(horizontal = WildStringSpacing.group)) {
+                        Text(stringResource(R.string.minutes_value, minutes),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                    }
+                }
+            }
+            var custom by rememberSaveable { mutableStateOf("45") }
+            val minutes = custom.toIntOrNull()
+            OutlinedTextField(custom, { custom = it.filter(Char::isDigit).take(3) },
+                label = { Text(stringResource(R.string.sleep_custom_minutes)) },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+            Button({ minutes?.let { vm.sleep.minutes(it); dismiss() } },
+                target.fillMaxWidth(), enabled = minutes in 1..240, shape = WildStringShapes.pill) {
+                Text(stringResource(R.string.sleep_pause_after))
+            }
+            OutlinedButton({ vm.state.value.entryId?.let { vm.sleep.endOfTrack(it) }; dismiss() },
+                target.fillMaxWidth(), enabled = player.entryId != null, shape = WildStringShapes.pill) {
+                Text(stringResource(R.string.sleep_end_stop))
+            }
         }
     }, confirmButton = { TextButton({ vm.sleep.cancel(); dismiss() }) { Text(stringResource(R.string.sleep_cancel)) } }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } })
 }

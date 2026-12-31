@@ -185,8 +185,8 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(name, { name = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_playlist_name)) }, singleLine = true, enabled = editable)
                 if (existing == null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = editable) { smart = !smart }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.pl_tools_smart_playlist), Modifier.weight(1f).padding(end = 12.dp))
                     Switch(smart, { smart = it }, Modifier.testTag("playlist-smart"), enabled = editable)
-                    Text(stringResource(R.string.pl_tools_smart_playlist), Modifier.padding(start = 12.dp))
                 }
             }
         }
@@ -196,8 +196,8 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
                     Text(stringResource(R.string.pl_tools_smart_playlist_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val canSwitchMode = editable && (!advanced || simple != null)
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = canSwitchMode) { advanced = !advanced }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.pl_tools_advanced_json), Modifier.weight(1f).padding(end = 12.dp))
                         Switch(advanced, { advanced = it }, Modifier.testTag("playlist-advanced"), enabled = canSwitchMode)
-                        Text(stringResource(R.string.pl_tools_advanced_json), Modifier.padding(start = 12.dp))
                     }
                     if (advanced) {
                         OutlinedTextField(definition, { definition = it.take(32000) }, Modifier.fillMaxWidth().heightIn(min = 220.dp).testTag("playlist-rule-json"), label = { Text(stringResource(R.string.pl_tools_rules_label)) }, enabled = editable)
@@ -207,8 +207,8 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
                             definition = simplePlaylistRules(rules.onlyLoved, rules.artist, rules.tag, rules.genre, rules.days).toString()
                         }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = editable) { update(simple.copy(onlyLoved = !simple.onlyLoved)) }, verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.pl_tools_only_loved), Modifier.weight(1f).padding(end = 12.dp))
                             Checkbox(simple.onlyLoved, { update(simple.copy(onlyLoved = it)) }, enabled = editable)
-                            Text(stringResource(R.string.pl_tools_only_loved))
                         }
                         OutlinedTextField(simple.artist, { update(simple.copy(artist = it.take(200))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_artist_contains)) }, enabled = editable)
                         if (supportsRichMetadataFilters) {

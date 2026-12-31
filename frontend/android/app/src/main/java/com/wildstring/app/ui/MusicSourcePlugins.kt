@@ -3,6 +3,9 @@ package com.wildstring.app.ui
 import com.wildstring.app.R
 import com.wildstring.app.AppLanguage
 import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -182,9 +185,9 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!isCurrentTrack) {
-                                TextButton({ vm.play(listOf(track)) }) { Text(stringResource(R.string.src_plugin_play_to_audition)) }
+                                TextButton({ vm.play(listOf(track)) }) { Icon(Icons.Default.PlayArrow, null); Text(stringResource(R.string.src_plugin_play_to_audition)) }
                             } else {
-                                TextButton(vm::toggle) { Text(if (state.playing) stringResource(R.string.src_plugin_audition_pause) else stringResource(R.string.src_plugin_audition_play)) }
+                                TextButton(vm::toggle) { Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null); Text(if (state.playing) stringResource(R.string.src_plugin_audition_pause) else stringResource(R.string.src_plugin_audition_play)) }
                                 Text(formatTime(position) + " / " + formatTime(track.durationMs), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
                             }
                         }

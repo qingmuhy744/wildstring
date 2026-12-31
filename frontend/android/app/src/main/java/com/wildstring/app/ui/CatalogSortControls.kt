@@ -1,6 +1,7 @@
 package com.wildstring.app.ui
 
 import com.wildstring.app.R
+import com.wildstring.app.ui.designsystem.WildStringSizes
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -29,10 +30,11 @@ internal fun CatalogSortControls(
     val choices = catalogSortChoices(context)
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
-        TextButton({ expanded = true }, Modifier.heightIn(min = 48.dp).testTag("catalog-sort").semantics {
+        val height = if (state.kind == "tracks") WildStringSizes.touchTarget else 40.dp
+        FilledTonalButton({ expanded = true }, Modifier.heightIn(min = height).testTag("catalog-sort").semantics {
             stateDescription = if (state.order == "asc") resources.getString(R.string.sort_ascending) else resources.getString(R.string.sort_descending)
-        }, colors = ButtonDefaults.textButtonColors(contentColor = if (leading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
-            contentPadding = if (leading) PaddingValues(0.dp) else PaddingValues(horizontal = 6.dp)) {
+        }, colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (leading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
+            contentPadding = PaddingValues(horizontal = 8.dp)) {
             if (leading) {
                 Icon(Icons.Default.SwapVert, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))

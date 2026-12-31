@@ -92,7 +92,7 @@ internal fun QueuePanel(
     panelColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     if (state.current?.isPodcast == true) {
-        PodcastQueuePanel(vm, state, modifier, headerModifier, onClose, bottomInset)
+        PodcastQueuePanel(vm, state, modifier, headerModifier, onClose, bottomInset, panelColor)
         return
     }
     // A cast target can reject Stop. Dismiss only after the queue has actually cleared.
@@ -135,6 +135,7 @@ internal fun PodcastQueuePanel(
     headerModifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    panelColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val cloud by vm.podcastCloud.collectAsState()
     val followsQueue = vm.followsPodcastQueue
@@ -179,7 +180,7 @@ internal fun PodcastQueuePanel(
         if (cloud.queueRows.isNotEmpty()) Text(
             stringResource(R.string.q_panel_queue_title, cloud.queueRows.size),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
         )
         if (cloud.queueFull) PodcastQueueFullNote(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         PodcastQueueRows(
@@ -193,6 +194,7 @@ internal fun PodcastQueuePanel(
             onReorder = vm::reorderPodcastPending,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             bottomInset = bottomInset,
+            panelColor = panelColor,
             empty = {
                 Text(
                     text = stringResource(R.string.podcast_player_queue_empty),
@@ -211,24 +213,18 @@ internal fun PodcastQueuePanel(
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                     )
                     cloud.autoPreview.forEach { item ->
-                        Surface(
-                            shape = WildStringShapes.row,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        ) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(item.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (item.showTitle.isNotBlank()) Text(item.showTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                FilledTonalButton(
-                                    onClick = { feedback(TactileKind.Tap); vm.addPodcastEpisodeToQueue(item.episode, item.summary, next = false) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    shape = WildStringShapes.control,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) { Text(stringResource(R.string.q_panel_add_to_queue), style = MaterialTheme.typography.labelMedium) }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (item.showTitle.isNotBlank()) Text(item.showTitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            Spacer(Modifier.width(8.dp))
+                            FilledTonalButton(
+                                onClick = { feedback(TactileKind.Tap); vm.addPodcastEpisodeToQueue(item.episode, item.summary, next = false) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = WildStringShapes.control,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.q_panel_add_to_queue), style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                     Text(
@@ -256,6 +252,7 @@ internal fun PodcastQueueRows(
     modifier: Modifier = Modifier,
     horizontalContentPadding: androidx.compose.ui.unit.Dp = 16.dp,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    panelColor: Color = MaterialTheme.colorScheme.surface,
     list: LazyListState = rememberLazyListState(),
     phoneSheet: Boolean = false,
     followingQueue: Boolean = false,
@@ -311,7 +308,7 @@ internal fun PodcastQueueRows(
             if (direction != 0f) { list.scrollBy(direction * speed * elapsed); drag.reorder() }
         }
     }
-    Box(modifier) {
+    Box(modifier.padding(bottom = bottomInset)) {
         LazyColumn(
             modifier = (if (phoneSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
                 .onGloballyPositioned { coordinates = it }
@@ -350,7 +347,7 @@ internal fun PodcastQueueRows(
                 },
             state = list,
             userScrollEnabled = drag.entryId == null,
-            contentPadding = PaddingValues(start = horizontalContentPadding, end = horizontalContentPadding, top = 4.dp, bottom = 4.dp + bottomInset),
+            contentPadding = PaddingValues(start = horizontalContentPadding, end = horizontalContentPadding, top = 4.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (rows.isEmpty()) item { empty() }
@@ -403,8 +400,9 @@ internal fun PodcastQueueRows(
                         else row.showTitle,
                         current = current && (!phoneSheet || followingQueue),
                         phoneSheet = phoneSheet,
-                        flat = phoneSheet,
-                        showDivider = phoneSheet && index < ordered.lastIndex,
+                        flat = true,
+                        panelColor = panelColor,
+                        showDivider = index < ordered.lastIndex,
                         highlighted = active,
                         playing = playing,
                         buffering = buffering,
@@ -843,7 +841,7 @@ private fun QueueChromeRow(
                 maxLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (phoneSheet && onMoveUp == null && onMoveDown == null) {
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {

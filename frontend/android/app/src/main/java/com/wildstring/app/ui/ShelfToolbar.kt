@@ -63,7 +63,7 @@ internal fun LibraryMoreMenu(
             BadgedBox(badge = { if (unread > 0) Badge() }) {
                 val icon = when {
                     progress != null -> Icons.Default.HourglassEmpty
-                    scan != null -> Icons.Default.MoreHoriz
+                    scan != null -> Icons.Default.MoreVert
                     else -> Icons.Default.MoreVert
                 }
                 Icon(icon, progress ?: stringResource(R.string.more_options))

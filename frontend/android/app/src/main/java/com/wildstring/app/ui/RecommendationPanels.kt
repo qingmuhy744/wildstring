@@ -57,6 +57,7 @@ import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal val recommendationSourceLabels = linkedMapOf("personal" to R.string.recommendation_source_personal, "community" to R.string.recommendation_source_community,
     "discovery" to R.string.recommendation_source_discovery, "revisit" to R.string.recommendation_source_revisit,
@@ -117,7 +118,7 @@ internal fun recommendationIssue(code: String): String = when {
         Text(if (engine.startsWith("ai")) stringResource(R.string.rec_panel_evidence_engine_ai) else stringResource(R.string.rec_panel_evidence_engine_local), style = MaterialTheme.typography.labelMedium)
         statuses.filter { it.status != "disabled" }.forEach { source ->
             val status = when (source.status) { "ok" -> stringResource(R.string.rec_panel_evidence_status_matched, source.matched); "empty" -> stringResource(R.string.rec_panel_evidence_status_empty); else -> stringResource(R.string.rec_panel_evidence_status_unavailable) }
-            Text("${recommendationSource(source.id)} · $status${if (source.cached) stringResource(R.string.rec_panel_evidence_cached_suffix) else ""}", style = MaterialTheme.typography.bodySmall)
+            Text("${recommendationSource(source.id)} · $status${if (source.cached) stringResource(R.string.rec_panel_evidence_cached_suffix) else ""}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
         }
         if (degraded && warnings.isEmpty()) Text(stringResource(R.string.rec_panel_evidence_degraded_hint), style = MaterialTheme.typography.bodySmall)
         warnings.distinct().forEach { Text(it.description(recommendationSourceLabels), style = MaterialTheme.typography.bodySmall) }
@@ -213,10 +214,10 @@ internal fun recommendationIssue(code: String): String = when {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         DailyCoverMosaic(vm, entries.take(4).map { it.track })
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(dailyDate(daily?.date), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(dailyDate(daily?.date), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val sources = daily?.sourceStatus.orEmpty().filter { it.status == "ok" && it.matched > 0 }.take(2).map { recommendationSource(it.id) }
                             Text((listOf(stringResource(R.string.daily_summary, entries.size)) + sources).joinToString(" · "),
-                                Modifier.testTag("daily-summary"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Modifier.testTag("daily-summary"), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (columns) actions()
                         Box {
@@ -437,73 +438,153 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
 @Composable private fun RecommendationSettings(original: RecommendationPreferences, connections: List<JsonObject>, error: String?, busy: Boolean, message: String?, dismiss: () -> Unit, save: (RecommendationPreferences) -> Unit) {
     var value by remember { mutableStateOf(original) }; var tags by remember { mutableStateOf(original.lastfmTags.joinToString(", ")) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.rec_panel_settings_title)) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.section)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Text(stringResource(R.string.rec_panel_settings_hint), style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.rec_panel_daily_count, value.count), Modifier.weight(1f))
-                IconButton({ value = value.copy(count = (value.count - 5).coerceAtLeast(1)) }) { Icon(Icons.Default.Remove, stringResource(R.string.rec_panel_decrease_count)) }
-                IconButton({ value = value.copy(count = (value.count + 5).coerceAtMost(50)) }) { Icon(Icons.Default.Add, stringResource(R.string.rec_panel_increase_count)) }
+            SettingsGroup(stringResource(R.string.rec_panel_daily_schedule_title)) {
+                Column(Modifier.fillMaxWidth().padding(WildStringSpacing.group),
+                    verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.rec_panel_daily_count, value.count), Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                        IconButton({ value = value.copy(count = (value.count - 5).coerceAtLeast(1)) }, enabled = !busy && value.count > 1) {
+                            Icon(Icons.Default.Remove, stringResource(R.string.rec_panel_decrease_count))
+                        }
+                        IconButton({ value = value.copy(count = (value.count + 5).coerceAtMost(50)) }, enabled = !busy && value.count < 50) {
+                            Icon(Icons.Default.Add, stringResource(R.string.rec_panel_increase_count))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().heightIn(min = WildStringSizes.touchTarget)
+                        .toggleable(value.dailyEnabled, enabled = !busy, role = Role.Switch) { value = value.copy(dailyEnabled = it) },
+                        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.rec_panel_daily_schedule_label), Modifier.weight(1f))
+                        Switch(value.dailyEnabled, onCheckedChange = null, enabled = !busy)
+                    }
+                    if (value.dailyEnabled) OutlinedTextField(
+                        value.dailyTime, { input -> value = value.copy(dailyTime = input.filter { it.isDigit() || it == ':' }.take(5)) },
+                        label = { Text(stringResource(R.string.rec_panel_daily_time_label)) },
+                        placeholder = { Text("00:00") }, singleLine = true, enabled = !busy,
+                        textStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
-            Text(stringResource(R.string.rec_panel_sources_title), style = MaterialTheme.typography.titleSmall)
-            val available = value.sourceCapabilities.sources
-            RecommendationSources(recommendationSourceLabels, available, value.sources, "recommendation-source") {
-                value = value.copy(sources = it)
+            SettingsGroup(stringResource(R.string.rec_panel_sources_title)) {
+                val available = value.sourceCapabilities.sources
+                Column(Modifier.fillMaxWidth().padding(end = WildStringSpacing.group, top = WildStringSpacing.related, bottom = WildStringSpacing.related)) {
+                    RecommendationSources(recommendationSourceLabels, available, value.sources, "recommendation-source") {
+                        value = value.copy(sources = it)
+                    }
+                    if ("lastfm_tags" in value.sources && "lastfm_tags" in available) OutlinedTextField(
+                        tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.rec_panel_public_tags_label)) },
+                        modifier = Modifier.fillMaxWidth().padding(start = WildStringSpacing.group), enabled = !busy,
+                    )
+                }
             }
-            if ("lastfm_tags" in value.sources && "lastfm_tags" in available) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.rec_panel_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
-            Text(stringResource(R.string.rec_panel_daily_schedule_title), style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth().clickable { value = value.copy(dailyEnabled = !value.dailyEnabled) }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(value.dailyEnabled, { checked -> value = value.copy(dailyEnabled = checked) })
-                Text(stringResource(R.string.rec_panel_daily_schedule_label), Modifier.weight(1f))
+            SettingsGroup(stringResource(R.string.rec_panel_ai_curation_title)) {
+                Column(Modifier.fillMaxWidth().padding(WildStringSpacing.group)) {
+                    if (connections.isNotEmpty()) {
+                        AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, enabled = !busy, allowLocal = true) { selected ->
+                            value = value.copy(connectionId = selected ?: "local")
+                        }
+                    } else if (error == null) Text(stringResource(R.string.rec_local_rules))
+                    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
             }
-            if (value.dailyEnabled) {
-                OutlinedTextField(
-                    value.dailyTime,
-                    { input ->
-                        val clean = input.filter { it.isDigit() || it == ':' }.take(5)
-                        value = value.copy(dailyTime = clean)
-                    },
-                    label = { Text(stringResource(R.string.rec_panel_daily_time_label)) },
-                    placeholder = { Text("00:00") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (connections.isNotEmpty()) {
-                Text(stringResource(R.string.rec_panel_ai_curation_title), style = MaterialTheme.typography.titleSmall)
-                AgentConnectionChoice(connections, value.connectionId.takeUnless { it == "local" }, allowLocal = true) { selected -> value = value.copy(connectionId = selected ?: "local") }
-            }
-            error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }, confirmButton = {
         val draft = value.withLastfmTags(tags)
-        TextButton({ save(draft) }, enabled = !busy && draft != original) { Text(stringResource(R.string.rec_panel_save_preferences)) }
-    }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.rec_panel_cancel)) } })
+        Button({ save(draft) }, enabled = !busy && draft != original, shape = WildStringShapes.control) {
+            Text(stringResource(R.string.rec_panel_save_preferences))
+        }
+    }, dismissButton = { SettingsButton(dismiss) { Text(stringResource(R.string.rec_panel_cancel)) } })
 }
 
 @Composable internal fun AiPanel(vm: MusicViewModel) {
     val keyboard = LocalSoftwareKeyboardController.current
-    var excluded by remember { mutableStateOf(setOf<String>()) }; var draftName by remember { mutableStateOf("") }
-    var prompt by remember { mutableStateOf("") }; var result by remember { mutableStateOf<DiscoveryResult?>(null) }
+    var excluded by remember { mutableStateOf(setOf<String>()) }
+    var draftName by remember { mutableStateOf("") }
+    var prompt by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<DiscoveryResult?>(null) }
     val connections = LocalAssistantModels.current
     var connection by remember(connections) { mutableStateOf<String?>(null) }
-    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        if (connections.isNotEmpty()) AgentConnectionChoice(connections, connection, !action.busy, allowLocal = true) { connection = it }
-        OutlinedTextField(prompt, { prompt = it.take(2000) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rec_panel_ai_prompt_label)) }, placeholder = { Text(stringResource(R.string.rec_panel_ai_prompt_placeholder)) }, minLines = 2)
-        Button({ keyboard?.hide(); scope.launch { action.run { result = vm.repository.agentApi().discover(DiscoveryRequest(prompt, connectionId = connection ?: "local")); draftName = localizeDiscoveryTitle(result!!.title); excluded = emptySet(); action.message = if (result?.mode == "local") AppLanguage.string(R.string.rec_panel_ai_local_search) else AppLanguage.string(R.string.rec_panel_ai_candidates_ready) } } }, enabled = !action.busy && prompt.isNotBlank()) { Text(if (action.busy) stringResource(R.string.rec_panel_ai_finding_music) else stringResource(R.string.rec_panel_ai_generate_candidates)) }
-        ActionStatus(action)
-        result?.let { draft ->
-            val selected = draft.items.filter { it.track.id !in excluded }
-            OutlinedTextField(draftName, { draftName = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.rec_panel_playlist_name_label)) }, singleLine = true)
-            RecommendationEvidence(draft.sourceStatus, draft.warnings, draft.degraded, draft.mode)
-            if (draft.warning != null && draft.warnings.isEmpty()) Text(recommendationIssue(draft.warning), style = MaterialTheme.typography.bodySmall)
-            Row {
-                TextButton({ vm.play(selected.map { it.track }) }, enabled = selected.isNotEmpty()) { Text(stringResource(R.string.rec_panel_preview_candidates)) }
-                TextButton({ scope.launch { action.run { saveRecommendations(vm, draftName, selected); action.message = AppLanguage.string(R.string.rec_panel_playlist_saved) } } }, enabled = !action.busy && selected.isNotEmpty() && draftName.isNotBlank()) { Text(stringResource(R.string.rec_panel_confirm_save_playlist)) }
+    val action = remember { FeatureAction() }
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            Modifier.widthIn(max = 720.dp).fillMaxSize().testTag("ai-discovery"),
+            contentPadding = PaddingValues(WildStringSpacing.section),
+        ) {
+            item {
+                Surface(Modifier.fillMaxWidth(), shape = WildStringShapes.panel, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.padding(WildStringSpacing.section), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group)) {
+                        if (connections.isNotEmpty()) AgentConnectionChoice(connections, connection, !action.busy, allowLocal = true) { connection = it }
+                        OutlinedTextField(prompt, { prompt = it.take(2000) }, Modifier.fillMaxWidth().testTag("ai-discovery-prompt"),
+                            label = { Text(stringResource(R.string.rec_panel_ai_prompt_label)) },
+                            placeholder = { Text(stringResource(R.string.rec_panel_ai_prompt_placeholder)) }, minLines = 2, maxLines = 5)
+                        Button(onClick = {
+                            keyboard?.hide()
+                            scope.launch {
+                                action.run {
+                                    val request = DiscoveryRequest(prompt, connectionId = connection ?: "local")
+                                    val found = vm.repository.agentApi().discover(request)
+                                    result = found
+                                    draftName = localizeDiscoveryTitle(found.title)
+                                    excluded = emptySet()
+                                    action.message = AppLanguage.string(when {
+                                        found.items.isEmpty() -> R.string.rec_panel_discover_title_empty
+                                        found.mode == "local" -> R.string.rec_panel_ai_local_search
+                                        else -> R.string.rec_panel_ai_candidates_ready
+                                    })
+                                }
+                            }
+                        }, enabled = !action.busy && prompt.isNotBlank(), shape = WildStringShapes.control) {
+                            Text(stringResource(if (action.busy) R.string.rec_panel_ai_finding_music else R.string.rec_panel_ai_generate_candidates))
+                        }
+                        ActionStatus(action)
+                    }
+                }
             }
-            LazyColumn(Modifier.weight(1f)) { items(draft.items, key = { it.track.id }) { item -> ListItem(headlineContent = { Text(item.track.title) }, supportingContent = { Text(listOf(item.track.artist, localizeRecommendationReason(item.reason)).filter(String::isNotBlank).joinToString(" · ")) }, leadingContent = { Checkbox(item.track.id !in excluded, { checked -> excluded = if (checked) excluded - item.track.id else excluded + item.track.id }) }) } }
+            result?.let { draft ->
+                val selected = draft.items.filter { it.track.id !in excluded }
+                item {
+                    Surface(Modifier.fillMaxWidth().padding(vertical = WildStringSpacing.section).testTag("ai-discovery-result"),
+                        shape = WildStringShapes.panel, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(Modifier.padding(WildStringSpacing.section), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group)) {
+                            if (draft.items.isNotEmpty()) {
+                                OutlinedTextField(draftName, { draftName = it.take(100) }, Modifier.fillMaxWidth(),
+                                    label = { Text(stringResource(R.string.rec_panel_playlist_name_label)) }, singleLine = true)
+                                Text(stringResource(R.string.daily_selected, selected.size),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                                    verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                                    SettingsButton({ vm.play(selected.map { it.track }) }, enabled = selected.isNotEmpty()) {
+                                        Text(stringResource(R.string.rec_panel_preview_candidates))
+                                    }
+                                    Button({ scope.launch { action.run {
+                                        saveRecommendations(vm, draftName, selected)
+                                        action.message = AppLanguage.string(R.string.rec_panel_playlist_saved)
+                                    } } }, enabled = !action.busy && selected.isNotEmpty() && draftName.isNotBlank(),
+                                        shape = WildStringShapes.control) { Text(stringResource(R.string.rec_panel_confirm_save_playlist)) }
+                                }
+                            }
+                            RecommendationEvidence(draft.sourceStatus, draft.warnings, draft.degraded, draft.mode)
+                            if (draft.warning != null && draft.warnings.isEmpty()) Text(recommendationIssue(draft.warning), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                items(draft.items, key = { it.track.id }) { item ->
+                    val id = item.track.id
+                    val checked = id !in excluded
+                    ListItem(
+                        headlineContent = { Text(item.track.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(listOf(item.track.artist, localizeRecommendationReason(item.reason)).filter(String::isNotBlank).joinToString(" · ")) },
+                        leadingContent = { Checkbox(checked, onCheckedChange = null) },
+                        modifier = Modifier.toggleable(checked, role = Role.Checkbox) { excluded = if (it) excluded - id else excluded + id },
+                    )
+                }
+            }
         }
     }
 }

@@ -88,6 +88,8 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                     SkeletonLine(widthFraction = .8f)
                 }
                 if (current != null) {
+                    Text(stringResource(R.string.pod_dl_personal), style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(vertical = WildStringSpacing.related))
                     if (!current.active) Text(stringResource(R.string.pod_dl_unfollowed_notice), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val policies = listOf(
                         "none" to stringResource(R.string.pod_dl_policy_none),
@@ -98,7 +100,8 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                         "all" to stringResource(R.string.pod_dl_policy_all),
                     )
                     var policyMenu by remember { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(stringResource(R.string.pod_dl_auto_download_label), style = MaterialTheme.typography.bodyLarge)
                         Box {
                             OutlinedButton(
@@ -108,13 +111,15 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                                 contentPadding = PaddingValues(start = 14.dp, end = 8.dp),
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("podcast-auto-download-policy"),
                             ) {
-                                Text(policies.firstOrNull { it.first == current.downloadPolicy }?.second ?: stringResource(R.string.pod_dl_policy_none), fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                Text(policies.firstOrNull { it.first == current.downloadPolicy }?.second
+                                    ?: stringResource(R.string.pod_dl_policy_none),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(expanded = policyMenu, onDismissRequest = { policyMenu = false }) {
                                 policies.forEach { (key, label) ->
                                     DropdownMenuItem(
-                                        text = { Text(label) },
+                                        text = { Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum")) },
                                         leadingIcon = if (current.downloadPolicy == key) {
                                             { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                         } else null,
@@ -141,8 +146,10 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                     }
                 }
                 if (canManageServer && current != null) {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.pod_dl_slow_download), style = MaterialTheme.typography.bodyLarge)
+                    HorizontalDivider(Modifier.padding(vertical = WildStringSpacing.group), color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(stringResource(R.string.pod_dl_server), style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.pod_dl_slow_download), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                         Switch(
                             checked = slowDownload,
                             onCheckedChange = { slowDownload = it },
@@ -155,7 +162,7 @@ fun PodcastDownloadSettingsDialog(vm: MusicViewModel, podcast: PodcastSummary, o
                     TextButton(
                         onClick = { showQueueDialog = true },
                         contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.testTag("podcast-open-download-queue"),
+                        modifier = Modifier.heightIn(min = WildStringSizes.touchTarget).testTag("podcast-open-download-queue"),
                     ) {
                         Text(stringResource(R.string.pod_dl_tasks_title))
                     }
@@ -304,24 +311,24 @@ fun PodcastDownloadQueueDialog(
                     }
                 }
 
-                if (queueInfo != null) Row(
+                if (queueInfo != null) FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
                         selected = activeTab == "active",
                         onClick = { tab = "active" },
-                        label = { Text(stringResource(R.string.pod_dl_tab_active, queueInfo?.totalPending ?: 0)) },
+                        label = { Text(stringResource(R.string.pod_dl_tab_active, queueInfo?.totalPending ?: 0), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
                     )
                     FilterChip(
                         selected = activeTab == "failed",
                         onClick = { tab = "failed" },
-                        label = { Text(stringResource(R.string.pod_dl_tab_failed, queueInfo?.failedCount ?: 0)) },
+                        label = { Text(stringResource(R.string.pod_dl_tab_failed, queueInfo?.failedCount ?: 0), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
                     )
                     FilterChip(
                         selected = activeTab == "completed",
                         onClick = { tab = "completed" },
-                        label = { Text(stringResource(R.string.pod_dl_tab_completed, queueInfo?.recentCompleted?.size ?: 0)) },
+                        label = { Text(stringResource(R.string.pod_dl_tab_completed, queueInfo?.recentCompleted?.size ?: 0), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
                     )
                 }
 
@@ -352,7 +359,7 @@ fun PodcastDownloadQueueDialog(
                     ) {
                         Text(
                             text = msg,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
@@ -371,7 +378,7 @@ fun PodcastDownloadQueueDialog(
                         ) {
                             Text(
                                 text = msg,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.weight(1f),
                             )
@@ -428,7 +435,7 @@ fun PodcastDownloadQueueDialog(
                             item {
                                 Text(
                                     text = stringResource(R.string.pod_dl_active_summary, info?.activeCount ?: 0, info?.queuedCount ?: 0),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -464,7 +471,7 @@ fun PodcastDownloadQueueDialog(
                                             Text(
                                                 text = if (task.status == "retrying") stringResource(R.string.pod_dl_status_retrying, task.attempt ?: 1, task.maxRetries ?: 3)
                                                 else if (pct != null) "$pct%" else stringResource(R.string.pod_dl_status_downloading),
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                                 color = MaterialTheme.colorScheme.tertiary,
                                                 fontWeight = FontWeight.SemiBold,
                                             )
@@ -594,7 +601,7 @@ fun PodcastDownloadQueueDialog(
                                             )
                                             Text(
                                                 text = retryErrors[task.episodeId] ?: localizePodcastTaskError(task.error),
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                                 color = MaterialTheme.colorScheme.error,
                                             )
                                         }
@@ -643,7 +650,7 @@ fun PodcastDownloadQueueDialog(
                                 ) {
                                     Text(
                                         text = stringResource(R.string.pod_dl_completed_count, completed.size),
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     if (library != null) {
@@ -693,6 +700,9 @@ fun PodcastDownloadQueueDialog(
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
+                                        Icon(Icons.Default.Check, null, Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.tertiary)
+                                        Spacer(Modifier.width(WildStringSpacing.inline))
                                         Text(
                                             text = stringResource(R.string.pod_dl_downloaded_badge),
                                             style = MaterialTheme.typography.labelMedium,

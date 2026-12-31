@@ -14,6 +14,7 @@ internal object WildStringSizes {
     val trackRow = 64.dp
     val discoveryArt = 64.dp
     val hairline = 1.dp
+    val bookProgress = 3.5.dp
     val miniProgress = 2.dp
     val episodeProgress = 3.dp
     val taskProgress = 6.dp

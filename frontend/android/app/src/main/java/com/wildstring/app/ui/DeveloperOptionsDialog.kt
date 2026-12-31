@@ -53,26 +53,29 @@ internal fun DeveloperOptionsDialog(dismiss: () -> Unit) {
                     DiagnosticSwitch(R.string.diagnostics_detail, "debug-detail", until > 0L, DiagnosticLog::detail)
                     Text(stringResource(R.string.diagnostics_detail_hint), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(WildStringSpacing.group))
-                    TextButton({ cleared = false; preview = DiagnosticLog.report() }, Modifier.testTag("preview-log")) {
-                        Text(stringResource(R.string.diagnostics_preview))
-                    }
-                    TextButton({ DiagnosticLog.clear(); cleared = true }, Modifier.testTag("clear-log")) {
-                        Text(stringResource(if (cleared) R.string.diagnostics_cleared else R.string.clear))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                        verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                        SettingsButton({ cleared = false; preview = DiagnosticLog.report() }, Modifier.testTag("preview-log")) {
+                            Text(stringResource(R.string.diagnostics_preview))
+                        }
+                        SettingsButton({ DiagnosticLog.clear(); cleared = true }, Modifier.testTag("clear-log"), destructive = true) {
+                            Text(stringResource(if (cleared) R.string.diagnostics_cleared else R.string.clear))
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            if (!report.isNullOrEmpty()) TextButton({
+            if (!report.isNullOrEmpty()) SettingsButton({
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
                 context.startActivity(Intent.createChooser(send, null))
             }) { Text(stringResource(R.string.crash_share)) }
-            else TextButton(::back) { Text(stringResource(if (report == null) R.string.close else R.string.diagnostics_back)) }
+            else SettingsButton(::back) { Text(stringResource(if (report == null) R.string.close else R.string.diagnostics_back)) }
         },
         dismissButton = {
             if (!report.isNullOrEmpty()) {
-                TextButton(::back) { Text(stringResource(R.string.diagnostics_back)) }
-                TextButton({ clipboard.setText(AnnotatedString(report)); copied = true }, Modifier.testTag("copy-log")) {
+                SettingsButton(::back) { Text(stringResource(R.string.diagnostics_back)) }
+                SettingsButton({ clipboard.setText(AnnotatedString(report)); copied = true }, Modifier.testTag("copy-log")) {
                     Text(stringResource(if (copied) R.string.copied else R.string.diagnostics_copy))
                 }
             }

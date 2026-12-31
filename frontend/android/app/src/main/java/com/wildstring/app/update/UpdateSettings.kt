@@ -42,7 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.BuildConfig
 import com.wildstring.app.ui.AssistantMarkdown
 import com.wildstring.app.ui.LocalDarkAppearance
-import com.wildstring.app.ui.TextButton
+import com.wildstring.app.ui.SettingsButton
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -151,12 +152,12 @@ internal fun UpdateSettingsContent(
                 else stringResource(R.string.update_progress, state.downloaded / 1024, state.total / 1024)
             Text(status, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
             LinearProgressIndicator(progress = { if (state.total > 0) state.downloaded.toFloat() / state.total else 0f }, modifier = Modifier.fillMaxWidth())
-            TextButton(cancel, Modifier.testTag("app-cancel-update")) { Text(stringResource(R.string.update_cancel_download)) }
+            SettingsButton(cancel, Modifier.testTag("app-cancel-update")) { Text(stringResource(R.string.update_cancel_download)) }
         }
     }
     if (state.release != null && !state.isBusy) {
         val ready = state.phase == UpdatePhase.Ready
-        TextButton(if (ready) install else details, Modifier.padding(horizontal = 8.dp).testTag("app-update-action"), enabled = !installing) {
+        Button(if (ready) install else details, Modifier.padding(horizontal = 16.dp).testTag("app-update-action"), enabled = !installing, shape = WildStringShapes.control) {
             Icon(Icons.Default.CloudDownload, null)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(if (ready) R.string.update_install else R.string.update_view_release))
@@ -236,7 +237,7 @@ internal fun UpdatePrompt(updater: AppUpdater) {
                 else AssistantMarkdown(release.notes)
                 Text(
                     stringResource(R.string.update_download_hint, "%.1f".format(release.apk.size / 1048576.0)),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (BuildConfig.DEBUG) {
@@ -248,7 +249,7 @@ internal fun UpdatePrompt(updater: AppUpdater) {
                 }
             }
         },
-        confirmButton = { TextButton(confirm, enabled = !BuildConfig.DEBUG) { Text(stringResource(R.string.update_confirm_download)) } },
-        dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.later)) } },
+        confirmButton = { Button(confirm, enabled = !BuildConfig.DEBUG, shape = WildStringShapes.control) { Text(stringResource(R.string.update_confirm_download)) } },
+        dismissButton = { SettingsButton(dismiss) { Text(stringResource(R.string.later)) } },
     )
 }

@@ -20,7 +20,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.wildstring.app.R
 import com.wildstring.app.diagnostics.CrashHandler
 import com.wildstring.app.diagnostics.CrashReport
@@ -79,7 +78,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                 } else {
                     Text(
                         text = stringResource(R.string.crash_reports_count, reports.size),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -127,8 +126,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                                 Text(
                                     text = report.content,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     modifier = Modifier
                                         .verticalScroll(vScroll)
                                         .horizontalScroll(hScroll)
@@ -143,7 +141,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             if (reports.isNotEmpty() && selectedReport != null) {
-                TextButton(
+                SettingsButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(selectedReport.content))
                         copied = true
@@ -155,9 +153,10 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
                 if (reports.isNotEmpty()) {
-                    TextButton(onClick = {
+                    SettingsButton(onClick = {
                         selectedReport?.let { report ->
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -169,7 +168,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                     }) {
                         Text(stringResource(R.string.crash_share))
                     }
-                    TextButton(onClick = {
+                    SettingsButton(destructive = true, onClick = {
                         CrashHandler.clearAllReports(context)
                         reports = emptyList()
                         selectedIndex = 0
@@ -178,7 +177,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                         Text(stringResource(R.string.crash_clear))
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                SettingsButton(onClick = onDismiss) {
                     Text(stringResource(R.string.close))
                 }
             }
@@ -251,7 +250,7 @@ internal fun CrashRecoveryScreen(
                 } else {
                     Text(
                         text = stringResource(R.string.crash_reports_count, reports.size),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (reports.size > 1) {
@@ -295,8 +294,7 @@ internal fun CrashRecoveryScreen(
                                 Text(
                                     text = report.content,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     modifier = Modifier
                                         .verticalScroll(vScroll)
                                         .horizontalScroll(hScroll)
@@ -306,12 +304,13 @@ internal fun CrashRecoveryScreen(
                             }
                         }
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.inline),
+                        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                        verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
                     ) {
                         if (selectedReport != null) {
-                            TextButton(
+                            SettingsButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(selectedReport.content))
                                     copied = true
@@ -322,7 +321,7 @@ internal fun CrashRecoveryScreen(
                             ) {
                                 Text(if (copied) stringResource(R.string.copied) else stringResource(R.string.diagnostics_copy))
                             }
-                            TextButton(
+                            SettingsButton(
                                 onClick = {
                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
@@ -336,7 +335,8 @@ internal fun CrashRecoveryScreen(
                                 Text(stringResource(R.string.crash_share))
                             }
                         }
-                        TextButton(
+                        SettingsButton(
+                            destructive = true,
                             onClick = {
                                 CrashHandler.clearAllReports(context)
                                 reports = emptyList()

@@ -32,14 +32,16 @@ import androidx.compose.ui.unit.dp
     var previousLoved by remember { mutableStateOf(loved) }
     val pulseSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     LaunchedEffect(loved, motionAllowed) {
-        if (!motionAllowed) {
+        val newlyLoved = loved && !previousLoved
+        previousLoved = loved
+        if (!motionAllowed || !loved) {
             scale.snapTo(1f)
-        } else if (loved && !previousLoved) {
+        } else if (newlyLoved) {
             scale.snapTo(1f)
-            scale.animateTo(1.15f, pulseSpec)
+            scale.animateTo(1.18f, pulseSpec)
+            scale.animateTo(.95f, pulseSpec)
             scale.animateTo(1f, pulseSpec)
         }
-        previousLoved = loved
     }
     Box(contentAlignment = Alignment.Center) {
         IconButton(tactile(favoriteFeedback(loved), click), enabled = !pending, modifier = Modifier.semantics { stateDescription = if (pending) resources.getString(R.string.favorite_saving) else if (loved) resources.getString(R.string.favorite_saved) else resources.getString(R.string.favorite_not_saved) }) {
