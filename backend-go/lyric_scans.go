@@ -540,6 +540,7 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	status := "no_match"
 	reason := ""
 	var baseline, quality *lyricScanQuality
+	var limited []string
 	result := object{}
 	job, candidate, fingerprint := "", "", ""
 	encodedOptions, _ := json.Marshal(w.Options.Providers)
@@ -549,7 +550,7 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		 error=nullif($3,''),baseline=$4,quality=$5,job_id=nullif($6,''),candidate_id=nullif($7,''),fingerprint=$8,results=$9,updated_at=now()
 		 FROM go_lyric_batches b WHERE i.id=$1 AND i.batch_id=b.id AND i.status='running'`,
 			w.ID, status, reason, baseline, quality, job, candidate, fingerprint, result)
-		if err == nil && (status == "ready" || status == "review" || status == "no_match") {
+		if err == nil && len(limited) == 0 && (status == "ready" || status == "review" || status == "no_match") {
 			_, err = s.db.Exec(ctx, `INSERT INTO go_lyric_scan_seen SELECT id,$2,$3 FROM tracks WHERE id=$1
 			 ON CONFLICT(track_id) DO UPDATE SET fingerprint=excluded.fingerprint,options_hash=excluded.options_hash`, w.Track, fingerprint, hash)
 		}
@@ -614,10 +615,13 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		return finish()
 	}
 	pluginCtx := pluginLookupContext(ctx, w.Batch, time.Duration(w.Options.Interval)*time.Second, false)
-	if err = s.lookupPluginLyrics(pluginCtx, job, w.Track, w.Actor, ids); err != nil {
+	if limited, err = s.lookupPluginLyrics(pluginCtx, job, w.Track, w.Actor, ids); err != nil {
 		_, _ = s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status='failed' WHERE id=$1", job)
 		status, reason = "failed", "source_plugin_worker_failed"
 		return finish()
+	}
+	for _, source := range limited {
+		result[source] = object{"status": "failed", "error": pluginRateLimited}
 	}
 	rows, err := s.db.Query(ctx, `SELECT id,data->>'plugin_id',coalesce((data->'match'->>'score')::numeric,0)::float8,normalized
 	 FROM plugin_lyric_candidates WHERE job_id=$1 ORDER BY id`, job)
@@ -656,6 +660,9 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		return err
 	}
 	rows.Close()
+	if len(limited) > 0 && status == "no_match" {
+		status, reason = "failed", pluginRateLimited
+	}
 	return finish()
 }
 

@@ -24,6 +24,8 @@ ZIP 根目录包含 `manifest.json` 和入口文件。
 - `runtime` 只能是 `wasm` 或 `native`。`native` 的入口是包内的 Linux x86_64 或 aarch64 可执行文件。
 - `network.allow_hosts` 列出插件允许访问的主机名，必须精确匹配，不支持通配符。列表为空时插件不能联网。
 
+同 ID 替换要求所有者显式提交 `expected_id` 和当前配置的 `expected_version`。同 ABI 通常要求更高的包版本，允许从早期用 ABI 编号的 `3.0.0` 切换到独立编号的 `0.x` 系列。替换保留配置，递增配置版本并停用插件。
+
 ## 调用约定
 
 每次调用都新建一个实例。宿主把请求 JSON 写入 stdin，插件把结果 JSON 写入 stdout，然后退出。
@@ -45,10 +47,12 @@ ZIP 根目录包含 `manifest.json` 和入口文件。
 | --- | --- | --- |
 | `search` | 查询字符串 | 候选列表：`{ "id", "title", "artists": [], "album", "duration_ms", "release_id", "source_url" }` |
 | `metadata` | `{ "candidates": [候选], "include_release": bool }` | 列表：候选字段，加上 `"fields": { "title", "artists", "album", "release_date"?, "track_number"?, "disc_number"? }`、`"cover_url"`、`"raw"` |
-| `lyrics` | `search` 返回的单个候选 | `{ "format": "lrc" \| "yrc", "original", "translation", "romanization" }`，或 `null` |
+| `lyrics` | `search` 返回的单个候选 | `{ "format": "lrc" \| "yrc" \| "krc" \| "qrc", "original", "translation", "romanization" }`，或 `null` |
 | `ping` | `null` | `"pong"` |
 
 上表字段与 Python v2 适配器的返回结构一致。宿主只放行 `^source_plugin_[a-z_]+$` 和 `lyric_scan_paused` 两类错误码，其余一律归为 `source_plugin_worker_failed`。
+
+歌词格式支持 LRC、YRC、KRC 和 QRC。资料结果的顶层 `release_id` 会写入候选的 `match.release_id`，资料和封面应用都核对发行锁的来源与发行 ID。插件返回 `source_plugin_rate_limited` 时，宿主为该来源记 15 分钟冷却，资料任务保留 429 分类。歌词扫描仍可查询其他来源，但不会将这次不完整的扫描记入已扫描记录。无可用候选时报告失败，冷却期后允许同一曲目按原选项再次查询。
 
 ## WASM 宿主导入
 

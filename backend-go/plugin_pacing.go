@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const pluginRateLimited = "source_plugin_rate_limited"
+
 const pluginPacingSchema = `
 CREATE TABLE IF NOT EXISTS go_plugin_pacing (
  plugin_id text PRIMARY KEY REFERENCES source_plugins ON DELETE CASCADE,
@@ -53,7 +55,7 @@ func (s *server) reservePluginRequest(ctx context.Context, id string, options pl
 	}
 	clock := time.Now()
 	if cooldown.After(clock) {
-		return object{"error": "source_plugin_rate_limited", "cooldown_until": float64(cooldown.UnixMilli()) / 1000}, nil
+		return object{"error": pluginRateLimited, "cooldown_until": float64(cooldown.UnixMilli()) / 1000}, nil
 	}
 	minimum := time.Second
 	if options.interactive && options.batch == "" {
