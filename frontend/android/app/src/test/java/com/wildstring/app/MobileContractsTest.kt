@@ -3,6 +3,9 @@ package com.wildstring.app
 import com.google.gson.Gson
 import com.wildstring.app.data.*
 import com.wildstring.app.playback.SleepPlan
+import com.wildstring.app.ui.PlaylistRecovery
+import com.wildstring.app.ui.playlistRecovery
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -29,6 +32,17 @@ class MobileContractsTest {
         val body = com.google.gson.JsonObject().apply { add("text", com.google.gson.JsonNull.INSTANCE) }
         assertEquals("{\"text\":null}", networkGson().toJson(body))
     }
+    @Test fun playlistWritesOnlyAllowDirectRetryAfterDefiniteRejectionOrConnectionFailure() {
+        fun http(code: Int) = retrofit2.HttpException(retrofit2.Response.error<Unit>(code, "".toResponseBody()))
+        for (error in listOf(java.net.ConnectException(), java.net.UnknownHostException(), http(422), http(429))) {
+            assertEquals(PlaylistRecovery.Retry, playlistRecovery(error))
+        }
+        for (error in listOf(java.io.IOException(), java.net.SocketTimeoutException(), http(408), http(409), http(503))) {
+            assertEquals(PlaylistRecovery.Refresh, playlistRecovery(error))
+        }
+        for (code in listOf(401, 403)) assertEquals(PlaylistRecovery.Denied, playlistRecovery(http(code)))
+    }
+
     @Test fun manualPlaylistNullDefinitionIsAccepted() {
         val playlist = gson.fromJson("{\"id\":\"p\",\"name\":\"普通\",\"kind\":\"manual\",\"version\":1,\"track_count\":0,\"definition\":null}", Playlist::class.java)
         assertEquals("manual", playlist.kind); assertNull(playlist.definition)

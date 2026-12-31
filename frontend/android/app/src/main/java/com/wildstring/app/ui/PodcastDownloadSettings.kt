@@ -18,6 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,7 @@ import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.PodcastDownloadQueueInfo
 import com.wildstring.app.data.PodcastDownloadSettings
+import com.wildstring.app.data.PodcastDownloadTaskItem
 import com.wildstring.app.data.PodcastSummary
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.jsonBody
@@ -190,12 +194,14 @@ fun PodcastDownloadQueueDialog(
     onDismiss: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var queueInfo by remember { mutableStateOf<PodcastDownloadQueueInfo?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var tab by remember { mutableStateOf<String?>(null) }
-    var retrying by remember { mutableStateOf(false) }
+    val owner = state.serverSelection
+    val scope = key(owner, library?.id) { rememberCoroutineScope() }
+    var queueInfo by remember(owner, library?.id) { mutableStateOf<PodcastDownloadQueueInfo?>(null) }
+    var error by remember(owner, library?.id) { mutableStateOf<String?>(null) }
+    var notice by remember(owner, library?.id) { mutableStateOf<String?>(null) }
+    var retryErrors by remember(owner, library?.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var tab by remember(owner, library?.id) { mutableStateOf<String?>(null) }
+    var retrying by remember(owner, library?.id) { mutableStateOf(false) }
 
     val loadQueue: suspend () -> Unit = {
         try {
@@ -204,11 +210,41 @@ fun PodcastDownloadQueueDialog(
             } else {
                 vm.repository.myPodcastDownloadQueue()
             }
+            if (retryErrors.isNotEmpty()) {
+                val failedIds = queueInfo?.failed.orEmpty().mapTo(mutableSetOf()) { it.episodeId }
+                retryErrors = retryErrors.filterKeys { it in failedIds }
+            }
+            if (queueInfo?.failedCount != 0) notice = null
             error = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = friendlyError(e)
+        }
+    }
+
+    fun retry(tasks: List<PodcastDownloadTaskItem>, all: Boolean) {
+        if (retrying) return
+        retrying = true
+        scope.launch {
+            try {
+                val count = if (all && library != null) {
+                    vm.repository.retryFailedPodcastDownloads(library.id).retriedCount
+                } else {
+                    val errors = retryPodcastEpisodes(tasks) { vm.repository.savePodcastEpisode(it, true) }
+                    retryErrors = (retryErrors - tasks.map { it.episodeId }.toSet()) + errors
+                    tasks.size - errors.size
+                }
+                notice = if (all && count > 0) AppLanguage.string(R.string.pod_dl_retry_all_notice, count) else null
+                loadQueue()
+                if (count > 0 && queueInfo?.failedCount == 0) tab = "active"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = friendlyError(e)
+            } finally {
+                retrying = false
+            }
         }
     }
 
@@ -289,6 +325,25 @@ fun PodcastDownloadQueueDialog(
                     )
                 }
 
+                val info = queueInfo
+                val failures = info?.failedCount ?: 0
+                // Announce the batch once it finishes. The tab count remains current during downloads.
+                if (failures > 0 && info?.totalPending == 0 && !retrying) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                            .then(if (activeTab != "failed") Modifier.clickable { tab = "failed" } else Modifier),
+                        shape = WildStringShapes.card,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                    ) {
+                        Text(
+                            stringResource(R.string.pod_dl_failed_count, failures),
+                            Modifier.heightIn(min = WildStringSizes.touchTarget).padding(WildStringSpacing.section),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+
                 notice?.let { msg ->
                     Surface(
                         shape = WildStringShapes.card,
@@ -327,7 +382,6 @@ fun PodcastDownloadQueueDialog(
                     }
                 }
 
-                val info = queueInfo
                 val showSkeleton = delayedSkeleton(info == null && error == null)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -503,39 +557,10 @@ fun PodcastDownloadQueueDialog(
                             item {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.End,
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.pod_dl_failed_count, failed.size),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                     FilledTonalButton(
-                                        onClick = {
-                                            scope.launch {
-                                                retrying = true
-                                                try {
-                                                    val retriedCount = if (library != null) {
-                                                        vm.repository.retryFailedPodcastDownloads(library.id).retriedCount
-                                                    } else {
-                                                        failed.forEach { task ->
-                                                            vm.repository.savePodcastEpisode(task.episodeId, true)
-                                                        }
-                                                        failed.size
-                                                    }
-                                                    notice = AppLanguage.string(R.string.pod_dl_retry_all_notice, retriedCount)
-                                                    loadQueue()
-                                                    if (retriedCount > 0) tab = "active"
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    error = friendlyError(e)
-                                                } finally {
-                                                    retrying = false
-                                                }
-                                            }
-                                        },
+                                        onClick = { retry(failed, all = true) },
                                         enabled = !retrying,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                         modifier = Modifier.heightIn(min = 48.dp),
@@ -568,26 +593,15 @@ fun PodcastDownloadQueueDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                             Text(
-                                                text = localizePodcastTaskError(task.error),
+                                                text = retryErrors[task.episodeId] ?: localizePodcastTaskError(task.error),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.error,
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         OutlinedButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    try {
-                                                        vm.repository.savePodcastEpisode(task.episodeId, true)
-                                                        loadQueue()
-                                                        tab = "active"
-                                                    } catch (e: CancellationException) {
-                                                        throw e
-                                                    } catch (e: Exception) {
-                                                        error = friendlyError(e)
-                                                    }
-                                                }
-                                            },
+                                            onClick = { retry(listOf(task), all = false) },
+                                            enabled = !retrying,
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
@@ -695,12 +709,32 @@ fun PodcastDownloadQueueDialog(
     }
 }
 
+internal suspend fun retryPodcastEpisodes(
+    tasks: List<PodcastDownloadTaskItem>,
+    save: suspend (String) -> Unit,
+): Map<String, String> = buildMap {
+    for (task in tasks) {
+        try {
+            save(task.episodeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            put(task.episodeId, friendlyError(e))
+        }
+    }
+}
+
 internal fun localizePodcastTaskError(raw: String?): String {
     val error = raw?.trim().orEmpty()
     if (error.isEmpty() || error == "下载失败") return AppLanguage.string(R.string.pod_dl_default_error)
     when (error) {
         "下载任务已取消", "下载已被停止" -> return AppLanguage.string(R.string.pod_dl_err_cancelled)
-        "音频超过大小限制", "播客音频超过大小限制" -> return AppLanguage.string(R.string.pod_dl_err_size_exceeded)
+        "invalid_podcast_audio_url" -> return AppLanguage.string(R.string.pod_dl_err_invalid_audio)
+        "podcast_audio_upstream_failed" -> return AppLanguage.string(R.string.pod_dl_err_upstream)
+        "remote_storage_account_not_found", "remote_storage_auth_required", "remote_storage_forbidden",
+        "remote_storage_read_only" -> return AppLanguage.string(R.string.pod_dl_err_drive_access)
+        "remote_storage_unavailable", "remote_storage_rate_limited" -> return AppLanguage.string(R.string.pod_dl_err_drive_busy)
+        "podcast_download_too_large", "音频超过大小限制", "播客音频超过大小限制" -> return AppLanguage.string(R.string.pod_dl_err_size_exceeded)
         "音频文件为空" -> return AppLanguage.string(R.string.pod_dl_err_empty_file)
         "源站域名被解析为 fake-ip 地址（198.18.0.0/15），请在服务端开启 WILDSTRING_PODCAST_ALLOW_FAKE_IP 或配置出站代理" -> return AppLanguage.string(R.string.pod_dl_err_fake_ip)
         "播客音频地址指向非公网资源" -> return AppLanguage.string(R.string.pod_dl_err_non_public_url)
@@ -718,11 +752,5 @@ internal fun localizePodcastTaskError(raw: String?): String {
     Regex("^源站 HTTP 请求失败 \\((\\d+)\\)$").matchEntire(error)?.let {
         return AppLanguage.string(R.string.pod_dl_err_upstream_http, it.groupValues[1].toInt())
     }
-    Regex("^网络连接失败 \\((.+)\\)$").matchEntire(error)?.let {
-        return AppLanguage.string(R.string.pod_dl_err_network_reason, it.groupValues[1])
-    }
-    Regex("^下载遇到异常: (.+)$").matchEntire(error)?.let {
-        return AppLanguage.string(R.string.pod_dl_err_exception_reason, it.groupValues[1])
-    }
-    return error
+    return AppLanguage.string(R.string.pod_dl_default_error)
 }

@@ -558,7 +558,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
             dismissButton = { TextButton({ vm.podcastProgress.answer(false) }) { Text(stringResource(R.string.podcast_resume_restart)) } })
     }
     val inbox by vm.agent.inbox.collectAsStateWithLifecycle()
-    val feedback = LocalTactileFeedback.current
     val unread = inbox.unread.takeIf { inbox.owner == vm.repository.session.cacheScope() } ?: 0
     val navigation = vm.navigation
     val page = navigation.page
@@ -641,11 +640,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
         val current = selectedTracks ?: return
         selectedTracks = current.toggle(track)
     }
-    var playlistChoices by remember { mutableStateOf<List<Playlist>?>(null) }
-    var playlistTracksToAdd by remember { mutableStateOf<List<Track>?>(null) }
+    var playlistTracksToAdd by remember(state.serverSelection, state.account?.id) { mutableStateOf<List<Track>?>(null) }
     var featureAlbum by remember { mutableStateOf<Album?>(null) }
-    var chooseTrack by remember { mutableStateOf<Track?>(null) }
-    var createAndAddOpen by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
     fun collapsePlayer() {
         vm.cancelAlbumNavigation()
@@ -1081,11 +1077,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                             Icon(Icons.Default.SelectAll, stringResource(R.string.catalog_select_all_tracks))
                                                         }
                                                         IconButton({
-                                                            useTracks { tracks ->
-                                                                val choices = vm.playlistsForAdd()
-                                                                playlistTracksToAdd = tracks
-                                                                playlistChoices = choices
-                                                            }
+                                                            useTracks { playlistTracksToAdd = it }
                                                         }, enabled = ready && count > 0) {
                                                             Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.playlist_add))
                                                         }
@@ -1451,7 +1443,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
         onAddPlaylist = { tracks ->
             albumActions = null
             playlistTracksToAdd = tracks
-            scope.launch { try { playlistChoices = vm.playlistsForAdd() } catch (e: Exception) { localError = friendlyError(e) } }
         },
         onEdit = { albumActions = null; featureAlbum = album; feature = "album-edit" },
         onReview = { albumActions = null; featureAlbum = album; feature = "management" },
@@ -1462,13 +1453,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
     if (sleepDialog) SleepDialog(vm) { sleepDialog = false }
     if (crashReportOpen) CrashReportsDialog { crashReportOpen = false }
     deletingPlaylist?.let { playlist -> AlertDialog(onDismissRequest = { if (!playlistAction.busy) deletingPlaylist = null }, title = { Text(stringResource(R.string.playlist_delete_title)) }, text = { Column { Text(playlist.name); ActionStatus(playlistAction) } }, confirmButton = { TextButton({ scope.launch { playlistAction.run { vm.deletePlaylist(playlist); deletingPlaylist = null } } }, enabled = !playlistAction.busy, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deletingPlaylist = null }, enabled = !playlistAction.busy) { Text(stringResource(R.string.cancel)) } }) }
-    fun addSongToPlaylist(track: Track) {
-        chooseTrack = track
-        scope.launch {
-            try { playlistChoices = vm.playlistsForAdd() }
-            catch (e: Exception) { localError = friendlyError(e) }
-        }
-    }
     if (showAlbumInfo && albumDetail != null) {
         AlbumInfoSheet(vm, albumDetail, state,
             close = { showAlbumInfo = false; trackInfoTarget = null },
@@ -1488,7 +1472,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                 }
             },
             onEdit = { featureTrack = track; feature = "metadata" },
-            onMore = { actions = target }, onPlaylist = { addSongToPlaylist(track) },
+            onMore = { actions = target }, onPlaylist = { playlistTracksToAdd = listOf(track) },
             onArtist = { name, role -> openTrackArtist(track, name, role) },
             onTag = vm::openTagFilter,
             onGenre = vm::openGenreFilter,
@@ -1507,7 +1491,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
             onToggleLyrics = { lyrics = !lyrics; actions = null },
             onSelect = { selectTracks(track) },
             onFeature = { featureTrack = track; feature = it; actions = null },
-            onPlaylist = { actions = null; addSongToPlaylist(track) },
+            onPlaylist = { actions = null; playlistTracksToAdd = listOf(track) },
             onRemove = { playlist ->
                 actions = null
                 scope.launch {
@@ -1517,35 +1501,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
             },
         )
     }
-    playlistChoices?.let { choices -> AlertDialog(onDismissRequest = { playlistChoices = null; playlistTracksToAdd = null }, title = { Text(stringResource(R.string.playlist_add)) }, text = {
-        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-            if (choices.isEmpty()) Text(stringResource(R.string.playlist_empty_hint), color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
-            choices.forEach { p ->
-                ListItem(
-                    headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(stringResource(R.string.track_count, p.trackCount), fontSize = 12.sp, color = Muted) },
-                    leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Muted) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.fillMaxWidth().clip(WildStringShapes.row).clickable {
-                        val selectedAlbumTracks = playlistTracksToAdd
-                        if (selectedAlbumTracks != null) scope.launch { try { vm.addTracksToPlaylist(selectedAlbumTracks, p) } catch (e: Exception) { localError = friendlyError(e) } finally { playlistTracksToAdd = null; playlistChoices = null } }
-                        else { feedback(TactileKind.Tap); chooseTrack?.let { vm.addToPlaylist(it, p) }; playlistChoices = null }
-                    },
-                )
-            }
-        }
-    }, dismissButton = {
-        TextButton({ createAndAddOpen = true }) {
-            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.playlist_new))
-        }
-    }, confirmButton = { TextButton({ playlistChoices = null; playlistTracksToAdd = null }) { Text(stringResource(R.string.close)) } }) }
-    if (createAndAddOpen) NameDialog(stringResource(R.string.playlist_create_add), "", { createAndAddOpen = false }) { name ->
-        createAndAddOpen = false
-        val tracksToAdd = playlistTracksToAdd ?: listOfNotNull(chooseTrack)
-        playlistTracksToAdd = null; playlistChoices = null
-        scope.launch { try { vm.createPlaylistAndAdd(name, tracksToAdd) } catch (e: Exception) { localError = friendlyError(e) } }
+    playlistTracksToAdd?.let { tracks ->
+        PlaylistAddDialog(vm, tracks) { playlistTracksToAdd = null }
     }
     localError?.let { text -> AlertDialog(onDismissRequest = { localError = null }, text = { Text(text) }, confirmButton = { TextButton({ localError = null }) { Text(stringResource(R.string.close)) } }) }
 }
@@ -2778,26 +2735,6 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
 }
 
 @Composable
-internal fun PlaybackErrorNotice(message: String, retry: () -> Unit) {
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp).padding(top = 64.dp),
-        contentAlignment = Alignment.TopCenter) {
-        Surface(
-            modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().testTag("playback-error")
-                .semantics { liveRegion = LiveRegionMode.Polite },
-            shape = WildStringShapes.card,
-            color = MaterialTheme.colorScheme.errorContainer,
-        ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(tactile(retry)) {
-                    Text(stringResource(R.string.retry), color = MaterialTheme.colorScheme.onErrorContainer)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, remotePositionMs: Long? = null) {
     val localPosition by vm.position.collectAsStateWithLifecycle()
     val position = remotePositionMs ?: localPosition
@@ -2842,6 +2779,26 @@ private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifie
 }
 
 @Composable
+internal fun PlaybackErrorNotice(message: String, retry: () -> Unit) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp).padding(top = 64.dp),
+        contentAlignment = Alignment.TopCenter) {
+        Surface(
+            modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().testTag("playback-error")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            shape = WildStringShapes.card,
+            color = MaterialTheme.colorScheme.errorContainer,
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton(tactile(retry)) {
+                    Text(stringResource(R.string.retry), color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ErrorMessage(message: String, retry: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
@@ -2850,12 +2807,5 @@ internal fun ErrorMessage(message: String, retry: (() -> Unit)?) {
         if (retry != null) TextButton(retry) { Text(stringResource(R.string.retry)) }
     }
 }
-@Composable
-private fun NameDialog(title: String, initial: String, dismiss: () -> Unit, save: (String) -> Unit) {
-    var name by remember { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { OutlinedTextField(name, { name = it.take(100) }, label = { Text(stringResource(R.string.playlist_name)) }, singleLine = true) },
-        confirmButton = { TextButton({ save(name.trim()) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save)) } }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } })
-}
-
 internal fun showBookMiniPlayer(state: MusicState, bookPlaying: Boolean): Boolean =
     (state.bookBarActive || state.current == null) && (bookPlaying || (!state.playing && !state.buffering))

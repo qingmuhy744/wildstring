@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,7 +95,8 @@ internal fun PdfUnifiedSearchPane(
     var scopeFilter by remember { mutableStateOf(UnifiedSearchScope.All) }
     var searching by remember { mutableStateOf(false) }
     var searchedQuery by remember { mutableStateOf("") }
-    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchError by remember(bookId) { mutableStateOf<Int?>(null) }
+    val currentQuery by rememberUpdatedState(query)
     var allResults by remember { mutableStateOf<List<PdfSearchResult>>(emptyList()) }
     var notePagesList by remember { mutableStateOf<List<NotePage>>(emptyList()) }
     var unrecognizedCount by remember { mutableIntStateOf(0) }
@@ -104,8 +108,8 @@ internal fun PdfUnifiedSearchPane(
 
     LaunchedEffect(Unit) { vm.handwritingModels.refresh("zh-Hans") }
 
-    suspend fun runSearch(term: String) {
-        if (term.isEmpty()) return
+    suspend fun runSearch(term: String, userInitiated: Boolean = false) {
+        if (term.isEmpty() || term != currentQuery.trim() || searchError == R.string.books_read_denied) return
         searching = true
         searchError = null
         searchedQuery = term
@@ -117,7 +121,9 @@ internal fun PdfUnifiedSearchPane(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (searchError == null) searchError = friendlyError(e)
+                    val message = e.readerMessage(R.string.books_search_failed)
+                    if (message == R.string.books_read_denied) throw e
+                    searchError = message
                     emptyList()
                 }
                 val bodyJob = async {
@@ -217,14 +223,16 @@ internal fun PdfUnifiedSearchPane(
                         )
                     )
                 }
-                allResults = items
+                if (term == currentQuery.trim()) allResults = items
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            searchError = friendlyError(e)
+            searchError = e.readerMessage(R.string.books_search_failed)
+            if (searchError == R.string.books_read_denied) allResults = emptyList()
         } finally {
             searching = false
+            if (userInitiated && searchError != null && term == currentQuery.trim()) find.value = true
         }
     }
 
@@ -256,8 +264,8 @@ internal fun PdfUnifiedSearchPane(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
-                    onClick = { coroutineScope.launch { runSearch(query.trim()) } },
-                    enabled = !searching && query.isNotBlank(),
+                    onClick = { coroutineScope.launch { runSearch(query.trim(), userInitiated = true) } },
+                    enabled = !searching && query.isNotBlank() && searchError != R.string.books_read_denied,
                     modifier = Modifier.testTag("pdf-search-submit"),
                 ) { Text(stringResource(R.string.books_search)) }
                 if (returnPage != null && returnPage != currentPage) {
@@ -319,7 +327,9 @@ internal fun PdfUnifiedSearchPane(
                 )
             }
             if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-            searchError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (searchedQuery == query.trim() || searchError == R.string.books_read_denied) {
+                searchError?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
+            }
 
             val visible = remember(allResults, scopeFilter) {
                 if (scopeFilter == UnifiedSearchScope.All) allResults
@@ -431,34 +441,46 @@ internal fun EbookUnifiedSearchContent(
     onMatchesChange: (List<JsonObject>) -> Unit,
     onJump: (spine: Int, block: Int, offset: Int) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf(UnifiedSearchScope.All) }
     var searched by remember(bookId) { mutableStateOf(false) }
-    var searching by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<Int?>(null) }
+    var searching by remember(bookId) { mutableStateOf(false) }
+    var searchError by remember(bookId) { mutableStateOf<Int?>(null) }
+    val denied = searchError == R.string.books_read_denied
+    LaunchedEffect(bookId, query, searching) {
+        if (!searching) return@LaunchedEffect
+        try {
+            onMatchesChange(repository.api().searchBookEbook(bookId, query.trim()).items)
+            searched = true
+        } catch (cause: Exception) {
+            searchError = cause.readerMessage(R.string.books_search_failed)
+            if (searchError == R.string.books_read_denied) onMatchesChange(emptyList())
+            find.value = true
+        }
+        searching = false
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
-                onValueChange = onQueryChange,
+                onValueChange = {
+                    searching = false
+                    searched = false
+                    if (!denied) searchError = null
+                    onMatchesChange(emptyList())
+                    onQueryChange(it)
+                },
                 singleLine = true,
                 label = { Text(stringResource(R.string.books_search_hint)) },
                 modifier = Modifier.weight(1f).testTag("ebook-search-input").focusOnFind(find),
             )
             TextButton(
-                enabled = !searching && query.isNotBlank(),
+                modifier = Modifier.testTag("ebook-search-submit"),
+                enabled = !searching && !denied && query.isNotBlank(),
                 onClick = {
-                    scope.launch {
-                        searching = true
-                        searched = false
-                        onMatchesChange(emptyList())
-                        searchError = null
-                        runCatching { repository.api().searchBookEbook(bookId, query.trim()).items }
-                            .onSuccess { onMatchesChange(it); searched = true }
-                            .onFailure { searchError = it.readerMessage(R.string.books_search_failed) }
-                        searching = false
-                    }
+                    searchError = null
+                    searched = false
+                    searching = true
                 },
             ) { Text(stringResource(R.string.books_search)) }
         }
@@ -468,7 +490,8 @@ internal fun EbookUnifiedSearchContent(
             }
         }
         if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-        searchError?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+        searchError?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
+        if (denied) return@Column
         val term = query.trim()
         val noteHits = if (term.isEmpty()) emptyList() else annotations.filter {
             !it.note.isNullOrBlank() && it.note.contains(term, ignoreCase = true)

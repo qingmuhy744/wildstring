@@ -91,6 +91,17 @@ class RecommendationExperienceTest {
                     }
                     if (path.endsWith("/podcasts/directory-cover/directory-fixture")) return@synchronized MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(directoryCover))
                     if (path.endsWith("/podcasts/preview")) return@synchronized json("""{"title":"探索测试节目","author":"合成工作室","description":"<p>公开节目简介</p>","episode_count":1,"latest_episodes":[{"title":"探索后的第一集","pub_date":"2026-11-01"}],"catalog_podcast_id":null,"followed":false}""")
+                    if (path.endsWith("/podcasts/downloads/mine")) {
+                        val failed = listOf("podcast_download_too_large", "invalid_podcast_audio_url").mapIndexedNotNull { index, reason ->
+                            val id = "failed-$index"
+                            if (requests.any { it.first.startsWith("POST /api/v1/podcasts/episodes/$id/download") }) null
+                            else """{"episode_id":"$id","episode_title":"Episode $index","podcast_title":"Show","error":"$reason"}"""
+                        }
+                        return@synchronized json("""{"failed_count":${failed.size},"failed":[${failed.joinToString()}],"total_pending":0}""")
+                    }
+                    if ("/podcasts/episodes/failed-" in path && path.endsWith("/download")) {
+                        return@synchronized json("""{"id":"${path.substringBeforeLast('/').substringAfterLast('/')}","saved":true}""")
+                    }
                     if (path.endsWith("/podcasts/explore-show/download-settings")) {
                         return@synchronized json("""{"version":2,"active":true,"download_policy":"none","retention_policy":"keep","slow_download":true}""")
                     }
@@ -757,6 +768,37 @@ class RecommendationExperienceTest {
                 assertEquals(1, fixture.requests.count { it.first == "POST /api/v1/podcasts?library_id=family" })
                 assertFalse(fixture.podcastAdded)
                 assertNull(vm.navigation.podcastPage.selectedId)
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun failedPodcastDownloadsShareOneSummaryAndRetryIndividually() {
+        Fixture(profile = "user").use { fixture ->
+            fixture.podcastAdded = true
+            val vm = connect(fixture)
+            try {
+                compose.onNodeWithTag("nav-podcast").performClick()
+                val more = hasContentDescription(uiString(R.string.pod_scr_more_options)) and hasAnyAncestor(hasTestTag("podcast-list"))
+                compose.waitUntil(10_000) { compose.onNode(more).isDisplayed() }
+                compose.onNode(more).performClick()
+                compose.onNodeWithText(uiString(R.string.pod_scr_menu_auto_download)).performClick()
+                val queue = compose.onNodeWithTag("podcast-open-download-queue")
+                compose.waitUntil(5_000) { queue.isDisplayed() }
+                queue.performClick()
+                fun summary(count: Int) = uiString(R.string.pod_dl_failed_count, count)
+                compose.waitUntil(5_000) { compose.onNodeWithText(summary(2)).isDisplayed() }
+                compose.onAllNodesWithText(summary(2)).assertCountEquals(1)
+                compose.onNodeWithText(uiString(R.string.pod_dl_err_size_exceeded)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.pod_dl_err_invalid_audio)).assertIsDisplayed()
+                compose.onAllNodesWithText(uiString(R.string.pod_dl_retry)).assertCountEquals(2).onFirst().performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithText(summary(1)).isDisplayed() }
+                compose.onNodeWithText(summary(2)).assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.pod_dl_err_size_exceeded)).assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.pod_dl_err_invalid_audio)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.pod_dl_retry_all)).performClick()
+                compose.waitUntil(5_000) { !compose.onNodeWithText(summary(1)).isDisplayed() && compose.onNodeWithText(uiString(R.string.pod_dl_retry_all_notice, 1)).isDisplayed() }
+                val writes = fixture.requests.filter { it.first.startsWith("POST /api/v1/podcasts/episodes/") && "/download?" in it.first }
+                assertEquals(listOf("failed-0", "failed-1"), writes.map { it.first.substringBefore("/download?").substringAfterLast('/') })
             } finally { cleanup(vm) }
         }
     }

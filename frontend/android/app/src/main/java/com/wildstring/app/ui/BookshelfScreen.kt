@@ -221,7 +221,9 @@ internal fun BookshelfScreen(
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var readerId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var initialSpine by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
-    var error by remember(owner) { mutableStateOf(false) }
+    var shelfError by remember(owner) { mutableStateOf<Int?>(null) }
+    val error = shelfError != null
+    val accessDenied = shelfError == R.string.books_read_denied
     var actionError by remember(owner) { mutableStateOf<String?>(null) }
     LaunchedEffect(actionError) {
         actionError?.let(vm::notify)
@@ -464,7 +466,7 @@ internal fun BookshelfScreen(
     }
 
     LaunchedEffect(shelf, reload, vmState.shelfRevision, vmState.sharing.data?.spaces) {
-        error = false
+        shelfError = null
         librariesFailed = false
         try {
             val libraries = repository.api().bookLibraries().items
@@ -477,10 +479,10 @@ internal fun BookshelfScreen(
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
-            if (cause is HttpException && cause.code() in setOf(401, 403)) {
+            if (cause.readerMessage(R.string.books_error) == R.string.books_read_denied) {
                 shelf.libraries = null
                 books = null
-                error = true
+                shelfError = R.string.books_read_denied
                 return@LaunchedEffect
             }
             librariesFailed = true
@@ -512,13 +514,13 @@ internal fun BookshelfScreen(
                         ?: true
                 }.ifEmpty { null }
             }
-            error = true
+            shelfError = R.string.books_error
         } catch (cause: HttpException) {
-            if (cause.code() in setOf(401, 403, 404)) {
+            shelfError = cause.readerMessage(R.string.books_error)
+            if (shelfError == R.string.books_read_denied) {
                 books = null
                 shelf.libraries = null
             }
-            error = true
         }
     }
 
@@ -644,7 +646,7 @@ internal fun BookshelfScreen(
                     )
                 }
             } else if (book == null) {
-                if (librariesFailed || vmState.sharing.error != null) {
+                if (!accessDenied && (librariesFailed || vmState.sharing.error != null)) {
                     Text(
                         stringResource(R.string.books_upload_libraries_load_failed),
                         color = MaterialTheme.colorScheme.error,
@@ -664,10 +666,14 @@ internal fun BookshelfScreen(
                     seriesOptions.firstOrNull { it.key == key }
                 }
 
-                if (error) {
+                shelfError?.let { message ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.books_error), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { reload++ }) { Text(stringResource(R.string.books_retry)) }
+                        Text(stringResource(message), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        if (!accessDenied) TextButton(onClick = {
+                            if (filter.isNotEmpty()) find.value = true
+                            reload++
+                        }) { Text(stringResource(R.string.books_retry)) }
                     }
                 }
 
@@ -739,7 +745,7 @@ internal fun BookshelfScreen(
                     val bodyHeight = measurer.measure("书", style = typography.bodySmall).size.height.toDp()
                     titleHeight + bodyHeight * 3 + 24.dp
                 }
-                if (searchNotesMode) {
+                if (searchNotesMode && !accessDenied) {
                     val library = filters.library
                     val pdfBooks = remember(books, library) {
                         books.orEmpty().filter { it.ebookSummary?.format == "pdf" && (library == null || it.libraryId == library) }
@@ -747,9 +753,11 @@ internal fun BookshelfScreen(
                     }
                     var remote by remember(owner, q, library) { mutableStateOf<List<BookNoteSearchHit>?>(null) }
                     var local by remember(owner, q) { mutableStateOf<List<LocalNoteHit>?>(null) }
-                    var failure by remember(owner, q, library) { mutableStateOf<String?>(null) }
+                    var failure by remember(owner, library) { mutableStateOf<Int?>(null) }
                     var attempt by remember { mutableIntStateOf(0) }
                     LaunchedEffect(owner, q, library, attempt) {
+                        if (failure == R.string.books_read_denied && q.isNotEmpty()) return@LaunchedEffect
+                        failure = null
                         if (q.isEmpty()) return@LaunchedEffect
                         val reqOwner = RequestOwner(repository.session.cacheScope())
                         try {
@@ -757,7 +765,8 @@ internal fun BookshelfScreen(
                         } catch (cause: CancellationException) {
                             throw cause
                         } catch (cause: Exception) {
-                            failure = friendlyError(cause)
+                            failure = cause.readerMessage(R.string.books_search_failed)
+                            if (foreground) find.value = true
                         }
                     }
                     LaunchedEffect(owner, q) {
@@ -767,7 +776,8 @@ internal fun BookshelfScreen(
                         }
                     }
                     val noteHits = remote.orEmpty()
-                    val localNoteHits = remember(local, noteHits, pdfBooks) {
+                    val localNoteHits = remember(local, noteHits, pdfBooks, failure) {
+                        if (failure == R.string.books_read_denied) return@remember emptyList<LocalNoteHit>()
                         val synced = noteHits.filter { it.kind == "pdf_ink" }
                             .map { Triple(it.bookId, it.sha256, it.page) }.toSet()
                         local.orEmpty().filter {
@@ -778,8 +788,11 @@ internal fun BookshelfScreen(
                     if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
                     failure?.let { message ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = typography.bodySmall)
-                            TextButton(onClick = { failure = null; attempt++ }) { Text(stringResource(R.string.books_retry)) }
+                            Text(stringResource(message), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                                color = MaterialTheme.colorScheme.error, style = typography.bodySmall)
+                            if (message != R.string.books_read_denied) TextButton(onClick = { find.value = true; attempt++ }) {
+                                Text(stringResource(R.string.books_retry))
+                            }
                         }
                     }
                     if (q.isEmpty()) {
@@ -2736,7 +2749,7 @@ private fun BookReading(
     var notesRetry by remember(book.id) { mutableIntStateOf(0) }
     var marks by remember(book.id, owner) { mutableStateOf<List<JsonObject>>(emptyList()) }
     var annotations by remember(book.id, owner) { mutableStateOf<List<BookAnnotation>>(emptyList()) }
-    var searchQuery by remember(book.id) { mutableStateOf("") }
+    var searchQuery by rememberSaveable(book.id) { mutableStateOf("") }
     var searchMatches by remember(book.id) { mutableStateOf<List<JsonObject>>(emptyList()) }
     val selectionState = rememberSelectionState()
     val hasSelection by remember { derivedStateOf { selectionState.selectedTexts.any { it.isNotBlank() } } }
@@ -4590,6 +4603,8 @@ private fun BookParagraph(
 
 internal fun Throwable.readerMessage(fallback: Int): Int = when {
     this is CancellationException -> throw this
-    this is HttpException && code() in listOf(401, 403) -> R.string.books_read_denied
+    // Book APIs also return 404 for a book outside the current account's libraries.
+    this is HttpException && (code() == 401 || code() == 403 ||
+        (code() == 404 && fallback in listOf(R.string.books_error, R.string.books_search_failed))) -> R.string.books_read_denied
     else -> fallback
 }

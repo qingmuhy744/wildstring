@@ -5,6 +5,9 @@ import com.wildstring.app.data.*
 import com.wildstring.app.ui.artworkId
 import com.wildstring.app.ui.artworkKind
 import com.wildstring.app.ui.designsystem.ArtworkKind
+import com.wildstring.app.ui.localizePodcastTaskError
+import com.wildstring.app.ui.retryPodcastEpisodes
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -14,6 +17,39 @@ class PodcastPresentationTest {
         audioUrl = "https://audio.example.com/episode.mp3", durationSeconds = 7200,
         positionSeconds = position, completed = completed,
     )
+
+    @Test fun downloadTaskErrorsExplainKnownCodesAndHideRawServerDetails() {
+        val fallback = AppLanguage.string(R.string.pod_dl_default_error)
+        assertTrue(fallback.isNotBlank())
+        for (raw in listOf(null, "podcast_download_failed", "unknown_code", "下载遇到异常: https://example.invalid/private")) {
+            assertEquals(fallback, localizePodcastTaskError(raw))
+        }
+        for ((code, id) in mapOf(
+            "podcast_download_too_large" to R.string.pod_dl_err_size_exceeded,
+            "invalid_podcast_audio_url" to R.string.pod_dl_err_invalid_audio,
+            "podcast_audio_upstream_failed" to R.string.pod_dl_err_upstream,
+            "remote_storage_auth_required" to R.string.pod_dl_err_drive_access,
+        )) assertEquals(AppLanguage.string(id), localizePodcastTaskError(code))
+    }
+
+    @Test fun personalDownloadRetryContinuesAfterIndividualFailuresButStopsOnCancellation() = runBlocking {
+        val ids = listOf("first", "second", "third")
+        val tasks = ids.map { PodcastDownloadTaskItem(episodeId = it) }
+        val attempted = mutableListOf<String>()
+        val errors = retryPodcastEpisodes(tasks) { id ->
+            attempted += id
+            if (id != "second") throw java.io.IOException()
+        }
+        assertEquals(ids, attempted)
+        assertEquals(setOf("first", "third"), errors.keys)
+        assertTrue(errors.values.all { it.isNotBlank() })
+        attempted.clear()
+        val cancelled = runCatching {
+            retryPodcastEpisodes(tasks) { attempted += it; throw kotlinx.coroutines.CancellationException() }
+        }
+        assertTrue(cancelled.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(listOf("first"), attempted)
+    }
 
     @Test fun restoredTrackKeepsItsPodcastIdentityAndArtwork() {
         val show = PodcastSummary("show-1", "声东击西", author = "ETW Studio", feedUrl = "https://example.com/rss", coverUrl = "https://example.com/cover.jpg")

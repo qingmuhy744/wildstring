@@ -40,6 +40,7 @@ class BookReaderSelectionTest {
     private val pairedTitle = "河岸来信：从故乡到入海口的四季行旅"
     private val line = "River light crossed the old bridge and fell upon the water."
     private val saved = LinkedBlockingQueue<JsonObject>()
+    private val releaseInkSearch = java.util.concurrent.CountDownLatch(1)
     private val firstChapterReads = java.util.concurrent.atomic.AtomicInteger()
     private val body = compose.onNodeWithText(line)
     private val next = "旧桥的另一边，灯火映在水面上。"
@@ -141,6 +142,16 @@ class BookReaderSelectionTest {
                 compose.onNodeWithTag("ebook-search-input").performTextInput("river")
                 compose.onNodeWithTag("catalog-search").assertDoesNotExist()
                 auditShot("ebook-ctrl-find")
+                val submit = compose.onNodeWithTag("ebook-search-submit")
+                val search = compose.onNodeWithTag("ebook-search-input")
+                submit.performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.books_search_failed)).isDisplayed() }
+                search.assertTextContains("river").assertIsFocused()
+                submit.assertIsEnabled().performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.books_read_denied)).isDisplayed() }
+                search.assertTextContains("river").assertIsFocused()
+                submit.assertIsNotEnabled()
+                compose.onNodeWithText(uiString(R.string.books_search_failed)).assertDoesNotExist()
             } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } }
         }
     }
@@ -323,13 +334,24 @@ class BookReaderSelectionTest {
 
                 // A failed server request must leave the local result usable. A retry merges the same page.
                 search.performTextReplacement("山间")
+                search.performImeAction()
+                search.assertIsNotFocused()
+                releaseInkSearch.countDown()
                 val retry = compose.onNodeWithText(uiString(R.string.books_retry))
                 compose.waitUntil(5_000) { retry.isDisplayed() && hit.isDisplayed() }
+                search.assertTextContains("山间").assertIsFocused()
                 noMatch.assertDoesNotExist()
                 retry.performClick()
                 val synced = compose.onNodeWithTag("books-note-hit-synced")
                 compose.waitUntil(5_000) { synced.isDisplayed() }
                 hit.assertDoesNotExist()
+                search.assertTextContains("山间").assertIsFocused()
+                retry.assertDoesNotExist()
+                search.performTextReplacement("受限")
+                compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.books_read_denied)).isDisplayed() }
+                search.assertTextContains("受限").assertIsFocused()
+                retry.assertDoesNotExist()
+                synced.assertDoesNotExist()
 
                 if (phone) compose.onNodeWithTag("books-close-search").performClick() else search.performTextClearance()
                 compose.onNodeWithTag("books-search-mode-books").performClick()
@@ -347,6 +369,7 @@ class BookReaderSelectionTest {
                 photos.assertIsDisplayed()
                 essays.assertDoesNotExist()
             } finally {
+                releaseInkSearch.countDown()
                 indexDir?.deleteRecursively()
                 compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
             }
@@ -725,6 +748,7 @@ class BookReaderSelectionTest {
         val firstContents = java.util.concurrent.atomic.AtomicBoolean(!withProgress)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
         val firstInkSearch = java.util.concurrent.atomic.AtomicBoolean(true)
+        val firstEbookSearch = java.util.concurrent.atomic.AtomicBoolean(true)
         val paired = """{"id":"paired","title":"$pairedTitle","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
             "progress_status":"in_progress","resume_kind":"listening",
             "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
@@ -750,12 +774,16 @@ class BookReaderSelectionTest {
                 path.endsWith("/notifications") -> json("""{"items":[],"total":0,"unread_count":3}""")
                 path.endsWith("/recommendations/home") -> json("""{"books":[$book,$paired],"resume_book":${if (withProgress) book else "null"}}""")
                 path.endsWith("/books") -> json(shelf ?: """{"items":[$paired,$book,$series,$audio,$extraBooks],"total":12}""")
+                path.endsWith("/ebook/search") -> json("{}").setResponseCode(if (firstEbookSearch.getAndSet(false)) 503 else 403)
+                path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "受限" -> json("{}").setResponseCode(403)
                 path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "旧桥" ->
                     json("""{"items":[{"id":"river-hit","book_id":"river","book_title":"沿河而行","kind":"annotation_note",
                         "chapter_title":"第一章","spine_index":3,"excerpt":"旧桥的另一边"}],"total":1}""")
                 path.endsWith("/books/notes/search") && request.requestUrl!!.queryParameter("q") == "山间" ->
-                    if (firstInkSearch.getAndSet(false)) json("{}").setResponseCode(503)
-                    else json("""{"items":[{"id":"synced","book_id":"photos","book_title":"山川影集","kind":"pdf_ink",
+                    if (firstInkSearch.getAndSet(false)) {
+                        releaseInkSearch.await(10, TimeUnit.SECONDS)
+                        json("{}").setResponseCode(503)
+                    } else json("""{"items":[{"id":"synced","book_id":"photos","book_title":"山川影集","kind":"pdf_ink",
                         "page":2,"sha256":"edition","excerpt":"山间的风非常轻柔"}],"total":1}""")
                 path.endsWith("/books/river") -> json(book)
                 // A generic success response from a server without chapter history must leave the reader usable.

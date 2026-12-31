@@ -72,6 +72,7 @@ class MobileCompletionTest {
         val disconnected = AtomicBoolean(false)
         val requests = ConcurrentLinkedQueue<String>()
         val mutations = ConcurrentLinkedQueue<Pair<String, String>>()
+        val playlistReplies = ConcurrentLinkedQueue<MockResponse>()
         val handoffEvents = ConcurrentLinkedQueue<String>()
         @Volatile var hiddenChapter = false
         @Volatile var bookStatus = 200
@@ -262,6 +263,7 @@ class MobileCompletionTest {
                         }
                         return json("""{"items":[${(offset until minOf(count, offset + limit)).joinToString(",") { track(it) }}],"total":$count,"limit":$limit,"offset":$offset}""")
                     }
+                    if (path.endsWith("/playlists")) playlistReplies.poll()?.let { return it }
                     if (path.endsWith("/playlists")) return if (request.method == "POST") json(manual) else json("""{"items":[${if (deletedPlaylist.get()) "" else manual}],"total":${if (deletedPlaylist.get()) 0 else 1},"limit":${url.queryParameter("limit") ?: "50"},"offset":0}""").apply { if (slowCatalog.get()) setBodyDelay(1200, TimeUnit.MILLISECONDS) }
                     if (path.endsWith("/manual") || path.endsWith("/order")) {
                         if (path.endsWith("/manual") && request.method == "GET" && holdPlaylistDetails.get()) {
@@ -802,6 +804,58 @@ class MobileCompletionTest {
                 compose.onNodeWithText("数据源插件", substring = false).assertDoesNotExist()
                 compose.onNodeWithTag("setting-models").assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.lyrics_scan), substring = false).assertDoesNotExist()
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun playlistCreateRetainsSelectionAndChecksUnconfirmedWrite() {
+        Fixture(2).use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                val first = compose.onNodeWithTag("catalog-item-0")
+                compose.waitUntil(10_000) { vm.state.value.kind == "tracks" && vm.state.value.tracks.size == 2 && first.isDisplayed() }
+                first.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
+                compose.onNodeWithTag("catalog-item-1").performClick().assertIsOn()
+                compose.onNodeWithContentDescription(uiString(R.string.playlist_add)).performClick()
+                val create = compose.onNodeWithText(uiString(R.string.playlist_new))
+                compose.waitUntil(5_000) { create.isDisplayed() }
+                create.performClick()
+                val name = compose.onNodeWithTag("playlist-create-name")
+                name.performTextInput("River")
+                dismissKeyboard()
+
+                fixture.playlistReplies += MockResponse().setResponseCode(422)
+                fixture.playlistReplies += MockResponse().setResponseCode(504)
+                fixture.playlistReplies += MockResponse().setResponseCode(503)
+                fixture.playlistReplies += MockResponse().setBody("""{"items":[
+                    {"id":"new","name":"River","kind":"manual","version":1,"track_count":2}
+                ],"total":1,"limit":100,"offset":0}""")
+                compose.onNodeWithText(uiString(R.string.save)).performClick()
+                val retry = compose.onNodeWithText(uiString(R.string.retry))
+                compose.waitUntil(5_000) { retry.isDisplayed() }
+                name.assertTextContains("River")
+                retry.performClick()
+                val unconfirmed = compose.onNodeWithText(uiString(R.string.playlist_unconfirmed))
+                compose.waitUntil(5_000) { unconfirmed.isDisplayed() }
+                name.assertTextContains("River")
+                retry.assertDoesNotExist()
+                val refresh = compose.onNodeWithText(uiString(R.string.refresh))
+                refresh.performClick()
+                compose.waitUntil(5_000) { !unconfirmed.isDisplayed() && fixture.playlistReplies.size == 1 }
+                name.assertTextContains("River")
+                retry.assertDoesNotExist()
+                compose.waitUntil(5_000) { compose.onNode(hasText(uiString(R.string.refresh)) and isEnabled()).isDisplayed() }
+                refresh.performClick()
+                compose.waitUntil(5_000) { !name.isDisplayed() && fixture.requests.any { it.startsWith("GET /api/v1/playlists/new/tracks?") } }
+                val posts = fixture.mutations.filter { it.first.startsWith("/api/v1/playlists") }
+                assertEquals(2, posts.size)
+                for ((path, payload) in posts) {
+                    assertEquals("/api/v1/playlists", path)
+                    val body = JsonParser.parseString(payload).asJsonObject
+                    assertEquals("River", body["name"].asString)
+                    assertEquals(listOf("completion-0", "completion-1"), body.getAsJsonArray("track_ids").map { it.asString })
+                }
             } finally { cleanup(vm) }
         }
     }
