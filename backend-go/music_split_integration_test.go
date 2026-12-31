@@ -1,0 +1,412 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type splitTestAPI func(who, path string, input object, status int) object
+
+func newSplitTestAPI(t *testing.T, s *server) splitTestAPI {
+	mux := http.NewServeMux()
+	s.registerMusicManagement(mux)
+	mux.HandleFunc("GET /api/v1/tracks", s.protected(s.tracks))
+	mux.HandleFunc("GET /api/v1/albums/{album}/tracks", s.protected(s.tracks))
+	return func(who, path string, input object, status int) object {
+		t.Helper()
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		method := "POST"
+		if input == nil {
+			method = "GET"
+		}
+		r := httptest.NewRequest(method, "/api/v1/"+path, bytes.NewReader(raw))
+		r.Header.Set("X-Wildstring-Client", "web")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: who})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var result object
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("%s %s: got %d want %d %s", who, path, w.Code, status, w.Body.String())
+		}
+		return result
+	}
+}
+
+func TestMusicSplitPostgres(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	sql := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(ctx, q, append([]any{pgx.QueryExecModeSimpleProtocol}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sql(`INSERT INTO libraries(id,name) VALUES ('lib','Local'),('links','Links'),('remote','Remote');
+	INSERT INTO music_library_storage(library_id,mode) VALUES ('links','hardlink');
+	INSERT INTO drive_accounts(id,name,scope_mode,client_id) VALUES('drive','Cloud','drive_file','example');
+	INSERT INTO drive_music_libraries(library_id,account_id,root_folder_id,root_folder_name) VALUES('remote','drive','root','Drive');
+	INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+	SELECT id,id,'fixture.flac',1,1,'','','{"status":"available"}' FROM libraries WHERE id IN ('links','remote')`)
+	for _, role := range []string{"manager", "editor", "viewer"} {
+		sql(`INSERT INTO users(id,username,password_hash,profile) VALUES($1,$1,'x','user');
+		INSERT INTO user_library_access(user_id,library_id,role,displayed) SELECT $1,id,$1,true FROM libraries;
+		INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($2,$1,now()+interval '1 hour')`, role, tokenHash(role))
+	}
+	call := newSplitTestAPI(t, s)
+	post := func(id, action string, input object, status int) object {
+		t.Helper()
+		return call("manager", "manage/tracks/"+id+"/"+action, input, status)
+	}
+	get := func(path string) object { t.Helper(); return call("viewer", path, nil, 200) }
+	for lib, code := range map[string]string{"remote": "remote_storage_read_only", "links": "managed_copy_required"} {
+		for _, action := range []string{"split/analyze", "split", "unsplit"} {
+			if res := post(lib, action, object{}, 409); res["detail"] != code {
+				t.Fatal(res)
+			}
+		}
+	}
+	ffmpeg := func(args ...string) []byte {
+		t.Helper()
+		output, err := exec.Command("ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(output))
+		}
+		return output
+	}
+	dir := t.TempDir()
+	const medley = "她+我们不能失去信仰+1990年的春天 (2012 Live)"
+	for _, fixture := range []struct{ name, title, album, number, audio string }{
+		{"hidden.flac", "正曲", "录音室", "9", "aevalsrc='0.3*sin(2*PI*330*t)*(1-between(t,20,24)-between(t,44,48))':s=44100:d=68"},
+		{"live.flac", medley, "现场", "1", "aevalsrc='sin(2*PI*360*t)*(0.3-0.27*between(t,44,48)-0.27*between(t,94,98))':s=44100:d=145"},
+		{"next.flac", "下一首", "现场", "2", "sine=frequency=660:duration=6"},
+	} {
+		ffmpeg("-f", "lavfi", "-i", fixture.audio, "-ac", "2", "-sample_fmt", "s32", "-metadata", "title="+fixture.title, "-metadata", "track="+fixture.number,
+			"-metadata", "album="+fixture.album, "-metadata", "artist=合成艺人", "-metadata", "genre=Jazz", "-metadata", "date=2012", filepath.Join(dir, fixture.name))
+	}
+	if err := importMusic(ctx, s.db, s.media.Name(), "lib", dir); err != nil {
+		t.Fatal(err)
+	}
+	sql("UPDATE tracks SET cover_path='cover.png',metadata=metadata||'{\"has_cover\":true}' WHERE library_id='lib'")
+	for _, title := range []string{"正曲", medley} {
+		var id, album, path string
+		var before []byte
+		if err := s.db.QueryRow(ctx, `SELECT id,metadata->>'album_id',relative_path,metadata FROM tracks WHERE metadata->>'title'=$1`, title).Scan(&id, &album, &path, &before); err != nil {
+			t.Fatal(err)
+		}
+		hidden := title == "正曲"
+		source := filepath.Join(dir, "live.flac")
+		if hidden {
+			source = filepath.Join(dir, "hidden.flac")
+			for _, action := range []string{"split/analyze", "split", "unsplit"} {
+				for _, role := range []string{"editor", "viewer"} {
+					call(role, "manage/tracks/"+id+"/"+action, object{}, 403)
+				}
+			}
+			if err := s.media.Link(path, "extra-link.flac"); err != nil {
+				t.Fatal(err)
+			}
+			post(id, "split/analyze", object{}, 409)
+			if err := s.media.Remove("extra-link.flac"); err != nil {
+				t.Fatal(err)
+			}
+			sql("UPDATE tracks SET trashed=true WHERE id=$1", id)
+			post(id, "split/analyze", object{}, 409)
+			sql("UPDATE tracks SET trashed=false WHERE id=$1", id)
+			for _, bad := range []any{0, 1, 9, 2.5} {
+				post(id, "split/analyze", object{"expected_parts": bad}, 422)
+			}
+		}
+		original, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		a := post(id, "split/analyze", object{}, 200)
+		elapsed := time.Since(start)
+		t.Logf("%s analyze %v, mode=%s, segments=%v, trims=%v", title, elapsed, a["mode"], a["segments"], a["trimmed_silences"])
+		segments := remoteItems(a["segments"])
+		if elapsed >= time.Second || len(segments) != 3 || len(remoteItems(a["waveform"])) != 120 || a["track_id"] != id {
+			t.Fatal(a)
+		}
+		near := func(v any, want, tolerance int) bool {
+			diff := int(v.(float64)) - want
+			return diff >= -tolerance && diff <= tolerance
+		}
+		if hidden {
+			trims := remoteItems(a["trimmed_silences"])
+			if a["mode"] != "silence" || a["numbering_default"] != "sequential" || len(trims) != 2 {
+				t.Fatal(a)
+			}
+			for i, v := range trims {
+				trim := remoteObject(v)
+				if !near(trim["start_ms"], 20000+i*24000, 20) || !near(trim["duration_ms"], 4000, 40) ||
+					remoteObject(segments[i])["end_ms"] != trim["start_ms"] || remoteObject(segments[i+1])["start_ms"] != trim["end_ms"] {
+					t.Fatal(a)
+				}
+			}
+		} else {
+			if a["mode"] != "medley" || a["numbering_default"] != "subtrack" || !near(remoteObject(segments[0])["end_ms"], 46000, 1100) || !near(remoteObject(segments[1])["end_ms"], 96000, 1100) {
+				t.Fatal(a)
+			}
+		}
+		var input []object
+		for i, v := range segments {
+			seg := remoteObject(v)
+			if hidden {
+				if seg["track_number"] != float64(9+i) || seg["part_number"] != nil {
+					t.Fatal(seg)
+				}
+				seg["title"] = []string{"正曲", "彩蛋一", "彩蛋二"}[i]
+			} else if seg["track_number"] != float64(1) || seg["part_number"] != float64(i+1) || seg["version"] != "2012 Live" || seg["title"] != []string{"她", "我们不能失去信仰", "1990年的春天"}[i] {
+				t.Fatal(seg)
+			}
+			input = append(input, object{"title": seg["title"], "version": seg["version"], "start_ms": seg["start_ms"], "end_ms": seg["end_ms"]})
+		}
+		if !hidden {
+			if res := post(id, "split", object{"numbering": "sequential", "segments": input}, 409); res["detail"] != "split_track_number_occupied" {
+				t.Fatal(res)
+			}
+		} else {
+			for _, invalid := range []object{
+				{"numbering": "other", "segments": input},
+				{"numbering": "subtrack", "segments": input[:1]},
+				{"numbering": "subtrack", "segments": [13]object{}},
+			} {
+				post(id, "split", invalid, 422)
+			}
+			for _, bad := range []object{{"start_ms": nil}, {"start_ms": -1}, {"start_ms": 19999}, {"end_ms": 26000}, {"end_ms": 69000}, {"title": " "}, {"version": strings.Repeat("长", 81)}} {
+				part := object{"title": "第二段", "start_ms": 24000, "end_ms": 44000}
+				for k, v := range bad {
+					part[k] = v
+				}
+				post(id, "split", object{"numbering": "subtrack", "segments": []object{input[0], part}}, 422)
+			}
+		}
+		req := object{"numbering": a["numbering_default"], "segments": input}
+		if hidden {
+			// Fail the second insert after publication. No part of the group may survive.
+			folder, err := s.media.OpenRoot(filepath.Dir(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer folder.Close()
+			beforeFiles, err := fs.ReadDir(folder.FS(), ".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sql(`ALTER TABLE tracks ADD CONSTRAINT reject_second CHECK (metadata->>'title'<>'彩蛋一')`)
+			post(id, "split", req, 500)
+			sql("ALTER TABLE tracks DROP CONSTRAINT reject_second")
+			afterFiles, err := fs.ReadDir(folder.FS(), ".")
+			if err != nil || len(beforeFiles) != len(afterFiles) || get("albums/" + album + "/tracks")["total"] != float64(1) {
+				t.Fatal("partial split survived rollback", err, afterFiles)
+			}
+		}
+		start = time.Now()
+		result := post(id, "split", req, 200)
+		t.Logf("%s generate %v", title, time.Since(start))
+		items := remoteItems(result["items"])
+		if result["mother_track_id"] != id || len(items) != 3 {
+			t.Fatal(result)
+		}
+		post(id, "split", req, 409)
+		child := stringField(remoteObject(items[1]), "id")
+		post(child, "split", req, 409)
+		var files []string
+		for i, v := range items {
+			item := remoteObject(v)
+			if item["title"] != input[i]["title"] || item["split_source_id"] != id || item["album_id"] != album || item["cover_id"] == nil || item["release_date"] != "2012" || stringList(item["genres"])[0] != "Jazz" {
+				t.Fatal(item)
+			}
+			var rel string
+			if err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", item["id"]).Scan(&rel); err != nil {
+				t.Fatal(err)
+			}
+			files = append(files, rel)
+			dest := filepath.Join(s.media.Name(), rel)
+			seg := remoteObject(segments[i])
+			startSample := int64(seg["start_ms"].(float64)) * 44100 / 1000
+			endSample := int64(seg["end_ms"].(float64)) * 44100 / 1000
+			ref := ffmpeg("-i", source, "-af", fmt.Sprintf("atrim=start_sample=%d:end_sample=%d", startSample, endSample), "-c:a", "pcm_s32le", "-f", "md5", "-")
+			if got := ffmpeg("-i", dest, "-c:a", "pcm_s32le", "-f", "md5", "-"); !bytes.Equal(got, ref) {
+				t.Fatalf("segment %d PCM: %s want %s", i, got, ref)
+			}
+		}
+		list := "albums/" + album + "/tracks"
+		full := get(list)
+		folded := get(list + "?fold_editions=1")
+		rows := remoteItems(folded["items"])
+		group := remoteObject(remoteObject(rows[0])["split_group"])
+		want := 3
+		if !hidden {
+			want++
+		}
+		if len(rows) != want || full["total"] != float64(want+1) || remoteObject(group["mother_track"])["id"] != id || len(stringList(group["child_ids"])) != 3 || remoteObject(remoteItems(folded["discs"])[0])["track_count"] != float64(want) {
+			t.Fatal(folded)
+		}
+		for i, v := range items {
+			if remoteObject(rows[i])["id"] != remoteObject(v)["id"] {
+				t.Fatal(rows)
+			}
+		}
+		if !hidden && remoteObject(rows[3])["track_number"] != float64(2) {
+			t.Fatal(rows)
+		}
+		paged := get("tracks?fold_editions=1&album_id=" + album + "&sort=track_number&offset=1&limit=1")
+		if paged["total"] != float64(want) || remoteObject(remoteItems(paged["items"])[0])["id"] != child {
+			t.Fatal(paged)
+		}
+		target := id
+		if hidden {
+			target = child
+			sql("UPDATE tracks SET trashed=true WHERE id=$1", child)
+			post(id, "unsplit", object{}, 409)
+			if get(list + "?fold_editions=1")["total"] != float64(3) {
+				t.Fatal("incomplete split hid master")
+			}
+			sql("UPDATE tracks SET trashed=false WHERE id=$1", child)
+		}
+		start = time.Now()
+		post(target, "unsplit", object{}, 200)
+		t.Logf("%s undo %v", title, time.Since(start))
+		for _, rel := range files {
+			if _, err = s.media.Stat(rel); !os.IsNotExist(err) {
+				t.Fatal("orphan", rel, err)
+			}
+		}
+		var restored []byte
+		if err = s.db.QueryRow(ctx, "SELECT metadata FROM tracks WHERE id=$1", id).Scan(&restored); err != nil || !bytes.Equal(before, restored) {
+			t.Fatal("mother metadata changed", err)
+		}
+		if get(list)["total"] != float64(want-2) {
+			t.Fatal("children not deleted")
+		}
+		for _, name := range []string{source, filepath.Join(s.media.Name(), path)} {
+			if data, err := os.ReadFile(name); err != nil || !bytes.Equal(original, data) {
+				t.Fatal("source or master changed", err)
+			}
+		}
+	}
+}
+
+func TestAlbumEditionsPostgres(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if _, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES ('viewer','v','x','user');
+		INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,'viewer',now()+interval '1 hour');
+		INSERT INTO libraries(id,name) VALUES ('lib','Local');
+		INSERT INTO user_library_access(user_id,library_id,role,displayed) VALUES ('viewer','lib','viewer',true);
+		INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+		SELECT id,'lib',id,1,1,id,'',jsonb_build_object('status','available','album_id','album','title',CASE WHEN disc=2 THEN '双段曲' ELSE '人民不需要自由' END,
+			'track_number',7,'disc_number',disc,'part_number',part,'duration_ms',duration,'version',edition)
+		FROM (VALUES ('a',NULL::int,NULL::int,312000,NULL::text),('b',1,NULL,232000,'人工纯享版'),
+			('c',2,2,10000,NULL),('d',2,1,20000,NULL)) t(id,disc,part,duration,edition)`, pgx.QueryExecModeSimpleProtocol, tokenHash("viewer")); err != nil {
+		t.Fatal(err)
+	}
+	call := newSplitTestAPI(t, s)
+	get := func(path string) object { t.Helper(); return call("viewer", path, nil, 200) }
+	for _, path := range []string{"albums/album/tracks", "tracks?fold_editions=1", "tracks?album_id=album"} {
+		if got := get(path); got["total"] != float64(4) {
+			t.Fatal(got)
+		}
+	}
+	for _, path := range []string{"albums/album/tracks?fold_editions=1", "tracks?album_id=album&sort=track_number&fold_editions=1"} {
+		page := get(path)
+		items := remoteItems(page["items"])
+		discs := remoteItems(page["discs"])
+		if len(items) != 3 || page["total"] != float64(3) || len(discs) != 2 || remoteObject(discs[0])["duration_ms"] != float64(232000) || remoteObject(discs[1])["offset"] != float64(1) {
+			t.Fatal(page)
+		}
+		first := remoteObject(items[0])
+		alts := remoteItems(first["alternates"])
+		if first["id"] != "b" || first["version"] != "人工纯享版" || len(alts) != 1 || remoteObject(alts[0])["id"] != "a" || remoteObject(alts[0])["duration_ms"] != float64(312000) {
+			t.Fatal(first)
+		}
+		if remoteObject(items[1])["id"] != "d" || remoteObject(items[2])["id"] != "c" {
+			t.Fatal(items)
+		}
+	}
+	index, err := s.agentInspectionContext(ctx, user{ID: "viewer", Profile: "user"}, "lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, track := range index.tracks {
+		got := agentInspectTrack(track, index, []string{"track_number_conflict", "same_title_versions"})
+		if len(got["issues"].([]string)) != 0 {
+			t.Fatalf("false conflict on %s: %v", track.ID, got)
+		}
+	}
+}
+
+// A stream-copy split must preserve compressed packets, even across a non-frame-aligned cut.
+func TestMusicSplitStreamCopyPostgres(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if _, err := s.db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES ('owner','admin','x','owner');
+		INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,'owner',now()+interval '1 hour');
+		INSERT INTO libraries(id,name) VALUES ('lib','Local');
+		INSERT INTO user_library_access(user_id,library_id,role) VALUES ('owner','lib','manager')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner")); err != nil {
+		t.Fatal(err)
+	}
+	call := newSplitTestAPI(t, s)
+	packets := func(path string) []byte {
+		t.Helper()
+		data, err := exec.Command("ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-c:a", "copy", "-f", "data", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for _, format := range []string{"m4a", "mp3"} {
+		dir := t.TempDir()
+		source := filepath.Join(dir, "stream."+format)
+		if data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=480:d=14", "-metadata", "track=1", "-metadata", "album="+format, source).CombinedOutput(); err != nil {
+			t.Fatal(err, string(data))
+		}
+		if err := importMusic(ctx, s.db, s.media.Name(), "lib", dir); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := s.db.QueryRow(ctx, `SELECT id FROM tracks WHERE metadata->>'format'=$1`, format).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		base := "manage/tracks/" + id
+		analysis := call("owner", base+"/split/analyze", object{"expected_parts": 2}, 200)
+		result := call("owner", base+"/split", object{"numbering": "subtrack", "segments": []object{
+			{"title": "甲", "start_ms": 0, "end_ms": 6789}, {"title": "乙", "version": "剪辑版", "start_ms": 6789, "end_ms": analysis["duration_ms"]},
+		}}, 200)
+		original := packets(source)
+		for i, child := range remoteItems(result["items"]) {
+			var path string
+			if err := s.db.QueryRow(ctx, `SELECT relative_path FROM tracks WHERE id=$1`, remoteObject(child)["id"]).Scan(&path); err != nil {
+				t.Fatal(err)
+			}
+			data := packets(filepath.Join(s.media.Name(), path))
+			if len(data) < len(original)/3 || len(data) > 2*len(original)/3 || !bytes.Contains(original, data) {
+				t.Fatalf("%s track %d: stream packets changed", format, i)
+			}
+			file, err := s.media.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tags := readMusicAudioTags(file, format, nil)
+			file.Close()
+			if tags.first("partnumber") != fmt.Sprint(i+1) || i == 1 && tags.first("subtitle") != "剪辑版" {
+				t.Fatal(tags.native)
+			}
+		}
+		call("owner", base+"/unsplit", object{}, 200)
+	}
+}

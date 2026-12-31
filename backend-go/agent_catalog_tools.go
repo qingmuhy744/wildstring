@@ -167,7 +167,7 @@ func (s *server) agentCatalogTool(r *http.Request, u user, name string, args age
 		var album json.RawMessage
 		err := s.db.QueryRow(r.Context(), `WITH visible AS (`+displayedTracks+`),matched AS (
  SELECT v.*,coalesce(m.version,1) AS metadata_version FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' AND v.metadata->>'album_id'=$4),
- numbered AS (SELECT *,row_number() OVER(ORDER BY coalesce((metadata->>'disc_number')::int,1),coalesce((metadata->>'track_number')::int,2147483647),sort_key COLLATE "C",id) position FROM matched)
+ numbered AS (SELECT *,row_number() OVER(ORDER BY `+albumTrackOrder+`) position FROM matched)
  SELECT (SELECT count(*) FROM matched),coalesce(jsonb_agg((`+args.trackProjection()+` || jsonb_build_object('metadata_version',metadata_version)) ORDER BY position),'[]'::jsonb),
  (SELECT jsonb_build_object('id',$4::text,'title',min(metadata->>'album'),'track_count',count(*),
  'artists',(array_agg(metadata->'album_artists' ORDER BY id))[1],
