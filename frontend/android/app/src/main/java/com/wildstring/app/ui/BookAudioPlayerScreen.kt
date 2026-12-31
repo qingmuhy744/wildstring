@@ -213,6 +213,7 @@ internal fun BookAudioPlayerScreen(
                 }
             }
         }
+        bookState.error?.let { PlaybackErrorNotice(it) { vm.bookPlayback.retryPlayback(bookState) } }
     }
 
     if (chaptersSheetOpen && !wide) {
@@ -473,9 +474,9 @@ private fun ColumnScope.BookPlayerTransport(
                 }
             }
         }
-    } else if (bookState.error != null) {
+    } else if (bookState.syncError != null) {
         Text(
-            bookState.error,
+            bookState.syncError,
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),

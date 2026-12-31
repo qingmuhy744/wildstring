@@ -221,10 +221,15 @@ class PodcastPresentationTest {
             assertTrue("duration must not overlap the more button", duration.left >= bounds("podcast-controls-more").right)
             capture("presentation-cover-${if (dark) "dark" else "light"}-font-$scale")
         }
+        val play = bounds("podcast-play-pause")
         compose.runOnIdle { f.state.value = f.state.value.copy(playbackError = "音源暂时无法加载，请检查网络后重试。") }
-        compose.onNodeWithText(label(R.string.pod_player_retry)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.retry)).assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithTag("podcast-play-pause").assertIsDisplayed()
+        assertEquals(play, bounds("podcast-play-pause"))
+        assertTrue(bounds("playback-error").bottom <= play.top)
         capture("presentation-cover-playback-error")
+        compose.runOnIdle { f.state.value = f.state.value.copy(playbackError = null, playing = true) }
+        compose.onNodeWithTag("playback-error").assertDoesNotExist()
     }
 
     @Test fun queueStatesKeepCardAndFollowingCardInPlace(): Unit = Fixture().use { f ->

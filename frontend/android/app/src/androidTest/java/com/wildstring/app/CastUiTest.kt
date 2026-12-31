@@ -355,8 +355,25 @@ class CastUiTest {
                         vm.bookPlayback.selectOutput(ActiveCastTarget.LocalDlna(speaker.device))
                     }
                     compose.waitUntil(10_000) { vm.cast.state.value.errorCode == "dlna_failed" && !vm.cast.state.value.busy }
+                    val rejected = uiString(R.string.cast_speaker_start_failed)
+                    val firstRetry = checkNotNull(vm.cast.state.value.retryStart)
+                    compose.onNodeWithText(rejected).assertIsDisplayed()
+                    compose.onNodeWithTag("player-cast-button").performClick()
+                    compose.onNode(hasText(uiString(R.string.retry)) and hasAnyAncestor(hasTestTag("cast-error-banner")))
+                        .performScrollTo().performClick()
+                    compose.waitUntil(10_000) {
+                        val failed = vm.cast.state.value
+                        failed.retryStart != null && failed.retryStart !== firstRetry && !failed.busy
+                    }
+                    compose.onNodeWithText(rejected).assertIsDisplayed()
+                    compose.onNodeWithTag("cast-sheet-close").performClick()
+                    compose.onNodeWithText(rejected).assertDoesNotExist()
+                    assertTrue(vm.bookPlayback.positionMs.value == 3_000L)
                     compose.runOnIdle { vm.bookPlayback.selectLocal() }
                     compose.waitUntil(5_000) { !vm.bookPlayback.state.value.casting }
+                    compose.runOnIdle { vm.cast.retryStart(firstRetry) }
+                    assertFalse(vm.cast.state.value.isCasting)
+                    assertTrue(vm.cast.state.value.error == null && vm.cast.state.value.retryStart == null)
                     compose.waitForIdle()
                     assertTrue("Rejected Play then local return wrote ${fixture.bookPositions}", fixture.bookPositions.isEmpty())
                     speaker.rejectPlay.set(false)

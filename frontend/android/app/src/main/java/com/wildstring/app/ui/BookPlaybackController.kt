@@ -34,6 +34,7 @@ import com.wildstring.app.data.Repository
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.selectNextSeriesAudiobook
 import com.wildstring.app.playback.BookPlaybackService
+import com.wildstring.app.playback.PlaybackBuffering
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -65,6 +66,8 @@ data class BookPlaybackState(
     val seriesAutoplay: Boolean = true,
     val sleepMinutes: Int = 0,
     val error: String? = null,
+    internal val retryOpen: (() -> Unit)? = null,
+    val syncError: String? = null,
     val syncConflict: Boolean = false,
     val beforeAlignment: BookAudioPosition? = null,
     val casting: Boolean = false,
@@ -79,6 +82,7 @@ internal interface BookMediaTransport {
     val currentMediaItem: MediaItem?
     val currentMediaItemIndex: Int
     val currentPosition: Long
+    val bufferedPosition: Long get() = currentPosition
     val duration: Long
     val playbackSpeed: Float
     val isPlaying: Boolean
@@ -116,6 +120,7 @@ private class MediaControllerBookTransport(private val context: Context) : BookM
     override val currentMediaItem: MediaItem? get() = controller?.currentMediaItem
     override val currentMediaItemIndex: Int get() = controller?.currentMediaItemIndex ?: 0
     override val currentPosition: Long get() = controller?.currentPosition ?: 0L
+    override val bufferedPosition: Long get() = controller?.bufferedPosition ?: 0L
     override val duration: Long get() = controller?.duration ?: 0L
     override val playbackSpeed: Float get() = controller?.playbackParameters?.speed ?: 1f
     override val isPlaying: Boolean get() = controller?.isPlaying == true
@@ -281,6 +286,7 @@ internal class BookPlaybackController(
     val positionMs = mutablePositionMs.asStateFlow()
 
     private var preparedItems: List<MediaItem> = emptyList()
+    private val buffering = PlaybackBuffering(repository.client.readTimeoutMillis)
     private var loadJob: Job? = null
     private var pollJob: Job? = null
     private var conflictJob: Job? = null
@@ -396,7 +402,7 @@ internal class BookPlaybackController(
     }
 
     private fun syncFromController(reconcileService: Boolean = false) {
-        if (state.value.casting || !transport.isConnected) return
+        if (state.value.casting || state.value.retryOpen != null || !transport.isConnected) return
         val item = transport.currentMediaItem
         val extras = item?.mediaMetadata?.extras
         val itemBookId = extras?.getString("bookId")
@@ -431,7 +437,13 @@ internal class BookPlaybackController(
         val speed = BOOK_PLAYBACK_RATES.minByOrNull { abs(it - transport.playbackSpeed) } ?: transport.playbackSpeed
         val isPlaying = transport.isPlaying
         val isBuffering = transport.playbackState == Player.STATE_BUFFERING
-        val playerError = transport.playerError?.let { friendlyError(it) }
+        val stalled = buffering.stalled(item.mediaId.takeIf { isBuffering && transport.playWhenReady },
+            rawPos, transport.bufferedPosition, SystemClock.elapsedRealtime())
+        val playerError = when {
+            transport.playerError != null -> context.getString(R.string.pb_err_book_generic)
+            stalled -> context.getString(R.string.pb_err_buffering)
+            else -> null
+        }
 
         if (isPlaying) {
             onPlayStarted()
@@ -443,10 +455,10 @@ internal class BookPlaybackController(
                 index = activeIndex,
                 durationMs = playerDuration,
                 playing = isPlaying,
-                buffering = isBuffering,
+                buffering = isBuffering && !stalled,
                 attached = true,
                 speed = speed,
-                error = playerError ?: prev.error,
+                error = playerError,
             )
         }
         sleepTick = (sleepTick + 1) % 6
@@ -626,6 +638,7 @@ internal class BookPlaybackController(
 
         val owner = repository.session.storageScope()
         val profile = repository.session.cacheScope() ?: return
+        buffering.reset()
         castAttachedToRemote = false
         val epoch = ++loadEpoch
         endedBookEpoch = -1L
@@ -712,7 +725,12 @@ internal class BookPlaybackController(
             } catch (cause: Exception) {
                 if (epoch == loadEpoch && profile == repository.session.cacheScope()) {
                     mutableState.update {
-                        it.copy(loading = false, playing = false, error = friendlyError(cause))
+                        it.copy(
+                            loading = false, playing = false,
+                            error = if (cause is retrofit2.HttpException) friendlyError(cause)
+                                else context.getString(R.string.books_audio_list_load_failed),
+                            retryOpen = { open(book, true, targetChapterIndex, forceReload, alignment, targetPositionMs) },
+                        )
                     }
                 }
             }
@@ -736,6 +754,7 @@ internal class BookPlaybackController(
     }
 
     private fun playOnSpeaker(target: ActiveCastTarget, autoplay: Boolean) {
+        buffering.reset()
         onPlayStarted()
         val current = state.value
         val chapter = current.activeChapter ?: return
@@ -821,7 +840,7 @@ internal class BookPlaybackController(
             } catch (_: IOException) {
                 // BookSync has retained the offline checkpoint.
             } catch (cause: retrofit2.HttpException) {
-                if (cause.code() != 409 && listeningSync === sync) mutableState.update { it.copy(error = friendlyError(cause)) }
+                if (cause.code() != 409 && listeningSync === sync) mutableState.update { it.copy(syncError = friendlyError(cause)) }
             }
         }
     }
@@ -873,14 +892,17 @@ internal class BookPlaybackController(
         )
     }
 
+    fun retryPlayback(failed: BookPlaybackState) {
+        val current = state.value
+        if (cast?.state?.value?.isCasting != true && current.error != null &&
+            current.book?.id == failed.book?.id && current.index == failed.index) togglePlay()
+    }
+
     fun togglePlay() {
-        if (!transport.isConnected) return
         val s = mutableState.value
         val book = s.book ?: return
-        if (s.error != null && s.chapters.isEmpty()) {
-            open(book, autoplay = true)
-            return
-        }
+        s.retryOpen?.let { return it() }
+        if (!transport.isConnected) return
         if (!s.casting && cast?.state?.value?.isCasting == true) {
             open(book, autoplay = true)
             return
@@ -898,11 +920,13 @@ internal class BookPlaybackController(
             return
         }
         val attached = transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId") == book.id
-        if (attached && (transport.isPlaying || transport.playWhenReady)) {
+        val stalled = transport.playbackState == Player.STATE_BUFFERING && s.error != null
+        if (attached && transport.playerError == null && !stalled && (transport.isPlaying || transport.playWhenReady)) {
             transport.pause()
         } else {
             onPlayStarted()
-            if (!attached && preparedItems.isNotEmpty()) {
+            if ((!attached || stalled) && preparedItems.isNotEmpty()) {
+                buffering.reset()
                 val targetIndex = s.index.coerceIn(preparedItems.indices)
                 transport.setMediaItems(preparedItems, targetIndex, mutablePositionMs.value)
                 transport.setPlaybackSpeed(s.speed)

@@ -115,7 +115,7 @@ class BookPlaybackSyncConflictTest {
         override var isPlaying: Boolean = false
         override var playWhenReady: Boolean = false
         override var playbackState: Int = Player.STATE_READY
-        override val playerError: PlaybackException? = null
+        override var playerError: PlaybackException? = null
         override val currentMediaItem: MediaItem? get() = lastMediaItems.getOrNull(lastStartIndex)
         override val currentMediaItemIndex: Int get() = lastStartIndex
         override val currentPosition: Long get() = lastStartPositionMs
@@ -141,7 +141,10 @@ class BookPlaybackSyncConflictTest {
             currentSpeed = speed
         }
 
-        override fun prepare() = Unit
+        override fun prepare() {
+            playerError = null
+            playbackState = Player.STATE_READY
+        }
         override fun play() {
             isPlaying = true
             playWhenReady = true
@@ -302,6 +305,53 @@ class BookPlaybackSyncConflictTest {
                 }
             }
             assertEquals("Opening an audiobook connects the book service lazily once", 1, fakeTransport.connectCount)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun retryKeepsTheRequestedChapterAndPositionAfterLoadAndMediaFailures() = BookFixture().use { fixture ->
+        val reject = java.util.concurrent.atomic.AtomicBoolean(true)
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/books/retry/audiobook" -> if (reject.get()) json("{}", 503) else json(
+                    """{"total_duration_ms":120000,"chapters":[
+                        {"chapter_index":0,"file_index":0,"start_file_ms":0,"end_file_ms":60000,"title":"One"},
+                        {"chapter_index":1,"file_index":0,"start_file_ms":60000,"end_file_ms":120000,"title":"Two"}]}""",
+                )
+                "/api/v1/books/retry/listening-progress" -> json("""{"version":0}""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val transport = FakeBookMediaTransport()
+        val controller = BookPlaybackController(fixture.repository, scope, fixture.context, {}, {}, transport)
+        try {
+            val book = BookSummary("retry", "Book", null, libraryId = "library", hasEbook = false, hasAudiobook = true)
+            controller.open(book, targetChapterIndex = 1, targetPositionMs = 23_000L)
+            runBlocking { withTimeout(5_000) { controller.state.first { it.error != null } } }
+            reject.set(false)
+            controller.togglePlay()
+            runBlocking { withTimeout(5_000) { controller.state.first { it.playing && it.error == null } } }
+            assertEquals(1, transport.lastStartIndex)
+            assertEquals(23_000L, transport.lastStartPositionMs)
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    transport.playbackState = Player.STATE_IDLE
+                    transport.isPlaying = false
+                    transport.playerError = PlaybackException("http://private", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                }
+                val failed = withTimeout(5_000) { controller.state.first { it.error != null } }
+                assertEquals(fixture.context.getString(R.string.pb_err_book_generic), failed.error)
+                assertTrue(transport.playWhenReady)
+                withContext(Dispatchers.Main) { controller.togglePlay() }
+            }
+            assertNull(controller.state.value.error)
+            assertTrue(transport.isPlaying)
+            assertEquals(1, transport.lastStartIndex)
+            assertEquals(23_000L, controller.positionMs.value)
         } finally {
             controller.release()
             scope.cancel()

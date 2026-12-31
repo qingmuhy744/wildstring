@@ -5,6 +5,7 @@ import com.wildstring.app.cast.DidlMetadata
 import com.wildstring.app.cast.DirectDlnaController
 import com.wildstring.app.cast.DirectDlnaDiscovery
 import com.wildstring.app.cast.DlnaDevice
+import com.wildstring.app.cast.DlnaConnectionException
 import com.wildstring.app.cast.DlnaSoapFaultException
 import com.wildstring.app.cast.LocalMediaProxy
 import com.wildstring.app.cast.ProxySource
@@ -15,6 +16,7 @@ import com.wildstring.app.cast.UpnpSoapClient
 import com.wildstring.app.cast.buildDidlLite
 import com.wildstring.app.cast.createDirectDlnaHttpClient
 import com.wildstring.app.cast.deduplicateDirectDevices
+import com.wildstring.app.cast.directDlnaError
 import com.wildstring.app.cast.dlnaFeaturesForMime
 import com.wildstring.app.cast.escapeXml
 import com.wildstring.app.cast.formatUpnpDuration
@@ -52,6 +54,27 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class CastEngineTest {
+    @Test
+    fun directFailuresExplainTheCauseWithoutEchoingSoapOrConnectionDetails() {
+        val detail = "http://speaker.local/private?secret=hidden uuid:device 711"
+        val cases = listOf(
+            DlnaConnectionException(java.net.ConnectException(detail)) to "音箱已离线",
+            java.net.NoRouteToHostException(detail) to "音箱已离线",
+            DlnaConnectionException(java.net.SocketTimeoutException(detail)) to "读取音箱响应超时",
+            java.io.InterruptedIOException(detail) to "读取音箱响应超时",
+            DlnaConnectionException(java.net.SocketException(detail)) to "与音箱的连接中断",
+            DlnaSoapFaultException("711", detail) to "音箱拒绝定位",
+            DlnaSoapFaultException("500", detail) to "投放设备未能执行该指令",
+            IllegalArgumentException(detail) to "投放设备未能执行该指令",
+        )
+        for ((error, expected) in cases) {
+            val message = directDlnaError(error)
+            assertTrue(message, message.startsWith(expected))
+            assertFalse(listOf("http", "secret", "uuid", "711", "500").any { it in message })
+        }
+        assertTrue(directDlnaError(DlnaSoapFaultException("500", detail), seeking = true).startsWith("音箱拒绝定位"))
+    }
+
 
     @Test
     fun ssdpPacketAndResponseParsing() {

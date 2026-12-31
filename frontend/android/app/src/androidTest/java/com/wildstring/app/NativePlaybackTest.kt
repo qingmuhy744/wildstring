@@ -229,6 +229,7 @@ class NativePlaybackTest {
         val requests: ConcurrentLinkedQueue<RecordedRequest>,
         val offline: AtomicBoolean,
         val unauthorized: AtomicBoolean,
+        val rejectAudio: AtomicBoolean,
         val audio: ByteArray,
         val player: MediaController,
         val release: () -> Unit,
@@ -464,6 +465,26 @@ class NativePlaybackTest {
         assertEquals(bounds, actions.map { compose.onNodeWithTag(it).getBoundsInRoot() })
         compose.onNodeWithTag("mini-player-open").performClick()
         compose.onNodeWithTag("player-phone").assertIsDisplayed()
+    }
+
+    @Test fun playbackFailureRetriesTheSameTrackWithoutMovingTransport() = withPlayback("playback-retry") { session ->
+        val vm = session.vm
+        val play = compose.onNodeWithTag("music-play-pause")
+        val bounds = play.assertIsDisplayed().getBoundsInRoot()
+        val track = vm.state.value.current!!.copy(id = "fixture-retry")
+        session.rejectAudio.set(true)
+        compose.runOnIdle { vm.play(listOf(track), positionMs = 2_000L) }
+        compose.waitUntil(20_000) { vm.state.value.playbackError != null }
+        val failed = vm.state.value
+        assertEquals(track.id, failed.current?.id)
+        compose.onNodeWithText(checkNotNull(failed.playbackError)).assertIsDisplayed()
+        assertEquals(bounds, play.assertIsDisplayed().getBoundsInRoot())
+        assertTrue(compose.onNodeWithTag("playback-error").getBoundsInRoot().bottom <= bounds.top)
+        session.rejectAudio.set(false)
+        compose.onNode(hasText(uiString(R.string.retry)) and hasAnyAncestor(hasTestTag("playback-error"))).performClick()
+        compose.waitUntil(15_000) { vm.state.value.playing && vm.position.value >= 2_000L }
+        assertEquals(failed.entryId, vm.state.value.entryId)
+        compose.onNodeWithTag("playback-error").assertDoesNotExist()
     }
 
     @Test fun favoriteFailureIsVisibleInThePlayerAndAboveCollapsedPlayback() = withPlayback("favorite-feedback") { session ->
@@ -934,6 +955,7 @@ class NativePlaybackTest {
         val requests = ConcurrentLinkedQueue<RecordedRequest>()
         val offline = AtomicBoolean(false)
         val unauthorized = AtomicBoolean(false)
+        val rejectAudio = AtomicBoolean(false)
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
         val coverBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.rgb(20, 80, 210))
@@ -960,7 +982,9 @@ class NativePlaybackTest {
                 if (!authenticated) return json("""{"detail":"authentication_required"}""").setResponseCode(401)
                 if (path.endsWith("/auth/logout")) return MockResponse().setResponseCode(204).setHeader("Set-Cookie", "wildstring_session=; Max-Age=0; Path=/")
                 if (path.endsWith("/fixture-track/playback")) return json("""{"mode":"original","reason":"lossy_passthrough","output":{"codec":"mp3"},"duration_ms":12000,"start_ms":0,"stream_url":"/api/v1/tracks/fixture-track/stream"}""")
+                if (path.endsWith("/fixture-retry/playback")) return json("""{"mode":"original","reason":"lossy_passthrough","output":{"codec":"mp3"},"duration_ms":12000,"start_ms":0,"stream_url":"/api/v1/tracks/fixture-retry/stream"}""")
                 if (path.endsWith("/stream")) {
+                    if (rejectAudio.get()) return json("""{"detail":"audio_not_found"}""").setResponseCode(404)
                     return audioStreamFixture(request, audio, "audio/mpeg", "\"fixture-v1\"")
                 }
                 if (path.endsWith("/favorite")) return json("{}").setResponseCode(503)
@@ -1005,7 +1029,7 @@ class NativePlaybackTest {
         compose.waitUntil(20_000) { compose.runOnIdle { player.playbackState == Player.STATE_READY && player.currentPosition > 250 } }
         stage("audio ready")
         compose.runOnIdle { player.pause() }
-        return Session(vm, requests, offline, unauthorized, audio, player) {
+        return Session(vm, requests, offline, unauthorized, rejectAudio, audio, player) {
             compose.runOnIdle { MediaController.releaseFuture(future) }
         }
     }

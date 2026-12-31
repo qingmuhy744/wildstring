@@ -1155,6 +1155,8 @@
     <string name="off_dl_waiting_wifi_auto_resume">Waiting for Wi-Fi; will resume automatically once connected.</string>
     <string name="off_dl_waiting_wifi_cancel">Waiting for Wi-Fi.</string>
     <string name="pb_err_login_expired">Login has expired. Please log in again.</string>
+    <string name="pb_err_book_generic">Cannot play this chapter. Check the connection or audio format and try again.</string>
+    <string name="pb_err_buffering">Audio buffering timed out. Check the connection and try again.</string>
     <string name="pb_err_podcast_fake_ip">Server DNS is in fake-ip mode. Please configure an outbound proxy or enable WILDSTRING_PODCAST_ALLOW_FAKE_IP on the server.</string>
     <string name="pb_err_podcast_generic">Unable to play this podcast episode. Please check your connection or audio format and try again.</string>
     <string name="pb_err_podcast_range_exceeded">Playback position exceeds this episode\'s duration. Please play from the beginning.</string>
@@ -1289,7 +1291,6 @@
     <string name="pod_player_jump_section">Jump to current section</string>
     <string name="podcast_queue_position">Episode %1$d of %2$d</string>
     <string name="pod_player_reload">Reload</string>
-    <string name="pod_player_retry">Retry</string>
     <string name="pod_player_rewind_15">Rewind 15 seconds</string>
     <string name="pod_player_saved_article">Showing saved show notes.</string>
     <string name="pod_player_sleep_timer">Sleep timer</string>
@@ -1972,6 +1973,11 @@
     <string name="cast_err_device_not_found">Cast device not found. Refresh devices and try again.</string>
     <string name="cast_err_command_timeout">Cast node timed out. Try again in a moment.</string>
     <string name="cast_err_command_failed">Cast device could not execute the command.</string>
+    <string name="cast_speaker_offline">Speaker offline. Check its power and local network connection.</string>
+    <string name="cast_speaker_start_failed">The speaker could not start playback. Check the device and try again.</string>
+    <string name="cast_speaker_timeout">Timed out reading the speaker response. Try again shortly.</string>
+    <string name="cast_speaker_disconnected">Lost connection to the speaker. Check the network and try again.</string>
+    <string name="cast_speaker_seek_rejected">The speaker rejected the seek. Try another position.</string>
     <string name="cast_resume_stalled">The speaker did not resume. Your position is saved.</string>
     <string name="cast_book_seek_failed">The speaker could not seek. Your position is saved.</string>
     <string name="cast_initial_seek_failed">Playback started. Seeking failed. Use the progress slider to try again.</string>

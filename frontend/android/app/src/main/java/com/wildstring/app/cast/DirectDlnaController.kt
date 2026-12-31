@@ -630,7 +630,7 @@ class DirectDlnaController(
         val stagedTokens = mutableListOf<String>()
         try {
             proxy.start()
-            val lanIp = lanIpProvider() ?: throw IOException("No active LAN IPv4 address for DLNA")
+            val lanIp = lanIpProvider() ?: throw java.net.NoRouteToHostException("No active LAN IPv4 address for DLNA")
             if (superseded()) return null
             val (primaryToken, primaryMeta) = stageTrack(track, device, lanIp, sourceFactory)
             stagedTokens.add(primaryToken)
@@ -692,7 +692,7 @@ class DirectDlnaController(
             return mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
                 state = "error"
-                toPlaybackState(device, err.message ?: "DLNA advance failed")
+                toPlaybackState(device, "dlna_advance_failed")
             }
         } finally {
             stagedTokens.forEach(proxy::revoke)
