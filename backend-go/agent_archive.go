@@ -113,7 +113,8 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 		}
 	}
 	// Interleave ranked lists so a common phrase in one medium cannot fill the page.
-	result = archiveResult{Items: make([]map[string]any, 0, limit), Limit: limit, NotesIncluded: kinds["note"]}
+	const maxArchiveItems = 30
+	result = archiveResult{Items: make([]map[string]any, 0, maxArchiveItems), Limit: limit, NotesIncluded: kinds["note"]}
 	for rank := 0; ; rank++ {
 		before := result.Count
 		for _, kind := range archiveKinds {
