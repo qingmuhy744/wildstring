@@ -9,7 +9,8 @@
 | GET /manage/providers | 读取公开设置、版本、代理、Last.fm／AcoustID 是否配置及指纹工具是否可用；不返回密钥或代理 URL |
 | PUT /manage/providers | 乐观版本检查保存设置；enabled、auto_new、musicbrainz、lastfm、apple_music、listenbrainz、caa、acoustid、priority、public_url、proxy_mode；可选 api_key/api_secret/acoustid_api_key/proxy_url 更新私密配置 |
 | POST /manage/providers/query | `{track_ids: [...]}`，每次 1–100 首；持久排队，活跃任务不重复创建 |
-| POST /manage/providers/refresh | `{scope: track/album/library, id?, mode: missing/all, force: boolean}`；默认 missing、不强制联网；library 不带 id，其余必须带 id；返回 queued、already_active、total |
+| POST /manage/providers/refresh | `{scope: track/album/library/tracks, id?, track_ids?, mode: missing/all, force: boolean}`。默认 missing、不强制联网。track 和 album 必须带 id，tracks 只带 track_ids，library 不带两者。返回 batch_id、queued、already_active、total |
+| GET /manage/providers/refresh/{batch_id} | 读取所选库内的批次进度与逐曲结果。queued 和 running 均为 0 时停止检查 |
 | GET /manage/providers/tasks | 按曲目合并当前库的查询记录，支持 `view=queue/history/active/attention`、`batch_id` 与分页。批次仅筛选任务，`job_count` 保留该曲全部查询数，`suggestion_count` 为有效待核对建议数 |
 | GET /manage/providers/jobs | 当前曲库等待／运行数量与最近 20 个逐曲任务，用于后台进度和打开建议 |
 | GET /manage/providers/tracks/{id} | 最近任务、有效候选字段、来源、版本和封面候选。`display` 供卡片展示标题、艺人和专辑，只有 `fields` 可填入 |
@@ -22,6 +23,12 @@
 | DELETE /lastfm | 断开当前账号、删除本地会话凭据、取消待发；不会撤销 Last.fm 上已有记录 |
 
 所有者通过 `apple_music` 和 `listenbrainz` 分别允许两个推荐来源。首次配置时两项跟随联网总开关，旧配置未记录单项开关时也沿用总开关。PUT 省略单项时保留其原值。关闭总开关会阻止所有推荐来源的外发请求。两项不参与自动补资料或曲目标签优先级。用户在[推荐偏好](recommendations.md)里另行选择，选中本库榜单不会打开库外建议。
+
+### 指定歌曲补全资料与封面
+
+对所选音乐库有编辑权限的用户可提交 `{"scope":"tracks","track_ids":["a","b"]}`。传入 1–500 个非空 ID，每个最多 128 字节，按首次出现去重。格式或数量错误返回 422 `invalid_refresh_scope`。库内必须全部命中可用且未移入回收站的曲目。未命中或混入其他库曲目返回 404 `track_not_found`，不创建部分批次。未开启联网资料或当前没有可用资料来源时返回 409 `providers_disabled`。
+
+已排队或运行的曲目复用当前任务并纳入本批次。Web [上传完成后](multiple-libraries.md#添加音乐)按返回的 `batch_id` 打开[批量核对](agent-platform.md#专辑批量核对)。等待建议时显示任务进度，首批建议生成后加载供用户核对。提交批次不直接改写资料或封面。
 
 ### 有效建议与拒绝记忆
 

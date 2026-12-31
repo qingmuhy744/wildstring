@@ -46,6 +46,7 @@ type lyricScanPrefs struct {
 type lyricScanOptions struct {
 	Scope      string            `json:"scope"`
 	ScopeID    *string           `json:"scope_id"`
+	TrackIDs   []string          `json:"track_ids,omitempty"`
 	Mode       string            `json:"mode"`
 	Goal       int               `json:"goal"`
 	Preference string            `json:"preference"`
@@ -174,12 +175,15 @@ func (s *server) createLyricScan(w http.ResponseWriter, r *http.Request, u user)
 	if err := readJSON(w, r, &opts); err != nil {
 		return err
 	}
-	if opts.Providers != nil || (opts.Scope != "library" && opts.Scope != "album") ||
+	if opts.Providers != nil || !slices.Contains([]string{"library", "album", "tracks"}, opts.Scope) || !validScanTrackIDs(opts.Scope, opts.TrackIDs) ||
 		(opts.Scope == "album") != (opts.ScopeID != nil) || (opts.ScopeID != nil && (len(*opts.ScopeID) == 0 || len(*opts.ScopeID) > 200)) ||
 		!slices.Contains([]string{"missing", "upgrade"}, opts.Mode) || opts.Goal < 1 || opts.Goal > 5 ||
 		!slices.Contains([]string{"timing", "bilingual"}, opts.Preference) || opts.Interval < 1 || opts.Interval > 120 ||
 		!slices.Contains([]string{"", "low", "medium", "high", "custom"}, opts.Profile) {
 		return failure(422, "lyric_scan_invalid_scope")
+	}
+	if opts.Scope == "tracks" {
+		opts.TrackIDs = uniqueProviderIDs(opts.TrackIDs)
 	}
 	sources, err := s.availableLyricPlugins(ctx)
 	if err != nil {
@@ -197,12 +201,15 @@ func (s *server) createLyricScan(w http.ResponseWriter, r *http.Request, u user)
 		sources = slices.DeleteFunc(sources, func(p lyricScanPlugin) bool { return !slices.Contains(opts.Plugins, p.ID) })
 	}
 	lib := selectedLibrary(r)
-	const selection = `FROM tracks t JOIN libraries l ON l.id=t.library_id WHERE l.enabled AND t.metadata->>'status'='available'
-	 AND t.library_id=$1 AND ($2::text IS NULL OR t.metadata->>'album_id'=$2)`
+	const selection = `FROM tracks t JOIN libraries l ON l.id=t.library_id WHERE l.enabled AND NOT t.trashed AND t.metadata->>'status'='available'
+	 AND t.library_id=$1 AND ($2::text IS NULL OR t.metadata->>'album_id'=$2) AND ($3::text[] IS NULL OR t.id=ANY($3))`
 	if strings.HasSuffix(r.URL.Path, "/preview") {
 		var total int
-		if err = s.db.QueryRow(ctx, "SELECT count(*) "+selection, lib, opts.ScopeID).Scan(&total); err != nil {
+		if err = s.db.QueryRow(ctx, "SELECT count(*) "+selection, lib, opts.ScopeID, opts.TrackIDs).Scan(&total); err != nil {
 			return err
+		}
+		if opts.Scope == "tracks" && total != len(opts.TrackIDs) {
+			return failure(404, "track_not_found")
 		}
 		writeJSON(w, 200, object{"total": total, "options": opts})
 		return nil
@@ -244,10 +251,13 @@ func (s *server) createLyricScan(w http.ResponseWriter, r *http.Request, u user)
 		return err
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO go_lyric_items(id,batch_id,track_id,title,position)
-	 SELECT md5($3||':'||t.id),$3,t.id,t.metadata->>'title',
-	 row_number() OVER(ORDER BY t.metadata->>'album_id',t.metadata->>'disc_number',t.metadata->>'track_number',t.id) `+selection, lib, opts.ScopeID, id)
+	 SELECT md5($4||':'||t.id),$4,t.id,t.metadata->>'title',
+	 row_number() OVER(ORDER BY t.metadata->>'album_id',t.metadata->>'disc_number',t.metadata->>'track_number',t.id) `+selection, lib, opts.ScopeID, opts.TrackIDs, id)
 	if err != nil {
 		return err
+	}
+	if opts.Scope == "tracks" && tag.RowsAffected() != int64(len(opts.TrackIDs)) {
+		return failure(404, "track_not_found")
 	}
 	if _, err = tx.Exec(ctx, `UPDATE go_lyric_batches SET total=$2,status=CASE WHEN $2::integer=0 THEN 'completed' ELSE 'running' END WHERE id=$1`, id, tag.RowsAffected()); err != nil {
 		return err

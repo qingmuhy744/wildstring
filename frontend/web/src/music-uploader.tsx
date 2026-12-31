@@ -1,10 +1,11 @@
-import { ControlRow, Select } from './ui/controls';
+import { Button, ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { managementLibrary } from './library-context';
+import { api, ApiError } from './api';
 import { Icon } from './icons';
-import { SharingDialog, type Space } from './sharing';
+import { SharingDialog, useSpaces, type Space } from './sharing';
 import {
   managementFiles,
   addFiles,
@@ -50,15 +51,105 @@ export function formatEta(seconds: number | null, t: TFunction): string {
   return t('musicUploader.etaMinutes', { count: Math.ceil(seconds / 60) });
 }
 
+export type UploadBatch =
+  { type: 'metadata-center'; batchId?: string } | { type: 'lyric-scan'; batchId: string };
+
+function OrganizeUploads({
+  libraryId,
+  trackIds,
+  onOpen,
+}: {
+  libraryId: string;
+  trackIds: string[];
+  onOpen: (batch: UploadBatch) => void;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState<UploadBatch['type']>();
+  const [message, setMessage] = useState('');
+  const hidden = useSpaces().some(
+    (space) => space.kind === 'music' && space.id === libraryId && !space.displayed,
+  );
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function start(type: UploadBatch['type']) {
+    if (busy) return;
+    if (type === 'metadata-center' && hidden) {
+      setMessage(t('musicUploader.reviewHiddenLibrary'));
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(type);
+    setMessage('');
+    const request = {
+      libraryId,
+      method: 'POST',
+      body: JSON.stringify({ scope: 'tracks', track_ids: trackIds }),
+      signal: controller.signal,
+    };
+    try {
+      const batchId =
+        type === 'metadata-center'
+          ? (await api<{ batch_id: string }>('/manage/providers/refresh', request)).batch_id
+          : (await api<{ id: string }>('/manage/lyric-scans', request)).id;
+      if (!controller.signal.aborted) onOpen({ type, batchId });
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      if (
+        reason instanceof ApiError &&
+        (reason.status === 403 || reason.code === 'library_not_found')
+      ) {
+        clearMusicUploads();
+        setMusicUploadMessage(reason.message);
+      } else setMessage(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  const count = trackIds.length;
+  if (count > 500) return <p className="muted tnum">{t('musicUploader.batchLimit', { count })}</p>;
+  return (
+    <>
+      <ControlRow className="button-row tnum">
+        <Button
+          disabled={busy === 'lyric-scan'}
+          aria-disabled={!!busy}
+          aria-busy={busy === 'metadata-center'}
+          onClick={() => void start('metadata-center')}
+        >
+          {t('musicUploader.completeMetadata', { count })}
+        </Button>
+        <Button
+          disabled={busy === 'metadata-center'}
+          aria-disabled={!!busy}
+          aria-busy={busy === 'lyric-scan'}
+          onClick={() => void start('lyric-scan')}
+        >
+          {t('musicUploader.scanLyrics', { count })}
+        </Button>
+      </ControlRow>
+      {message && (
+        <p className="muted" role="status">
+          {message}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function MusicUploader({
   canImport,
   cloud = false,
   onUploaded,
+  onOrganize,
   dialog,
 }: {
   canImport: boolean;
   cloud?: boolean;
   onUploaded: () => void;
+  onOrganize?: (batch: UploadBatch) => void;
   dialog?: { targets: Space[]; close: () => void };
 }) {
   const { t } = useTranslation();
@@ -466,6 +557,16 @@ export function MusicUploader({
               })}
             </p>
           )}
+          {!locked &&
+            onOrganize &&
+            shared.libraryId === libraryId &&
+            shared.importedTrackIds.length > 0 && (
+              <OrganizeUploads
+                libraryId={libraryId}
+                trackIds={shared.importedTrackIds}
+                onOpen={onOrganize}
+              />
+            )}
           <div className="upload-item-list">
             {items.map((item, index) => (
               <div className="upload-item-row" key={index}>

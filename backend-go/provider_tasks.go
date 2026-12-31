@@ -136,6 +136,16 @@ func (s *server) providerSources(w http.ResponseWriter, r *http.Request, u user)
 	return nil
 }
 
+// Metadata refresh and lyric scans accept the same explicit track selection.
+func validScanTrackIDs(scope string, ids []string) bool {
+	if scope != "tracks" {
+		return ids == nil
+	}
+	return len(ids) > 0 && len(ids) <= 500 && !slices.ContainsFunc(ids, func(id string) bool {
+		return strings.TrimSpace(id) == "" || len(id) > 128
+	})
+}
+
 func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) error {
 	var body struct {
 		providerOptions
@@ -153,8 +163,9 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 	}
 	body.Title, body.Artist = strings.TrimSpace(body.Title), strings.TrimSpace(body.Artist)
 	if refresh {
-		if !slices.Contains([]string{"library", "album", "track"}, body.Scope) || (body.Scope == "library") != (body.ID == "") ||
-			len(body.ID) > 128 || (body.Mode != "missing" && body.Mode != "all") || body.TrackIDs != nil || body.Title != "" || body.Artist != "" {
+		if !slices.Contains([]string{"library", "album", "track", "tracks"}, body.Scope) ||
+			(body.Scope == "library" || body.Scope == "tracks") != (body.ID == "") || !validScanTrackIDs(body.Scope, body.TrackIDs) ||
+			len(body.ID) > 128 || (body.Mode != "missing" && body.Mode != "all") || body.Title != "" || body.Artist != "" {
 			return failure(422, "invalid_refresh_scope")
 		}
 		body.Interactive = body.Scope == "track"
@@ -165,6 +176,8 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 		if (body.Title != "" || body.Artist != "") && len(body.TrackIDs) != 1 {
 			return failure(422, "invalid_query_override")
 		}
+	}
+	if body.TrackIDs != nil {
 		body.TrackIDs = uniqueProviderIDs(body.TrackIDs)
 	}
 	ctx := r.Context()
@@ -178,6 +191,9 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 	sources, err := s.availableProviderSources(ctx, cfg, creds)
 	if err != nil {
 		return err
+	}
+	if body.Scope == "tracks" && len(sources) == 0 {
+		return failure(409, "providers_disabled")
 	}
 	if body.Sources != nil {
 		if len(body.Sources) == 0 || len(body.Sources) > 20 {
@@ -197,9 +213,9 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `SELECT t.id,t.metadata->>'title',coalesce(m.version,1) FROM tracks t JOIN libraries l ON l.id=t.library_id
-	 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE l.enabled AND t.library_id=$1 AND t.metadata->>'status'='available'
+	 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE l.enabled AND t.library_id=$1 AND NOT t.trashed AND t.metadata->>'status'='available'
 	 AND ($2='library' OR ($2='album' AND t.metadata->>'album_id'=$3) OR ($2='track' AND t.id=$3)
-	      OR ($2='' AND t.id=ANY($4))) ORDER BY t.id FOR UPDATE OF t`, lib, body.Scope, body.ID, body.TrackIDs)
+	      OR ($2 IN ('','tracks') AND t.id=ANY($4))) ORDER BY t.id FOR UPDATE OF t`, lib, body.Scope, body.ID, body.TrackIDs)
 	if err != nil {
 		return err
 	}
@@ -211,7 +227,7 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 	if err != nil {
 		return err
 	}
-	if (body.Scope == "" && len(tracks) != len(body.TrackIDs)) || ((body.Scope == "track" || body.Scope == "album") && len(tracks) == 0) {
+	if (body.TrackIDs != nil && len(tracks) != len(body.TrackIDs)) || ((body.Scope == "track" || body.Scope == "album") && len(tracks) == 0) {
 		return failure(404, "track_not_found")
 	}
 	result := object{"queued": 0, "already_active": 0, "total": len(tracks)}

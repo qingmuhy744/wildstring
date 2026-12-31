@@ -2,7 +2,6 @@ import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { MusicUploader } from './music-uploader';
 
 import { Icon } from './icons';
 import {
@@ -23,14 +22,12 @@ type TrashEntry = {
 
 export function LibrarySources({
   canImport,
-  canUpload,
   canDelete,
   canPurge,
   onChanged,
   onViewJob,
 }: {
   canImport: boolean;
-  canUpload: boolean;
   canDelete: boolean;
   canPurge: boolean;
   onChanged: () => void;
@@ -139,7 +136,6 @@ export function LibrarySources({
 
   return (
     <>
-      {canUpload && <MusicUploader canImport={canImport} onUploaded={onChanged} />}
       <section className="management-card" aria-label={t('librarySources.workbenchAria')}>
         <span className="eyebrow">{t('librarySources.sourceEyebrow')}</span>
         <h2>{t('librarySources.title')}</h2>

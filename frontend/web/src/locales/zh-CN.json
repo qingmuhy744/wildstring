@@ -3371,6 +3371,12 @@
     "watchFoldersLegend": "监听文件夹"
   },
   "musicUploader": {
+    "completeMetadata_one": "为这 {{count}} 首补全资料与封面",
+    "completeMetadata_other": "为这 {{count}} 首补全资料与封面",
+    "scanLyrics_one": "为这 {{count}} 首扫描歌词",
+    "scanLyrics_other": "为这 {{count}} 首扫描歌词",
+    "batchLimit": "本次入库 {{count}} 首。补全资料或扫描歌词请分批处理，每批最多 500 首。",
+    "reviewHiddenLibrary": "这座音乐库已隐藏。请先在「个人设置 → 内容显示」勾选它，再补全和核对资料。",
     "clearList": "清空列表",
     "dropzoneFormats": "直传支持 FLAC、MP3、M4A 和伴随歌词。WAV 请通过来源目录导入。",
     "dropzonePrompt": "拖拽文件夹或音频文件到此处",

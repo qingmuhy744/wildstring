@@ -23,6 +23,47 @@ interface RefreshBatch {
   items: ProviderJob[];
   truncated: boolean;
 }
+export function useRefreshProgress(batchId?: string, libraryId?: string) {
+  const { t } = useTranslation();
+  const [batch, setBatch] = useState<RefreshBatch | null>(null);
+  const [statusError, setStatusError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!batchId) {
+      setBatch(null);
+      setStatusError('');
+      return;
+    }
+    const controller = new AbortController();
+    const path = `/manage/providers/refresh/${encodeURIComponent(batchId)}`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const delays = [300, 600, 1200, 2000];
+    let attempt = 0;
+    setStatusError('');
+    async function load() {
+      try {
+        const response = await api<RefreshBatch>(path, { libraryId, signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setBatch(response);
+        setStatusError('');
+        if (response.queued + response.running > 0) {
+          const delay = delays[Math.min(attempt, delays.length - 1)];
+          attempt += 1;
+          timer = setTimeout(() => void load(), delay);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStatusError(t('metadataRefresh.statusReadError'));
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [batchId, retry, libraryId]);
+  return { batch, statusError, retryProgress: () => setRetry((value) => value + 1) };
+}
+
 export function MetadataRefreshDialog({
   target,
   onClose,
@@ -47,10 +88,8 @@ export function MetadataRefreshDialog({
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [done, setDone] = useState(false);
-  const [batchId, setBatchId] = useState(''),
-    [batch, setBatch] = useState<RefreshBatch | null>(null);
-  const [statusError, setStatusError] = useState(''),
-    [retry, setRetry] = useState(0);
+  const [batchId, setBatchId] = useState('');
+  const { batch, statusError, retryProgress } = useRefreshProgress(batchId, libraryId);
   useEffect(() => {
     const controller = new AbortController();
     void api<{ items: { id: string; name: string }[] }>('/manage/providers/sources', {
@@ -72,37 +111,6 @@ export function MetadataRefreshDialog({
       progress.current?.closest('.scroll-dialog-body')?.scrollTo(0, 0);
     }
   }, [done]);
-  useEffect(() => {
-    if (!batchId) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const delays = [300, 600, 1200, 2000];
-    let attempt = 0;
-    setStatusError('');
-    async function load() {
-      try {
-        const response = await api<RefreshBatch>(
-          `/manage/providers/refresh/${encodeURIComponent(batchId)}`,
-          { libraryId, signal: controller.signal },
-        );
-        if (controller.signal.aborted) return;
-        setBatch(response);
-        setStatusError('');
-        if (response.queued + response.running > 0) {
-          const delay = delays[Math.min(attempt, delays.length - 1)];
-          attempt += 1;
-          timer = setTimeout(() => void load(), delay);
-        }
-      } catch {
-        if (!controller.signal.aborted) setStatusError(t('metadataRefresh.statusReadError'));
-      }
-    }
-    void load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [batchId, retry, libraryId]);
   const selectedInOrder = availableSources
     .filter((source) => checkedSources.includes(source.id))
     .map((source) => source.id);
@@ -291,9 +299,7 @@ export function MetadataRefreshDialog({
         {statusError && (
           <div className="error" role="alert">
             <p>{statusError}</p>
-            <button onClick={() => setRetry((value) => value + 1)}>
-              {t('metadataRefresh.retryProgress')}
-            </button>
+            <button onClick={retryProgress}>{t('metadataRefresh.retryProgress')}</button>
           </div>
         )}
         {done && active && (

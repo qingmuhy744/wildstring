@@ -295,6 +295,7 @@ function App() {
       try {
         const status = await api<AuthStatus>('/auth/status');
         if (!status.authenticated || status.user?.id !== auth.user?.id) {
+          resetMusicUploadManager();
           await clearOfflineAccount();
           setNotice(i18n.t('session.statusChanged'));
           setAuth({ ...status, authenticated: false });
