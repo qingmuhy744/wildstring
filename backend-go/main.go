@@ -252,6 +252,7 @@ func run() error {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
 	s := &server{db: db, media: media, dataDir: dataDir, catalogCache: newCatalogCache()}
+	defer closeWasmResources()
 	stopBackground := s.startBackground()
 	defer stopBackground()
 	s.initOutboundHTTP(setup)

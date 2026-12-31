@@ -93,7 +93,7 @@ func TestPluginArchiveValidation(t *testing.T) {
 	}
 }
 
-func syntheticWasmPlugin(t *testing.T) []byte {
+func syntheticWasmPlugin(t testing.TB) []byte {
 	t.Helper()
 	output := filepath.Join(t.TempDir(), "plugin.wasm")
 	cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", output, "./testdata/plugin.go")
@@ -137,6 +137,10 @@ func TestWasmHostProtocol(t *testing.T) {
 	}
 	if _, err = callWasmPlugin(ctx, guest, []byte(`{"method":"search","value":"fixture"}`), wasmHostOptions{}, pluginWasmInvokeTimeout); err == nil || err.Error() != "source_plugin_endpoint_rejected" {
 		t.Fatalf("empty allow_hosts: %v", err)
+	}
+	// Replacing the package under the same id must not run stale code.
+	if _, err := callWasmPlugin(ctx, []byte("invalid replacement"), nil, wasmHostOptions{}, 0); err == nil || err.Error() != "source_plugin_invalid_wasm" {
+		t.Fatalf("stale cache: %v", err)
 	}
 }
 
@@ -502,4 +506,93 @@ func TestPluginLifecyclePostgresV3(t *testing.T) {
 	request("PUT", pluginPath, "owner", save(2, false, ""), 200)
 	request("DELETE", pluginPath+"?version=3", "owner", nil, 200)
 	request("POST", pluginPath+"/test", "owner", nil, 404)
+}
+
+// Include a byte-for-byte comparison against a fresh copy, as for a re-opened ZIP.
+func BenchmarkWasmHot(b *testing.B) {
+	ctx := b.Context()
+	data := syntheticWasmPlugin(b)
+	const id = "benchmark"
+	opts := wasmHostOptions{pluginID: id}
+	ping := []byte(`{"method":"ping"}`)
+	if _, err := callWasmPlugin(ctx, data, ping, opts, 0); err != nil {
+		b.Fatal(err)
+	}
+	guest := bytes.Clone(data)
+	b.Run("Compile", func(b *testing.B) {
+		for b.Loop() {
+			rt := wazero.NewRuntimeWithConfig(ctx, wasmRuntimeConfig)
+			if _, err := compileWasmGuest(ctx, rt, id, guest); err != nil {
+				b.Fatal(err)
+			}
+			rt.Close(ctx)
+		}
+	})
+	b.Run("Ping", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := callWasmPlugin(ctx, guest, ping, opts, 0); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestWasmHTTPPoolIsolation(t *testing.T) {
+	direct := newWasmHTTPClient(wasmHostOptions{proxyMode: "direct"})
+	a := wasmHostOptions{proxyMode: "custom", proxyURL: "http://localhost:8001", allowHosts: []string{"catalog.example"}}
+	b := a
+	b.allowHosts = []string{"other.example"}
+	one, two := newWasmHTTPClient(a), newWasmHTTPClient(b)
+	if one.Transport != two.Transport || one.Transport == direct.Transport || direct.Transport.(*http.Transport).Proxy != nil || one.Transport.(*http.Transport).DisableKeepAlives {
+		t.Fatal("connection pool not isolated by proxy")
+	}
+	req := httptest.NewRequest("GET", "https://catalog.example", nil)
+	if one.CheckRedirect(req, nil) != nil || two.CheckRedirect(req, nil) == nil {
+		t.Fatal("shared plugin allowlist")
+	}
+	b.proxyURL = "http://localhost:8002"
+	other := newWasmHTTPClient(b)
+	proxy, err := other.Transport.(*http.Transport).Proxy(req)
+	if err != nil || proxy.String() != b.proxyURL || one.Transport == other.Transport {
+		t.Fatal("shared proxy settings")
+	}
+	a.testHostOverrides = map[string]string{"catalog.example": "127.0.0.1:1"}
+	if newWasmHTTPClient(a).Transport == newWasmHTTPClient(a).Transport {
+		t.Fatal("test host override escaped invocation")
+	}
+}
+
+func TestPluginInteractivePacing(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if _, err := s.db.Exec(ctx, `INSERT INTO source_plugins(id,manifest,package) VALUES('pace','{}','');
+ INSERT INTO go_plugin_pacing(plugin_id,last_at,next_at) VALUES('pace',now(),now()+interval '10 seconds')`); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(opts pluginRateOptions) float64 {
+		t.Helper()
+		result, err := s.reservePluginRequest(ctx, "pace", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result["wait"].(float64)
+	}
+	interactive := pluginRateOptions{interactive: true}
+	if got := wait(interactive); got <= 0 || got > 0.35 {
+		t.Fatalf("foreground wait %v", got)
+	}
+	if got := wait(pluginRateOptions{}); got != 1 {
+		t.Fatalf("background poll %v", got)
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE go_plugin_pacing SET last_at=now()-interval '500 milliseconds',next_at='epoch'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := wait(pluginRateOptions{}); got <= 0 || got > 0.5 {
+		t.Fatalf("minimum background gap %v", got)
+	}
+	if got := wait(pluginRateOptions{interval: 5 * time.Second}); got != 1 {
+		t.Fatalf("configured scan gap %v", got)
+	}
+	if got := wait(interactive); got != 0 {
+		t.Fatalf("manual lookup still delayed %v", got)
+	}
 }

@@ -57,17 +57,22 @@ func (s *server) reservePluginRequest(ctx context.Context, id string, options pl
 	if cooldown.After(clock) {
 		return object{"error": pluginRateLimited, "cooldown_until": float64(cooldown.UnixMilli()) / 1000}, nil
 	}
+	interactive := options.interactive && options.batch == ""
 	minimum := time.Second
-	if options.interactive && options.batch == "" {
-		minimum = 800 * time.Millisecond
+	if interactive {
+		minimum = pluginWasmDefaultPace
 	}
 	interval := max(minimum, min(options.interval, 120*time.Second))
 	due := last.Add(interval)
-	if minimum == time.Second && next.After(due) {
+	if !interactive && next.After(due) {
 		due = next
 	}
 	if due.After(clock) {
-		return object{"wait": min(0.25, due.Sub(clock).Seconds())}, nil
+		wait := due.Sub(clock).Seconds()
+		if !interactive {
+			wait = min(1.0, wait)
+		}
+		return object{"wait": wait}, nil
 	}
 	if _, err = tx.Exec(ctx, "UPDATE go_plugin_pacing SET next_at=greatest(next_at,$2),last_at=$3 WHERE plugin_id=$1", id, clock.Add(interval), clock); err != nil {
 		return nil, err
