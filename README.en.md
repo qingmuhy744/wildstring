@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.12.3](docs/releases/v0.12.3.md)?** This release fixes Android `v0.12.2` concurrent modification and podcast directory duplicate-key crashes while eliminating tab-switch avatar/cover/bookshelf flicker and redundant refetches, unifies warm-sand grouped cards and contained buttons across Android secondary pages, adds real-time XHR upload byte progress/speed/ETA, persistent in-app uploads, zero-byte pre-flight deduplication, stall timeout skipping, and clearer ready-vs-queued status labels on Web, and streams Go uploads in a single write with same-device hardlinks. Back up PostgreSQL, configuration, and your previous image tag before updating Go, Web, and Android together. If upgrading from v0.11.0 or earlier, also review [v0.11.1](docs/releases/v0.11.1.md) and [v0.11.2](docs/releases/v0.11.2.md).
+**Upgrading to [v0.12.4](docs/releases/v0.12.4.md)?** Forward-superseding the unpublished `v0.12.3`, this release fixes Android `v0.12.2` concurrent modification and podcast directory duplicate-key crashes while using SWR revalidation to eliminate tab-switch avatar/cover/bookshelf flicker without stale permissions or book pairings, unifies warm-sand grouped cards and contained buttons across Android secondary pages, adds real-time XHR upload byte progress/speed/ETA, persistent in-app uploads, zero-byte pre-flight deduplication, stall timeout skipping, and clearer ready-vs-queued status labels on Web, and streams Go uploads in a single write with same-device hardlinks. Back up PostgreSQL, configuration, and your previous image tag before updating Go, Web, and Android together. If upgrading from v0.11.0 or earlier, also review [v0.11.1](docs/releases/v0.11.1.md) and [v0.11.2](docs/releases/v0.11.2.md).
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.12.3` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.12.4` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -73,7 +73,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.12.3](docs/releases/v0.12.3.md)** · Fixes Android concurrent modification and podcast directory duplicate-key crashes with flicker-free tab switching; unifies warm-sand grouped cards and contained buttons across Android secondary pages; upgrades Web music uploads with real-time byte progress/ETA, persistent in-app uploads, zero-byte pre-flight deduplication, stall timeout recovery, and Ready vs Pending states; streams Go uploads in a single write with same-device hardlinks. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.12.4](docs/releases/v0.12.4.md)** · Forward-supersedes unpublished `v0.12.3`; fixes Android concurrent modification and podcast directory duplicate-key crashes with flicker-free SWR revalidation across bookshelf, daily recommendations, and podcast permissions; unifies warm-sand grouped cards and contained buttons across Android secondary pages; upgrades Web music uploads with real-time byte progress/ETA, persistent in-app uploads, zero-byte pre-flight deduplication, stall timeout recovery, and Ready vs Pending states; streams Go uploads in a single write with same-device hardlinks. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
