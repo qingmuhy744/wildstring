@@ -83,6 +83,7 @@
   gap: 8px;
 }
 .sleep-setting {
+  display: flex;
   flex-shrink: 0;
 }
 .sleep-trigger {

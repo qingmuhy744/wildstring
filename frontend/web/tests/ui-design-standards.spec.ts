@@ -138,11 +138,15 @@ test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推�
     },
   });
   expect(created.ok()).toBeTruthy();
+  // A second row in the player must fit the same slot or it shifts the sidebar on resize.
+  const bar = page.locator('.player');
+  const barHeight = (await bar.boundingBox())!.height;
   async function inspect(group: string, selector: string) {
     const row = page.locator(group).first();
     await expect(row).toBeVisible();
     for (const width of [1440, 930]) {
       await page.setViewportSize({ width, height: 850 });
+      expect((await bar.boundingBox())!.height, group + ' at ' + width).toBe(barHeight);
       const controls = await row.locator(selector).evaluateAll((nodes) =>
         nodes
           .map((node) => {
