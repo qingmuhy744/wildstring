@@ -102,6 +102,7 @@ data class MusicState(
     val supportsRichMetadataFilters: Boolean = false,
     val readingBook: Boolean = false,
     val focusedBookId: String? = null,
+    val focusedAnchor: ArchiveAnchor? = null,
     val bookBarActive: Boolean = false,
     val libraries: List<MusicLibrary> = emptyList(), val selectedLibraryId: String? = null, val librariesSupported: Boolean = false,
     val sharing: SharingState = SharingState(), val shelfRevision: Int = 0,
@@ -1071,7 +1072,7 @@ class MusicViewModel @Inject constructor(
     fun setReadingBook(active: Boolean) {
         mutable.update { if (it.readingBook == active) it else it.copy(readingBook = active) }
     }
-    fun openBookDetail(bookId: String, resumeReading: Boolean = false) {
+    fun openBookDetail(bookId: String, resumeReading: Boolean = false, anchor: ArchiveAnchor? = null) {
         if (query().tab != "books") {
             navigation.openBook()
             show(query())
@@ -1079,12 +1080,12 @@ class MusicViewModel @Inject constructor(
         mutable.update {
             it.copy(
                 readingBook = resumeReading,
-                focusedBookId = bookId,
+                focusedBookId = bookId, focusedAnchor = anchor,
             )
         }
     }
     fun consumeFocusedBook() {
-        mutable.update { if (it.focusedBookId == null) it else it.copy(focusedBookId = null) }
+        mutable.update { if (it.focusedBookId == null) it else it.copy(focusedBookId = null, focusedAnchor = null) }
     }
     fun openPodcast(id: String) {
         navigate("podcast")

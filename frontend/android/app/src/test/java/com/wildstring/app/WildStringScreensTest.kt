@@ -144,5 +144,18 @@ class WildStringScreensTest {
         compose.onNodeWithTag("catalog-item-0").assertDoesNotExist()
         open("mini-player-open")
         capture("player", hasTestTag("artwork-atmosphere"))
+        compose.runOnIdle { vm.back() }
+        compose.onNodeWithTag("nav-workbench").assertDoesNotExist()
+        compose.runOnIdle {
+            val state = ReflectionHelpers.getField<MutableStateFlow<MusicState>>(vm, "mutable")
+            state.value = state.value.copy(libraries = state.value.libraries.map { it.copy(role = LibraryRole.Manager) })
+        }
+        if (device == "pad") {
+            open("nav-workbench")
+            capture("workbench", hasTestTag("workbench-apply"))
+            val list = compose.onNodeWithTag("workbench-draft-coast").fetchSemanticsNode().boundsInRoot
+            val action = compose.onNodeWithTag("workbench-apply").fetchSemanticsNode().boundsInRoot
+            check(list.right < action.left)
+        } else compose.onNodeWithTag("nav-workbench").assertDoesNotExist()
     }
 }

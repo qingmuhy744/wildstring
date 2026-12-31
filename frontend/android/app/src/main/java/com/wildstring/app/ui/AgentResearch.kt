@@ -45,11 +45,14 @@ import kotlinx.coroutines.launch
     val focus = LocalFocusManager.current; val keyboard = LocalSoftwareKeyboardController.current
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     var preferences by remember { mutableStateOf<JsonObject?>(null) }
+    var retention by remember { mutableStateOf("") }
     var memories by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var content by remember { mutableStateOf("") }; var editing by remember { mutableStateOf<JsonObject?>(null) }; var deleting by remember { mutableStateOf<JsonObject?>(null) }
     LaunchedEffect(Unit) {
         action.run {
-            preferences = vm.agent.request("assistant-preferences")
+            preferences = vm.agent.request("assistant-preferences").also {
+                retention = it.number("retention_days", 30).toString()
+            }
             memories = vm.agent.all("memories")
             action.message = null
         }
@@ -154,6 +157,28 @@ import kotlinx.coroutines.launch
                             Text(stringResource(R.string.research_memory_delete))
                         }
                     }
+                }
+            }
+        }
+        item {
+            SettingsGroup(stringResource(R.string.agent_ws_assistant_history)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        retention, { retention = it.filter(Char::isDigit) },
+                        Modifier.fillMaxWidth().testTag("agent-retention-days"),
+                        label = { Text(stringResource(R.string.agent_ws_retention_days_label)) },
+                        enabled = preferences != null && !action.busy, singleLine = true,
+                    )
+                    Text(stringResource(R.string.agent_ws_retention_days_hint),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val days = retention.toIntOrNull()
+                    Button(
+                        onClick = { scope.launch { action.run {
+                            preferences = vm.agent.request("assistant-preferences", "PUT", jsonBody("retention_days" to days))
+                        } } },
+                        enabled = !action.busy && days != null && days in 1..365 && preferences != null,
+                        shape = WildStringShapes.control, modifier = Modifier.testTag("agent-retention-save"),
+                    ) { Text(stringResource(R.string.agent_ws_save_retention)) }
                 }
             }
         }

@@ -86,6 +86,8 @@ class BookPaginationMeasureTest {
         assertEquals("CDEF", pages[1].single().block.text)
         assertEquals(7, pages[2].single().offset)
         assertEquals("GH", pages[2].single().block.text)
+        // Returning from a mention on the last page must not jump back to the first fragment.
+        assertEquals(9, pages[2].single().endOffset)
         assertEquals("img1", pages[3].single().block.imageKey)
         assertEquals("Tail", pages[4].single().block.text)
         assertTrue(pages.none { it.isEmpty() })

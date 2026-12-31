@@ -3,6 +3,9 @@ package com.wildstring.app.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 
 internal enum class AndroidLayoutMode { Phone, Pad }
 
@@ -17,3 +20,7 @@ internal fun currentAndroidLayoutMode(): AndroidLayoutMode {
 }
 
 internal val LocalAndroidLayoutMode = staticCompositionLocalOf { AndroidLayoutMode.Phone }
+
+/** Auxiliary panes follow the current window, including split-screen resizing. */
+@Composable
+internal fun wideWorkspace() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() >= 840.dp }

@@ -2,6 +2,8 @@ package com.wildstring.app
 
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.BookPlaybackState
+import com.wildstring.app.ui.BookSelection
+import com.wildstring.app.ui.recallQuery
 import com.wildstring.app.ui.BookTranscriptSearch
 import com.wildstring.app.ui.UnifiedSearchScope
 import com.wildstring.app.ui.bookSearchStatusLabel
@@ -46,6 +48,36 @@ class BookSearchTest {
             for (path in listOf("text/ebook/search", "document/ebook/pdf/edition/search", "audio/audiobook/transcripts/search")) {
                 assertEquals("/api/v1/books/$path?q=bridge", server.takeRequest().path)
             }
+        }
+    }
+
+    @Test fun recallCountsTrimmedCodePointsAndSendsOnlyTheSelectionStart() = runBlocking {
+        val selection = BookSelection(2, 9, 3, 8, "  河灯 + 音符  ")
+        val limit = "𠮷".repeat(120)
+        assertNull(selection.copy(text = "  ").recallQuery())
+        assertEquals("河", selection.copy(text = " 河 ").recallQuery())
+        assertEquals(limit, selection.copy(text = " $limit ").recallQuery())
+        assertNull(selection.copy(text = limit + "河").recallQuery())
+        MockWebServer().use { server ->
+            server.start()
+            val api = Retrofit.Builder().baseUrl(server.url("/"))
+                .addConverterFactory(GsonConverterFactory.create(networkGson())).build().create(Api::class.java)
+            val first = """{"spine_index":0,"chapter_title":"序章","block_index":2,"char_offset":14,"match_length":3,"excerpt":"第一次提及"}"""
+            val recent = """{"spine_index":4,"chapter_title":"渡口","block_index":2,"char_offset":1,"match_length":3,"excerpt":"就在刚才"}"""
+            server.enqueue(MockResponse().setBody("""{"query":"河灯 + 音符","total_before":5,"first_mention":$first,"recent_mentions":[$recent]}"""))
+            val result = api.recallBookEbook("story", checkNotNull(selection.recallQuery()), 4, selection.block, selection.start, owner)
+            val request = server.takeRequest()
+            assertEquals("GET", request.method)
+            val url = checkNotNull(request.requestUrl)
+            assertEquals("/api/v1/books/story/ebook/recall", url.encodedPath)
+            assertEquals(mapOf("q" to "河灯 + 音符", "spine_index" to "4", "block_index" to "2", "char_offset" to "9"),
+                url.queryParameterNames.associateWith(url::queryParameter))
+            assertEquals("河灯 + 音符", result.query)
+            assertEquals(5, result.totalBefore)
+            assertEquals(EbookMention(0, "序章", 2, 14, 3, "第一次提及"), result.firstMention)
+            assertEquals(EbookMention(4, "渡口", 2, 1, 3, "就在刚才"), result.recentMentions.single())
+            server.enqueue(MockResponse().setBody("""{"query":"渡口","total_before":0,"first_mention":null,"recent_mentions":[]}"""))
+            assertEquals(EbookRecall("渡口", 0, null, emptyList()), api.recallBookEbook("story", "渡口", 0, 0, 0, owner))
         }
     }
 

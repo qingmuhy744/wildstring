@@ -1,0 +1,12 @@
+<resources>
+    <string name="book_recall">前文回顾</string>
+    <string name="book_recall_first">首次出场</string>
+    <string name="book_recall_recent">前文最近提及</string>
+    <string name="book_recall_count">前文共提及 %1$d 次</string>
+    <string name="book_recall_empty">在此之前没有提及。</string>
+    <string name="book_recall_return">回到刚才读的位置</string>
+    <string name="book_edit_basic">基本资料</string>
+    <string name="book_edit_formats">载体管理</string>
+    <string name="reader_paper_heading">纸色</string>
+    <string name="reader_layout_heading">版面</string>
+</resources>

@@ -1,0 +1,26 @@
+<resources>
+    <string name="workbench_drafts">AI suggestions</string>
+    <string name="workbench_speakers">Identify speakers</string>
+    <string name="workbench_pending">Pending</string>
+    <string name="workbench_history">Reviewed</string>
+    <string name="workbench_before">Before</string>
+    <string name="workbench_after">Proposed</string>
+    <string name="workbench_evidence">Evidence</string>
+    <string name="workbench_reject">Ignore</string>
+    <string name="workbench_apply">Apply and review next</string>
+    <string name="workbench_shows">Editable shows</string>
+    <string name="workbench_episodes">Transcribed episodes</string>
+    <string name="workbench_more">Check more episodes</string>
+    <string name="workbench_no_shows">No shows available to edit.</string>
+    <string name="workbench_no_episodes">No transcripts ready in these episodes.</string>
+    <string name="workbench_no_voices">No speakers detected in this episode.</string>
+    <string name="workbench_voices">Speakers</string>
+    <string name="workbench_name">Name in this episode</string>
+    <string name="workbench_unlink">Changing the name removes the existing person link and voice sample for this group.</string>
+    <string name="workbench_person">Link to a person</string>
+    <string name="workbench_listen">Listen for 5 seconds</string>
+    <string name="workbench_stop">Stop preview</string>
+    <string name="workbench_play_failed">Could not play the sample. Try again.</string>
+    <string name="workbench_refresh">Refresh</string>
+    <string name="workbench_conflict">The transcript changed. Refresh to review the new version.</string>
+</resources>

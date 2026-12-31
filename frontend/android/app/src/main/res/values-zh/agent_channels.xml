@@ -1,0 +1,35 @@
+<resources>
+    <string name="archive_open_page">打开这页</string>
+    <string name="archive_play_track">播放歌曲</string>
+    <string name="archive_play_episode">播放单集</string>
+    <string name="archive_play_at">跳到 %1$s 播</string>
+    <string name="push_channels">外部推送渠道</string>
+    <string name="agent_ws_no_targets">尚未添加渠道。站内通知照常接收。</string>
+    <string name="push_pending">待验证</string>
+    <string name="push_enabled">已启用</string>
+    <string name="push_disabled">已停用</string>
+    <string name="push_test_sent">测试已提交，可在投递记录中查看结果。</string>
+    <string name="push_verify">发送验证码</string>
+    <string name="push_test">测试</string>
+    <string name="push_more">%1$s 的更多操作</string>
+    <string name="push_refresh_history">刷新投递记录</string>
+    <string name="push_no_deliveries">暂无外部投递记录。</string>
+    <string name="push_unknown_retry">先核对接收端。上次请求可能已经送达，重试可能产生重复消息。</string>
+    <string name="push_sent">已送达</string>
+    <string name="push_add_channel">添加推送渠道</string>
+    <string name="push_server">服务器地址</string>
+    <string name="push_key">设备 Key 或 Topic</string>
+    <string name="push_aes">AES 密钥（可选）</string>
+    <string name="push_url">Webhook 地址</string>
+    <string name="push_secret">HMAC 签名密钥（可选）</string>
+    <string name="push_bearer">Bearer Token（可选）</string>
+    <string name="push_zhi_hint">填入密钥可启用 AES-256-GCM 零知识加密。吱无需验证码。</string>
+    <string name="push_direct">直接连接</string>
+    <string name="push_subscriptions">通知订阅</string>
+    <string name="push_outbound">开启外部推送</string>
+    <string name="push_minimum">最低级别</string>
+    <string name="push_save_subscription">保存订阅</string>
+    <string name="push_quiet">免打扰</string>
+    <string name="push_quiet_error">请填写时区，开始和结束时间按 HH:mm 成对填写或同时留空。</string>
+    <string name="push_save_quiet">保存静默时间</string>
+</resources>

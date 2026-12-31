@@ -33,6 +33,8 @@ import com.wildstring.app.data.BookBlock
 import com.wildstring.app.data.FontDownloadState
 import com.wildstring.app.data.ReaderFont
 import com.wildstring.app.data.ReaderFontsUiState
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal data class ReaderTypography(
     val size: Int = 18,
@@ -91,82 +93,104 @@ internal fun ReaderSettings(
     onRetryFont: (ReaderFont) -> Unit = {},
     change: (ReaderTypography) -> Unit,
 ) {
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        paperPicker()
-        val activeCustomFont = type.fontId != null && fontsState.items.any { it.id == type.fontId }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.books_font), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            listOf(true, false).forEach { serif ->
-                val active = !activeCustomFont && type.serif == serif
-                TextButton(
-                    onClick = { change(type.copy(serif = serif, fontId = null)) },
-                    modifier = Modifier.semantics { selected = active },
-                    colors = ButtonDefaults.textButtonColors(
-                        containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                        contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                ) {
-                    Text(stringResource(if (serif) R.string.books_font_serif else R.string.books_font_sans),
-                        fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif)
-                }
-            }
-        }
-        if (fontsState.items.isNotEmpty() || (fontsState.canManage && onUploadFont != null)) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                fontsState.items.forEach { font ->
-                    val active = type.fontId == font.id
-                    val dl = fontsState.downloads[font.id] ?: FontDownloadState.NotDownloaded
-                    FilterChip(
-                        selected = active,
-                        onClick = {
-                            if (dl is FontDownloadState.Failed) onRetryFont(font)
-                            onSelectCustomFont(font)
-                        },
-                        label = {
-                            val suffix = when (dl) {
-                                FontDownloadState.Downloading -> " · ${stringResource(R.string.reader_fonts_downloading)}"
-                                is FontDownloadState.Failed -> " · ${stringResource(R.string.reader_fonts_failed)}"
-                                else -> ""
-                            }
-                            Text(
-                                font.name + suffix,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontFamily = fontsState.loadedFamilies[font.id] ?: FontFamily.Default,
-                            )
-                        },
-                    )
-                }
-                if (fontsState.canManage && onUploadFont != null) {
-                    TextButton(onClick = onUploadFont, enabled = !fontsState.uploading) {
-                        Text(stringResource(if (fontsState.uploading) R.string.reader_fonts_uploading else R.string.reader_fonts_upload))
+    Column(
+        Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group),
+    ) {
+        ReaderSettingsCard(R.string.reader_paper_heading) { paperPicker() }
+        ReaderSettingsCard(R.string.books_font) {
+            val activeCustomFont = type.fontId != null && fontsState.items.any { it.id == type.fontId }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                listOf(true, false).forEach { serif ->
+                    val active = !activeCustomFont && type.serif == serif
+                    TextButton(
+                        onClick = { change(type.copy(serif = serif, fontId = null)) },
+                        modifier = Modifier.semantics { selected = active },
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                            contentColor = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    ) {
+                        Text(stringResource(if (serif) R.string.books_font_serif else R.string.books_font_sans),
+                            fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif)
                     }
                 }
             }
+            if (fontsState.items.isNotEmpty() || (fontsState.canManage && onUploadFont != null)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    fontsState.items.forEach { font ->
+                        val active = type.fontId == font.id
+                        val dl = fontsState.downloads[font.id] ?: FontDownloadState.NotDownloaded
+                        FilterChip(
+                            selected = active,
+                            onClick = {
+                                if (dl is FontDownloadState.Failed) onRetryFont(font)
+                                onSelectCustomFont(font)
+                            },
+                            label = {
+                                val suffix = when (dl) {
+                                    FontDownloadState.Downloading -> " · ${stringResource(R.string.reader_fonts_downloading)}"
+                                    is FontDownloadState.Failed -> " · ${stringResource(R.string.reader_fonts_failed)}"
+                                    else -> ""
+                                }
+                                Text(
+                                    font.name + suffix,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = fontsState.loadedFamilies[font.id] ?: FontFamily.Default,
+                                )
+                            },
+                        )
+                    }
+                    if (fontsState.canManage && onUploadFont != null) {
+                        OutlinedButton(onClick = onUploadFont, enabled = !fontsState.uploading) {
+                            Text(stringResource(if (fontsState.uploading) R.string.reader_fonts_uploading else R.string.reader_fonts_upload))
+                        }
+                    }
+                }
+            }
+            fontsState.error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            ReaderStep(R.string.books_size, type.size.toString(), type.size, 14..24) { change(type.copy(size = it)) }
         }
-        fontsState.error?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        ReaderSettingsCard(R.string.reader_layout_heading) {
+            ReaderStep(R.string.books_leading, "${type.leading / 10f}×", type.leading, 12..22) { change(type.copy(leading = it)) }
+            ReaderStep(R.string.books_gap, stringResource(R.string.books_gap_value, type.gap / 10f), type.gap, 0..15) {
+                change(type.copy(gap = it))
+            }
+            ReaderStep(R.string.books_indent, stringResource(R.string.books_indent_value, type.indent), type.indent, 0..2) {
+                change(type.copy(indent = it))
+            }
+            val margins = listOf(16 to R.string.books_margin_small, 24 to R.string.books_margin_normal, 36 to R.string.books_margin_large)
+            val index = margins.indexOfFirst { it.first == type.margin }
+            ReaderStep(R.string.books_margin, stringResource(margins[index].second), index, margins.indices) {
+                change(type.copy(margin = margins[it].first))
+            }
         }
-        ReaderStep(R.string.books_size, type.size.toString(), type.size, 14..24) { change(type.copy(size = it)) }
-        ReaderStep(R.string.books_leading, "${type.leading / 10f}×", type.leading, 12..22) { change(type.copy(leading = it)) }
-        ReaderStep(R.string.books_gap, stringResource(R.string.books_gap_value, type.gap / 10f), type.gap, 0..15) {
-            change(type.copy(gap = it))
-        }
-        ReaderStep(R.string.books_indent, stringResource(R.string.books_indent_value, type.indent), type.indent, 0..2) {
-            change(type.copy(indent = it))
-        }
-        val margins = listOf(16 to R.string.books_margin_small, 24 to R.string.books_margin_normal, 36 to R.string.books_margin_large)
-        val index = margins.indexOfFirst { it.first == type.margin }
-        ReaderStep(R.string.books_margin, stringResource(margins[index].second), index, margins.indices) {
-            change(type.copy(margin = margins[it].first))
-        }
-        HorizontalDivider()
-        TextButton(onClick = { change(ReaderTypography()) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+        OutlinedButton(onClick = { change(ReaderTypography()) }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.books_type_reset))
+        }
+    }
+}
+
+@Composable
+private fun ReaderSettingsCard(title: Int, content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = WildStringShapes.card,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            Modifier.padding(WildStringSpacing.group),
+            verticalArrangement = Arrangement.spacedBy(WildStringSpacing.inline),
+        ) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+            content()
         }
     }
 }

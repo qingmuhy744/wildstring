@@ -1,0 +1,26 @@
+<resources>
+    <string name="workbench_drafts">AI 建议审校</string>
+    <string name="workbench_speakers">播客试听认人</string>
+    <string name="workbench_pending">待处理</string>
+    <string name="workbench_history">已处理</string>
+    <string name="workbench_before">修改前</string>
+    <string name="workbench_after">建议修改为</string>
+    <string name="workbench_evidence">依据</string>
+    <string name="workbench_reject">忽略</string>
+    <string name="workbench_apply">采纳并看下一条</string>
+    <string name="workbench_shows">可编辑节目</string>
+    <string name="workbench_episodes">逐字稿已就绪的单集</string>
+    <string name="workbench_more">检查更多单集</string>
+    <string name="workbench_no_shows">暂无可编辑的节目。</string>
+    <string name="workbench_no_episodes">这些单集暂无就绪的逐字稿。</string>
+    <string name="workbench_no_voices">本集没有识别出说话人。</string>
+    <string name="workbench_voices">说话人</string>
+    <string name="workbench_name">本集姓名</string>
+    <string name="workbench_unlink">改名会解除这组声音与原人物的关联，并移除原声音样本。</string>
+    <string name="workbench_person">绑定已有的人物</string>
+    <string name="workbench_listen">试听 5 秒原声</string>
+    <string name="workbench_stop">停止试听</string>
+    <string name="workbench_play_failed">试听失败，请重试。</string>
+    <string name="workbench_refresh">刷新</string>
+    <string name="workbench_conflict">逐字稿已更新，请刷新后重新核对。</string>
+</resources>
