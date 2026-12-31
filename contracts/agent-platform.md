@@ -130,6 +130,8 @@
 
 Android 横屏平板从右上角弹出通知，其他布局保留独立页面。Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。
 
+已保存凭据的[数据源插件登录过期](plugin-abi-v3.md#插件登录过期)时，每个启用的服务器所有者各收到一条未读 `plugin.auth.expired` 通知，严重程度为 `warning`。标题为「〈插件名〉 登录已过期」，摘要提示到管理中心重新扫码或更新凭据，不含凭据或插件的原始响应。同一插件配置版本只提醒一次。站外通知遵循本人的 `event_types`、严重程度、静默时段和启用目标。投递时若账号已失去所有者身份，取消待发通知。
+
 ### 站外通知
 
 `GET /notification-preferences` 和 `PUT /notification-preferences` 返回同值的 `outbound_enabled` 与 `telegram_enabled`，默认均为 false。PUT 可只传一个开关，其他字段沿用 `event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai`。建议仅提交要改动的开关。若整包回传的两个值冲突，`X-Wildstring-Client: web` 沿用旧表单编辑的 `telegram_enabled`，其余客户端采用 `outbound_enabled`。关闭开关会取消待发与等待重试的投递，站内收件箱保持启用。

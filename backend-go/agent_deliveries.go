@@ -677,7 +677,8 @@ func (s *server) agentSendNextDelivery(ctx context.Context) bool {
 	if json.Unmarshal(raw, &settings) != nil {
 		return false
 	}
-	if !enabled || !t.Enabled || !t.Verified || t.Version != targetVersion || ((t.Group || msg.Event == "library.task.completed") && profile != "owner") || !agentDeliveryAllowed(settings, msg.Event, msg.Severity) {
+	ownerOnly := t.Group || msg.Event == "library.task.completed" || msg.Event == pluginAuthExpiredEvent
+	if !enabled || !t.Enabled || !t.Verified || t.Version != targetVersion || (ownerOnly && profile != "owner") || !agentDeliveryAllowed(settings, msg.Event, msg.Severity) {
 		_, err = tx.Exec(ctx, `UPDATE go_agent_deliveries SET status='cancelled',error_code='delivery_authorization_changed',updated_at=now() WHERE id=$1`, id)
 		if err != nil {
 			return false

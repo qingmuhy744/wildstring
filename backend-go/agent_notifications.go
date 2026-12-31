@@ -78,6 +78,41 @@ func notifyMusicJob(ctx context.Context, tx *eventTx, jobID, kind, status string
 	if err != nil {
 		return err
 	}
+	return queueNotificationRecipients(ctx, tx, rows, event, severity)
+}
+
+const pluginAuthExpiredEvent = "plugin.auth.expired"
+
+func (s *server) expirePluginAuth(ctx context.Context, p pluginConfig) error {
+	tx, err := s.beginEvents(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// A successful lookup can clear the status, but not the alert for this version.
+	_, err = tx.Exec(ctx, `UPDATE source_plugins SET auth_status='expired',auth_failed_at=coalesce(auth_failed_at,now())
+		WHERE id=$1 AND version=$2 AND auth_status<>'expired'`, p.Manifest.ID, p.Version)
+	if err != nil {
+		return err
+	}
+	const severity = "warning"
+	rows, err := tx.Query(ctx, `WITH claimed AS (
+		UPDATE source_plugins SET auth_alerted_version=version
+		WHERE id=$1 AND version=$2 AND auth_alerted_version<version RETURNING manifest->>'name' AS name)
+		INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,severity)
+		SELECT replace(gen_random_uuid()::text,'-',''),u.id,$3,claimed.name||' 登录已过期','请前往管理中心重新扫码或更新凭据。',$4
+		FROM users u CROSS JOIN claimed WHERE u.enabled AND u.profile='owner' RETURNING user_id,id`,
+		p.Manifest.ID, p.Version, pluginAuthExpiredEvent, severity)
+	if err != nil {
+		return err
+	}
+	if err = queueNotificationRecipients(ctx, tx, rows, pluginAuthExpiredEvent, severity); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func queueNotificationRecipients(ctx context.Context, tx *eventTx, rows pgx.Rows, event, severity string) error {
 	type recipient struct{ UserID, EventID string }
 	recipients, err := pgx.CollectRows(rows, pgx.RowToStructByPos[recipient])
 	if err != nil {

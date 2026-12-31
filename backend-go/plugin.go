@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS source_plugins (
  priority integer NOT NULL DEFAULT 50, config jsonb NOT NULL DEFAULT '{}', credential_file text
 );
 ALTER TABLE source_plugins ADD COLUMN IF NOT EXISTS credential_key bytea;
+ALTER TABLE source_plugins ADD COLUMN IF NOT EXISTS auth_status text NOT NULL DEFAULT 'ok';
+ALTER TABLE source_plugins ADD COLUMN IF NOT EXISTS auth_failed_at timestamptz;
+ALTER TABLE source_plugins ADD COLUMN IF NOT EXISTS auth_alerted_version integer NOT NULL DEFAULT 0;
 `
 
 type pluginNetworkConfig struct {
@@ -70,6 +73,8 @@ type pluginConfig struct {
 	Config                                  map[string]string
 	CredentialFile                          *string
 	credentialKey                           []byte
+	AuthStatus                              string
+	AuthFailedAt                            *time.Time
 }
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,40}$`)
@@ -80,6 +85,7 @@ var pluginErrorPattern = regexp.MustCompile(`^source_plugin_[a-z0-9_]{1,64}$`)
 
 const pluginZipLimit = 16 << 20
 const pluginSearchLimit = 8
+const pluginAuthFailed = "source_plugin_auth_failed"
 
 func readPluginArchive(data []byte) (pluginManifest, []*zip.File, error) {
 	invalid := failure(422, "source_plugin_invalid_zip")
@@ -186,10 +192,10 @@ func (s *server) registerPlugins(mux *http.ServeMux) {
 }
 
 func (p *pluginConfig) fields() []any {
-	return []any{&p.Manifest, &p.Version, &p.Enabled, &p.MetadataEnabled, &p.LyricsEnabled, &p.Priority, &p.Config, &p.CredentialFile, &p.credentialKey}
+	return []any{&p.Manifest, &p.Version, &p.Enabled, &p.MetadataEnabled, &p.LyricsEnabled, &p.Priority, &p.Config, &p.CredentialFile, &p.credentialKey, &p.AuthStatus, &p.AuthFailedAt}
 }
 
-const pluginColumns = "manifest,version,enabled,metadata_enabled,lyrics_enabled,priority,config,credential_file,credential_key"
+const pluginColumns = "manifest,version,enabled,metadata_enabled,lyrics_enabled,priority,config,credential_file,credential_key,auth_status,auth_failed_at"
 
 func getPlugin(ctx context.Context, db queryable, id string, full, lock bool) (pluginConfig, error) {
 	var p pluginConfig
@@ -273,6 +279,9 @@ func (s *server) pluginPublic(p pluginConfig) (object, error) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	if len(keys) == 0 {
+		p.AuthStatus, p.AuthFailedAt = "ok", nil
+	}
 	settings := any(p.Manifest.Settings)
 	if p.Manifest.Settings == nil {
 		settings = []any{}
@@ -286,6 +295,7 @@ func (s *server) pluginPublic(p pluginConfig) (object, error) {
 		"priority": p.Priority, "version": p.Version, "enabled": p.Enabled,
 		"metadata_enabled": p.MetadataEnabled, "lyrics_enabled": p.LyricsEnabled, "config": p.Config,
 		"configured_secrets": keys, "upstream": p.Manifest.Upstream, "license": p.Manifest.License,
+		"auth_status": p.AuthStatus, "auth_failed_at": p.AuthFailedAt,
 		"available": pluginAvailable(p.Manifest), "request_pacing": p.Manifest.RequestPacing,
 		"capabilities": p.Manifest.Capabilities, "settings": settings}, nil
 }
@@ -441,7 +451,7 @@ func (s *server) savePlugin(w http.ResponseWriter, r *http.Request, u user) erro
 			return failure(422, "source_plugin_invalid_config")
 		}
 		if kind == "secret" {
-			if value != "" && value != secrets[key] {
+			if value != "" {
 				secrets[key] = value
 				changed = true
 			}
@@ -494,6 +504,7 @@ func (s *server) commitPluginConfig(ctx context.Context, tx pgx.Tx, p pluginConf
 	id, old := p.Manifest.ID, p.CredentialFile
 	p.Version++
 	if changed {
+		p.AuthStatus, p.AuthFailedAt = "ok", nil
 		p.CredentialFile, p.credentialKey = nil, nil
 		if len(secrets) > 0 {
 			if err := s.media.MkdirAll("plugin-secrets", 0700); err != nil {
@@ -517,7 +528,8 @@ func (s *server) commitPluginConfig(ctx context.Context, tx pgx.Tx, p pluginConf
 		}
 	}
 	_, err := tx.Exec(ctx, `UPDATE source_plugins SET enabled=$2,metadata_enabled=$3,lyrics_enabled=$4,priority=$5,
-		config=$6,credential_file=$7,credential_key=$8,version=version+1 WHERE id=$1`, id, p.Enabled, p.MetadataEnabled, p.LyricsEnabled, p.Priority, p.Config, p.CredentialFile, p.credentialKey)
+		config=$6,credential_file=$7,credential_key=$8,auth_status=$9,auth_failed_at=$10,version=version+1 WHERE id=$1`,
+		id, p.Enabled, p.MetadataEnabled, p.LyricsEnabled, p.Priority, p.Config, p.CredentialFile, p.credentialKey, p.AuthStatus, p.AuthFailedAt)
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
@@ -588,25 +600,15 @@ func (s *server) deletePlugin(w http.ResponseWriter, r *http.Request, u user) er
 }
 
 func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, value any) (json.RawMessage, error) {
-	var cooling bool
-	if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM go_plugin_pacing WHERE plugin_id=$1 AND cooldown_until>now())", p.Manifest.ID).Scan(&cooling); err != nil {
+	// Several lookups can share the same config. Read live status alongside the cooldown.
+	var cooling, expired, alerted bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM go_plugin_pacing WHERE plugin_id=$1 AND cooldown_until>now()),
+		auth_status='expired',auth_alerted_version>=version FROM source_plugins WHERE id=$1`, p.Manifest.ID).Scan(&cooling, &expired, &alerted); err != nil {
 		return nil, err
 	}
 	if cooling {
 		return nil, failure(429, pluginRateLimited)
 	}
-	result, err := s.invokePlugin(ctx, p, method, value)
-	var problem apiError
-	if !errors.As(err, &problem) || problem.code != pluginRateLimited {
-		return result, err
-	}
-	// The plugin ABI returns only a code, without a Retry-After header.
-	_, err = s.db.Exec(ctx, `INSERT INTO go_plugin_pacing(plugin_id,cooldown_until) VALUES($1,now()+interval '15 minutes')
-	 ON CONFLICT(plugin_id) DO UPDATE SET cooldown_until=excluded.cooldown_until WHERE go_plugin_pacing.cooldown_until<=now()`, p.Manifest.ID)
-	return nil, errors.Join(failure(429, pluginRateLimited), err)
-}
-
-func (s *server) invokePlugin(ctx context.Context, p pluginConfig, method string, value any) (json.RawMessage, error) {
 	if p.Manifest.APIVersion == 2 || p.Manifest.Runtime == "python" {
 		return nil, failure(422, "python_plugin_runtime_removed")
 	}
@@ -614,6 +616,33 @@ func (s *server) invokePlugin(ctx context.Context, p pluginConfig, method string
 	if err != nil {
 		return nil, err
 	}
+	result, err := s.invokePlugin(ctx, p, method, value, secrets)
+	if err == nil {
+		if expired && method != "auth_qr_start" && method != "auth_qr_poll" {
+			_, err = s.db.Exec(ctx, `UPDATE source_plugins SET auth_status='ok',auth_failed_at=NULL
+				WHERE id=$1 AND version=$2 AND auth_status='expired'`, p.Manifest.ID, p.Version)
+		}
+		return result, err
+	}
+	var problem apiError
+	if !errors.As(err, &problem) {
+		return result, err
+	}
+	switch problem.code {
+	case pluginAuthFailed:
+		if len(secrets) > 0 && (!expired || !alerted) {
+			err = errors.Join(err, s.expirePluginAuth(ctx, p))
+		}
+	case pluginRateLimited:
+		// The plugin ABI returns only a code, without a Retry-After header.
+		_, err = s.db.Exec(ctx, `INSERT INTO go_plugin_pacing(plugin_id,cooldown_until) VALUES($1,now()+interval '15 minutes')
+		 ON CONFLICT(plugin_id) DO UPDATE SET cooldown_until=excluded.cooldown_until WHERE go_plugin_pacing.cooldown_until<=now()`, p.Manifest.ID)
+		return nil, errors.Join(failure(429, pluginRateLimited), err)
+	}
+	return result, err
+}
+
+func (s *server) invokePlugin(ctx context.Context, p pluginConfig, method string, value any, secrets map[string]string) (json.RawMessage, error) {
 	if p.Manifest.Runtime == "builtin" {
 		handler, ok := lookupNativePlugin(p.Manifest.ID)
 		if !ok {
