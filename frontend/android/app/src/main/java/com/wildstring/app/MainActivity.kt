@@ -14,13 +14,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import com.wildstring.app.diagnostics.CrashHandler
+import com.wildstring.app.ui.CrashRecoveryScreen
 import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.WildStringApp
 import com.wildstring.app.ui.AndroidLayoutMode
@@ -92,7 +97,26 @@ class MainActivity : ComponentActivity() {
             val language = music.account?.language ?: if (music.connecting) null else "auto"
             LaunchedEffect(language) { if (language != null) AppLanguage.apply(this@MainActivity, language) }
             com.wildstring.app.diagnostics.FrameDiagnostics(window)
-            WildStringApp(model)
+            var crashRecovery by rememberSaveable { mutableStateOf(CrashHandler.isCrashLoopDetected(this@MainActivity)) }
+            if (crashRecovery) {
+                CrashRecoveryScreen(
+                    onContinue = {
+                        CrashHandler.clearCrashLoop(this@MainActivity)
+                        crashRecovery = false
+                    },
+                    onSignOut = {
+                        CrashHandler.clearCrashLoop(this@MainActivity)
+                        model.logout()
+                        crashRecovery = false
+                    },
+                )
+            } else {
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(5_000)
+                    CrashHandler.markHealthyStart(this@MainActivity)
+                }
+                WildStringApp(model)
+            }
         }
     }
     override fun onStart() {

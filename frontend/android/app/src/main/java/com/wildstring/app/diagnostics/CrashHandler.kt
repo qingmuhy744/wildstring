@@ -23,7 +23,10 @@ object CrashHandler {
     private const val PREFS_NAME = "wildstring_crash"
     private const val KEY_NEW_CRASH = "new_crash"
     private const val KEY_LAST_TIMESTAMP = "last_crash_timestamp"
+    private const val KEY_CONSECUTIVE_CRASHES = "consecutive_crashes"
     private const val CRASH_DIR_NAME = "crash_reports"
+    internal const val CRASH_LOOP_WINDOW_MS = 120_000L
+    internal const val CRASH_LOOP_THRESHOLD = 2
     const val MAX_REPORTS = 10
 
     @Volatile
@@ -66,10 +69,15 @@ object CrashHandler {
             pruneOldReports(dir)
 
             runCatching {
-                prefs(context).edit()
+                val store = prefs(context)
+                val previousCount = store.getInt(KEY_CONSECUTIVE_CRASHES, 0)
+                val previousTimestamp = store.getLong(KEY_LAST_TIMESTAMP, 0L)
+                val nextCount = nextConsecutiveCrashCount(previousCount, previousTimestamp, now.time)
+                store.edit()
                     .putBoolean(KEY_NEW_CRASH, true)
                     .putLong(KEY_LAST_TIMESTAMP, now.time)
-                    .apply()
+                    .putInt(KEY_CONSECUTIVE_CRASHES, nextCount)
+                    .commit()
             }
 
             file
@@ -85,6 +93,40 @@ object CrashHandler {
 
     fun clearNewCrashFlag(context: Context) {
         runCatching { prefs(context).edit().putBoolean(KEY_NEW_CRASH, false).apply() }
+    }
+
+    internal fun nextConsecutiveCrashCount(previousCount: Int, previousCrashAt: Long, nowMs: Long): Int {
+        return if (previousCrashAt > 0L && nowMs >= previousCrashAt && nowMs - previousCrashAt <= CRASH_LOOP_WINDOW_MS) {
+            previousCount.coerceAtLeast(0) + 1
+        } else {
+            1
+        }
+    }
+
+    internal fun shouldEnterRecoveryMode(consecutiveCrashes: Int, lastCrashAt: Long, nowMs: Long): Boolean {
+        return consecutiveCrashes >= CRASH_LOOP_THRESHOLD &&
+            lastCrashAt > 0L &&
+            nowMs >= lastCrashAt &&
+            nowMs - lastCrashAt <= CRASH_LOOP_WINDOW_MS
+    }
+
+    fun isCrashLoopDetected(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        return runCatching {
+            val store = prefs(context)
+            shouldEnterRecoveryMode(
+                consecutiveCrashes = store.getInt(KEY_CONSECUTIVE_CRASHES, 0),
+                lastCrashAt = store.getLong(KEY_LAST_TIMESTAMP, 0L),
+                nowMs = nowMs,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun clearCrashLoop(context: Context) {
+        runCatching { prefs(context).edit().putInt(KEY_CONSECUTIVE_CRASHES, 0).commit() }
+    }
+
+    fun markHealthyStart(context: Context) {
+        runCatching { prefs(context).edit().putInt(KEY_CONSECUTIVE_CRASHES, 0).apply() }
     }
 
     fun getCrashDir(context: Context): File {
@@ -113,6 +155,7 @@ object CrashHandler {
 
     fun clearAllReports(context: Context): Boolean {
         clearNewCrashFlag(context)
+        clearCrashLoop(context)
         val dir = getCrashDir(context)
         if (!dir.exists()) return true
         return dir.listFiles()?.all { it.delete() } ?: true

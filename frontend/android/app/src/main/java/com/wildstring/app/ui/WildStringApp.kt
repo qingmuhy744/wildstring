@@ -420,6 +420,9 @@ internal fun ConnectionScreen(
     var missingAddress by remember(state.serverSelection) { mutableStateOf(false) }
     var warnForQr by remember { mutableStateOf<Boolean?>(null) }
     var updates by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    var crashReports by rememberSaveable { mutableStateOf(false) }
+    var hasCrashReports by remember { mutableStateOf(com.wildstring.app.diagnostics.CrashHandler.listReports(context).isNotEmpty()) }
     fun submit(qr: Boolean) {
         if (server.trim().startsWith("http://", ignoreCase = true) && !localHttp) {
             warnForQr = qr
@@ -445,6 +448,13 @@ internal fun ConnectionScreen(
                     Icon(Icons.Default.Update, null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.update_title))
+                }
+                if (hasCrashReports) {
+                    TextButton({ crashReports = true }, Modifier.heightIn(min = 48.dp).testTag("connection-crash-reports")) {
+                        Icon(Icons.Default.BugReport, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.settings_crash_reports))
+                    }
                 }
             }
             if (routes.size > 1) {
@@ -492,6 +502,12 @@ internal fun ConnectionScreen(
     }
     if (!state.connected) {
         if (updates) UpdateSettingsDialog(updater) { updates = false }
+        else if (crashReports) {
+            CrashReportsDialog {
+                crashReports = false
+                hasCrashReports = com.wildstring.app.diagnostics.CrashHandler.listReports(context).isNotEmpty()
+            }
+        }
         else UpdatePrompt(updater)
     }
     state.qrLogin?.let { QrLoginDialog(it, cancelQr) }

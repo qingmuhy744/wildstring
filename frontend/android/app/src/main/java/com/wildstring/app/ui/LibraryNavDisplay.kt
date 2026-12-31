@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -154,13 +155,15 @@ internal fun <T : Any> PageDisplay(
     strategies: List<SceneStrategy<T>> = emptyList(),
     containerColor: Color = MaterialTheme.colorScheme.background,
 ) {
-    val pages = entries.map { entry ->
-        NavEntry(navEntry = entry) {
+    val surfaceColor by rememberUpdatedState(containerColor)
+    val canvasDecorator = remember {
+        NavEntryDecorator<T> { entry ->
             val colors = MaterialTheme.colorScheme
-            val color = if (entry.contentKey == "settings") colors.surfaceContainerLow else containerColor
+            val color = if (entry.contentKey == "settings") colors.surfaceContainerLow else surfaceColor
             PageCanvas(containerColor = color) { entry.Content() }
         }
     }
+    val pages = rememberDecoratedNavEntries(entries = entries, entryDecorators = listOf(canvasDecorator))
     val scene = rememberSceneState(pages, sceneStrategies = strategies, onBack = onBack)
     val events = rememberNavigationEventState(scene)
     NavigationBackHandler(
