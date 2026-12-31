@@ -37,7 +37,7 @@ class PodcastSpeechTest {
     private fun captureSettled(name: String) {
         if (!InstrumentationRegistry.getArguments().containsKey("auditTheme")) return
         compose.waitForIdle()
-        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 5_000)
+        InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(800, 5_000)
         auditShot(name)
     }
 
@@ -141,6 +141,7 @@ class PodcastSpeechTest {
                 await("speech-speaker-0")
                 compose.runOnIdle { vm.controller?.pause() }
                 compose.onNodeWithTag("speech-speaker-1").assertDoesNotExist()
+                val transcriptWidth = await("transcript-lines").fetchSemanticsNode().boundsInRoot.width
                 tap("speech-speaker-0")
                 await(panel)
                 if (wide) {
@@ -162,6 +163,10 @@ class PodcastSpeechTest {
                     }
                     await("speech-play-episode-1-6250").assertIsDisplayed()
                     captureSettled("speech-keyboard")
+                    if (!wide) {
+                        val width = compose.onNodeWithTag("transcript-lines").fetchSemanticsNode().boundsInRoot.width
+                        assertEquals("IME must not turn a portrait player into two columns", transcriptWidth, width, 1f)
+                    }
                 }
                 field.performTextInput("city")
                 field.performImeAction()

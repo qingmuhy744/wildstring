@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.LocalActivity
 import androidx.core.graphics.drawable.toDrawable
@@ -2279,7 +2280,10 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     }
     if (track.isPodcast) {
         Box(playerModifier) {
-            PodcastPlayerScreen(vm, state, landscape || wide, !queue,
+            // The speech keyboard changes the drawing insets, not the player orientation.
+            val window = LocalWindowInfo.current.containerSize
+            val twoColumns = window.width > window.height || with(LocalDensity.current) { window.width.toDp() >= 840.dp }
+            PodcastPlayerScreen(vm, state, twoColumns, !queue,
                 onBack, onDismiss, onUpdateDrag, onQueue, onSleep, onOpenShow, onCast)
         }
         return
