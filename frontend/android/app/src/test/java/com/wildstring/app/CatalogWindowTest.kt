@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.TrackSelection
+import com.wildstring.app.ui.activeEdition
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -25,6 +26,20 @@ class CatalogWindowTest {
         assertEquals(256, tracks.size)
         assertEquals("song-256", tracks.last().id)
         assertFalse(tracks.any { it.id == "song-1" })
+    }
+
+    @Test fun editionSelectionFollowsTheRowAcrossQueuePagesAndSelectAll() = runBlocking {
+        val tracks = page(0, 3).tracks
+        val live = tracks[1].copy(id = "live", version = "现场")
+        val primary = tracks[1].copy(alternates = listOf(live))
+        val rows = listOf(tracks.first(), primary, tracks.last())
+        val editions = mapOf(primary.id to live.id)
+        assertEquals(listOf("song-0", "live", "song-2"), rows.map { it.activeEdition(editions).id })
+        assertEquals("live", primary.copy().activeEdition(editions).id)
+        assertEquals("song-1", primary.activeEdition(emptyMap()).id)
+        assertEquals("song-1", tracks[1].activeEdition(editions).id)
+        val selection = TrackSelection(all = true).toggle(live)
+        assertEquals(listOf(tracks.first(), tracks.last()), selection.resolve(CatalogWindow(), 3, editions) { rows })
     }
 
     @Test fun albumMetadataIsIndependentAndOmitsMissingSeparators() {

@@ -1,0 +1,17 @@
+<resources>
+    <string name="unsplit_title">撤销分轨</string>
+    <string name="unsplit_explain">撤销《%1$s》所属的整组分轨？将移除生成的所有子轨，保留原始母轨。</string>
+    <string name="unsplit_done">已撤销分轨，移除 %1$d 首子轨</string>
+    <string name="split_created">已生成 %1$d 首子轨</string>
+    <string name="split_remote">远端曲库只读，请选择本地曲库。</string>
+    <string name="split_copy">分轨需要独立的本地托管副本，不能使用硬链接。</string>
+    <string name="split_unavailable">本地副本已变化或暂不可用，请重新扫描曲库。</string>
+    <string name="split_occupied">顺延的曲号已被占用，请改用子曲号。</string>
+    <string name="split_already">这首歌已经分轨，请刷新曲目列表。</string>
+    <string name="split_analysis_failed">无法分析音频，请检查文件是否可读后重试。</string>
+    <string name="split_changed">这组分轨已变化，请刷新曲目列表后重试。</string>
+    <string name="split_format">此格式不支持分轨，请选择 FLAC、MP3 或 M4A/MP4。</string>
+    <string name="split_failed">无法生成或校验子轨，请检查音频文件与可用空间。</string>
+    <string name="split_denied">曲目不可用或已无管理权限，请刷新曲库。</string>
+    <string name="split_preview_failed">无法试听切点，请检查音频和播放设备。</string>
+</resources>

@@ -1,7 +1,14 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.data.Track
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import kotlin.math.abs
+
+/** Resolve a physical ID against the current folded row, including after a queue page reload. */
+internal fun Track.activeEdition(editions: Map<String, String>): Track {
+    val selected = editions[id] ?: return this
+    return alternates.firstOrNull { it.id == selected } ?: this
+}
 
 /** Keep some history in the direction we came from, using all spare slots at either end. */
 internal fun musicWindow(total: Int, index: Int, capacity: Int = MUSIC_QUEUE_LIMIT, backward: Boolean = false): IntRange {

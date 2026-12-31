@@ -629,6 +629,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
     var albumActions by remember { mutableStateOf<Album?>(null) }
     val playlistAction = remember { FeatureAction() }
     var actions by remember { mutableStateOf<SongActionTarget?>(null) }
+    var splitTrack by remember(state.server, state.account?.id) { mutableStateOf<Track?>(null) }
     var trackInfoTarget by remember { mutableStateOf<SongActionTarget?>(null) }
     val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
     val albumDetail = albumId?.let { rememberAlbumDetail(vm, it, state.selectedLibraryId) }
@@ -1098,7 +1099,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                 selectionJob = scope.launch {
                                                     selectionBusy = true
                                                     try {
-                                                        accept(selection.resolve(state.window, state.total) { vm.collectTracksForSelection() })
+                                                        accept(selection.resolve(state.window, state.total, state.albumEditions) { vm.collectTracksForSelection() })
                                                     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                                     catch (e: Exception) { localError = friendlyError(e) }
                                                     finally { selectionBusy = false }
@@ -1515,10 +1516,16 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
             onLabel = vm::openLabelFilter,
         )
     }
+    splitTrack?.let { track ->
+        if (!state.canSplit(track)) LaunchedEffect(track) { splitTrack = null }
+        else if (track.isSplit) UnsplitDialog(vm, track) { splitTrack = null }
+        else TrackSplitPanel(vm, track) { splitTrack = null }
+    }
     actions?.let { target ->
         val track = target.track
         SongActionsSheet(
             vm, target, state, shownTrack,
+            onSplit = { actions = null; splitTrack = track },
             onDismiss = { actions = null },
             onAlbum = { openTrackAlbum(track) },
             onArtist = { openTrackArtist(track, it) },
@@ -1853,7 +1860,7 @@ private fun BoxScope.PlayerQueueOverlay(
 }
 
 @Composable
-internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, albumArtist: String? = null, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
+internal fun TrackRow(vm: MusicViewModel, primary: Track, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, albumArtist: String? = null, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
     val current = state.current?.id == track.id
     val preparing = state.preparingTrackId == track.id
     val album = state.collection == "albums" || state.albumFilter != null
@@ -1887,9 +1894,9 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
                 CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
             }
         }
-        if (album) Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+        if (album) Box(Modifier.widthIn(min = 30.dp), contentAlignment = Alignment.Center) {
             if (preparing) preparingIndicator() else if (current) PlaybackIndicator(state.playing, state.buffering)
-            else Text(track.trackNumber?.toString()?.padStart(2, '0') ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
+            else Text(track.albumNumber(), color = Muted, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
         } else Box(Modifier.size(size.coverDp.dp).clip(WildStringShapes.cover).testTag("track-cover-$index"), contentAlignment = Alignment.Center) {
             Cover(vm, track, track.title, Modifier.fillMaxSize())
             if (preparing) preparingIndicator() else if (current) {
@@ -1901,7 +1908,16 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             }
         }
         Column(Modifier.weight(if (columns) 2.4f else 1f).padding(start = 14.dp, end = 8.dp)) {
-            Text(track.title, Modifier.testTag("track-title-$index"), color = if (!track.isAvailable) Muted else if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(track.title, Modifier.weight(1f, fill = false).testTag("track-title-$index"),
+                    color = if (!track.isAvailable) Muted else if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!track.version.isNullOrBlank() || (album && primary.alternates.isNotEmpty()))
+                    TrackEdition(vm, primary, track, index, album && checked == null)
+            }
+            if (album && checked == null) primary.splitGroup?.let { SplitGroupMenu(vm, state, it, index) }
             val subtitle = listOfNotNull(track.unavailableReason, if (album && state.discs.size > 1 && state.sort !in listOf("title", "track_number")) "Disc ${track.discNumber ?: 1}" else null, if (!columns && !sameArtist) track.artist else null, metric).joinToString(" · ")
             if (subtitle.isNotBlank()) Text(subtitle, Modifier.testTag("track-subtitle-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

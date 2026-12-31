@@ -1,0 +1,10 @@
+<resources>
+    <string name="edition_default">Original</string>
+    <string name="edition_switch">Switch version</string>
+    <string name="edition_split_group">Split tracks (%1$d)</string>
+    <string name="edition_play_mother">Play original recording</string>
+    <string name="lib_mgmt_field_version">Version</string>
+    <string name="lib_mgmt_field_part_number">Part number</string>
+    <string name="lib_mgmt_version_limit">Use up to 80 characters.</string>
+    <string name="lib_mgmt_part_range">Part number must be between 1 and 999.</string>
+</resources>

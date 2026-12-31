@@ -8,6 +8,10 @@ import com.wildstring.app.data.CatalogPage
 import com.wildstring.app.data.CatalogQuery
 import com.wildstring.app.data.Track
 import com.wildstring.app.data.networkGson
+import com.wildstring.app.ui.albumNumber
+import com.wildstring.app.ui.fieldError
+import com.wildstring.app.ui.fieldValue
+import com.wildstring.app.ui.metadataUpdate
 import com.wildstring.app.ui.simplePlaylistRules
 import com.wildstring.app.ui.parseSimplePlaylistRules
 import com.wildstring.app.ui.castPairCommand
@@ -50,11 +54,58 @@ class RichMetadataTest {
         val legacy = """{"id":"one","title":"Song","artists":["A"],"duration_ms":12000}"""
         for (gson in listOf(networkGson(), Gson())) {
             assertEquals(expected, gson.fromJson(legacy, Track::class.java))
-            val cleared = legacy.dropLast(1) + ""","label":null,"catalog_number":null}"""
+            val cleared = legacy.dropLast(1) + ""","label":null,"catalog_number":null,"version":null,"part_number":null,
+                "split_source_id":null,"split_children":null,"alternates":null,"split_group":null}"""
             val page = gson.fromJson("""{"tracks":[$cleared],"total":1}""", CatalogPage::class.java)
             val restored = page.tracks.single().copy(loved = true)
             assertEquals(expected.copy(loved = true), restored)
         }
+    }
+
+    @Test fun foldedAlbumsKeepTheOriginalTrackAndPartNumbersOnDiskAndOnTheWire() {
+        val json = """{"id":"a","title":"Song","track_number":1,"part_number":2,"version":"剪辑版",
+            "split_source_id":"master","alternates":[{"id":"live","version":"现场","duration_ms":230000}],
+            "split_group":{"mother_track":{"id":"master","split_children":["a","b"]},"child_ids":["a","b"]}}"""
+        for (gson in listOf(networkGson(), Gson())) {
+            val row = gson.fromJson(json, Track::class.java)
+            assertEquals("01.2", row.albumNumber())
+            assertEquals("01", row.copy(partNumber = 0).albumNumber())
+            assertEquals("01", row.copy(partNumber = null).albumNumber())
+            assertEquals("—", row.copy(partNumber = null, trackNumber = null).albumNumber())
+            assertEquals("剪辑版", row.version)
+            assertEquals("live", row.alternates.single().id)
+            assertEquals(230000L, row.alternates.single().durationMs)
+            val group = requireNotNull(row.splitGroup)
+            assertEquals("master", row.splitSourceId)
+            assertEquals(row.splitSourceId, group.motherTrack.id)
+            assertEquals(listOf("a", "b"), group.childIds)
+            assertEquals(group.childIds, group.motherTrack.splitChildren)
+            assertEquals(row, gson.fromJson(gson.toJson(row), Track::class.java))
+        }
+    }
+
+    @Test fun editionEditsKeepTheOptimisticLockAndUnrelatedOverridesIncludingNulls() {
+        val record = JsonParser.parseString("""{"version":17,"overrides":{"title":"手填","artists":["AC/DC"],
+            "part_number":3,"version":"现场","original_date":null,"tags":["夏天"]}}""").asJsonObject
+        val edits = mapOf("part_number" to fieldValue("part_number", "999"), "version" to fieldValue("version", " 剪辑 "))
+        val body = metadataUpdate(record, edits, setOf("title"))
+        assertEquals(17, body["version"].asInt)
+        val overrides = body["overrides"].asJsonObject
+        assertFalse(overrides.has("title"))
+        assertEquals("剪辑", overrides["version"].asString)
+        assertTrue(overrides["part_number"].asJsonPrimitive.isNumber)
+        assertEquals(999, overrides["part_number"].asInt)
+        val clear = metadataUpdate(record, edits.mapValues { (key, _) -> fieldValue(key, "  ") }, emptySet())
+        val sent = JsonParser.parseString(networkGson().toJson(clear)).asJsonObject["overrides"].asJsonObject
+        assertTrue(sent["part_number"].isJsonNull)
+        assertTrue(sent["version"].isJsonNull)
+        for (key in listOf("title", "artists", "original_date", "tags")) assertEquals(record["overrides"].asJsonObject[key], sent[key])
+        assertEquals("现场", record["overrides"].asJsonObject["version"].asString)
+        for (number in listOf("", "1", "999")) assertNull(fieldError("part_number", number))
+        for (number in listOf("0", "1.5", "1000", "x")) assertNotNull(fieldError("part_number", number))
+        assertNull(fieldError("track_number", "1000"))
+        assertNull(fieldError("version", "𠀀".repeat(80)))
+        assertNotNull(fieldError("version", "字".repeat(81)))
     }
 
     @Test fun metadataFiltersHaveIndependentCatalogKeysAndKeepTitleIndex() {

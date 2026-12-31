@@ -1,0 +1,17 @@
+<resources>
+    <string name="unsplit_title">Undo split</string>
+    <string name="unsplit_explain">Undo the entire split for “%1$s”? All generated parts will be removed and the original recording kept.</string>
+    <string name="unsplit_done">Split undone · Tracks removed (%1$d)</string>
+    <string name="split_created">Tracks created (%1$d)</string>
+    <string name="split_remote">Remote storage is read-only. Choose a local library.</string>
+    <string name="split_copy">Splitting requires an independent local copy. Hard links are not supported.</string>
+    <string name="split_unavailable">The local copy changed or is unavailable. Rescan the library.</string>
+    <string name="split_occupied">A track number is already in use. Choose subtracks instead.</string>
+    <string name="split_already">Already split. Refresh the track list.</string>
+    <string name="split_analysis_failed">Could not analyze the audio. Check that the file is readable and try again.</string>
+    <string name="split_changed">The split has changed. Refresh the track list and try again.</string>
+    <string name="split_format">Choose a FLAC, MP3, M4A or MP4 file to split.</string>
+    <string name="split_failed">Could not create or verify the parts. Check the audio file and available space.</string>
+    <string name="split_denied">Track unavailable or management access revoked. Refresh the library.</string>
+    <string name="split_preview_failed">Cannot preview this cut. Check the audio and playback device.</string>
+</resources>
