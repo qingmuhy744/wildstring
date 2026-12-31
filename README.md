@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.12.1](docs/releases/v0.12.1.md)** · 统一暖炭/暖纸视觉语言、四入口平权导航与「落日山脊印」品牌标识，新增按场景自动路由模型与 Go 内置 `ws` 命令行上传工具。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
+**升级到 [v0.12.2](docs/releases/v0.12.2.md)** · 修复 Android `v0.12.1` 登录后闪退并新增连续闪退恢复页与 API 30+ 脱敏退出记录；Web 统一清零页内按钮阴影、隔离触屏 `:hover`、修复手机竖屏下拉栏与横屏头尾挤压；落地**点歌即播**、**四入口切页上下文记忆**和**共享封面缓存与懒加载**（同专辑首屏传输下降 98%）。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.1`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.2`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -77,7 +77,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.12.1](docs/releases/v0.12.1.md)** · 统一暖炭/暖纸双主题、四入口平权导航、「落日山脊印」图标与柔光默认封面，修复平板切页重影；新增 AI 场景自动路由模型、歌单原地试听保存、独立 `media:upload` 凭据权限与内置 `ws` CLI 上传工具，并优化容器分层与代理/时区额度策略。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.12.2](docs/releases/v0.12.2.md)** · 修复 Android 登录后重复 `SaveableState` Key 闪退并新增连续闪退恢复页与 API 30+ 脱敏退出摘要；Web 清零页内按钮阴影、全量隔离触屏 `:hover` 并修复手机竖/横屏排版；新增点歌即播（慢队列 `366 ms → 32 ms`）、四入口切页记忆与共享封面按视口加载（同专辑首屏传输 `-98%`）。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
