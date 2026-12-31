@@ -23,6 +23,8 @@ INERT = (
     ".gitignore",
     ".editorconfig",
     "cast-bridge/",
+    "desktop/tauri/",
+    ".github/workflows/desktop-tauri.yml",
     "deploy/Dockerfile.cast",
     "deploy/compose.cast.yaml",
     ".github/workflows/cast.yml",
