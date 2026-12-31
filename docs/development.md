@@ -40,6 +40,34 @@ Paseo 新工作树执行 `make env sync`，下载锁定的 Python、Go 和 Web �
 
 Web 构建产物 `/assets/` 使用带指纹的文件名，一年内可复用。入口文档、Service Worker 和应用清单每次重验。代理应保留 `Vary: Accept-Encoding` 和封面的私有缓存策略。支持 gzip 的客户端可收到压缩的文本和 JSON，未满 1 KiB 的小响应、媒体、范围请求和事件流不压缩。
 
+## Tauri 2 桌面端
+
+[桌面工作区](../desktop/tauri/Cargo.toml)包含无图形依赖的本机服务和 Tauri 外壳。首次打开先测试并添加 WildString 地址。局域网可用 HTTP，公网使用 HTTPS。登录页、连接页和「个人设置 → 关于撒野」可打开「服务器与缓存」。关闭窗口后托盘继续工作，选「退出」才停服。托盘与系统媒体键使用同一播放器状态。
+
+- WebView 使用随机回环端口和一次性启动地址。仅本机壳加载[桌面桥接](../frontend/web/src/desktop-bridge.tsx)，服务端仍使用[原登录接口](../contracts/playback-auth-api.md)。请勿分享启动地址或应用数据目录。
+- 每个服务器在应用本地数据目录下独立保存 Cookie 和音频。Unix 上 Cookie 文件权限为 `0600`。切换时清理 Web 视图的上一个服务器状态，保留各自登录和音频。退出账号或检测到会话失效时清除该服授权缓存，删除服务器会移除其本机数据。
+- 「缓存当前音频」保存完整曲目、播客单集或听书文件。每服默认 2048 MiB，按最近使用淘汰，设为 0 清空并停用。可以删除单项或清空。离线重启时在连接页打开缓存列表播放和拖动，关闭该面板会停止面板内的独立播放。断网期间无法得知远端新发生的撤权，已过本机会话有效期的内容不可播放。
+
+在仓库根目录准备 Node 22、Rust 和 Web 产物。核心检查只需要 Rust。
+
+```sh
+npm --prefix frontend/web ci
+npm --prefix frontend/web run build
+cd desktop/tauri
+cargo fmt --all --check
+cargo clippy --locked -p wildstring-desktop-core --all-targets -- -D warnings
+cargo test --locked -p wildstring-desktop-core
+cargo run --locked -p wildstring-desktop
+```
+
+Ubuntu 24.04 需要 WebKitGTK 4.1、Ayatana AppIndicator、librsvg 的开发包和 GStreamer，打包还需要 dpkg-dev 与 patchelf。Windows 需要 MSVC 和 WebView2。按[独立工作流](../.github/workflows/desktop-tauri.yml)安装依赖，在 `desktop/tauri` 运行以下对应平台的命令。产物在 `target/release/bundle/`。macOS 只检查编译和测试。工作流按桌面目录与桥接文件触发，产物仅供验证。
+
+```sh
+# Linux
+npx --yes --package=@tauri-apps/cli@2.13.1 tauri build --ci --bundles deb,appimage -- --locked
+# Windows
+npx --yes --package=@tauri-apps/cli@2.13.1 tauri build --ci --bundles nsis,msi -- --locked
+```
 
 ## 导入与扫描
 
