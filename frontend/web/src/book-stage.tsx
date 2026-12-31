@@ -4,6 +4,7 @@ import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'reac
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ListeningRecap } from './book-listening-recap';
+import { BookSearchForm, type BookSearchResult, useBookSearch } from './book-search';
 import { useArtworkBackdrop } from './cover';
 import { Artwork } from './ui/artwork';
 import { Icon } from './icons';
@@ -159,11 +160,13 @@ const ChapterReading = memo(function ChapterReading({
   chapter,
   session,
   original,
+  onJump,
 }: {
   book: Book;
   chapter: AudioChapter;
   session: BookAudioSession;
   original: boolean;
+  onJump: (index: number, ms: number) => void;
 }) {
   const { t } = useTranslation();
   const [data, setData] = useState<ChapterData>();
@@ -190,6 +193,12 @@ const ChapterReading = memo(function ChapterReading({
   const [batch, setBatch] = useState(false);
   const [selected, select] = useState<number[]>([]);
   const base = '/books/' + encodeURIComponent(book.id);
+  const search = useBookSearch((term, signal) =>
+    api<BookSearchResult<{ chapter_index: number; start: number; text: string }>>(
+      base + '/audiobook/transcripts/search?q=' + encodeURIComponent(term),
+      { signal },
+    ),
+  );
   const index = chapter.chapter_index;
   const chosenMode = mode ?? data?.content_mode ?? 'audiobook';
   const status = data?.job?.status;
@@ -399,6 +408,41 @@ const ChapterReading = memo(function ChapterReading({
         </div>
       </>
     );
+  const searchForm = !original && (
+    <BookSearchForm search={search} label={t('bookSemantic.transcripts')} />
+  );
+  if (search.state === 'denied') return searchForm;
+  if (search.result) {
+    return (
+      <>
+        {searchForm}
+        <div className="book-recap">
+          {search.result.items.length === 0 && <p role="status">{t('bookshelf.noMatches')}</p>}
+          {search.result.items.map((hit, index) => (
+            <button
+              key={index}
+              type="button"
+              className="book-recap-source"
+              disabled={!session.canSeek}
+              onClick={() => {
+                search.edit('');
+                onJump(hit.chapter_index, Math.round(hit.start * 1000));
+              }}
+            >
+              <time>
+                {t('bookStage.reviewSource', {
+                  number: hit.chapter_index + 1,
+                  time: time(hit.start),
+                })}
+                {hit.match_kind === 'semantic' && ' · ' + t('bookSemantic.match')}
+              </time>
+              <span>{hit.text}</span>
+            </button>
+          ))}
+        </div>
+      </>
+    );
+  }
   const actions = original ? (
     <>
       {text && (
@@ -499,6 +543,7 @@ const ChapterReading = memo(function ChapterReading({
   );
   return (
     <>
+      {searchForm}
       {rows?.length ? (
         <FollowText session={session} rows={rows}>
           {actions}
@@ -582,6 +627,11 @@ export default function BookStage({
     }
   }
   const chapter = session.current;
+  function jumpToTranscript(index: number, ms: number) {
+    setBack(back ?? { index: session.index, ms: session.positionMs.read() });
+    session.choose(index, session.playing, ms);
+    setTab('transcript');
+  }
   return createPortal(
     <ModalShell
       layout="custom"
@@ -708,11 +758,7 @@ export default function BookStage({
               bookId={book.id}
               session={session}
               onTranscript={() => setTab('transcript')}
-              onJump={(index, ms) => {
-                setBack(back ?? { index: session.index, ms: session.positionMs.read() });
-                session.choose(index, session.playing, ms);
-                setTab('transcript');
-              }}
+              onJump={jumpToTranscript}
             />
           ) : (
             <ChapterReading
@@ -721,6 +767,7 @@ export default function BookStage({
               chapter={chapter}
               session={session}
               original={tab === 'original'}
+              onJump={jumpToTranscript}
             />
           )}
         </section>

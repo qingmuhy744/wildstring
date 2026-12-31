@@ -1,5 +1,14 @@
 import { expect } from '@playwright/test';
-import { chooseOption, audio, login, podcastCatalog, test } from './helpers';
+import {
+  chooseOption,
+  audio,
+  captureThemes,
+  grantRole,
+  login,
+  podcastCatalog,
+  section,
+  test,
+} from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Requires the isolated podcast fixture.');
 
@@ -475,4 +484,111 @@ test('节目人物只在查看时发现声音，自动归名可以撤销并排�
   await directory.getByRole('button', { name: /待确认/ }).click();
   await expect(directory.getByRole('alert')).toContainText('需要节目管理权限');
   await expect(directory.getByText(/出场 32 集/)).toHaveCount(0);
+});
+
+test('节目人物按姓名或已选人物查发言，失权后清空，点时间从另一期的原句播放', async ({
+  page,
+}, info) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  const base = '**/api/v1/podcasts/';
+  const hit = {
+    episode_id: 'radio-5',
+    podcast_title: '午后广播测试',
+    episode_title: '第 5 集：给午后的一封声音来信',
+    index: 5,
+    start: 7.5,
+    end: 9,
+    text: '那天午后，雨打在玻璃上。',
+  };
+  await page.route(base + 'radio-test/people', (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            person_id: 'p',
+            name: '小林',
+            episode_id: 'radio-6',
+            speaker_id: 'A',
+            episodes: 2,
+            samples: 1,
+          },
+        ],
+        automatic: [],
+      },
+    }),
+  );
+  let params: URLSearchParams | undefined;
+  await page.route(base + 'people/search?*', (route) => {
+    params = new URL(route.request().url()).searchParams;
+    return route.fulfill({
+      json: { items: params.get('q') === '无匹配' ? [] : [hit], has_more: false },
+    });
+  });
+  await page.getByRole('button', { name: '节目人物', exact: true }).click();
+  const directory = page.getByRole('dialog', { name: '节目人物' });
+  await directory.getByRole('button', { name: '查看发言' }).click();
+  const jump = directory.getByRole('button', { name: /从 0:07 播放.*第 5 集/ });
+  await expect(jump).toBeVisible();
+  expect(params?.get('person_id')).toBe('p');
+  await page.route(
+    base + 'episodes/radio-5',
+    (route) => route.fulfill({ status: 404, json: { detail: 'podcast_episode_not_found' } }),
+    { times: 1 },
+  );
+  await jump.click();
+  await expect(directory.getByRole('alert')).toContainText('不再有访问权限');
+  await expect(directory.getByText(hit.text)).toHaveCount(0);
+  expect((await audio(page)).source).toBe('');
+  const name = directory.getByRole('searchbox', { name: '姓名' });
+  const keyword = directory.getByRole('searchbox', { name: /发言关键词/ });
+  await name.fill('青禾');
+  await keyword.fill('无匹配');
+  await keyword.press('Enter');
+  await expect(directory.getByText(/没有找到已确认的发言/)).toBeVisible();
+  await keyword.fill('午后');
+  await keyword.press('Enter');
+  await expect(jump).toBeVisible();
+  expect(params?.get('name')).toBe('青禾');
+  expect(params?.get('q')).toBe('午后');
+  expect(params?.has('person_id')).toBe(false);
+  await page.setViewportSize({ width: 820, height: 700 });
+  await captureThemes(page, directory, info, 'speech-search');
+  await jump.click();
+  await expect(directory).toHaveCount(0);
+  await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-5/stream');
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  expect((await audio(page)).time).toBeGreaterThanOrEqual(7.5);
+  expect((await audio(page)).time).toBeLessThan(11);
+});
+
+test('只读播客成员可以按姓名查发言，不加载管理目录或声纹', async ({ page }) => {
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const credentials = { username: 'podcast-listener', password: 'fixture-listener-password' };
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...credentials, library_ids: [] },
+  });
+  await grantRole(page.request, 'podcast/family', (await created.json()).id, 'viewer');
+  await page.request.post('/api/v1/auth/logout', { headers });
+  await page.request.post('/api/v1/auth/login', { headers, data: credentials });
+  await page.reload();
+  await section(page, '播客');
+  await page.getByRole('tab', { name: '播客库', exact: true }).click();
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  const requests: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.includes('/people') || path.endsWith('/speakers')) requests.push(path);
+  });
+  await page.getByRole('button', { name: '查找发言', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '查找发言' });
+  await expect(dialog.getByRole('button', { name: /待确认|自动归名/ })).toHaveCount(0);
+  const name = dialog.getByRole('searchbox', { name: '姓名' });
+  await name.fill('尚未登记的人物');
+  await name.press('Enter');
+  await expect(dialog.getByText(/没有找到已确认的发言/)).toBeVisible();
+  expect(requests).toEqual(['/api/v1/podcasts/people/search']);
 });

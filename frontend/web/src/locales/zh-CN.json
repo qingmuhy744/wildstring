@@ -32,6 +32,21 @@
     "noteKindBookmark": "书签",
     "noteEdited": "已校正"
   },
+  "podcastGlossary": {
+    "words": "转写热词（{{count}}）",
+    "hint": "每行一个词，可增删或修改",
+    "reset": "恢复建议",
+    "limit": "最多 80 个热词，每个词不超过 80 个字符。",
+    "search": "查找发言",
+    "speech": "查看发言",
+    "keyword": "发言关键词（可选）",
+    "empty": "没有找到已确认的发言。请核对姓名或换个关键词。",
+    "unavailable": "单集已移除或不再有访问权限。",
+    "noSeek": "当前播放设备不支持跳转。",
+    "play": "从 {{time}} 播放《{{episode}}》",
+    "previous": "上一页",
+    "next": "下一页"
+  },
   "podcastPeople": {
     "directory": "节目人物",
     "people": "人物",
@@ -4814,6 +4829,14 @@
     "saving": "保存中…",
     "selectRegionPrompt": "选择区域…"
   },
+  "bookSemantic": {
+    "consent": "允许已授权的算力节点处理我的笔记和查询，用于语义搜索",
+    "hybrid": "已使用关键词和语义搜索",
+    "pdf": "正文已使用关键词和语义搜索，手写笔记和目录仅按关键词搜索",
+    "keyword": "语义搜索不可用，仅按关键词搜索",
+    "match": "语义匹配",
+    "transcripts": "搜索全书逐字稿"
+  },
   "bookStage": {
     "textScope": "读取电子书原文",
     "textDisclosure": "配合逐字稿授权，外部客户端可分页读取可访问书库中的整章原文。",
@@ -6096,6 +6119,16 @@
     "pause": "暂停派发",
     "retry": "重试失败项",
     "cancel": "取消等待项"
+  },
+  "computeEmbedding": {
+    "type": "文本向量",
+    "queue": "等待生成向量",
+    "stage": "编码中",
+    "batches": "已完成 {{done}} / {{total}} 批",
+    "model": "向量模型",
+    "modelDetails": "{{model}} · {{dim}} 维",
+    "bookScope": "语义搜索",
+    "bookGrantHelp": "支持语义搜索的节点可读取所选书库的正文片段和搜索词。处理个人笔记还需本人授权。"
   },
   "workerLoad": {
     "gpuName": "显卡",

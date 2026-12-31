@@ -2118,8 +2118,16 @@ test('服务端逐字稿任务全链路：配置算力节点、提交任务、�
   const paper = page.locator('.episode-content');
   await expect(paper).toBeVisible();
   await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await paper.locator('summary').filter({ hasText: '转写热词' }).click();
+  const glossary = paper.getByRole('textbox', { name: /每行一个词/ });
+  await glossary.fill('长'.repeat(81));
+  await expect(paper.getByRole('button', { name: '生成逐字稿' })).toBeDisabled();
+  await glossary.fill('徐涛\n听觉记忆');
+  await captureThemes(page, paper, info, 'transcription-glossary');
+  await glossary.fill('徐涛\n听觉记忆\n徐涛');
   await paper.getByRole('button', { name: '生成逐字稿' }).click();
   await expect(paper.getByText(/已加入转写队列/)).toBeVisible();
+  await expect(paper.getByText('徐涛 · 听觉记忆')).toBeVisible();
 
   const workerHeaders = {
     Authorization: `Bearer ${token}`,
@@ -2134,6 +2142,7 @@ test('服务端逐字稿任务全链路：配置算力节点、提交任务、�
   });
   expect(claimed.status()).toBe(200);
   const job = await claimed.json();
+  expect(job.hotwords).toEqual(['徐涛', '听觉记忆']);
 
   const progress = await page.request.post(
     `/api/v1/podcasts/transcription-jobs/${job.job_id}/progress`,

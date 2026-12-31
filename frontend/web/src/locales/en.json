@@ -32,6 +32,21 @@
     "noteKindBookmark": "Bookmark",
     "noteEdited": "Edited"
   },
+  "podcastGlossary": {
+    "words": "Transcription hotwords ({{count}})",
+    "hint": "Add, edit or remove terms, one per line",
+    "reset": "Restore suggestions",
+    "limit": "Enter up to 80 terms of 80 characters each.",
+    "search": "Search speech",
+    "speech": "View speech",
+    "keyword": "Keyword (optional)",
+    "empty": "No confirmed speech found. Check the name or try a different keyword.",
+    "unavailable": "The episode was removed or you no longer have access.",
+    "noSeek": "The current device does not support seeking.",
+    "play": "Play {{episode}} from {{time}}",
+    "previous": "Previous page",
+    "next": "Next page"
+  },
   "podcastPeople": {
     "directory": "Show speakers",
     "people": "People",
@@ -4814,6 +4829,14 @@
     "saving": "Saving…",
     "selectRegionPrompt": "Select region…"
   },
+  "bookSemantic": {
+    "consent": "Allow authorized workers to process my notes and queries for semantic search",
+    "hybrid": "Searched by keyword and meaning",
+    "pdf": "Searched the text by keyword and meaning. Notes and contents use keywords only.",
+    "keyword": "Semantic search unavailable. Searched by keyword only.",
+    "match": "Semantic match",
+    "transcripts": "Search transcripts across chapters"
+  },
   "bookStage": {
     "textScope": "Read ebook text",
     "textDisclosure": "With transcript access, the client can page through entire chapters in accessible libraries.",
@@ -6096,6 +6119,16 @@
     "pause": "Pause dispatch",
     "retry": "Retry failed",
     "cancel": "Cancel waiting"
+  },
+  "computeEmbedding": {
+    "type": "Text embeddings",
+    "queue": "Embedding queue",
+    "stage": "Encoding",
+    "batches": "{{done}} / {{total}} batches done",
+    "model": "Embedding model",
+    "modelDetails": "{{model}} · {{dim}} dimensions",
+    "bookScope": "Semantic search",
+    "bookGrantHelp": "Workers that support semantic search can read excerpts and search queries for these libraries. Personal notes also require the author's permission."
   },
   "workerLoad": {
     "gpuName": "GPU",

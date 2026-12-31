@@ -232,6 +232,7 @@ interface PodcastsProps {
   onFocusHandled?: () => void;
   onNotice: (message: string) => void;
   onPlayTrack: (track: Track, restart?: boolean) => void;
+  onPlaySegment?: (track: Track, start: number) => void;
   onQueueTrack: (track: Track, next: boolean) => void;
   onPlayQueue: Player['playPodcastQueue'];
   onRemoveQueuedEpisode?: (episodeId: string) => void;
@@ -319,6 +320,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   restoreScroll,
   onNotice: showNotice,
   onPlayTrack,
+  onPlaySegment,
   onQueueTrack,
   onPlayQueue,
   onRemoveQueuedEpisode,
@@ -1597,12 +1599,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     {t('podcasts.follow')}
                   </button>
                 )}
-                {canEditShow && (
-                  <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
-                    <Icon name="artist" />
-                    {t('podcastPeople.directory')}
-                  </button>
-                )}
+                <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
+                  <Icon name="artist" />
+                  {t(canEditShow ? 'podcastPeople.directory' : 'podcastGlossary.search')}
+                </button>
               </RowMenu>
               {canEditShow && editingInfo && (
                 <PodcastInfoEditor
@@ -1618,10 +1618,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   onSaved={showSaved}
                 />
               )}
-              {canEditShow && peopleShow === selectedPodcast.id && (
+              {peopleShow === selectedPodcast.id && (
                 <ShowPeople
                   podcastId={peopleShow}
                   title={selectedPodcast.title}
+                  canEdit={canEditShow}
+                  onPlaySegment={onPlaySegment}
                   onClose={() => setPeopleShow(undefined)}
                 />
               )}

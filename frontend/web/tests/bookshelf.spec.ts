@@ -201,6 +201,96 @@ async function captureReader(page: Page, name: string) {
   await page.setViewportSize(size);
 }
 
+test('书架笔记和书内搜索区分关键词回退与语义匹配，改词清除上次状态', async ({ page }) => {
+  await login(page);
+  const title = '站台送别 ' + Date.now();
+  const { id, libraryId } = await uploadReaderFixture(page, title);
+  const saved = await page.request.post(`/api/v1/books/${id}/annotations`, {
+    headers: bookClientHeaders,
+    data: {
+      spine_index: 1,
+      start_block_index: 1,
+      end_block_index: 1,
+      start_char_offset: 0,
+      end_char_offset: 2,
+      selected_text: '午后',
+      note: '赵阳在站台送行',
+      color: 'amber',
+    },
+  });
+  expect(saved.ok()).toBeTruthy();
+  await section(page, '书架');
+  await openBookLibrary(page, libraryId);
+  await page.getByRole('tab', { name: '笔记', exact: true }).click();
+  const notes = page.getByRole('searchbox', { name: '搜索所有书的笔记与划线' });
+  const consent = page.getByRole('switch', { name: /处理我的笔记和查询/ });
+  await expect(consent).not.toBeChecked();
+  const settings = () => page.request.get('/api/v1/books/note-settings').then((res) => res.json());
+  const initial = await settings();
+  await consent.click();
+  await expect(consent).toBeChecked();
+  expect(await settings()).toEqual({ ...initial, allow_worker_note_processing: true });
+  await consent.click();
+  await expect(consent).not.toBeChecked();
+  expect(await settings()).toEqual(initial);
+  const fallback = page.getByText('语义搜索不可用，仅按关键词搜索');
+  const hybrid = page.getByText('已使用关键词和语义搜索');
+  await expect(fallback).toHaveCount(0);
+  const response = page.waitForResponse('**/books/notes/search?*');
+  await notes.fill('赵阳');
+  const { items, semantic_available } = await (await response).json();
+  expect(semantic_available).toBe(false);
+  expect(items).toMatchObject([{ book_id: id, match_kind: 'exact' }]);
+  await expect(fallback).toBeVisible();
+  await expect(page.getByRole('button', { name: /赵阳在站台送行/ })).toBeVisible();
+  await page.route(
+    '**/books/notes/search?*',
+    (route) =>
+      route.fulfill({
+        json: { items: [{ ...items[0], match_kind: 'semantic' }], semantic_available: true },
+      }),
+    { times: 1 },
+  );
+  await notes.fill('关于离别的笔记');
+  await expect(hybrid).toBeVisible();
+  await expect(fallback).toHaveCount(0);
+  await page.getByRole('button', { name: /语义匹配.*赵阳在站台送行/ }).click();
+  const reader = page.getByRole('dialog', { name: title });
+  await expect(reader.getByRole('article')).toContainText('午后正文');
+  await reader.getByRole('button', { name: '搜索', exact: true }).click();
+  const search = reader.getByRole('searchbox', { name: '搜索本书' });
+  await page.route(
+    '**/ebook/search?*',
+    (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              spine_index: 2,
+              block_index: 1,
+              char_offset: 0,
+              excerpt: '夜间正文。',
+              match_kind: 'semantic',
+            },
+          ],
+          semantic_available: true,
+        },
+      }),
+    { times: 1 },
+  );
+  await search.fill('晚上');
+  await search.press('Enter');
+  await expect(reader.getByText('已使用关键词和语义搜索')).toBeVisible();
+  await expect(reader.getByRole('button', { name: /语义匹配.*夜间正文/ })).toBeVisible();
+  await search.fill('晨间');
+  await expect(reader.getByText('已使用关键词和语义搜索')).toHaveCount(0);
+  await expect(reader.getByText('夜间正文。')).toHaveCount(0);
+  await search.press('Enter');
+  await expect(reader.getByText('语义搜索不可用，仅按关键词搜索')).toBeVisible();
+  await reader.getByRole('button', { name: '晨间正文。' }).click();
+  await expect(reader.getByRole('article')).toContainText('晨间正文');
+});
+
 test('目录、书签、批注与全文搜索跨章返回保留字符锚点', async ({ page }) => {
   await login(page);
   const { id } = await uploadReaderFixture(page, '山中三时');
@@ -524,6 +614,19 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
       .toBe(7);
     await expect(stage.locator('[aria-current=time]')).toContainText('演播者');
     await captureThemes(page, stage, info, 'chapter-asr');
+    const search = stage.getByRole('searchbox', { name: '搜索全书逐字稿' });
+    await search.fill('下天的风');
+    await search.press('Enter');
+    await expect(stage.getByText('语义搜索不可用，仅按关键词搜索')).toBeVisible();
+    await stage.getByRole('button', { name: /第 2 章.*下天的风/ }).click();
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
+      .toBe(3);
+    await expect(audio).toHaveJSProperty('paused', true);
+    await stage.getByRole('button', { name: /返回第.*章/ }).click();
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
+      .toBe(7);
     await stage.getByRole('button', { name: '问 AI', exact: true }).click();
     const recap = stage.getByRole('button', { name: '回顾刚才的情节' });
     await recap.click();
@@ -1232,6 +1335,7 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   await page.route(endpoint, (route) => route.fulfill({ status: 403 }), { times: 1 });
   await form.getByRole('searchbox').press('Enter');
   await expect(reader.getByRole('alert')).toContainText('联系书库所有者');
+  await expect(reader.getByText(/语义搜索/)).toHaveCount(0);
   await expect(form.getByRole('searchbox')).toBeFocused();
   await expect(form.getByRole('button')).toBeDisabled();
   await expect(form.getByRole('button', { name: '重试' })).toHaveCount(0);
@@ -3534,6 +3638,32 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     await captureThemes(page, reader, info, 'pdf-' + width);
   }
   await expect(stroke).toHaveAttribute('stroke', '#19734a');
+  await reader.getByRole('button', { name: '搜索', exact: true }).click();
+  const searchPane = reader.getByRole('complementary', { name: '搜索' });
+  const search = searchPane.getByRole('searchbox');
+  await search.fill('Sunlight');
+  await search.press('Enter');
+  await expect(searchPane.getByText('语义搜索不可用，仅按关键词搜索')).toBeVisible();
+  await expect(searchPane.getByRole('button', { name: /Sunlight/ })).toBeVisible();
+  await page.route(
+    '**/ebook/pdf/*/search?*',
+    (route) =>
+      route.fulfill({
+        json: {
+          semantic_available: true,
+          items: [{ page: 1, excerpt: 'Evening studies', rects: [], match_kind: 'semantic' }],
+        },
+      }),
+    { times: 1 },
+  );
+  await search.fill('Dusk');
+  await search.press('Enter');
+  await expect(searchPane.getByText(/正文已使用关键词和语义搜索/)).toBeVisible();
+  await searchPane.getByRole('button', { name: /语义匹配.*Evening studies/ }).click();
+  await expect(reader.getByRole('img', { name: '第 2 页' })).toBeVisible();
+  await searchPane.getByRole('button', { name: '返回第 1 页' }).click();
+  await searchPane.getByRole('button', { name: '关闭' }).click();
+  await expect(stroke).toHaveCount(1);
   const zoomIn = reader.getByRole('button', { name: '放大' });
   for (let i = 0; i < 4; i++) await zoomIn.click();
   const detail = reader.locator('.pdf-detail');

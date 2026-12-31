@@ -367,13 +367,17 @@ function WorkerGrants({
   return (
     <details className="worker-grants">
       <summary>
+        {books && t('computeEmbedding.bookScope') + ' · '}
         {t(books ? 'compute.bookGrants' : 'compute.grants', { total: granted.length })}
       </summary>
       {libraries.length === 0 ? (
         <p className="muted">{t('compute.noLibrary')}</p>
       ) : (
         <>
-          <p className="muted">{t(books ? 'compute.bookGrantHelp' : 'compute.grantHelp')}</p>
+          <p className="muted">
+            {t(books ? 'compute.bookGrantHelp' : 'compute.grantHelp')}
+            {books && ' ' + t('computeEmbedding.bookGrantHelp')}
+          </p>
           <div className="worker-grant-options">
             {libraries.map((lib) => (
               <label key={lib.id}>

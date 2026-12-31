@@ -2637,6 +2637,15 @@ export function Library({
                 onPlayTrack={(track, restart) =>
                   void player.playPodcastEpisode(track, true, restart)
                 }
+                onPlaySegment={
+                  cast.activeTargetId && !cast.activeDevice?.capabilities.can_seek
+                    ? undefined
+                    : (track, start) =>
+                        void player.start([track], 0, start, true, false, false, null, {
+                          podcastLine: 'show',
+                          intent: 'user_select',
+                        })
+                }
                 onPlayQueue={player.playPodcastQueue}
                 onRemoveQueuedEpisode={(id) => {
                   player.removePodcastQueueEpisode(id);
