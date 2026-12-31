@@ -26,6 +26,7 @@ func writeID3Tags(src *os.File, dst io.Writer, tags map[string][]string, cover [
 	var otherPeople []string
 	var front []byte
 	old := map[string][]string{}
+	changed := map[string][]string{}
 	offset, err := walkID3Frames(src, true, func(id string, data []byte) error {
 		key := id3MusicTextKeys[id]
 		if id == "TYER" {
@@ -34,15 +35,21 @@ func writeID3Tags(src *os.File, dst io.Writer, tags map[string][]string, cover [
 		switch {
 		case id == "CHAP" || id == "CTOC" || id == "ASPI" || id == "SEEK":
 			return errUnsupportedTagLayout
-		case id == "TXXX" && (tags["artists"] != nil || tags["albumartists"] != nil):
+		case id == "TXXX" && (tags["artists"] != nil || tags["albumartists"] != nil || tags["partnumber"] != nil || tags["subtitle"] != nil):
 			fields := id3MusicText(data)
 			if len(fields) < 2 {
 				return errors.New("invalid ID3 custom text")
 			}
 			name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(fields[0], "\ufeff")))
-			if name == "artists" || name == "albumartists" {
+			switch name {
+			case "artists", "albumartists", "partnumber":
 				key = name
 				old[key] = append(old[key], fields[1:]...)
+			case "version", "subtitle", "tit3":
+				if tags["subtitle"] != nil {
+					key = "subtitle"
+					changed[key] = tags[key]
+				}
 			}
 		case (id == "TIPL" || id == "IPLS") && tags["arranger"] != nil:
 			key = "arranger"
@@ -92,7 +99,6 @@ func writeID3Tags(src *os.File, dst io.Writer, tags map[string][]string, cover [
 		return nil, errors.New("missing MP3 frame after ID3 tag")
 	}
 
-	changed := map[string][]string{}
 	for key, values := range tags {
 		current := uniqueMusicTagValues(old[key])
 		// TRCK and TPOS encode the number and optional total in one frame.
@@ -139,8 +145,10 @@ func writeID3Tags(src *os.File, dst io.Writer, tags map[string][]string, cover [
 			add("APIC", []byte("\x03"+mime+"\x00\x03\x00"), cover)
 			continue
 		}
-		id, data := id3WriteText(key, changed[key], otherPeople)
-		add(id, data)
+		if len(changed[key]) > 0 {
+			id, data := id3WriteText(key, changed[key], otherPeople)
+			add(id, data)
+		}
 	}
 	for _, frame := range frames {
 		if _, replace := changed[frame.key]; !replace {
@@ -173,6 +181,8 @@ func id3WriteText(key string, values, otherPeople []string) (string, []byte) {
 		id, values = "TXXX", append([]string{"Artists"}, values...)
 	case "albumartists":
 		id, values = "TXXX", append([]string{"AlbumArtists"}, values...)
+	case "partnumber":
+		id, values = "TXXX", append([]string{"PARTNUMBER"}, values...)
 	case "lyrics":
 		return "USLT", []byte("\x03und\x00" + values[0])
 	case "arranger":

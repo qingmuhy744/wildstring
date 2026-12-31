@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,68 @@ import (
 
 	"golang.org/x/text/encoding/unicode"
 )
+
+func TestEditionOverrides(t *testing.T) {
+	for _, value := range []any{nil, "", "  "} {
+		fields := object{"version": value, "part_number": nil}
+		if err := validateMusicOverrides(fields); err != nil || fields["version"] != nil || fields["part_number"] != nil || len(fields) != 2 {
+			t.Errorf("clear %q: %v %v", value, fields, err)
+		}
+	}
+	version := strings.Repeat("版", 80)
+	fields := object{"version": " " + version + " ", "part_number": json.Number("999"), "track_number": json.Number("1000")}
+	if err := validateMusicOverrides(fields); err != nil || fields["version"] != version || fields["part_number"] != 999 || fields["track_number"] != 1000 {
+		t.Fatalf("boundary values: %v %v", fields, err)
+	}
+	for _, invalid := range []object{
+		{"version": version + "版"}, {"version": "A\x00B"}, {"version": 1},
+		{"part_number": json.Number("0")}, {"part_number": json.Number("1000")},
+		{"part_number": json.Number("1.5")}, {"part_number": "1"},
+		{"split_source_id": "forged"}, {"split_children": []any{"forged"}},
+	} {
+		if err := validateMusicOverrides(invalid); err == nil {
+			t.Errorf("accepted invalid overrides: %v", invalid)
+		}
+	}
+}
+
+// An ordinary parenthesized song name must not get grouped with another title.
+func TestMusicEditionObservation(t *testing.T) {
+	for _, suffix := range []string{"(纯享版)", "（Live 纯享版）", "[人工纯享版]", "【人工剪辑】", "［剪辑版］", "(纯享剪辑)", "(隐藏曲)", "(隐藏彩蛋)"} {
+		tags := readMusicAudioTags(nil, "", map[string]string{"title": "她 (你) " + suffix})
+		observed := object{}
+		tags.observe(observed, "她（剪辑版）.flac", "")
+		if observed["title"] != "她 (你)" || observed["version"] != strings.Trim(suffix, "()（）[]【】［］") {
+			t.Errorf("suffix %s: %v", suffix, observed)
+		}
+	}
+	for _, title := range []string{"她 (你)", "她（Live）", "她 [重制版]", "(隐藏彩蛋)", "她 (纯享版) 续", "她【纯享版)"} {
+		observed := object{"version": "Previous", "part_number": 2}
+		readMusicAudioTags(nil, "", map[string]string{"title": title}).observe(observed, "", "other.mp3")
+		if observed["title"] != title || observed["version"] != nil || observed["part_number"] != nil {
+			t.Errorf("changed ordinary title %s: %v", title, observed)
+		}
+	}
+	for _, key := range []string{"SUBTITLE", "VERSION", "TIT3"} {
+		observed := object{}
+		readMusicAudioTags(nil, "", map[string]string{"title": "她 (纯享版)", key: "专辑版", "PARTNUMBER": "3", "TRACKNUMBER": "2/8"}).observe(observed, "01-1.她(隐藏曲).flac", "")
+		if observed["title"] != "她 (纯享版)" || observed["version"] != "专辑版" || observed["part_number"] != 3 || observed["track_number"] != 2 {
+			t.Errorf("explicit %s lost: %v", key, observed)
+		}
+	}
+	for _, path := range []string{"01-1.她（剪辑版）.flac", "folder/01.1.她（剪辑版）.mp3"} {
+		observed := object{}
+		musicAudioTags{}.observe(observed, path, "unrelated.mp3")
+		if observed["title"] != "她" || observed["title_source"] != "filename" || observed["version"] != "剪辑版" || observed["track_number"] != 1 || observed["part_number"] != 1 {
+			t.Errorf("filename %s: %v", path, observed)
+		}
+	}
+	observed := object{}
+	readMusicAudioTags(nil, "", map[string]string{"title": "她 (你)", "PARTNUMBER": "1000"}).observe(observed, "", "她【隐藏曲】.flac")
+	if observed["title"] != "她 (你)" || observed["version"] != "隐藏曲" || observed["part_number"] != nil {
+		t.Errorf("filename fallback: %v", observed)
+	}
+}
 
 func TestRepeatedMusicTagsImportAndScan(t *testing.T) {
 	if _, err := exec.LookPath("ffprobe"); err != nil {
@@ -29,6 +92,7 @@ func TestRepeatedMusicTagsImportAndScan(t *testing.T) {
 			if format == "flac" {
 				comments := []string{
 					"TITLE=First Title", "TITLE=Second Title", "ALBUM=Tag Fixture",
+					"VERSION=人工剪辑", "PARTNUMBER=2",
 					"ARTIST=Credited Artist", "ARTISTS=甲;乙", "ARTISTS=丙", "ARTISTS=丙",
 					"ALBUMARTIST=First Credit", "ALBUMARTIST=Second Credit",
 					"COMPOSER=Composer; One", "COMPOSER=Composer Two",
@@ -52,6 +116,8 @@ func TestRepeatedMusicTagsImportAndScan(t *testing.T) {
 				}
 				frames := []struct{ id, value string }{
 					{"TIT2", "First Title\x00Second Title"},
+					{"TIT3", "人工剪辑"},
+					{"TXXX", "PARTNUMBER\x002"},
 					{"TALB", "Tag Fixture"},
 					{"TPE1", "Credited Artist"},
 					{"TXXX", "Artists\x00甲;乙\x00丙\x00丙"},
@@ -87,6 +153,8 @@ func TestRepeatedMusicTagsImportAndScan(t *testing.T) {
 				t.Helper()
 				var actual struct {
 					Title             string   `json:"title"`
+					Version           string   `json:"version"`
+					Part              int      `json:"part_number"`
 					ArtistCredit      string   `json:"artist_credit"`
 					AlbumArtistCredit string   `json:"album_artist_credit"`
 					Artists           []string `json:"artists"`
@@ -100,7 +168,8 @@ func TestRepeatedMusicTagsImportAndScan(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if actual.Title != "First Title" || actual.ArtistCredit != "Credited Artist" || actual.AlbumArtistCredit != "First Credit" ||
+				if actual.Title != "First Title" || actual.Version != "人工剪辑" || actual.Part != 2 ||
+					actual.ArtistCredit != "Credited Artist" || actual.AlbumArtistCredit != "First Credit" ||
 					!reflect.DeepEqual(actual.Artists, []string{"甲;乙", "丙"}) ||
 					!reflect.DeepEqual(actual.AlbumArtists, []string{"First Credit", "Second Credit"}) ||
 					!reflect.DeepEqual(actual.Composers, []string{"Composer; One", "Composer Two"}) {
@@ -111,8 +180,24 @@ func TestRepeatedMusicTagsImportAndScan(t *testing.T) {
 				}
 			}
 			check()
-			if _, err := s.scanMusicTrack(ctx, id, track); err != nil {
+			// Force a new observation. Saving it must leave the split links
+			// on the effective metadata, outside the editable field list.
+			link := object{"split_source_id": "master"}
+			if format == "mp3" {
+				link = object{"split_children": []string{"one", "two"}}
+			}
+			if _, err := s.db.Exec(ctx, `UPDATE tracks SET metadata=(metadata-'version'-'part_number')||$2::jsonb WHERE id=$1`, id, link); err != nil {
 				t.Fatal(err)
+			}
+			if changed, err := s.scanMusicTrack(ctx, id, track); err != nil || !changed {
+				t.Fatalf("rescan did not restore version and part: %t %v", changed, err)
+			}
+			if err := importMusic(ctx, s.db, s.media.Name(), "tags", dir); err != nil {
+				t.Fatal(err)
+			}
+			var preserved bool
+			if err := s.db.QueryRow(ctx, `SELECT metadata @> $2::jsonb FROM tracks WHERE id=$1`, id, link).Scan(&preserved); err != nil || !preserved {
+				t.Fatalf("lost split link: %v %v", link, err)
 			}
 			check()
 		})

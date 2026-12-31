@@ -272,12 +272,6 @@ func readDriveMusicTags(r *http.Request, tagFile *os.File, file driveFile) (obje
 	}
 	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(file.Name)), ".")
 	tags := readMusicAudioTags(tagFile, format, probe.Format.Tags)
-	title := tags.first("title")
-	titleSource := "tag"
-	if title == "" {
-		title = strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
-		titleSource = "filename"
-	}
 	artist := tags.first("artist")
 	albumArtist := tags.first("album_artist", "albumartist")
 	if albumArtist == "" {
@@ -307,7 +301,8 @@ func readDriveMusicTags(r *http.Request, tagFile *os.File, file driveFile) (obje
 		return nil, err
 	}
 	bitrate, _ := strconv.Atoi(probe.Format.BitRate)
-	metadata := object{"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": normalize(album), "artists": authors, "album_artists": albumAuthors, "artist_credit": artist, "album_artist_credit": albumArtist, "track_number": musicTagNumber(tags.first("track", "tracknumber")), "disc_number": musicTagNumber(tags.first("disc", "discnumber")), "duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000, "size_bytes": info.Size(), "relative_path": file.Name, "status": "available", "has_cover": false, "added_at": time.Now().UTC()}
+	metadata := object{"album": album, "album_id": albumID, "album_sort_key": normalize(album), "artists": authors, "album_artists": albumAuthors, "artist_credit": artist, "album_artist_credit": albumArtist, "duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000, "size_bytes": info.Size(), "relative_path": file.Name, "status": "available", "has_cover": false, "added_at": time.Now().UTC()}
+	tags.observeTrack(metadata, file.Name)
 	metadata["_source_sha256"] = fmt.Sprintf("%x", digest.Sum(nil))
 	for key, value := range tags.details() {
 		metadata[key] = value

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -195,16 +196,7 @@ func coalesceLyrics(value any) any {
 
 // Use the same field mapping for a verified replacement and a later full scan.
 func (tags musicAudioTags) observe(next map[string]any, originalPath, managedPath string) {
-	title := tags.first("title")
-	titleSource := "tag"
-	if title == "" {
-		source := originalPath
-		if source == "" {
-			source = filepath.Base(managedPath)
-		}
-		title = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
-		titleSource = "filename"
-	}
+	tags.observeTrack(next, cmp.Or(originalPath, managedPath))
 	artist, albumArtist := tags.first("artist"), tags.first("album_artist")
 	if albumArtist == "" {
 		albumArtist = artist
@@ -213,15 +205,7 @@ func (tags musicAudioTags) observe(next map[string]any, originalPath, managedPat
 	if len(albumArtists) == 0 {
 		albumArtists = artists
 	}
-	number := func(key string) any {
-		value, _, _ := strings.Cut(tags.first(key), "/")
-		n, err := strconv.Atoi(value)
-		if err == nil && n > 0 {
-			return n
-		}
-		return nil
-	}
-	next["title"], next["title_source"], next["artists"], next["album"], next["album_artists"], next["track_number"], next["disc_number"] = title, titleSource, artists, tags.first("album"), albumArtists, number("track"), number("disc")
+	next["artists"], next["album"], next["album_artists"] = artists, tags.first("album"), albumArtists
 	for key, value := range tags.details() {
 		next[key] = value
 	}

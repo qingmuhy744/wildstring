@@ -4,15 +4,77 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestInspectionTrackEditions(t *testing.T) {
+	track := func(id string, duration int, fields object) inspectionTrack {
+		m := object{"album_id": "album", "disc_number": 1, "track_number": 8, "title": "人民不需要自由", "duration_ms": duration}
+		maps.Copy(m, fields)
+		return inspectionTrack{ID: id, Metadata: m}
+	}
+	original := track("original", 312000, object{"split_children": []any{"listed-child"}})
+	edit := track("edit", 232000, object{"version": "人工纯享版"})
+	tracks := []inspectionTrack{
+		original, edit,
+		track("part", 90000, object{"part_number": 2}),
+		track("child", 180000, object{"split_source_id": original.ID}),
+		track("listed-child", 132000, nil),
+		track("conflict", 305000, object{"split_source_id": "other-source"}),
+	}
+	index := &inspectionIndex{
+		tracks:    map[string]inspectionTrack{original.ID: original, edit.ID: edit},
+		positions: map[string][]inspectionTrack{inspectionPositionKey(original): tracks},
+		titles:    map[string][]inspectionTrack{inspectionKey(original): tracks},
+	}
+	rules := []string{"track_number_conflict", "same_title_versions", "possible_duplicate_recording"}
+	if result := agentInspectTrack(edit, index, rules); len(result["issues"].([]string)) != 0 {
+		t.Fatalf("explicit edit reported as a conflict: %v", result)
+	}
+	result := agentInspectTrack(original, index, rules)
+	if !slices.Equal(result["issues"].([]string), rules[:2]) {
+		t.Fatalf("missed conflicting track: %v", result)
+	}
+	findings := result["findings"].([]object)
+	for _, finding := range findings {
+		if !slices.Equal(finding["related_track_ids"].([]string), []string{"conflict", original.ID}) {
+			t.Errorf("unrelated editions in finding: %v", finding)
+		}
+	}
+	if !slices.Equal(findings[1]["duration_range_ms"].([]int), []int{305000, 312000}) {
+		t.Errorf("duration range includes other editions: %v", findings[1])
+	}
+}
+
+func TestInspectionAppendedTracks(t *testing.T) {
+	for _, tc := range []struct {
+		title, version, source string
+		outOfRange             bool
+	}{
+		{"尾声", "隐藏彩蛋", "", false},
+		{"尾声", "隐藏曲", "", false},
+		{"尾声（隐藏曲）", "", "", false},
+		{"尾声 (隐藏彩蛋)", "", "", false},
+		{"尾声", "", "master", false},
+		{"隐藏曲的故事", "现场版", "", true},
+		{"尾声", "", "", true},
+	} {
+		track := inspectionTrack{ID: "tail", Metadata: object{"track_number": 12, "track_total": 10, "title": tc.title, "version": tc.version, "split_source_id": tc.source}}
+		result := agentInspectTrack(track, &inspectionIndex{}, []string{"track_number_out_of_range"})
+		if (len(result["issues"].([]string)) > 0) != tc.outOfRange {
+			t.Errorf("unexpected range check for %+v: %v", tc, result)
+		}
+	}
+}
 
 func TestInspectionTasksAndSchedules(t *testing.T) {
 	dsn := os.Getenv("WILDSTRING_TEST_POSTGRES_DSN")

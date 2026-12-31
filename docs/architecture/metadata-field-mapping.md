@@ -22,6 +22,8 @@ MP3 的 ID3 使用有类型的帧。[ID3v2.4](https://id3.org/id3v2.4.0-frames)�
 | 逻辑信息 | FLAC / Vorbis 常用名称 | MP3 / ID3v2.4 | M4A / MP4 |
 | --- | --- | --- | --- |
 | 歌曲标题 | `TITLE` | `TIT2` | `©nam` |
+| 版本说明 `version` | `SUBTITLE`，兼读 `VERSION` | `TIT3` | `----:com.apple.iTunes:SUBTITLE` |
+| 子曲号 `part_number` | `PARTNUMBER` | `TXXX:PARTNUMBER` | `----:com.apple.iTunes:PARTNUMBER` |
 | 歌曲艺人显示署名 | `ARTIST` | `TPE1` | `©ART` |
 | 独立歌曲艺人名单 | 多值 `ARTISTS` | 多值 `TXXX:Artists` | `----:com.apple.iTunes:ARTISTS` |
 | 专辑名称 | `ALBUM` | `TALB` | `©alb` |
@@ -71,7 +73,13 @@ ARRANGER=戊
 
 ### 编号
 
-内部使用 `track_number`、`track_total`、`disc_number`、`disc_total` 四个可空整数，兼容读取 `2/9` 及独立总数字段；别名冲突要保留并提示。写回采用选定格式的映射，不能把 `2/9` 解析成曲号后丢弃总数，也不把缺失值写成 `0` 或“未编号”。
+曲号与碟号使用 `track_number`、`track_total`、`disc_number`、`disc_total` 四个可空整数，兼容读取 `2/9` 及独立总数字段；别名冲突要保留并提示。写回采用选定格式的映射，不能把 `2/9` 解析成曲号后丢弃总数，也不把缺失值写成 `0` 或“未编号”。
+
+同一曲号内的子曲号 `part_number` 是 1–999 的可空整数。文件名 `01-1.她.flac` 和 `01.1.她.flac` 都能补出曲号 1、子曲号 1 和标题「她」。各字段优先使用文件标签。子曲号与版本说明使用上表的扩展约定，分轨关联 `split_source_id`、`split_children` 仅保存在数据库。
+
+### 版本说明
+
+曲目的 `version` 最多 80 字。导入、重扫和写回复读优先使用显式版本标签，保留原标题。缺少版本标签时先检查标题，再检查源文件名末尾的括号。只识别「纯享版」「Live 纯享版」「人工纯享版」「人工剪辑」「剪辑版」「纯享剪辑」「隐藏曲」「隐藏彩蛋」，支持半角和全角圆括号、方括号及【】。命中后从标题中移除该后缀，保留其他括号内容。
 
 ### MusicBrainz 身份
 
@@ -99,6 +107,8 @@ ARRANGER=戊
 ## 6. 写回与验证
 
 [写回任务](../../contracts/library-management.md#显式写回托管副本标签)使用当前有效的非空标题、显示署名、独立艺人名单、专辑与专辑艺人、词曲、编号和总数、流派、发行日期及已有合辑标记。FLAC、MP3 还可写入编曲。编号缺少总数时保留已有总数。私有状态、来源、外部 ID 和未支持的扩展字段不参加写回。
+
+版本说明与子曲号在预览中分别显示为 `subtitle` 和 `partnumber`。显式清空版本说明（`null` 或空串）或子曲号（`null`）后，确认写回会删除对应标签。写入版本说明时统一使用表中首选字段，清除旧的版本别名，避免重扫读回旧值。
 
 | 格式 | 写入及保留规则 |
 | --- | --- |

@@ -30,8 +30,13 @@ func musicEditor(u user) error {
 }
 
 var metadataArrays = map[string]string{"artists": "artist", "album_artists": "album_artist", "composers": "composer", "lyricists": "lyricist", "arrangers": "arranger", "vocalists": "vocalist", "genres": "", "tags": ""}
-var metadataStrings = map[string]bool{"title": true, "album": true, "artist_credit": true, "album_artist_credit": true, "release_date": true, "original_date": true, "label": true, "catalog_number": true, "description": true}
-var metadataNumbers = map[string]bool{"track_number": true, "disc_number": true, "track_total": true, "disc_total": true}
+var metadataStrings = map[string]bool{"title": true, "version": true, "album": true, "artist_credit": true, "album_artist_credit": true, "release_date": true, "original_date": true, "label": true, "catalog_number": true, "description": true}
+var metadataNumbers = map[string]bool{"track_number": true, "part_number": true, "disc_number": true, "track_total": true, "disc_total": true}
+
+const (
+	musicVersionLimit = 80
+	musicPartLimit    = 999
+)
 
 func validateMusicOverrides(values map[string]any) error {
 	for key, value := range values {
@@ -82,7 +87,7 @@ func validateMusicOverrides(values map[string]any) error {
 			continue
 		}
 		if metadataStrings[key] {
-			if value == nil && (key == "album" || key == "release_date" || key == "original_date" || key == "label" || key == "catalog_number") {
+			if value == nil && (key == "version" || key == "album" || key == "release_date" || key == "original_date" || key == "label" || key == "catalog_number") {
 				continue
 			}
 			str, ok := value.(string)
@@ -91,10 +96,16 @@ func validateMusicOverrides(values map[string]any) error {
 			}
 			str = strings.TrimSpace(str)
 			max := 1000
-			if key == "description" {
+			switch key {
+			case "version":
+				if str == "" {
+					values[key] = nil
+					continue
+				}
+				max = musicVersionLimit
+			case "description":
 				max = 4096
-			}
-			if key == "label" || key == "catalog_number" {
+			case "label", "catalog_number":
 				max = 500
 			}
 			if (str == "" && key != "artist_credit" && key != "album_artist_credit" && key != "description") || len([]rune(str)) > max || strings.ContainsRune(str, 0) {
@@ -127,7 +138,7 @@ func validateMusicOverrides(values map[string]any) error {
 				return failure(422, "invalid_metadata")
 			}
 			n, err := strconv.Atoi(string(num))
-			if err != nil || n < 1 || n > 99999 {
+			if err != nil || n < 1 || n > 99999 || (key == "part_number" && n > musicPartLimit) {
 				return failure(422, "invalid_metadata")
 			}
 			values[key] = n
@@ -155,6 +166,8 @@ func loadMetadataEdit(ctx context.Context, db queryable, id string) (int, map[st
 }
 
 var metadataDetailDefaults = map[string]any{
+	"version":             nil,
+	"part_number":         nil,
 	"artist_credit":       "",
 	"album_artist_credit": "",
 	"composers":           []string{},

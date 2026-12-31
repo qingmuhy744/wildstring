@@ -69,6 +69,15 @@ func writebackTags(m object, format string, lyrics []byte) map[string][]string {
 	add("title", stringField(m, "title"))
 	add("album", stringField(m, "album"))
 	add("date", stringField(m, "release_date"))
+	// An absent key leaves the file alone. An empty list removes the tag.
+	for field, key := range map[string]string{"version": "subtitle", "part_number": "partnumber"} {
+		if value, ok := m[field]; ok {
+			tags[key] = []string{}
+			if value != nil {
+				add(key, fmt.Sprint(value))
+			}
+		}
+	}
 	for field, key := range map[string]string{"artists": "artists", "album_artists": "albumartists", "composers": "composer", "lyricists": "lyricist", "genres": "genre", "arrangers": "arranger"} {
 		if key == "arranger" && (format == "mp4" || format == "m4a") {
 			continue
@@ -141,12 +150,24 @@ type tagWriteSource struct {
 }
 
 const tagWriteColumns = `t.id,t.relative_path,t.size_bytes,t.mtime_ns,coalesce(m.version,1),t.metadata,
+    coalesce(m.overrides ? 'version',false),coalesce(m.overrides ? 'part_number',false),
     CASE WHEN $2 THEN coalesce(t.cover_path,'') ELSE '' END, CASE WHEN $3 THEN t.lyrics END
     FROM tracks t LEFT JOIN music_metadata m ON m.track_id=t.id
     WHERE t.library_id=$1 AND NOT t.trashed AND t.metadata->>'status'='available'`
 
 func (a *tagWriteSource) scan(row pgx.Row, item *tagWriteItem) error {
-	return row.Scan(&item.ID, &item.Path, &a.Size, &a.Mtime, &a.Version, &a.Metadata, &a.Cover, &a.Lyrics)
+	var versionOverride, partOverride bool
+	if err := row.Scan(&item.ID, &item.Path, &a.Size, &a.Mtime, &a.Version, &a.Metadata, &versionOverride, &partOverride, &a.Cover, &a.Lyrics); err != nil {
+		return err
+	}
+	// Missing or unreadable source tags are not requests to delete them.
+	if !versionOverride && a.Metadata["version"] == nil {
+		delete(a.Metadata, "version")
+	}
+	if !partOverride && a.Metadata["part_number"] == nil {
+		delete(a.Metadata, "part_number")
+	}
+	return nil
 }
 
 func (a *tagWriteSource) stamp(cover []byte) [32]byte {

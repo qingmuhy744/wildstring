@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +35,17 @@ func inspectionPositionKey(t inspectionTrack) string {
 		d = 1
 	}
 	return fmt.Sprintf("%s\x00%d\x00%d", inspectionString(t.Metadata["album_id"]), d, inspectionInt(t.Metadata["track_number"]))
+}
+
+func inspectionSeparateEditions(a, b inspectionTrack) bool {
+	x, y := a.Metadata, b.Metadata
+	if inspectionString(x["split_source_id"]) == b.ID || inspectionString(y["split_source_id"]) == a.ID ||
+		slices.Contains(stringList(x["split_children"]), b.ID) || slices.Contains(stringList(y["split_children"]), a.ID) {
+		return true
+	}
+	differentPart := inspectionInt(x["part_number"]) != inspectionInt(y["part_number"])
+	differentVersion := normalize(inspectionString(x["version"])) != normalize(inspectionString(y["version"]))
+	return (differentPart || differentVersion) && inspectionPositionKey(a) == inspectionPositionKey(b)
 }
 
 type inspectionTrack struct {
@@ -157,8 +169,12 @@ func agentInspectTrack(t inspectionTrack, index *inspectionIndex, selected []str
 	if track == 0 {
 		add("missing_track_number", nil)
 	}
-	if track > 0 && totalTracks > 0 && track > totalTracks {
-		add("track_number_out_of_range", object{"value": track, "declared_total": totalTracks})
+	if totalTracks > 0 && track > totalTracks && inspectionString(m["split_source_id"]) == "" {
+		_, suffix := musicVersionSuffix(inspectionString(m["title"]))
+		hidden := []string{"隐藏曲", "隐藏彩蛋"}
+		if !slices.Contains(hidden, inspectionString(m["version"])) && !slices.Contains(hidden, suffix) {
+			add("track_number_out_of_range", object{"value": track, "declared_total": totalTracks})
+		}
 	}
 	if disc > 0 && totalDiscs > 0 && disc > totalDiscs {
 		add("disc_number_out_of_range", object{"value": disc, "declared_total": totalDiscs})
@@ -174,16 +190,7 @@ func agentInspectTrack(t inspectionTrack, index *inspectionIndex, selected []str
 	if albumID != "" && track > 0 {
 		related := []string{}
 		for _, peer := range index.positions[inspectionPositionKey(t)] {
-			p := peer.Metadata
-			pd := inspectionInt(p["disc_number"])
-			if pd == 0 {
-				pd = 1
-			}
-			d := disc
-			if d == 0 {
-				d = 1
-			}
-			if inspectionString(p["album_id"]) == albumID && pd == d && inspectionInt(p["track_number"]) == track {
+			if !inspectionSeparateEditions(t, peer) {
 				related = append(related, peer.ID)
 			}
 		}
@@ -199,16 +206,13 @@ func agentInspectTrack(t inspectionTrack, index *inspectionIndex, selected []str
 		related := []string{}
 		minDur, maxDur := inspectionInt(m["duration_ms"]), inspectionInt(m["duration_ms"])
 		for _, peer := range index.titles[inspectionKey(t)] {
-			if inspectionKey(peer) == inspectionKey(t) {
-				related = append(related, peer.ID)
-				duration := inspectionInt(peer.Metadata["duration_ms"])
-				if duration < minDur {
-					minDur = duration
-				}
-				if duration > maxDur {
-					maxDur = duration
-				}
+			if inspectionSeparateEditions(t, peer) {
+				continue
 			}
+			related = append(related, peer.ID)
+			duration := inspectionInt(peer.Metadata["duration_ms"])
+			minDur = min(minDur, duration)
+			maxDur = max(maxDur, duration)
 		}
 		if len(related) > 1 {
 			sort.Strings(related)

@@ -96,6 +96,7 @@ func flacMusicTags(file io.ReaderAt) map[string][]string {
 }
 
 var id3MusicTextKeys = map[string]string{
+	"TIT3": "subtitle",
 	"TIT2": "title", "TPE1": "artist", "TPE2": "album_artist", "TALB": "album", "TRCK": "track", "TPOS": "disc",
 	"TCOM": "composer", "TEXT": "lyricist", "TCON": "genre", "TDRL": "releasedate", "TDRC": "date",
 	"TYER": "year", "TDOR": "originaldate", "TORY": "originalyear", "TPUB": "label", "TCMP": "compilation",

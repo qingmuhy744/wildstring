@@ -136,25 +136,33 @@ func TestWriteMP4FastStart(t *testing.T) {
 func TestWriteMP4PreservesOtherMetadata(t *testing.T) {
 	text := func(v string) []byte { return mp4Atom("data", []byte{0, 0, 0, 1, 0, 0, 0, 0}, []byte(v)) }
 	custom := mp4Atom("----", mp4Atom("mean", make([]byte, 4), []byte("other.vendor")), mp4Atom("name", make([]byte, 4), []byte("ARTISTS")), text("private"))
+	version := func(mean string) []byte {
+		return mp4Atom("----", mp4Atom("mean", make([]byte, 4), []byte(mean)), mp4Atom("name", make([]byte, 4), []byte("VERSION")), text("Studio"))
+	}
+	vendorVersion := version("com.serato.dj")
+	oldVersion := version("com.apple.iTunes")
 	opaque := mp4Atom("abcd", []byte("opaque"))
 	unknown := mp4Atom("data", []byte{0, 0, 0, 27, 0, 0, 0, 0}, []byte("bitmap"))
 	front := mp4Atom("data", []byte{0, 0, 0, 13, 0, 0, 0, 0}, []byte("front"))
 	secondary := mp4Atom("data", []byte{0, 0, 0, 13, 0, 0, 0, 0}, []byte("second image"))
 	translation := mp4Atom("data", []byte{0, 0, 0, 1, 0, 0, 0, 1}, []byte("translation"))
 	secondLyric := text("another version")
-	ilst := mp4Atom("ilst", custom, opaque, mp4Atom("covr", unknown, front, secondary), mp4Atom("\xa9lyr", text("old lyric"), translation, secondLyric))
+	ilst := mp4Atom("ilst", custom, vendorVersion, oldVersion, opaque, mp4Atom("covr", unknown, front, secondary), mp4Atom("\xa9lyr", text("old lyric"), translation, secondLyric))
 	meta := mp4Atom("meta", make([]byte, 4), ilst)
 	base := append(mp4Atom("mdat", []byte("audio")), mp4Atom("moov", mp4Atom("trak"), mp4Atom("udta", meta))...)
-	tags := map[string][]string{"artists": {"first", "second"}, "lyrics": {"new lyric"}}
+	tags := map[string][]string{"artists": {"first", "second"}, "lyrics": {"new lyric"}, "subtitle": {"Studio"}}
 	var out bytes.Buffer
 	cover := []byte("\xff\xd8\xffnew image")
 	if _, err := writeMP4Tags(mp4TestFile(t, base), &out, tags, cover); err != nil {
 		t.Fatal(err)
 	}
-	for _, keep := range [][]byte{custom, opaque, unknown, secondary, translation, secondLyric} {
+	for _, keep := range [][]byte{custom, vendorVersion, opaque, unknown, secondary, translation, secondLyric} {
 		if bytes.Count(out.Bytes(), keep) != 1 {
 			t.Errorf("lost or duplicated %q", keep)
 		}
+	}
+	if bytes.Contains(out.Bytes(), oldVersion) || readMusicAudioTags(bytes.NewReader(out.Bytes()), "m4a", nil).first("subtitle") != "Studio" {
+		t.Fatal("expected only canonical iTunes subtitle")
 	}
 	if bytes.Contains(out.Bytes(), front) || bytes.Contains(out.Bytes(), text("old lyric")) {
 		t.Fatal("left behind previous front cover or lyric")

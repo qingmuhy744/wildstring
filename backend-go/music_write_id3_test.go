@@ -65,6 +65,9 @@ func TestWriteID3Tags(t *testing.T) {
 			frame("USLT", "\x00undnotes\x00extra lyrics")
 			frame("TXXX", "\x00ARTISTS\x00old credit")
 			frame("TXXX", "\x00Arranger\x00legacy custom credit")
+			frame("TXXX", "\x00version\x00old edition")
+			frame("TXXX", "\x00PartNumber\x004")
+			frame("TIT3", "\x00Studio")
 			people := "TIPL"
 			if version == 3 {
 				people = "IPLS"
@@ -77,9 +80,9 @@ func TestWriteID3Tags(t *testing.T) {
 			tags := map[string][]string{
 				"title": {"Same title"}, "artists": {"甲", "AC/DC"}, "albumartists": {"乙", "丙"},
 				"arranger": {"丁", "戊"}, "compilation": {"0"}, "date": {"2001-02"},
-				"lyrics": {"新歌词\n第二行"},
+				"lyrics": {"新歌词\n第二行"}, "subtitle": {"Studio"}, "partnumber": {"3"},
 			}
-			want := []string{"albumartists", "arranger", "artists", "compilation", "cover", "date", "lyrics"}
+			want := []string{"albumartists", "arranger", "artists", "compilation", "cover", "date", "lyrics", "partnumber", "subtitle"}
 			preview, err := writeID3Tags(src, nil, tags, cover)
 			if err != nil || !slices.Equal(preview, want) {
 				t.Fatalf("preview %v, %v", preview, err)
@@ -106,13 +109,14 @@ func TestWriteID3Tags(t *testing.T) {
 			}
 			kept["TIPL"] = "\x03producer\x00A\x00engineer\x00B\x00arranger\x00丁\x00arranger\x00戊"
 			kept["TDRC"] = "\x032001-02"
+			kept["TIT3"] = "\x03Studio"
 			for id, payload := range kept {
 				header := append(append([]byte(id), id3Size(len(payload))...), 0, 0)
 				if !bytes.Contains(out, append(header, payload...)) {
 					t.Errorf("missing %s payload", id)
 				}
 			}
-			for _, old := range []string{"old credit", "old front", "old lyrics", "old arranger", "1990"} {
+			for _, old := range []string{"old credit", "old front", "old lyrics", "old arranger", "old edition", "PartNumber\x004", "1990"} {
 				if bytes.Contains(out, []byte(old)) {
 					t.Errorf("stale %q retained", old)
 				}

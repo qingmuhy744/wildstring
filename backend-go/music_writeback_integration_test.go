@@ -113,8 +113,8 @@ func TestTagWritebackPostgres(t *testing.T) {
 	sql(`INSERT INTO playlists(id,user_id,name) VALUES ('list','manager','List');
  INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES ('list',$1,1);
  INSERT INTO user_track_state(user_id,track_id,loved,play_count,listened_ms) VALUES ('manager',$1,true,3,800);
- INSERT INTO music_metadata(track_id,version,observed,overrides) SELECT id,2,metadata,'{"title":"New title"}' FROM tracks WHERE id=$1;
- UPDATE tracks SET metadata=metadata||'{"title":"New title","album_id":"record","album":"New record"}',
+ INSERT INTO music_metadata(track_id,version,observed,overrides) SELECT id,2,metadata,'{"title":"New title","version":"纯享版","part_number":1}' FROM tracks WHERE id=$1;
+ UPDATE tracks SET metadata=metadata||'{"title":"New title","album_id":"record","album":"New record","version":"纯享版","part_number":1}',
  cover_path='front.png',lyrics='{"kind":"plain","lines":[{"text":"New words"}]}' WHERE id=$1;
  INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,trashed) VALUES
  ('trash','lib','trash.mp3',1,1,'','','{"status":"available"}',true),
@@ -148,7 +148,7 @@ func TestTagWritebackPostgres(t *testing.T) {
 	scope := object{"scope": "album", "album_id": "record", "include_cover": true, "include_lyrics": true}
 	selected := call("manager", "lib", preview, scope, 200)
 	fields := stringList(remoteObject(remoteItems(selected["items"])[0])["fields"])
-	for _, key := range []string{"title", "cover", "lyrics"} {
+	for _, key := range []string{"title", "cover", "lyrics", "subtitle", "partnumber"} {
 		if !slices.Contains(fields, key) {
 			t.Fatalf("missing %s: %v", key, selected)
 		}
@@ -174,7 +174,8 @@ func TestTagWritebackPostgres(t *testing.T) {
 	}
 	var preserved bool
 	if err := s.db.QueryRow(ctx, `SELECT t.relative_path=$2 AND t.source_sha256=$3 AND t.size_bytes=$4 AND t.mtime_ns=$5
- AND m.observed->>'title'='New title' AND m.version=3 AND p.playlist_id='list' AND u.loved AND u.play_count=3 AND u.listened_ms=800
+ AND m.observed->>'title'='New title' AND m.observed->>'version'='纯享版' AND m.observed->'part_number'='1'::jsonb
+ AND m.version=3 AND p.playlist_id='list' AND u.loved AND u.play_count=3 AND u.listened_ms=800
  FROM tracks t JOIN playlist_tracks p ON p.track_id=t.id JOIN music_metadata m ON m.track_id=t.id JOIN user_track_state u ON u.track_id=t.id WHERE t.id=$1`, id, rel, digest, updated.Size(), updated.ModTime().UnixNano()).Scan(&preserved); err != nil || !preserved {
 		t.Fatal("track state changed", err)
 	}
@@ -199,6 +200,17 @@ func TestTagWritebackPostgres(t *testing.T) {
 	done = call("manager", "lib", "jobs/"+queued["id"].(string), nil, 200)
 	if report := remoteObject(done["result"]); len(remoteItems(report["items"])) != 2 || remoteObject(report["counts"])["unsupported"] != float64(1) || !os.SameFile(updated, stat(path)) {
 		t.Fatal(done)
+	}
+	// A missing observation must not erase a tag on an unrelated write.
+	sql(`UPDATE tracks SET metadata=metadata||'{"version":null,"part_number":null}' WHERE id=$1;
+ UPDATE music_metadata SET overrides=overrides-'version'-'part_number' WHERE track_id=$1`, id)
+	if res := call("manager", "lib", preview, tracks(id), 200); remoteObject(res["counts"])["unchanged"] != float64(1) {
+		t.Fatalf("accidental removal: %v", res)
+	}
+	sql(`UPDATE music_metadata SET overrides=overrides||'{"version":null,"part_number":null}' WHERE track_id=$1`, id)
+	clearPlan := call("manager", "lib", preview, tracks(id), 200)
+	if changes := stringList(remoteObject(remoteItems(clearPlan["items"])[0])["fields"]); !slices.Equal(changes, []string{"partnumber", "subtitle"}) {
+		t.Fatalf("expected explicit removal: %v", clearPlan)
 	}
 	sql(`UPDATE tracks SET metadata=metadata||'{"title":"Second change"}' WHERE id=$1`, id)
 	fresh := tracks(id)
