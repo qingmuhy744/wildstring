@@ -110,11 +110,27 @@
 
 `GET /notifications?limit=&offset=&cursor=` 返回 `{items,total,limit,offset,next_cursor,unread_count,high_watermark}`。`cursor` 是上次响应的 next_cursor；全量首次不传，增量按收件箱变更序列递增返回，包含跨设备已读变化及草案状态更新。游标过期 410 `notification_cursor_expired`，应全量重拉。item：`id,event_id,event_type,title,summary,severity:info|warning|error,task_id,draft_id,draft_status,draft_version,draft_kind,draft_revertible,trace_id,created_at,read_at,version,detail_route`（关联草案时 `draft_status` 为 `pending|approved|applied|rejected|reverted`，否则为 `null`；`draft_revertible` 仅当 `draft_status='applied'` 且存在服务端回滚快照时为 `true`）。
 
-Android 横屏平板从右上角弹出通知，其他布局保留独立页面。Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。`GET /notification-preferences` 和 `PUT /notification-preferences {telegram_enabled:false,event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai}`。站内不关闭。`GET /deliveries`；`POST /deliveries/{id}/retry {acknowledge_unknown:true?}`，unknown 必须明确确认。投递字段 `id,event_id,target_id,status,attempt,next_attempt_at,error_code,message_id,trace_id`。
+Android 横屏平板从右上角弹出通知，其他布局保留独立页面。Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」。标为已读不会立即删除事件或草案。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。
+### 站外通知
 
-## Telegram
+`GET /notification-preferences` 和 `PUT /notification-preferences` 返回同值的 `outbound_enabled` 与 `telegram_enabled`，默认均为 false。PUT 可只传一个开关，其他字段沿用 `event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai`。建议仅提交要改动的开关。若整包回传的两个值冲突，`X-Wildstring-Client: web` 沿用旧表单编辑的 `telegram_enabled`，其余客户端采用 `outbound_enabled`。关闭开关会取消待发与等待重试的投递，站内收件箱保持启用。
 
-`GET /telegram-targets`；`POST /telegram-targets {name,bot_token,chat_id,topic_id?,proxy_mode:inherit|direct,enabled:false}`。返回不含 token/chat_id 的目标摘要 `{id,name,has_token,verified,enabled,version,created_at}`。`POST /telegram-targets/{id}/verify-send {}` 显式发送短效验证码（不返回验证码）；`POST /telegram-targets/{id}/verify {code}` 回填验证并启用；`POST /telegram-targets/{id}/test {}` 仅已验证目标显式测试；`PATCH /telegram-targets/{id} {enabled,version}`；`DELETE /telegram-targets/{id}` 撤销且取消未发投递。只实现出站通知，不接受 Telegram 批准。
+`GET /notification-targets` 分页列出本人目标，`POST /notification-targets` 创建。目标只返回 `{id,kind,name,summary,has_secret:true,has_token:true,verified,enabled,version,created_at,proxy_mode}`，兼容标志 `has_token` 不表示配置了 Bearer。名称去首尾空白后 1–100 字符，`proxy_mode` 为 `inherit`（默认）或 `direct`。以下路径均相对 `/api/v1/agent`，旧路径 `/telegram-targets` 及其子路径共用相同处理器。目标管理需本人会话。仅新路径的 GET 列表和 POST 测试另外接受 Bearer，分别要求 `notifications:read` 和 `personal:write`。
+
+| kind | 创建字段与验证 |
+| --- | --- |
+| `telegram`（默认） | `bot_token,chat_id,topic_id?`，群组仅服务器所有者可用。创建时禁用。POST `/notification-targets/{id}/verify-send` 提交 `{}` 发送短效验证码，POST `/notification-targets/{id}/verify` 提交 `{code}` 验证并启用。 |
+| `zhi` | `server_url` 默认 `https://push.qingmuhy.com`，去掉末尾斜杠及 `/push`。必填 `target_key` 1–160 字符。可选 `aes_key` 去首尾空白后最多 200 字符，`group` 默认「撒野」。摘要仅含主机与「E2EE」或「明文」。 |
+| `webhook` | 必填 `webhook_url`。可选 `secret` 最多 256 字符、`bearer_token` 最多 512 字符。摘要只含主机。 |
+
+吱与 Webhook 创建即 `verified=true`，默认 `enabled=true`，两个验证接口均返回 409 `notification_verification_not_required`。服务器所有者可用内网 HTTP(S)，其他成员须使用公网 HTTPS。拒绝 URL 中的用户信息和片段。创建时检查地址，发送时按当前角色重新解析并检查所有 IP，普通成员直接连接或通过代理连接时固定使用已通过检查的 IP。不跟随重定向。
+
+- 吱向服务地址的 `/push` POST JSON。`target_key` 以 `topic_` 或 `group_` 开头时目标字段为 `topic`，其他为 `device_key`。内容为 `{title,body,group,level}`，body 取事件摘要，error 对应 `timeSensitive`，其余为 `active`。无密钥时将目标与内容合并发送。非空密钥按 UTF-8 取 SHA-256，使用 AES-256-GCM 加密内容 JSON，无额外认证数据。外层仅含目标和 `ciphertext`。后者为 12 字节随机 IV、密文、16 字节认证标签顺序拼接后一次标准 Base64 编码，无换行或独立 `iv` 字段。
+- Webhook 向原地址 POST JSON `{event_id,event_type,severity,title,summary,timestamp}`，时间取原事件的 RFC3339 UTC 时间。非空 `secret` 对原始请求体做 HMAC-SHA256，`X-Wildstring-Signature` 值为 `sha256=` 加小写十六进制摘要。非空 `bearer_token` 发送 `Authorization: Bearer <token>`。
+
+`POST /notification-targets/{id}/test {}` 仅向已验证且启用的目标发送测试，不依赖总开关。成功返回 `{ok:true,message_id,scope:"target_delivery"}`。`PATCH /notification-targets/{id} {enabled,version}` 切换启用，`DELETE /notification-targets/{id}` 撤销并删除秘密。禁用或删除取消待发投递。外部渠道不接受审批。
+
+`GET /deliveries` 分页返回 `id,event_id,target_id,target_name,target_kind,status,attempt,next_attempt_at,error_code,message_id,trace_id`。429 和 5xx 进入 `retry_wait`。响应丢失或进程中断后，未决投递记为 `unknown` 和 `<kind>_outcome_unknown`。`POST /deliveries/{id}/retry` 可重试失败、等待重试和未决投递，未决须显式提交 `{acknowledge_unknown:true}`。已确认 `sent` 的投递不重发。
 
 ## 巡检与计划
 

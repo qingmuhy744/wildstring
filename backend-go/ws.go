@@ -12,12 +12,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const wsHelp = `ws [--server URL] [--token TOKEN] [--allow-http] [--json] COMMAND
   auth status
+  search QUERY [--kinds podcast,ebook,audiobook,note,lyrics] [--limit N]
+  notify test [--target ID]
   upload cover FILE
   cover set (--album ID|--track ID|--book ID|--podcast ID) --file FILE [--title TITLE] [--library ID]
   cover preview (--track ID|--book ID) --out FILE
@@ -25,6 +28,8 @@ const wsHelp = `ws [--server URL] [--token TOKEN] [--allow-http] [--json] COMMAN
   upload book FILE --library ID [--book ID]
 
 Use WILDSTRING_URL and WILDSTRING_TOKEN (or WILDSTRING_MCP_URL and WILDSTRING_MCP_TOKEN).
+Search needs library:read, plus books:text for book text and notes:read for notes.
+Notify test needs personal:write. Omit --target to test all enabled targets (also needs notifications:read).
 Uploads and previews need media:upload. Cover drafts also need drafts:write.
 --auto-scan submits one library task (library:manage, manager only).`
 
@@ -73,7 +78,7 @@ func runWS(args []string, out, progress io.Writer) error {
 				return errors.New("boolean flag does not take a value")
 			}
 			value = "true"
-		case "--server", "--token", "--library", "--artist", "--album", "--track", "--book", "--podcast", "--file", "--out", "--title":
+		case "--server", "--token", "--library", "--artist", "--album", "--track", "--book", "--podcast", "--file", "--out", "--title", "--kinds", "--limit", "--target":
 			if !set {
 				i++
 				if i == len(args) || strings.HasPrefix(args[i], "--") {
@@ -99,8 +104,12 @@ func runWS(args []string, out, progress io.Writer) error {
 	if len(parts) < 2 {
 		return errors.New(wsHelp)
 	}
-	action := parts[0] + " " + parts[1]
+	action, operands := parts[0]+" "+parts[1], parts[2:]
+	if parts[0] == "search" {
+		action, operands = parts[0], parts[1:]
+	}
 	flags := map[string]string{
+		"search": "--kinds --limit", "notify test": "--target",
 		"auth status": "", "upload cover": "",
 		"upload music":  "--library --artist --album --auto-scan",
 		"upload book":   "--library --book",
@@ -133,7 +142,7 @@ func runWS(args []string, out, progress io.Writer) error {
 		progress = io.Discard
 	}
 	client := wsClient{base, token, &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, progress}
-	result, err := client.execute(action, parts[2:], options)
+	result, err := client.execute(action, operands, options)
 	if err != nil && options["--json"] != "" {
 		if result == nil {
 			result = object{}
@@ -157,12 +166,31 @@ func runWS(args []string, out, progress io.Writer) error {
 	return nil
 }
 
-func (c wsClient) execute(action string, files []string, opts map[string]string) (object, error) {
+func (c wsClient) execute(action string, operands []string, opts map[string]string) (object, error) {
 	lib := opts["--library"]
 	if (action == "upload music" || action == "upload book") && lib == "" {
 		return nil, errors.New("--library is required")
 	}
 	switch action {
+	case "search":
+		args := object{"q": operands[0]}
+		if kinds := opts["--kinds"]; kinds != "" {
+			list := strings.Split(kinds, ",")
+			for i, kind := range list {
+				list[i] = strings.TrimSpace(kind)
+			}
+			args["kinds"] = list
+		}
+		if raw := opts["--limit"]; raw != "" {
+			limit, err := strconv.Atoi(raw)
+			if err != nil || limit < 1 || limit > 30 {
+				return nil, errors.New("--limit must be an integer from 1 to 30")
+			}
+			args["limit"] = limit
+		}
+		return c.tool("search_archive", args)
+	case "notify test":
+		return c.notifyTest(opts["--target"])
 	case "auth status":
 		doc, err := c.request("/agent/capabilities", "", nil, "")
 		if err != nil {
@@ -170,15 +198,15 @@ func (c wsClient) execute(action string, files []string, opts map[string]string)
 		}
 		return object{"user": doc["user"], "profile": doc["profile"], "scopes": doc["scopes"]}, nil
 	case "upload cover":
-		return c.upload("/agent/uploads/cover", files[0], "", nil)
+		return c.upload("/agent/uploads/cover", operands[0], "", nil)
 	case "upload music":
-		return c.music(files[0], lib, opts)
+		return c.music(operands[0], lib, opts)
 	case "upload book":
 		path := "/books"
 		if id := opts["--book"]; id != "" {
 			path += "/" + url.PathEscape(id) + "/ebook"
 		}
-		return c.upload(path, files[0], "", map[string]string{"library_id": lib})
+		return c.upload(path, operands[0], "", map[string]string{"library_id": lib})
 	}
 	var kind, id string
 	for _, k := range []string{"track", "book", "album", "podcast"} {
@@ -222,6 +250,52 @@ func (c wsClient) execute(action string, files []string, opts map[string]string)
 		return asset, err
 	}
 	return result, nil
+}
+
+func (c wsClient) notifyTest(target string) (object, error) {
+	const path = "/agent/notification-targets"
+	test := func(id string) (object, error) {
+		return c.request(path+"/"+url.PathEscape(id)+"/test", "application/json", strings.NewReader("{}"), "")
+	}
+	if target != "" {
+		return test(target)
+	}
+	results := []object{}
+	failed := 0
+	for offset := 0; ; {
+		page, err := c.request(path+"?limit=100&offset="+strconv.Itoa(offset), "", nil, "")
+		if err != nil {
+			return nil, err
+		}
+		items, ok := page["items"].([]any)
+		if !ok {
+			return nil, errors.New("invalid notification targets")
+		}
+		for _, item := range items {
+			t := remoteObject(item)
+			if t["enabled"] != true {
+				continue
+			}
+			id := remoteText(t["id"])
+			result, err := test(id)
+			if err != nil {
+				failed++
+				result = object{"ok": false, "error": err.Error()}
+			}
+			result["id"], result["name"], result["kind"] = id, t["name"], t["kind"]
+			results = append(results, result)
+		}
+		offset += len(items)
+		total, _ := page["total"].(float64)
+		if len(items) == 0 || float64(offset) >= total {
+			break
+		}
+	}
+	summary := object{"items": results, "total": len(results), "failed": failed}
+	if failed > 0 {
+		return summary, fmt.Errorf("%d notification test(s) failed", failed)
+	}
+	return summary, nil
 }
 
 func (c wsClient) tool(name string, args object) (object, error) {

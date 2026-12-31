@@ -94,6 +94,11 @@ func TestTelegramVerificationDeliveryAndUnknownRetry(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &target); err != nil {
 		t.Fatal(err)
 	}
+	w = call("GET", "/api/v1/agent/notification-targets", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), target.ID) || !strings.Contains(w.Body.String(), `"kind":"telegram"`) ||
+		!strings.Contains(w.Body.String(), `"has_secret":true`) || !strings.Contains(w.Body.String(), `"has_token":true`) {
+		t.Fatalf("legacy Telegram target missing from unified list: %s", w.Body)
+	}
 	var ref string
 	if err = db.QueryRow(ctx, `SELECT secret_ref FROM go_agent_telegram_targets WHERE id=$1`, target.ID).Scan(&ref); err != nil {
 		t.Fatal(err)
@@ -125,7 +130,7 @@ func TestTelegramVerificationDeliveryAndUnknownRetry(t *testing.T) {
 	}
 	prefs := `{"telegram_enabled":true,"event_types":[],"min_severity":"info","quiet_start":null,"quiet_end":null,"timezone":"UTC"}`
 	w = call("PUT", "/api/v1/agent/notification-preferences", prefs)
-	if w.Code != 200 {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"outbound_enabled":true`) {
 		t.Fatalf("preferences: %d %s", w.Code, w.Body.String())
 	}
 	emit := func() {
@@ -178,6 +183,14 @@ func TestTelegramVerificationDeliveryAndUnknownRetry(t *testing.T) {
 	var status string
 	if err = db.QueryRow(ctx, `SELECT status FROM go_agent_deliveries WHERE id=$1`, delivery).Scan(&status); err != nil || status != "sent" {
 		t.Fatalf("retried delivery: %s %v", status, err)
+	}
+	imported := []byte(`{"bot_token":"123456:abcdefghijklmnopqrstuv","chat_id":"123456"}`)
+	if err = os.WriteFile(filepath.Join(agentSecretsDir(), ref), imported, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w = call("POST", "/api/v1/agent/notification-targets/"+target.ID+"/test", `{}`)
+	if w.Code != 200 || <-messages != "WildString notification test: target verified." {
+		t.Fatalf("test with imported Telegram target: %d %s", w.Code, w.Body)
 	}
 	start, end := "23:00", "07:00"
 	if !agentQuietHours(agentNotificationSettings{QuietStart: &start, QuietEnd: &end, Timezone: "UTC"}, time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)) {
