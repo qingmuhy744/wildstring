@@ -259,7 +259,7 @@ func (effective *lyricsValue) shift(offset int) {
 			for j := range line.Words {
 				word := &line.Words[j]
 				word.Start = max(0, word.Start+int64(offset))
-				word.End = max(0, word.End+int64(offset))
+				word.End = max(word.Start, word.End+int64(offset))
 			}
 		}
 	}
