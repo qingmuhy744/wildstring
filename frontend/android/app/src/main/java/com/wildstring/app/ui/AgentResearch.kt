@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import kotlinx.coroutines.launch
 
 @Composable internal fun ResearchChoice(label: String, value: String, choices: List<Pair<String, String>>, enabled: Boolean = true, changed: (String) -> Unit) {
@@ -54,45 +55,59 @@ import kotlinx.coroutines.launch
         }
     }
     val showSkeleton = delayedSkeleton(action.busy && preferences == null)
-    LazyColumn(Modifier.fillMaxSize().imePadding().testTag("agent-research"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().imePadding().testTag("agent-research"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
         item {
-            Text(stringResource(R.string.ai_usage), style = MaterialTheme.typography.titleLarge)
-            if (access == null) {
-                TextButton(refreshAccess) { Text(stringResource(R.string.ai_usage_retry)) }
-            } else if (!access.enabled) {
-                Text(stringResource(R.string.ai_access_denied), style = MaterialTheme.typography.bodySmall)
-            } else {
-                Text(aiUsage(access), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
-                if (access.remaining == 0L) Text(stringResource(R.string.ai_limit_reached), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.ai_usage_reset, access.timezone), style = MaterialTheme.typography.bodySmall)
-                if (access.searchAvailable) {
-                    val searchLabel = stringResource(R.string.research_enable)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(searchLabel, Modifier.weight(1f))
-                        Switch(access.searchEnabled, { checked ->
-                            scope.launch {
-                                action.run {
-                                    vm.agent.request("access", "PUT", jsonBody("search_enabled" to checked))
-                                    refreshAccess()
-                                    action.message = null
-                                }
+            SettingsGroup(stringResource(R.string.ai_usage)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (access == null) {
+                        OutlinedButton(refreshAccess, shape = WildStringShapes.control) { Text(stringResource(R.string.ai_usage_retry)) }
+                    } else if (!access.enabled) {
+                        Text(stringResource(R.string.ai_access_denied), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text(aiUsage(access), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                        if (access.remaining == 0L) Text(stringResource(R.string.ai_limit_reached), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.ai_usage_reset, access.timezone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (access.searchAvailable) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            val searchLabel = stringResource(R.string.research_enable)
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(searchLabel, Modifier.weight(1f))
+                                Switch(access.searchEnabled, { checked ->
+                                    scope.launch {
+                                        action.run {
+                                            vm.agent.request("access", "PUT", jsonBody("search_enabled" to checked))
+                                            refreshAccess()
+                                            action.message = null
+                                        }
+                                    }
+                                }, enabled = !action.busy, modifier = Modifier.testTag("ai-search-enabled").semantics { contentDescription = searchLabel })
                             }
-                        }, enabled = !action.busy, modifier = Modifier.testTag("ai-search-enabled").semantics { contentDescription = searchLabel })
+                        }
                     }
+                    ActionStatus(action)
                 }
             }
-            ActionStatus(action)
         }
         if (showSkeleton) item { AgentSkeleton(cardCount = 2) }
         item {
-            HorizontalDivider()
-            Text(stringResource(R.string.research_context_memory), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.research_memory_hint), style = MaterialTheme.typography.bodySmall)
-            listOf("context_summary" to stringResource(R.string.research_summary_auto), "long_term_memory" to stringResource(R.string.research_memory_use)).forEach { (field, label) ->
-                Row(verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(preferences?.flag(field) ?: true, { checked -> scope.launch { action.run {
-                    val value = preferences ?: return@run
-                    preferences = vm.agent.request("assistant-preferences", "PUT", jsonBody("retention_days" to value.number("retention_days", 30), "context_summary" to if (field == "context_summary") checked else value.flag("context_summary"), "long_term_memory" to if (field == "long_term_memory") checked else value.flag("long_term_memory")))
-                } } }, enabled = !action.busy && preferences != null) }
+            SettingsGroup(stringResource(R.string.research_context_memory)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.research_memory_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("context_summary" to stringResource(R.string.research_summary_auto), "long_term_memory" to stringResource(R.string.research_memory_use)).forEachIndexed { idx, (field, label) ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f))
+                            Switch(preferences?.flag(field) ?: true, { checked -> scope.launch { action.run {
+                                val value = preferences ?: return@run
+                                preferences = vm.agent.request("assistant-preferences", "PUT", jsonBody("retention_days" to value.number("retention_days", 30), "context_summary" to if (field == "context_summary") checked else value.flag("context_summary"), "long_term_memory" to if (field == "long_term_memory") checked else value.flag("long_term_memory")))
+                            } } }, enabled = !action.busy && preferences != null)
+                        }
+                    }
+                }
             }
         }
         item {
@@ -102,31 +117,42 @@ import kotlinx.coroutines.launch
             LaunchedEffect(focused, imeBottom) {
                 if (focused && imeBottom > 0) editor.bringIntoView()
             }
-            Column(Modifier.bringIntoViewRequester(editor)) {
-                OutlinedTextField(
-                    content, { content = it.take(1000) },
-                    label = { Text(if (editing == null) stringResource(R.string.research_memory_input) else stringResource(R.string.research_memory_edit)) },
-                    placeholder = { Text(stringResource(R.string.research_memory_example)) },
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.testTag("agent-memory-input"),
-                )
-                Row {
-                    TextButton({ scope.launch { action.run {
-                        val current = editing
-                        val body = jsonBody("content" to content)
-                        if (current != null) body.addProperty("version", current.number("version"))
-                        vm.agent.request(if (current == null) "memories" else "memories/${current.text("id")}", if (current == null) "POST" else "PATCH", body)
-                        memories = vm.agent.all("memories"); runCatching { focus.clearFocus(force = true); keyboard?.hide() }; content = ""; editing = null
-                    } } }, enabled = !action.busy && content.isNotBlank(), modifier = Modifier.testTag("agent-memory-save")) { Text(if (editing == null) stringResource(R.string.research_memory_save) else stringResource(R.string.research_memory_update)) }
-                    if (editing != null) TextButton({ editing = null; content = "" }) { Text(stringResource(R.string.cancel_edit)) }
+            SettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(16.dp).bringIntoViewRequester(editor), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        content, { content = it.take(1000) },
+                        label = { Text(if (editing == null) stringResource(R.string.research_memory_input) else stringResource(R.string.research_memory_edit)) },
+                        placeholder = { Text(stringResource(R.string.research_memory_example)) },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.testTag("agent-memory-input"),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ scope.launch { action.run {
+                            val current = editing
+                            val body = jsonBody("content" to content)
+                            if (current != null) body.addProperty("version", current.number("version"))
+                            vm.agent.request(if (current == null) "memories" else "memories/${current.text("id")}", if (current == null) "POST" else "PATCH", body)
+                            memories = vm.agent.all("memories"); runCatching { focus.clearFocus(force = true); keyboard?.hide() }; content = ""; editing = null
+                        } } }, enabled = !action.busy && content.isNotBlank(), shape = WildStringShapes.control, modifier = Modifier.testTag("agent-memory-save")) {
+                            Text(if (editing == null) stringResource(R.string.research_memory_save) else stringResource(R.string.research_memory_update))
+                        }
+                        if (editing != null) OutlinedButton({ editing = null; content = "" }, shape = WildStringShapes.control) {
+                            Text(stringResource(R.string.cancel_edit))
+                        }
+                    }
                 }
             }
         }
         items(memories, key = { it.text("id") }) { memory ->
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text(memory.text("content")); Row {
-                        TextButton({ editing = memory; content = memory.text("content") }, enabled = !action.busy) { Text(stringResource(R.string.research_memory_edit_action)) }
-                        TextButton({ deleting = memory }, enabled = !action.busy) { Text(stringResource(R.string.research_memory_delete)) }
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(memory.text("content"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton({ editing = memory; content = memory.text("content") }, enabled = !action.busy, shape = WildStringShapes.control, colors = tonalActionColors()) {
+                            Text(stringResource(R.string.research_memory_edit_action))
+                        }
+                        OutlinedButton({ deleting = memory }, enabled = !action.busy, shape = WildStringShapes.control, colors = destructiveOutlinedColors(), border = destructiveOutlinedBorder()) {
+                            Text(stringResource(R.string.research_memory_delete))
+                        }
                     }
                 }
             }

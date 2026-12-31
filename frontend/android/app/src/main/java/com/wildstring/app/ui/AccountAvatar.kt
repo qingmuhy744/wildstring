@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -82,13 +83,13 @@ private data class AvatarDraft(val owner: String, val bytes: ByteArray)
             pending = AvatarDraft(captured, bytes); action.message = resources.getString(R.string.avatar_preview_hint)
         } }
     }
-    Column(Modifier.padding(horizontal = 16.dp).testTag("avatar-settings")) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).testTag("avatar-settings"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ListItem(headlineContent = { Text(stringResource(R.string.avatar_custom)) }, supportingContent = { Text(stringResource(R.string.avatar_format_hint)) }, leadingContent = { AccountAvatar(vm, Modifier.size(48.dp)) })
-        Row {
-            TextButton({ pickerOwner = owner; chooser.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, enabled = !action.busy && owner != null) { Text(stringResource(R.string.avatar_choose)) }
-            TextButton({ scope.launch { action.run {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton({ pickerOwner = owner; chooser.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, enabled = !action.busy && owner != null, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(stringResource(R.string.avatar_choose)) }
+            OutlinedButton({ scope.launch { action.run {
                 vm.repository.feature("auth/avatar", "DELETE"); vm.clearAvatarVersion(); vm.settings.avatarChanged(); action.message = resources.getString(R.string.avatar_reset_done)
-            } } }, enabled = !action.busy) { Text(stringResource(R.string.avatar_reset)) }
+            } } }, enabled = !action.busy, shape = WildStringShapes.control) { Text(stringResource(R.string.avatar_reset)) }
         }
         ActionStatus(action)
     }

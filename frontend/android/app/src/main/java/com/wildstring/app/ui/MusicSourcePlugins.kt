@@ -114,7 +114,7 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
         HorizontalDivider(); Text(stringResource(R.string.src_plugin_lyrics_candidates_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.src_plugin_lyrics_candidates_hint), style = MaterialTheme.typography.bodySmall)
         ActionStatus(action)
-        TextButton({ scope.launch { action.run { vm.repository.feature("manage/tracks/${track.id}/online-lyrics", "POST", query = library); load() } } }, enabled = !action.busy && !running) { Text(if (running) stringResource(R.string.src_plugin_searching_lyrics) else stringResource(R.string.src_plugin_find_online_lyrics)) }
+        FilledTonalButton({ scope.launch { action.run { vm.repository.feature("manage/tracks/${track.id}/online-lyrics", "POST", query = library); load() } } }, enabled = !action.busy && !running, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(if (running) stringResource(R.string.src_plugin_searching_lyrics) else stringResource(R.string.src_plugin_find_online_lyrics)) }
         if (running) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -156,8 +156,8 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                     )
                     if (match.flag("version_mismatch")) Text(stringResource(R.string.src_plugin_version_mismatch_warning), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton({ uriHandler.openUri(candidate.text("source_url")) }) { Text(stringResource(R.string.src_plugin_view_lyric_source)) }
-                        TextButton({ selected = candidate; offset = "0" }, enabled = !action.busy) { Text(stringResource(R.string.src_plugin_preview_and_select_lyrics)) }
+                        OutlinedButton({ uriHandler.openUri(candidate.text("source_url")) }, shape = WildStringShapes.control) { Text(stringResource(R.string.src_plugin_view_lyric_source)) }
+                        FilledTonalButton({ selected = candidate; offset = "0" }, enabled = !action.busy, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(stringResource(R.string.src_plugin_preview_and_select_lyrics)) }
                     }
                 }
             }

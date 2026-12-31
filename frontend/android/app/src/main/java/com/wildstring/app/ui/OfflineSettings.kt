@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.data.PlaybackRequest
 import com.wildstring.app.data.Playlist
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,9 +60,15 @@ import kotlinx.coroutines.sync.withLock
         scope.launch { action.run { playlists = vm.allPlaylists() } }
     }
     val syncStatus: @Composable () -> Unit = {
-        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+        if (status.isNotBlank()) Text(status, Modifier.padding(horizontal = if (phone) 16.dp else 0.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
         ActionStatus(action)
-        if (!selected.isNullOrEmpty()) TextButton({ scope.launch { action.run { vm.syncOfflinePlaylists() } } }, enabled = !action.busy) { Text(stringResource(R.string.playlist_check_now)) }
+        if (!selected.isNullOrEmpty()) FilledTonalButton(
+            { scope.launch { action.run { vm.syncOfflinePlaylists() } } },
+            enabled = !action.busy,
+            shape = WildStringShapes.control,
+            colors = tonalActionColors(),
+            modifier = if (phone) Modifier.padding(horizontal = 16.dp, vertical = 8.dp) else Modifier.padding(top = 6.dp),
+        ) { Text(stringResource(R.string.playlist_check_now)) }
     }
     if (phone) {
         var capacity by remember { mutableIntStateOf(downloads.capacityGb) }
@@ -125,10 +132,10 @@ import kotlinx.coroutines.sync.withLock
             }
             if (expanded) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                 HorizontalDivider()
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.download_quality), Modifier.weight(1f))
                     Box {
-                        TextButton({ menu = true }) { Text(downloadQualityLabel(quality), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) }
+                        OutlinedButton({ menu = true }, shape = WildStringShapes.control) { Text(downloadQualityLabel(quality), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) }
                         DropdownMenu(menu, { menu = false }) {
                             PlaybackRequest.bitrates.forEach { rate -> DropdownMenuItem(text = { Text(downloadQualityLabel(rate)) },
                                 onClick = { downloads.bitrate = rate; quality = rate; menu = false }) }
@@ -141,12 +148,12 @@ import kotlinx.coroutines.sync.withLock
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.playlist_auto_count, selected.orEmpty().size), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
-                    TextButton(::choosePlaylists, enabled = selected != null) { Text(stringResource(R.string.playlist_choose)) }
+                    OutlinedButton(::choosePlaylists, enabled = selected != null, shape = WildStringShapes.control) { Text(stringResource(R.string.playlist_choose)) }
                 }
                 Text(stringResource(R.string.offline_auto_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 syncStatus()
                 Text(stringResource(R.string.offline_keep_hint), style = MaterialTheme.typography.bodySmall, color = muted)
-                if (allowNotifications != null) TextButton(allowNotifications) { Text(stringResource(R.string.download_allow_notifications)) }
+                if (allowNotifications != null) OutlinedButton(allowNotifications, shape = WildStringShapes.control, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.download_allow_notifications)) }
             }
         }
     }

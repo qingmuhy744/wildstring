@@ -663,9 +663,33 @@ private fun ThemeChoices(value: String, change: (String) -> Unit) {
     }
 }
 
-@Composable internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun SettingsGroup(
+    title: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (title != null) Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (trailing != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (title != null) {
+                    Text(
+                        title,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                trailing()
+            }
+        } else if (title != null) {
+            Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
@@ -839,7 +863,11 @@ internal fun HapticSettings(enabled: Boolean, change: (Boolean) -> Unit) {
         },
     )
     if (enabled) {
-        TextButton(onClick = { preview = true }, modifier = Modifier.padding(start = 44.dp).testTag("haptics-preview")) {
+        OutlinedButton(
+            onClick = { preview = true },
+            shape = WildStringShapes.control,
+            modifier = Modifier.padding(start = 56.dp, bottom = 12.dp).testTag("haptics-preview"),
+        ) {
             Text(stringResource(R.string.haptics_preview))
         }
     }
