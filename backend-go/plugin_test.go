@@ -15,10 +15,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/skip2/go-qrcode"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 )
@@ -224,6 +226,8 @@ func TestWasmHostFetchLimits(t *testing.T) {
 		http.Redirect(w, r, "https://allowed.example/redir-1", http.StatusFound)
 	})
 	mux.HandleFunc("/redir-1", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "first=fixture; Path=/; HttpOnly")
+		w.Header().Add("Set-Cookie", "second=example; Expires=Wed, 09 Jun 2038 10:18:14 GMT")
 		http.Redirect(w, r, "https://allowed.example/ok", http.StatusFound)
 	})
 	mux.HandleFunc("/redir-4", func(w http.ResponseWriter, r *http.Request) {
@@ -267,8 +271,18 @@ func TestWasmHostFetchLimits(t *testing.T) {
 	if rc, _ := invokeHostFetch(t, newHost(), newMod(), `{"method":"GET","url":"https://allowed.example/redir-evil"}`); rc != pluginFetchHostBlocked {
 		t.Fatalf("redirect evil: expected -2, got %d", rc)
 	}
+	// A login adapter needs the original redirect and exact cookie boundaries.
+	redirectHost := newHost()
+	rc, redirect := invokeHostFetch(t, redirectHost, newMod(), `{"url":"https://allowed.example/redir-1","no_redirect":true}`)
+	if rc != pluginFetchOK || redirect.Status != 302 || redirect.Headers["location"] != "https://allowed.example/ok" {
+		t.Fatalf("no_redirect lost the original 302: %d", rc)
+	}
+	const cookies = "first=fixture; Path=/; HttpOnly\nsecond=example; Expires=Wed, 09 Jun 2038 10:18:14 GMT"
+	if redirect.Headers["set-cookie-lines"] != cookies || redirect.Headers["set-cookie"] != strings.ReplaceAll(cookies, "\n", "; ") {
+		t.Fatal("redirect did not preserve individual and legacy cookie headers")
+	}
 	// 3 redirects allowed -> 0
-	if rc, resp := invokeHostFetch(t, newHost(), newMod(), `{"method":"GET","url":"https://allowed.example/redir-3"}`); rc != 0 || resp.Status != 200 {
+	if rc, resp := invokeHostFetch(t, redirectHost, newMod(), `{"method":"GET","url":"https://allowed.example/redir-3"}`); rc != 0 || resp.Status != 200 {
 		t.Fatalf("3 redirects: expected 0/200, got %d %+v", rc, resp)
 	}
 	// 4 redirects rejected -> -3
@@ -594,5 +608,220 @@ func TestPluginInteractivePacing(t *testing.T) {
 	}
 	if got := wait(interactive); got != 0 {
 		t.Fatalf("manual lookup still delayed %v", got)
+	}
+}
+
+func TestPluginQRLogin(t *testing.T) {
+	s, mux := readerTestServer(t)
+	s.registerPlugins(mux)
+	ctx := t.Context()
+	const id = "qr-fixture"
+	const legacy = "plugin-secrets/qr-fixture-1.json"
+	if err := s.media.MkdirAll("plugin-secrets", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.media.WriteFile(legacy, []byte(`{"cookie":"private-old","token":"private-keep"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `INSERT INTO source_plugins(id,manifest,package,config,credential_file,priority,metadata_enabled)
+		VALUES('qr-fixture','{"id":"qr-fixture","name":"Fixture","runtime":"builtin","api_version":3,"capabilities":["qr_login"],
+		"settings":[{"key":"cookie","type":"secret"},{"key":"token","type":"secret"},{"key":"region","type":"text"}]}',
+		'','{"region":"test"}',$1,17,false),
+		('plain','{"id":"plain","runtime":"builtin","api_version":3,"capabilities":["lyrics"]}','','{}',NULL,50,true)`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	const link = "https://login.example/scan"
+	startReply := object{"qr_url": link, "hint": "扫码", "expires_in": 600, "session": object{"step": "private-start"}}
+	pollReply := object{"status": "waiting", "session": object{"step": "private-next"}}
+	expectedStep := "private-start"
+	polls := 0
+	registerNativePlugin(id, func(_ context.Context, method string, value any, _, _ map[string]string) (json.RawMessage, error) {
+		input, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		switch method {
+		case "auth_qr_start":
+			if string(input) != "{}" {
+				t.Error("auth_qr_start must receive an empty object")
+			}
+			return json.Marshal(startReply)
+		case "auth_qr_poll":
+			polls++
+			if string(input) != fmt.Sprintf(`{"session":{"step":%q}}`, expectedStep) {
+				t.Error("auth_qr_poll lost the private session or sent extra fields")
+			}
+			return json.Marshal(pollReply)
+		default:
+			return nil, fmt.Errorf("unexpected method %q", method)
+		}
+	})
+	t.Cleanup(func() {
+		nativePluginRegistryMu.Lock()
+		defer nativePluginRegistryMu.Unlock()
+		delete(nativePluginRegistry, id)
+	})
+	request := func(actor, path string, input object, status int) object {
+		t.Helper()
+		body, _ := json.Marshal(input)
+		r := httptest.NewRequest("POST", "/api/v1/manage/source-plugins/"+path, bytes.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: actor})
+		r.Header.Set("X-Wildstring-Client", "web")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var result object
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("POST %s returned %d, want %d", path, w.Code, status)
+		}
+		if w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), "private-") ||
+			strings.Contains(w.Body.String(), `"session":`) || strings.Contains(w.Body.String(), `"secrets":`) {
+			t.Fatal("login returned private plugin data")
+		}
+		return result
+	}
+	const startPath = id + "/qr-login/start"
+	const pollPath = id + "/qr-login/poll"
+	start := func() object {
+		t.Helper()
+		reply := request("owner", startPath, object{}, 200)
+		if login, ok := reply["login_id"].(string); !ok || login == "" {
+			t.Fatal("missing login ID")
+		}
+		return reply
+	}
+	poll := func(login any, want string) object {
+		t.Helper()
+		result := request("owner", pollPath, object{"login_id": login}, 200)
+		if result["status"] != want {
+			t.Fatalf("expected QR status %s, got %v", want, result["status"])
+		}
+		return result
+	}
+	request("listener", startPath, object{}, 403)
+	if request("owner", "plain/qr-login/start", object{}, 409)["detail"] != "source_plugin_qr_unsupported" {
+		t.Fatal("missing QR capability was not distinguished from a plugin failure")
+	}
+	poll("unknown", "expired")
+	// Expire entries without sleeping or making a call to an external login service.
+	for range 32 {
+		start()
+	}
+	if request("owner", startPath, object{}, 429)["detail"] != "source_plugin_qr_limit" {
+		t.Fatal("active QR logins exceeded the in-memory limit")
+	}
+	for key, entry := range s.pluginQR.entries {
+		entry.expires = time.Time{}
+		s.pluginQR.entries[key] = entry
+	}
+	stale := start()["login_id"].(string)
+	if len(s.pluginQR.entries) != 1 {
+		t.Fatal("starting a new login failed to collect expired sessions")
+	}
+	entry := s.pluginQR.entries[stale]
+	entry.expires = time.Time{}
+	s.pluginQR.entries[stale] = entry
+	poll(stale, "expired")
+	if len(s.pluginQR.entries) != 0 {
+		t.Fatal("polling an expired session did not release it")
+	}
+	previousVersion := start()["login_id"]
+	first := start()
+	if first["qr_url"] != link || first["hint"] != "扫码" || first["expires_in"] != float64(300) {
+		t.Fatal("login URL, hint or lifetime not preserved within limits")
+	}
+	login := first["login_id"]
+	request("listener", pollPath, object{"login_id": login}, 403)
+	mismatch := request("owner", "plain/qr-login/poll", object{"login_id": login}, 200)
+	if mismatch["status"] != "expired" || polls != 0 {
+		t.Fatal("invalid login or mismatched plugin reached the adapter")
+	}
+	poll(login, "waiting")
+	expectedStep = "private-next"
+	pollReply = object{"status": "scanned"}
+	poll(login, "scanned")
+	pollReply = object{"status": "authorized", "account": "Fixture user", "secrets": object{"cookie": "private-new"}}
+	authorized := poll(login, "authorized")
+	poll(login, "expired")
+	poll(previousVersion, "expired")
+	if polls != 3 || len(s.pluginQR.entries) != 0 || authorized["account"] != "Fixture user" {
+		t.Fatal("authorization lost its account or retained a completed or superseded login")
+	}
+	plugin, ok := authorized["plugin"].(map[string]any)
+	if !ok || !reflect.DeepEqual(plugin["configured_secrets"], []any{"cookie", "token"}) {
+		t.Fatal("authorization did not list the merged secret names")
+	}
+	p, err := getPlugin(ctx, s.db, id, false, false)
+	if err != nil || p.Version != 2 || p.CredentialFile == nil || *p.CredentialFile != "plugin-secrets/qr-fixture-2.json" ||
+		p.Enabled || p.MetadataEnabled || !p.LyricsEnabled || p.Priority != 17 || len(p.Config) != 1 || p.Config["region"] != "test" {
+		t.Fatalf("login changed unrelated settings or failed to advance credentials: %v", err)
+	}
+	public, err := s.pluginPublic(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(public)
+	var projection any
+	if json.Unmarshal(want, &projection) != nil || !reflect.DeepEqual(authorized["plugin"], projection) {
+		t.Fatal("authorization did not return the refreshed public plugin")
+	}
+	if _, err := s.media.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatal("old credentials retained after successful login")
+	}
+	info, err := s.media.Stat(*p.CredentialFile)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("plugin credentials do not have private file permissions")
+	}
+	raw, err := s.media.ReadFile(*p.CredentialFile)
+	var sealed map[string]string
+	if err != nil || json.Unmarshal(raw, &sealed) != nil || len(sealed) != 1 || sealed["ciphertext"] == "" ||
+		len(p.credentialKey) != 32 || bytes.Contains(raw, []byte("private-")) {
+		t.Fatal("credential file must contain only ciphertext with a separately stored key")
+	}
+	secrets, err := s.pluginSecrets(p)
+	if err != nil || len(secrets) != 2 || secrets["cookie"] != "private-new" || secrets["token"] != "private-keep" {
+		t.Fatal("could not decrypt updated and retained credentials")
+	}
+
+	expectedStep = "private-start"
+	for _, invalid := range []object{
+		{}, {"cookie": ""}, {"unknown": "private-unexpected"}, {"region": "private-region"},
+		{"cookie": "private-invalid\r\n"}, {"cookie": strings.Repeat("x", 8001)},
+	} {
+		pollReply = object{"status": "authorized", "secrets": invalid}
+		request("owner", pollPath, object{"login_id": start()["login_id"]}, 502)
+	}
+	after, err := getPlugin(ctx, s.db, id, false, false)
+	if err != nil || after.Version != p.Version || after.CredentialFile == nil || *after.CredentialFile != *p.CredentialFile {
+		t.Fatal("invalid plugin secrets changed the stored credentials")
+	}
+
+	delete(startReply, "qr_url")
+	pollReply = object{"status": "expired"}
+	jpeg := makeTestJPEG(t, 2, 2)
+	png, err := qrcode.Encode(link, qrcode.Medium, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range []string{
+		"data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
+		"data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg),
+	} {
+		startReply["qr_image_data_url"] = image
+		qr := start()
+		if qr["qr_image_data_url"] != image {
+			t.Fatal("QR image changed")
+		}
+		before := polls
+		poll(qr["login_id"], "expired")
+		poll(qr["login_id"], "expired")
+		if polls != before+1 {
+			t.Fatal("plugin-reported expiry did not clear the login")
+		}
+	}
+	for _, image := range []string{"", "https://login.example/qr.png", "data:image/svg+xml;base64,PHN2Zy8+", "data:image/png;base64,invalid!",
+		"data:image/png;base64," + base64.StdEncoding.EncodeToString(jpeg),
+		"data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(append(jpeg, make([]byte, (256<<10)+1-len(jpeg))...))} {
+		startReply["qr_image_data_url"] = image
+		request("owner", startPath, object{}, 502)
 	}
 }

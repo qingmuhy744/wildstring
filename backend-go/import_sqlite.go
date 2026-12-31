@@ -3395,7 +3395,7 @@ func (imp *sqliteImporter) migrateSettingsAndPlugins(ctx context.Context, tx pgx
 				if _, err := tx.Exec(ctx, `INSERT INTO source_plugins(id,manifest,package,version,enabled,metadata_enabled,lyrics_enabled,priority,config,credential_file)
 					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 					ON CONFLICT(id) DO UPDATE SET manifest=excluded.manifest,version=excluded.version,enabled=excluded.enabled,
-					metadata_enabled=excluded.metadata_enabled,lyrics_enabled=excluded.lyrics_enabled,priority=excluded.priority,config=excluded.config,credential_file=excluded.credential_file`,
+					metadata_enabled=excluded.metadata_enabled,lyrics_enabled=excluded.lyrics_enabled,priority=excluded.priority,config=excluded.config,credential_file=excluded.credential_file,credential_key=NULL`,
 					pid, json.RawMessage(pkg.manifest), pkgBytes, ver, false, metaEn != 0, lyrEn != 0, prio, jsonRawOr(cfg, "{}"), credRef); err != nil {
 					return err
 				}

@@ -60,6 +60,7 @@ type server struct {
 	outbound          outboundTransport
 	db                *pgxpool.Pool
 	qr                qrLogins
+	pluginQR          pluginQRLogins
 	media             *os.Root
 	dataDir           string
 	secureCookie      bool
