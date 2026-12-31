@@ -156,7 +156,7 @@ fun PodcastChannelPage(
 
     Box(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
+            val canSplit = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp
             val list: @Composable () -> Unit = {
                 pageStates.SaveableStateProvider("list") {
                     PodcastListView(
@@ -194,91 +194,95 @@ fun PodcastChannelPage(
                     )
                 }
             }
-            TwoPaneSplitShell(if (split) 260.dp else null,
-                Modifier.fillMaxSize().testTag(if (split) "podcast-two-pane" else "podcast-single-pane"), sidebar = list) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    val provider = entryProvider<PodcastPane> {
-                        entry(PodcastPane.Subscriptions, contentKey = PodcastPane.Subscriptions.contentKey) {
-                            if (!split) list()
-                            else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(stringResource(R.string.podcast_select_show), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PodcastSpeechLayout(vm, selectedId) { openSpeech, side ->
+                val split = canSplit && !side
+                TwoPaneSplitShell(if (split) 260.dp else null,
+                    Modifier.fillMaxSize().testTag(if (split) "podcast-two-pane" else "podcast-single-pane"), sidebar = list) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        val provider = entryProvider<PodcastPane> {
+                            entry(PodcastPane.Subscriptions, contentKey = PodcastPane.Subscriptions.contentKey) {
+                                if (!split) list()
+                                else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(stringResource(R.string.podcast_select_show), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                        }
-                        entry<PodcastPane.Publisher>(clazzContentKey = { it.contentKey }) { entry ->
-                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-                                PodcastPublisherPage(vm, entry.publisher, onBack = vm::back, onSelect = { vm.openPodcast(it.id) })
+                            entry<PodcastPane.Publisher>(clazzContentKey = { it.contentKey }) { entry ->
+                                Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+                                    PodcastPublisherPage(vm, entry.publisher, onBack = vm::back, onSelect = { vm.openPodcast(it.id) })
+                                }
                             }
-                        }
-                        entry<PodcastPane.Show>(clazzContentKey = { it.contentKey }) { (id) ->
-                            val selectedDetail = browser.details[id].takeIf { browser.owner == owner }
-                            val selectedPodcast = selectedDetail?.podcast ?: podcasts.find { it.id == id }
-                                ?: PodcastSummary(id, state.current?.takeIf { it.podcast?.podcastId == id }?.album
-                                    ?: stringResource(R.string.pod_scr_episodes_fallback), feedUrl = "")
-                            val detailLoading = browser.owner != owner || id !in browser.loadedDetails || id in browser.loadingDetails
-                            Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-                                pageStates.SaveableStateProvider("detail:${selectedPodcast.id}") {
-                                    PodcastDetailView(
-                                        vm = vm,
-                                        podcast = selectedPodcast,
-                                        detail = selectedDetail,
-                                        positions = positions,
-                                        loading = detailLoading,
-                                        loadError = browser.detailErrors[selectedPodcast.id].takeIf { browser.owner == owner },
-                                        onBack = vm::back,
-                                        showBack = !split,
-                                        onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id) },
-                                        onSync = { library -> vm.podcastBrowser.refresh(selectedPodcast.id, library) },
-                                        onPlayEpisode = { ep ->
-                                            if (ep.id == currentEpisode) vm.toggle() else vm.playPodcastEpisode(ep, selectedPodcast)
-                                        },
-                                        onRestartEpisode = { ep -> vm.playPodcastEpisode(ep, selectedPodcast, positionMs = 0L) },
-                                        onQueueEpisode = { ep, next ->
-                                            vm.addPodcastEpisodeToQueue(ep, selectedPodcast, next)
-                                        },
-                                        onRemoveQueuedEpisode = vm::removePodcastQueueEpisode,
-                                        isEpisodeQueued = { it in queuedEpisodes },
-                                        isEpisodeActive = { it == currentEpisode },
-                                        playing = playing,
-                                        isEpisodeFavorite = { epId -> epId in favoriteIds },
-                                        onToggleFavorite = { episodeId, loved ->
-                                            vm.togglePodcastEpisodeFavorite(episodeId, loved)
-                                        },
-                                        onToggleCompleted = { episodeId, completed ->
-                                            vm.markPodcastEpisodeCompleted(episodeId, completed)
-                                        },
-                                        showPreference = cloud.preferences?.let { effectiveShowPreference(it, selectedPodcast.id) },
-                                        preferenceLoading = cloud.preferencesLoading && cloud.preferences == null,
-                                        preferenceError = cloud.preferencesError,
-                                        onShowPreference = { action, limit -> vm.updatePodcastShowPreference(selectedPodcast.id, action, limit) },
-                                        onRetryPreference = vm::refreshPodcastQueuePreferences,
-                                        onFollow = { vm.togglePodcastFollow(selectedPodcast) },
-                                        onAutoDownload = { autoDownloadPodcast = selectedPodcast },
-                                        onReadDownloads = { vm.podcastBrowser.refresh(selectedPodcast.id) },
-                                        onSaveEpisode = { episode -> scope.launch {
-                                            try {
-                                                val result = vm.repository.savePodcastEpisode(episode.id, !episode.resourceSaved)
-                                                if (owner != vm.repository.session.cacheScope()) return@launch
-                                                val current = vm.podcastBrowser.state.value.details[episode.podcastId]
-                                                current?.let { detail -> vm.podcastBrowser.remember(detail.copy(episodes = detail.episodes.map { item ->
-                                                    if (item.id == episode.id) item.copy(resourceSaved = result.saved, downloadStatus = if (result.saved) (if (result.reused) "downloaded" else "queued") else item.downloadStatus) else item
-                                                })) }
-                                                vm.notify(if (!result.saved) AppLanguage.string(R.string.pod_scr_unsaved_shared_retained) else if (result.reused) AppLanguage.string(R.string.pod_scr_saved_reused) else AppLanguage.string(R.string.pod_scr_saved_preparing))
-                                            } catch (e: CancellationException) { throw e }
-                                            catch (e: Exception) { vm.notify(friendlyError(e)) }
-                                        } },
-                                        canEditPublisher = selectedPodcast.canEdit,
-                                        onOpenPublisher = { podcastPage.open(PodcastPane.Publisher(it)) },
-                                    )
+                            entry<PodcastPane.Show>(clazzContentKey = { it.contentKey }) { (id) ->
+                                val selectedDetail = browser.details[id].takeIf { browser.owner == owner }
+                                val selectedPodcast = selectedDetail?.podcast ?: podcasts.find { it.id == id }
+                                    ?: PodcastSummary(id, state.current?.takeIf { it.podcast?.podcastId == id }?.album
+                                        ?: stringResource(R.string.pod_scr_episodes_fallback), feedUrl = "")
+                                val detailLoading = browser.owner != owner || id !in browser.loadedDetails || id in browser.loadingDetails
+                                Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+                                    pageStates.SaveableStateProvider("detail:${selectedPodcast.id}") {
+                                        PodcastDetailView(
+                                            vm = vm,
+                                            onFindSpeech = { openSpeech(null, "") },
+                                            podcast = selectedPodcast,
+                                            detail = selectedDetail,
+                                            positions = positions,
+                                            loading = detailLoading,
+                                            loadError = browser.detailErrors[selectedPodcast.id].takeIf { browser.owner == owner },
+                                            onBack = vm::back,
+                                            showBack = !split,
+                                            onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id) },
+                                            onSync = { library -> vm.podcastBrowser.refresh(selectedPodcast.id, library) },
+                                            onPlayEpisode = { ep ->
+                                                if (ep.id == currentEpisode) vm.toggle() else vm.playPodcastEpisode(ep, selectedPodcast)
+                                            },
+                                            onRestartEpisode = { ep -> vm.playPodcastEpisode(ep, selectedPodcast, positionMs = 0L) },
+                                            onQueueEpisode = { ep, next ->
+                                                vm.addPodcastEpisodeToQueue(ep, selectedPodcast, next)
+                                            },
+                                            onRemoveQueuedEpisode = vm::removePodcastQueueEpisode,
+                                            isEpisodeQueued = { it in queuedEpisodes },
+                                            isEpisodeActive = { it == currentEpisode },
+                                            playing = playing,
+                                            isEpisodeFavorite = { epId -> epId in favoriteIds },
+                                            onToggleFavorite = { episodeId, loved ->
+                                                vm.togglePodcastEpisodeFavorite(episodeId, loved)
+                                            },
+                                            onToggleCompleted = { episodeId, completed ->
+                                                vm.markPodcastEpisodeCompleted(episodeId, completed)
+                                            },
+                                            showPreference = cloud.preferences?.let { effectiveShowPreference(it, selectedPodcast.id) },
+                                            preferenceLoading = cloud.preferencesLoading && cloud.preferences == null,
+                                            preferenceError = cloud.preferencesError,
+                                            onShowPreference = { action, limit -> vm.updatePodcastShowPreference(selectedPodcast.id, action, limit) },
+                                            onRetryPreference = vm::refreshPodcastQueuePreferences,
+                                            onFollow = { vm.togglePodcastFollow(selectedPodcast) },
+                                            onAutoDownload = { autoDownloadPodcast = selectedPodcast },
+                                            onReadDownloads = { vm.podcastBrowser.refresh(selectedPodcast.id) },
+                                            onSaveEpisode = { episode -> scope.launch {
+                                                try {
+                                                    val result = vm.repository.savePodcastEpisode(episode.id, !episode.resourceSaved)
+                                                    if (owner != vm.repository.session.cacheScope()) return@launch
+                                                    val current = vm.podcastBrowser.state.value.details[episode.podcastId]
+                                                    current?.let { detail -> vm.podcastBrowser.remember(detail.copy(episodes = detail.episodes.map { item ->
+                                                        if (item.id == episode.id) item.copy(resourceSaved = result.saved, downloadStatus = if (result.saved) (if (result.reused) "downloaded" else "queued") else item.downloadStatus) else item
+                                                    })) }
+                                                    vm.notify(if (!result.saved) AppLanguage.string(R.string.pod_scr_unsaved_shared_retained) else if (result.reused) AppLanguage.string(R.string.pod_scr_saved_reused) else AppLanguage.string(R.string.pod_scr_saved_preparing))
+                                                } catch (e: CancellationException) { throw e }
+                                                catch (e: Exception) { vm.notify(friendlyError(e)) }
+                                            } },
+                                            canEditPublisher = selectedPodcast.canEdit,
+                                            onOpenPublisher = { podcastPage.open(PodcastPane.Publisher(it)) },
+                                        )
+                                    }
                                 }
                             }
                         }
+                        val entries = rememberDecoratedNavEntries(
+                            entries = podcastPage.panes.map(provider),
+                            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                        )
+                        PageDisplay(entries, LocalWaveformMotion.current && playbackMotionAllowed(), foreground, vm::back,
+                            containerColor = MaterialTheme.colorScheme.background)
                     }
-                    val entries = rememberDecoratedNavEntries(
-                        entries = podcastPage.panes.map(provider),
-                        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-                    )
-                    PageDisplay(entries, LocalWaveformMotion.current && playbackMotionAllowed(), foreground, vm::back,
-                        containerColor = MaterialTheme.colorScheme.background)
                 }
             }
         }
@@ -1340,6 +1344,7 @@ private fun PodcastDetailView(
     vm: MusicViewModel,
     onSync: (String) -> Unit,
     podcast: PodcastSummary,
+    onFindSpeech: () -> Unit,
     detail: PodcastDetail?,
     positions: Map<String, EpisodeProgress>,
     loading: Boolean,
@@ -1589,6 +1594,15 @@ private fun PodcastDetailView(
                             }
                         }
 
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.pod_speech_people), Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium)
+                            TextButton(tactile(onFindSpeech), Modifier.heightIn(min = 48.dp).testTag("speech-find")) {
+                                Icon(Icons.Default.Search, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.pod_speech_find))
+                            }
+                        }
                         val summary = remember(podcast.description) { podcastDescription(podcast.description) }
                         if (summary.isNotBlank()) {
                             Text(
@@ -1694,6 +1708,7 @@ private fun PodcastDetailView(
                         HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         EpisodeRowItem(
                             episode = ep,
+                            transcriptionVm = vm.takeIf { podcast.canEdit || podcast.canManage },
                             queueButton = queueButton,
                             isQueued = queued,
                             isActive = active,
@@ -1781,9 +1796,13 @@ internal fun EpisodeRowItem(
     onToggleFavorite: (Boolean) -> Unit = {},
     onToggleCompleted: (Boolean) -> Unit = {},
     onSave: () -> Unit,
+    transcriptionVm: MusicViewModel? = null,
 ) {
     var details by remember(episode.id) { mutableStateOf(false) }
     var showMenu by remember(episode.id) { mutableStateOf(false) }
+    val transcription = transcriptionVm?.let {
+        rememberTranscription(it, it.repository.session.cacheScope(), episode.id, showMenu || details)
+    }
     val feedback = LocalTactileFeedback.current
     val durationText = formatDuration(episode.durationSeconds)
     val shortDate = formatShortPubDate(episode.pubDate)
@@ -1945,6 +1964,7 @@ internal fun EpisodeRowItem(
                         )
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        transcription?.let { TranscribeMenuItem(it) { showMenu = false } }
                         DropdownMenuItem(text = { Text(stringResource(R.string.podcast_resume_restart)) },
                             leadingIcon = { Icon(Icons.Default.RestartAlt, null) },
                             onClick = { showMenu = false; feedback(TactileKind.Tap); onRestart() })
@@ -2018,7 +2038,12 @@ internal fun EpisodeRowItem(
     if (details) {
         AlertDialog(
             onDismissRequest = { details = false },
-            title = { Text(episode.title) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(episode.title, Modifier.weight(1f))
+                    transcription?.let { TranscribeMore(it) }
+                }
+            },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PodcastArticleText(episode.description.ifBlank { stringResource(R.string.pod_scr_no_episode_intro) }, Modifier.fillMaxWidth())

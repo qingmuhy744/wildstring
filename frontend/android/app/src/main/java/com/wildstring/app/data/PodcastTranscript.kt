@@ -11,7 +11,7 @@ import kotlin.math.roundToLong
 import okio.buffer
 import okio.source
 
-internal data class TranscriptSegment(val startMs: Long, val endMs: Long, val speaker: String, val text: String)
+internal data class TranscriptSegment(val startMs: Long, val endMs: Long, val speaker: String, val text: String, val personId: String? = null)
 internal data class LocalTranscript(val owner: String, val episodeId: String, val segments: List<TranscriptSegment>)
 internal class TranscriptTooLarge : IOException()
 
@@ -24,6 +24,25 @@ data class ServerTranscriptSegment(
     val end: Double = 0.0,
     val speaker: String = "",
     val text: String = "",
+    @SerializedName("person_id") val personId: String? = null,
+)
+
+data class PodcastSpeech(
+    @SerializedName("person_id") val personId: String,
+    val name: String,
+    @SerializedName("podcast_id") val podcastId: String,
+    @SerializedName("podcast_title") val podcastTitle: String,
+    @SerializedName("episode_id") val episodeId: String,
+    @SerializedName("episode_title") val episodeTitle: String,
+    val start: Double,
+    val text: String,
+) {
+    val startMs get() = (start * 1000).roundToLong()
+}
+
+data class PodcastSpeechPage(
+    val items: List<PodcastSpeech>,
+    @SerializedName("has_more") val hasMore: Boolean,
 )
 
 data class TranscriptionJobState(
@@ -74,6 +93,7 @@ internal fun List<ServerTranscriptSegment>.toTranscriptLines(
                 endMs = (row.end * 1000.0).roundToLong(),
                 speaker = speakerLabel(row.speaker.trim()),
                 text = trimmed,
+                personId = row.personId,
             )
         } else {
             null

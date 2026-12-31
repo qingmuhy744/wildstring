@@ -1134,6 +1134,9 @@ class MusicViewModel @Inject constructor(
         try { repository.getPodcastFavoriteIds() } catch (_: Exception) {}
     }
 
+    internal fun playPodcastSpeech(hit: PodcastSpeech) =
+        podcastQueues.playSpeech(hit) { cast.state.value.activeTarget.canSeekSpeech() }
+
     fun playHomeEpisode(item: HomeEpisode) = podcastQueues.playHomeEpisode(item)
 
     fun playPodcastPendingQueue(startEpisodeId: String? = null) = podcastQueues.playFromQueue(startEpisodeId)

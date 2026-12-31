@@ -1324,7 +1324,6 @@
     <string name="pod_transcript_running">Transcribing episode audio…</string>
     <string name="pod_transcript_running_chunks">Transcribing episode audio (chunk %1$d / %2$d)…</string>
     <string name="pod_transcript_failed">Transcription failed: %1$s</string>
-    <string name="pod_transcript_action_failed">Unable to update transcription job.</string>
     <string name="pod_transcript_load_failed">Unable to load the server transcript right now.</string>
     <string name="pod_player_tab_transcript">Transcript</string>
     <string name="pod_player_tab_cover">Cover</string>

@@ -1324,7 +1324,6 @@
     <string name="pod_transcript_running">正在转写本集音频…</string>
     <string name="pod_transcript_running_chunks">正在转写本集音频（第 %1$d / %2$d 段）…</string>
     <string name="pod_transcript_failed">转写失败：%1$s</string>
-    <string name="pod_transcript_action_failed">暂时无法更新转写任务。</string>
     <string name="pod_transcript_load_failed">暂时无法读取服务端逐字稿。</string>
     <string name="pod_player_tab_transcript">逐字稿</string>
     <string name="pod_player_tab_cover">封面</string>
