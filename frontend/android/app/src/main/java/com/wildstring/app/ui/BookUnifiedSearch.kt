@@ -45,6 +45,27 @@ internal enum class UnifiedSearchScope(val label: Int) {
     Bookmarks(R.string.search_scope_bookmarks),
 }
 
+internal fun bookSearchStatusLabel(semanticAvailable: Boolean, scope: UnifiedSearchScope? = null): Int = when {
+    !semanticAvailable -> R.string.book_search_keyword
+    scope == UnifiedSearchScope.All -> R.string.book_search_body_hybrid
+    scope == null || scope == UnifiedSearchScope.Body -> R.string.book_search_hybrid
+    else -> R.string.book_search_keyword
+}
+
+@Composable
+internal fun bookSearchExcerpt(text: String, matchKind: String?): String =
+    if (matchKind == "semantic") stringResource(R.string.book_search_semantic_match, text) else text
+
+@Composable
+internal fun BookSearchStatus(semanticAvailable: Boolean, scope: UnifiedSearchScope? = null) {
+    Text(
+        stringResource(bookSearchStatusLabel(semanticAvailable, scope)),
+        Modifier.testTag("book-search-status").semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 private val PdfSearchScopes = listOf(
     UnifiedSearchScope.All,
     UnifiedSearchScope.Body,
@@ -64,6 +85,7 @@ private data class PdfSearchResult(
     val noteVersion: Int? = null,
     val noteLanguage: String = "zh-Hans",
     val pin: PdfPin? = null,
+    val matchKind: String? = null,
 )
 
 @Composable
@@ -89,15 +111,16 @@ internal fun PdfUnifiedSearchPane(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    val owner = remember { RequestOwner(vm.repository.session.cacheScope()) }
+    val owner = RequestOwner(vm.repository.session.cacheScope())
+    val coroutineScope = key(owner, bookId, sha256, query) { rememberCoroutineScope() }
     val index = remember(pages.textIndex) { NoteIndex(pages.textIndex) }
     var scopeFilter by remember { mutableStateOf(UnifiedSearchScope.All) }
     var searching by remember { mutableStateOf(false) }
-    var searchedQuery by remember { mutableStateOf("") }
-    var searchError by remember(bookId) { mutableStateOf<Int?>(null) }
+    var searchedQuery by remember(owner, bookId, sha256, query) { mutableStateOf("") }
+    var searchError by remember(owner, bookId) { mutableStateOf<Int?>(null) }
+    var semanticAvailable by remember(owner, bookId, sha256, query) { mutableStateOf<Boolean?>(null) }
     val currentQuery by rememberUpdatedState(query)
-    var allResults by remember { mutableStateOf<List<PdfSearchResult>>(emptyList()) }
+    var allResults by remember(owner, bookId, sha256, query) { mutableStateOf<List<PdfSearchResult>>(emptyList()) }
     var notePagesList by remember { mutableStateOf<List<NotePage>>(emptyList()) }
     var unrecognizedCount by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<PdfSearchResult?>(null) }
@@ -112,11 +135,12 @@ internal fun PdfUnifiedSearchPane(
         if (term.isEmpty() || term != currentQuery.trim() || searchError == R.string.books_read_denied) return
         searching = true
         searchError = null
+        semanticAvailable = null
         searchedQuery = term
         try {
             val api = vm.repository.api()
             coroutineScope {
-                suspend fun <T> searchPart(fetch: suspend () -> List<T>): List<T> = try {
+                suspend fun <T> searchPart(fetch: suspend () -> T): T? = try {
                     fetch()
                 } catch (e: CancellationException) {
                     throw e
@@ -124,10 +148,10 @@ internal fun PdfUnifiedSearchPane(
                     val message = e.readerMessage(R.string.books_search_failed)
                     if (message == R.string.books_read_denied) throw e
                     searchError = message
-                    emptyList()
+                    null
                 }
                 val bodyJob = async {
-                    searchPart { api.pdfSearch(bookId, sha256, term, owner).items }
+                    searchPart { api.pdfSearch(bookId, sha256, term, owner) }
                 }
                 val outlineJob = async {
                     searchPart { directory.bookmarks { api.pdfOutline(bookId, it, owner) } }
@@ -145,14 +169,14 @@ internal fun PdfUnifiedSearchPane(
                 }
                 val localNotesJob = async { index.readAll() }
 
-                val bodyHits = bodyJob.await()
-                val outlineHits = outlineJob.await()
-                val marks = marksJob.await()
+                val body = bodyJob.await()
+                val outlineHits = outlineJob.await().orEmpty()
+                val marks = marksJob.await().orEmpty()
                 val mergedNotes = localNotesJob.await().toMutableMap()
-                mergedNotes.mergeRemoteNotes(remoteNotesJob.await())
+                mergedNotes.mergeRemoteNotes(remoteNotesJob.await().orEmpty())
                 val drafts = pending.filter { it.second.dirty }.associateTo(mutableMapOf()) { it.first to it.second.strokes }
                 if (ink.dirty) drafts[currentPage] = ink.strokes
-                val pagesSummary = notePages(remoteInkPagesJob.await(), drafts)
+                val pagesSummary = notePages(remoteInkPagesJob.await().orEmpty(), drafts)
                 notePagesList = pagesSummary
 
                 val items = mutableListOf<PdfSearchResult>()
@@ -211,7 +235,7 @@ internal fun PdfUnifiedSearchPane(
                         )
                     }
                 }
-                bodyHits.forEachIndexed { idx, hit ->
+                body?.items.orEmpty().forEachIndexed { idx, hit ->
                     items.add(
                         PdfSearchResult(
                             id = "body-$idx-${hit.page}",
@@ -220,10 +244,14 @@ internal fun PdfUnifiedSearchPane(
                             title = "P${hit.page + 1}",
                             excerpt = hit.excerpt,
                             rects = hit.rects,
+                            matchKind = hit.matchKind,
                         )
                     )
                 }
-                if (term == currentQuery.trim()) allResults = items
+                if (term == currentQuery.trim()) {
+                    allResults = items
+                    if (searchError == null) semanticAvailable = body?.semanticAvailable
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -327,7 +355,8 @@ internal fun PdfUnifiedSearchPane(
                 )
             }
             if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (searchedQuery == query.trim() || searchError == R.string.books_read_denied) {
+            semanticAvailable?.let { BookSearchStatus(it, scopeFilter) }
+            if (searchedQuery.isNotEmpty() || searchError == R.string.books_read_denied) {
                 searchError?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
             }
 
@@ -396,7 +425,7 @@ internal fun PdfUnifiedSearchPane(
                                     }
                                 } else Icon(Icons.Default.EditNote, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(hit.excerpt, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                            Text(bookSearchExcerpt(hit.excerpt, hit.matchKind), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -437,23 +466,22 @@ internal fun EbookUnifiedSearchContent(
     bookmarks: List<JsonObject>,
     query: String,
     onQueryChange: (String) -> Unit,
-    matches: List<JsonObject>,
-    onMatchesChange: (List<JsonObject>) -> Unit,
+    result: BookSearchResult<EbookSearchHit>?,
+    onResultChange: (BookSearchResult<EbookSearchHit>?) -> Unit,
     onJump: (spine: Int, block: Int, offset: Int) -> Unit,
 ) {
     var filter by remember { mutableStateOf(UnifiedSearchScope.All) }
-    var searched by remember(bookId) { mutableStateOf(false) }
+    val owner = RequestOwner(repository.session.cacheScope())
+    val matches = result?.items.orEmpty()
     var searching by remember(bookId) { mutableStateOf(false) }
     var searchError by remember(bookId) { mutableStateOf<Int?>(null) }
     val denied = searchError == R.string.books_read_denied
-    LaunchedEffect(bookId, query, searching) {
+    LaunchedEffect(owner, bookId, query, searching) {
         if (!searching) return@LaunchedEffect
         try {
-            onMatchesChange(repository.api().searchBookEbook(bookId, query.trim()).items)
-            searched = true
+            onResultChange(repository.api().searchBookEbook(bookId, query.trim(), owner))
         } catch (cause: Exception) {
             searchError = cause.readerMessage(R.string.books_search_failed)
-            if (searchError == R.string.books_read_denied) onMatchesChange(emptyList())
             find.value = true
         }
         searching = false
@@ -465,9 +493,8 @@ internal fun EbookUnifiedSearchContent(
                 value = query,
                 onValueChange = {
                     searching = false
-                    searched = false
                     if (!denied) searchError = null
-                    onMatchesChange(emptyList())
+                    onResultChange(null)
                     onQueryChange(it)
                 },
                 singleLine = true,
@@ -479,7 +506,7 @@ internal fun EbookUnifiedSearchContent(
                 enabled = !searching && !denied && query.isNotBlank(),
                 onClick = {
                     searchError = null
-                    searched = false
+                    onResultChange(null)
                     searching = true
                 },
             ) { Text(stringResource(R.string.books_search)) }
@@ -519,7 +546,8 @@ internal fun EbookUnifiedSearchContent(
                 (if (showOutline) outlineHits.size else 0) +
                 (if (showMarks) markHits.size else 0)
 
-        if (searched && totalShown == 0) {
+        result?.let { BookSearchStatus(it.semanticAvailable, filter) }
+        if (result != null && totalShown == 0) {
             Text(stringResource(R.string.books_search_no_matches), style = MaterialTheme.typography.bodySmall)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -548,18 +576,8 @@ internal fun EbookUnifiedSearchContent(
                 TextButton({ onJump(s, b, c) }) { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
             if (showBody) items(matches) { match ->
-                TextButton({
-                    onJump(
-                        match.get("spine_index")?.asInt ?: 0,
-                        match.get("block_index")?.asInt ?: 0,
-                        match.get("char_offset")?.asInt ?: 0,
-                    )
-                }) {
-                    Text(
-                        match.get("excerpt")?.takeUnless { it.isJsonNull }?.asString.orEmpty(),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                TextButton({ onJump(match.spine, match.block, match.offset) }) {
+                    Text(bookSearchExcerpt(match.excerpt, match.matchKind), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

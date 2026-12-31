@@ -754,17 +754,21 @@ internal fun BookshelfScreen(
                         books.orEmpty().filter { it.ebookSummary?.format == "pdf" && (library == null || it.libraryId == library) }
                             .associateBy { it.id }
                     }
-                    var remote by remember(owner, q, library) { mutableStateOf<List<BookNoteSearchHit>?>(null) }
-                    var local by remember(owner, q) { mutableStateOf<List<LocalNoteHit>?>(null) }
-                    var failure by remember(owner, library) { mutableStateOf<Int?>(null) }
-                    var attempt by remember { mutableIntStateOf(0) }
-                    LaunchedEffect(owner, q, library, attempt) {
-                        if (failure == R.string.books_read_denied && q.isNotEmpty()) return@LaunchedEffect
+                    val reqOwner = RequestOwner(profile)
+                    var attempt by remember(shelf) { mutableIntStateOf(0) }
+                    var failure by remember(shelf, bookLibraries, library) { mutableStateOf<Int?>(null) }
+                    val active = !isActivelyReading && failure != R.string.books_read_denied
+                    var remote by remember(shelf, bookLibraries, q, library, attempt, active) { mutableStateOf<BookNoteSearchResponse?>(null) }
+                    var local by remember(shelf, q, active) { mutableStateOf<List<LocalNoteHit>?>(null) }
+                    if (active) {
+                        BookNotePreferences(repository, reqOwner, showSync = false) { attempt++ }
+                    }
+                    LaunchedEffect(shelf, bookLibraries, q, library, attempt, active) {
+                        if (!active && q.isNotEmpty()) return@LaunchedEffect
                         failure = null
                         if (q.isEmpty()) return@LaunchedEffect
-                        val reqOwner = RequestOwner(repository.session.cacheScope())
                         try {
-                            remote = repository.api().searchBookNotes(q, libraryId = library, owner = reqOwner).items
+                            remote = repository.api().searchBookNotes(q, libraryId = library, owner = reqOwner)
                         } catch (cause: CancellationException) {
                             throw cause
                         } catch (cause: Exception) {
@@ -772,23 +776,23 @@ internal fun BookshelfScreen(
                             if (foreground) find.value = true
                         }
                     }
-                    LaunchedEffect(owner, q) {
-                        if (q.isEmpty()) return@LaunchedEffect
+                    LaunchedEffect(shelf, q, active) {
+                        if (!active || q.isEmpty()) return@LaunchedEffect
                         NoteIndex.changes.collectLatest {
                             local = NoteIndex.searchLocalAllBooks(context, owner, q)
                         }
                     }
-                    val noteHits = remote.orEmpty()
-                    val localNoteHits = remember(local, noteHits, pdfBooks, failure) {
-                        if (failure == R.string.books_read_denied) return@remember emptyList<LocalNoteHit>()
+                    val noteHits = remote?.items.orEmpty()
+                    val localNoteHits = remember(local, noteHits, pdfBooks) {
                         val synced = noteHits.filter { it.kind == "pdf_ink" }
                             .map { Triple(it.bookId, it.sha256, it.page) }.toSet()
                         local.orEmpty().filter {
                             it.bookId in pdfBooks && Triple(it.bookId, it.sha256, it.page) !in synced
                         }
                     }
-                    val searching = q.isNotEmpty() && (local == null || (remote == null && failure == null) || (books == null && !error))
+                    val searching = active && q.isNotEmpty() && (local == null || (remote == null && failure == null) || (books == null && !error))
                     if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (search.composition == null) remote?.let { BookSearchStatus(it.semanticAvailable) }
                     failure?.let { message ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(message), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
@@ -841,7 +845,6 @@ internal fun BookshelfScreen(
                             items(noteHits, key = { it.id }) { hit ->
                                 val thumb by produceState<android.graphics.Bitmap?>(null, hit.id) {
                                     if (hit.kind != "pdf_ink" || hit.sha256 == null || hit.page == null) return@produceState
-                                    val reqOwner = RequestOwner(repository.session.cacheScope())
                                     runCatching {
                                         val ink = repository.api().pdfInk("api/v1/books/${hit.bookId}/ebook/pdf/${hit.sha256}/${hit.page}/ink", reqOwner)
                                         withContext(Dispatchers.Default) { inkBitmap(ink.strokes, 1.4f, 240) }
@@ -885,7 +888,8 @@ internal fun BookshelfScreen(
                                                     Text(stringResource(R.string.ink_edited), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                                 }
                                             }
-                                            Text(hit.excerpt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                            Text(bookSearchExcerpt(hit.excerpt, hit.matchKind), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodyMedium)
                                         }
                                     }
                                 }
@@ -2752,8 +2756,8 @@ private fun BookReading(
     var notesRetry by remember(book.id) { mutableIntStateOf(0) }
     var marks by remember(book.id, owner) { mutableStateOf<List<JsonObject>>(emptyList()) }
     var annotations by remember(book.id, owner) { mutableStateOf<List<BookAnnotation>>(emptyList()) }
-    var searchQuery by rememberSaveable(book.id) { mutableStateOf("") }
-    var searchMatches by remember(book.id) { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var searchQuery by rememberSaveable(book.id, owner) { mutableStateOf("") }
+    var searchResult by remember(book.id, owner) { mutableStateOf<BookSearchResult<EbookSearchHit>?>(null) }
     val selectionState = rememberSelectionState()
     val hasSelection by remember { derivedStateOf { selectionState.selectedTexts.any { it.isNotBlank() } } }
     var annotation by remember(book.id, spine) { mutableStateOf<BookSelection?>(null) }
@@ -3894,8 +3898,8 @@ private fun BookReading(
                                     bookmarks = marks,
                                     query = searchQuery,
                                     onQueryChange = { searchQuery = it },
-                                    matches = searchMatches,
-                                    onMatchesChange = { searchMatches = it },
+                                    result = searchResult,
+                                    onResultChange = { searchResult = it },
                                     onJump = ::jumpFromPanel,
                                 )
                             }

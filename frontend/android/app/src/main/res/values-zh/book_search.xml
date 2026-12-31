@@ -1,0 +1,10 @@
+<resources>
+    <string name="book_search_worker_consent">允许算力节点处理我的笔记和查询，用于语义搜索</string>
+    <string name="book_search_settings_load_failed">笔记设置加载失败</string>
+    <string name="book_search_settings_save_failed">笔记设置保存失败</string>
+    <string name="book_search_hybrid">已使用关键词和语义搜索</string>
+    <string name="book_search_body_hybrid">正文已使用关键词和语义搜索，其他内容仅按关键词搜索</string>
+    <string name="book_search_keyword">仅按关键词搜索</string>
+    <string name="book_search_semantic_match">语义匹配 · %1$s</string>
+    <string name="book_search_transcripts">搜索全书逐字稿</string>
+</resources>

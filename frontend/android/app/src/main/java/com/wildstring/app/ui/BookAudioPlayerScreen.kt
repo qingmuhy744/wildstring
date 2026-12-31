@@ -96,7 +96,12 @@ internal fun BookAudioPlayerScreen(
     val tab = selectedTab.coerceAtMost(lastTab)
     val reading = !wide && tab != 0
     val chapterSearch = remember(book.id, chaptersSheetOpen, tab) { mutableStateOf<TextFieldState?>(null) }
-    val switchTab: (Int) -> Unit = { selectedTab = it; feedback(TactileKind.Tap) }
+    val transcriptSearch = rememberBookTranscriptSearch(vm, book.id)
+    val switchTab: (Int) -> Unit = {
+        if (it != 1) transcriptSearch.edit(null)
+        selectedTab = it
+        feedback(TactileKind.Tap)
+    }
     val canDismiss = !chaptersSheetOpen || wide
     val thresholdTick = { feedback(TactileKind.Tap) }
     val dismissScroll = rememberPlayerDismissScroll(canDismiss, onDismiss, onDragOffset, thresholdTick)
@@ -105,6 +110,7 @@ internal fun BookAudioPlayerScreen(
         when {
             chaptersSheetOpen && !wide -> onChaptersSheetChange(false)
             sleepDialog -> sleepDialog = false
+            transcriptSearch.query != null -> transcriptSearch.edit(null)
             reading -> selectedTab = 0
             else -> onDismiss()
         }
@@ -182,7 +188,7 @@ internal fun BookAudioPlayerScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             if (reading) {
-                                BookReadingPane(vm, bookState, tab, Modifier.weight(1f).fillMaxWidth()) { selectedTab = 1 }
+                                BookReadingPane(vm, bookState, tab, Modifier.weight(1f).fillMaxWidth(), transcriptSearch::open) { selectedTab = 1 }
                             } else BookPlayerCover(vm, book, bookState, coverHeight, onOpenBook)
                             if (!reading || WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
                                 BookPlayerTransport(
@@ -208,12 +214,24 @@ internal fun BookAudioPlayerScreen(
                         }
                         HorizontalDivider()
                         if (tab == 0) BookPlayerChapters(vm, bookState, chapterSearch, Modifier.fillMaxSize()) {}
-                        else BookReadingPane(vm, bookState, tab, Modifier.fillMaxSize()) { selectedTab = 1 }
+                        else if (tab == 1 && transcriptSearch.query != null) {
+                            BookTranscriptSearchPane(vm, bookState, transcriptSearch, Modifier.fillMaxSize().imePadding())
+                        } else BookReadingPane(vm, bookState, tab, Modifier.fillMaxSize(), transcriptSearch::open) { selectedTab = 1 }
                     }
                 }
             }
         }
         bookState.error?.let { PlaybackErrorNotice(it) { vm.bookPlayback.retryPlayback(bookState) } }
+    }
+
+    if (!wide && tab == 1 && transcriptSearch.query != null) {
+        ModalBottomSheet(
+            onDismissRequest = { transcriptSearch.edit(null) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            BookTranscriptSearchPane(vm, bookState, transcriptSearch,
+                Modifier.fillMaxWidth().fillMaxHeight(.62f).padding(horizontal = WildStringSpacing.section))
+        }
     }
 
     if (chaptersSheetOpen && !wide) {
@@ -726,13 +744,15 @@ internal fun BookTabs(labels: List<String>, tab: Int, onSelect: (Int) -> Unit, m
 
 @Composable
 private fun BookReadingPane(
-    vm: MusicViewModel, state: BookPlaybackState, tab: Int, modifier: Modifier, onTranscript: () -> Unit,
+    vm: MusicViewModel, state: BookPlaybackState, tab: Int, modifier: Modifier, onSearch: () -> Unit, onTranscript: () -> Unit,
 ) {
     val book = state.book ?: return
     key(book.id, state.index, tab) {
         Column(modifier) {
-            if (state.activeChapter?.hidden == true) Text(stringResource(R.string.book_hidden))
-            else if (tab == 1) ChapterTranscript(vm, book.id, state)
+            if (state.activeChapter?.hidden == true) {
+                Text(stringResource(R.string.book_hidden))
+                if (tab == 1) BookTranscriptSearchButton(onSearch)
+            } else if (tab == 1) ChapterTranscript(vm, book.id, state, onSearch)
             else ListeningRecap(vm, book.id, state, onTranscript)
         }
     }

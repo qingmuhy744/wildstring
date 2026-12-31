@@ -159,7 +159,7 @@ interface Api {
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/outline")
     suspend fun pdfOutline(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<BookChapter>
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/search")
-    suspend fun pdfSearch(@Path("id") id: String, @Path("sha") sha: String, @Query("q") query: String, @Tag owner: RequestOwner): BookItems<PdfSearchHit>
+    suspend fun pdfSearch(@Path("id") id: String, @Path("sha") sha: String, @Query("q") query: String, @Tag owner: RequestOwner): BookSearchResult<PdfSearchHit>
     @GET suspend fun pdfPins(@Url url: String, @Tag owner: RequestOwner): List<PdfPin>
     @GET suspend fun pdfSticky(@Url url: String, @Tag owner: RequestOwner): PdfSticky
     @PUT suspend fun savePdfSticky(@Url url: String, @Body sticky: PdfSticky, @Tag owner: RequestOwner): JsonObject
@@ -205,8 +205,11 @@ interface Api {
         @Path("id") id: String, @Path("index") index: Int,
     ): BookChapterContent
     @GET("api/v1/books/{id}/ebook/search") suspend fun searchBookEbook(
-        @Path("id") id: String, @Query("q") query: String,
-    ): BookItems<JsonObject>
+        @Path("id") id: String, @Query("q") query: String, @Tag owner: RequestOwner,
+    ): BookSearchResult<EbookSearchHit>
+    @GET("api/v1/books/{id}/audiobook/transcripts/search") suspend fun searchBookTranscripts(
+        @Path("id") id: String, @Query("q") query: String, @Tag owner: RequestOwner,
+    ): BookSearchResult<BookTranscriptHit>
     @GET("api/v1/books/{id}/audiobook/transcripts/{chapter}")
     suspend fun audioTranscript(@Path("id") id: String, @Path("chapter") chapter: Int, @Tag owner: RequestOwner): BookTranscript
     @GET("api/v1/books/{id}/audiobook/transcripts/{chapter}/reference")

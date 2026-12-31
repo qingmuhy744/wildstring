@@ -67,7 +67,7 @@ private fun indexedTranscriptLines(
     }.sortedBy { it.second.startMs }
 
 @Composable
-internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlaybackState) {
+internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlaybackState, onSearch: () -> Unit) {
     val owner = RequestOwner(vm.repository.session.cacheScope())
     var data by remember { mutableStateOf<BookTranscript?>(null) }
     var indexedLines by remember { mutableStateOf<List<Pair<Int, TranscriptSegment>>?>(null) }
@@ -108,6 +108,7 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
     if (error != null) {
         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
         TextButton({ reload++ }) { Text(stringResource(R.string.books_retry)) }
+        BookTranscriptSearchButton(onSearch)
         return
     }
     if (current == null || submitting) {
@@ -116,6 +117,7 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
     }
     val status = current.job?.status
     val lines = indexedLines?.map { it.second }
+    if (lines == null) BookTranscriptSearchButton(onSearch)
     if (status == "queued" || status == "running") {
         Text(stringResource(if (status == "queued") R.string.pod_transcript_queued else R.string.book_transcribing))
     } else if (lines == null || indexedLines == null) {
@@ -243,6 +245,7 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
                     }
                 } else {
                     TranscriptReader(lines, false, { position.value }, vm.bookPlayback::seekTo, state.activeChapter?.title.orEmpty()) {
+                        BookTranscriptSearchButton(onSearch)
                         if (canReview) {
                             TextButton({ correcting = true; reviewNotice = null }, Modifier.testTag("book-review-toggle")) {
                                 Text(stringResource(R.string.book_review_mode))

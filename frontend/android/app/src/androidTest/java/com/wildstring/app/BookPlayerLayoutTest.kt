@@ -181,6 +181,58 @@ class BookPlayerLayoutTest {
         }
     }
 
+    @Test fun transcriptSearchKeepsThePausedPositionAcrossChapters() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        PodcastCastFixture().use { fixture ->
+            try {
+                val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null } }
+                compose.runOnIdle {
+                    vm.settings.appearance(theme)
+                    vm.bookPlayback.open(BookSummary("cast_book", "山野录音手记", null, listOf("林晓"), "fixture-books", false, true), autoplay = false)
+                }
+                compose.waitUntil(10_000) { vm.bookPlayback.positionMs.value == 2_000L }
+                compose.onNodeWithTag("book-mini-player-open").performClick()
+                compose.onNodeWithTag("book-tab-1").performClick()
+                val open = compose.onNodeWithTag("book-transcript-search")
+                compose.waitUntil(5_000) { open.isDisplayed() }
+                val touch = open.fetchSemanticsNode().touchBoundsInRoot
+                val minimum = with(compose.density) { 48.dp.roundToPx() }
+                assertTrue("Search touch area $touch", touch.height >= minimum && touch.width >= minimum)
+                open.performTouchInput { click() }
+                val input = compose.onNodeWithTag("book-transcript-search-input")
+                compose.waitUntil(5_000) { input.isDisplayed() }
+                input.performTextInput("山间的声音")
+                input.performImeAction()
+                val hit = compose.onNodeWithTag("book-transcript-hit-0")
+                compose.waitUntil(5_000) { hit.isDisplayed() }
+                compose.onNodeWithTag("book-search-status").assertTextEquals(uiString(R.string.book_search_hybrid))
+                val wide = compose.activity.resources.displayMetrics.run { widthPixels / density >= 840f }
+                if (wide) {
+                    val cover = compose.onNodeWithTag("book-player-cover").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertTrue(cover.right < hit.fetchSemanticsNode().boundsInRoot.left)
+                }
+                auditShot("book-transcript-search")
+                hit.assertTextContains(uiString(R.string.book_search_semantic_match, "松林里有鸟鸣。")).performClick()
+                compose.waitUntil(5_000) { vm.bookPlayback.state.value.index == 1 && vm.bookPlayback.positionMs.value == 1_250L }
+                assertFalse(vm.bookPlayback.state.value.playing)
+                input.assertDoesNotExist()
+                val back = compose.onNodeWithTag("book-playback-return")
+                compose.waitUntil(5_000) { back.isDisplayed() }
+                back.performClick()
+                compose.waitUntil(5_000) { vm.bookPlayback.state.value.index == 0 && vm.bookPlayback.positionMs.value == 2_000L }
+                assertFalse(vm.bookPlayback.state.value.playing)
+            } finally {
+                compose.runOnIdle {
+                    vm.bookPlayback.stopAndClose()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
     @Test fun bookTransportKeepsItsColumnAndStopRequiresConfirmation() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val book = BookSummary("layout", "沿着河岸一路向北走，直到看见旧城钟楼和最后一盏灯", null,
