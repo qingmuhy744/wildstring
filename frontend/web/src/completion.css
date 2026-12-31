@@ -146,12 +146,6 @@
   color: var(--text);
   border-color: var(--border);
 }
-
-[data-theme='light'] .mobile-section {
-  background-color: var(--surface-input);
-  color: var(--text);
-  border-color: var(--border);
-}
 @media (min-width: 761px) {
   .player {
     /* Keep transport centred until the output controls need a wider column. */
@@ -286,9 +280,11 @@
   border: 1px solid var(--border);
   border-radius: 50%;
 }
-.playlist-tile .playlist-menu-trigger:hover {
-  background: var(--nav-active);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .playlist-tile .playlist-menu-trigger:hover {
+    background: var(--nav-active);
+    color: var(--text);
+  }
 }
 .offline-options > summary {
   cursor: pointer;
@@ -339,9 +335,11 @@
   cursor: pointer;
   margin: -4px -4px 0 0;
 }
-.device-resume-close:hover {
-  background: var(--bg-hover);
-  color: var(--workspace-text);
+@media (hover: hover) and (pointer: fine) {
+  .device-resume-close:hover {
+    background: var(--bg-hover);
+    color: var(--workspace-text);
+  }
 }
 .device-resume-close .ui-icon {
   width: 14px;
@@ -363,8 +361,10 @@
   transform-origin: left;
   animation: device-resume-drain linear forwards;
 }
-.device-resume-notice:hover .device-resume-progress-bar {
-  animation-play-state: paused;
+@media (hover: hover) and (pointer: fine) {
+  .device-resume-notice:hover .device-resume-progress-bar {
+    animation-play-state: paused;
+  }
 }
 @keyframes device-resume-slide-in {
   from {
@@ -476,8 +476,13 @@
   width: 16px;
   height: var(--icon-size);
 }
-.offline-availability summary:is(:hover, :focus-visible) {
+.offline-availability summary:focus-visible {
   color: var(--accent-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .offline-availability summary:hover {
+    color: var(--accent-text);
+  }
 }
 .offline-availability p {
   margin: 0 0 8px;

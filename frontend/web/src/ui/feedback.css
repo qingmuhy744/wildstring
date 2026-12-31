@@ -22,8 +22,13 @@
     font: 500 var(--text-sm)/1 var(--font-sans);
     white-space: nowrap;
   }
-  .ws-tab:is([aria-selected='true'], :enabled:hover) {
+  .ws-tab[aria-selected='true'] {
     color: var(--text);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ws-tab:enabled:hover {
+      color: var(--text);
+    }
   }
   .ws-tab[aria-selected='true'] {
     font-weight: 600;

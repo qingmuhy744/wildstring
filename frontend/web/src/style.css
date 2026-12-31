@@ -1,3 +1,6 @@
+html {
+  -webkit-tap-highlight-color: transparent;
+}
 :root {
   --sidebar-width: 232px;
   --player-min-height: 92px;
@@ -24,6 +27,8 @@ input {
 }
 button {
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
   border: 1px solid var(--border);
   background: transparent;
   color: inherit;
@@ -31,17 +36,19 @@ button {
   padding: 10px 14px;
   font-size: var(--text-sm);
 }
-button:where(:not(:disabled)):hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  button:where(:not(:disabled, .ws-control)):hover {
+    background: var(--bg-hover);
+  }
+  button.danger:not(:disabled):hover {
+    border-color: var(--danger);
+    background: var(--danger-container);
+    color: var(--on-danger-container);
+  }
 }
 button.danger:not(:disabled) {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
-}
-button.danger:not(:disabled):hover {
-  border-color: var(--danger);
-  background: var(--danger-container);
-  color: var(--on-danger-container);
 }
 button:disabled {
   opacity: 0.48;
@@ -218,8 +225,10 @@ a {
   color: var(--on-accent);
   font-weight: 650;
 }
-.primary:where(:not(:disabled)):hover {
-  background: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .primary:where(:not(:disabled)):hover {
+    background: var(--accent-hover);
+  }
 }
 .icon-button {
   border: 0;
@@ -259,8 +268,13 @@ dialog > .dialog-title-bar > h2 {
   background: transparent;
   outline-offset: -3px;
 }
-.dialog-title-bar > .dialog-close:is(:hover, :active) {
+.dialog-title-bar > .dialog-close:active {
   background: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dialog-title-bar > .dialog-close:hover {
+    background: transparent;
+  }
 }
 .dialog-close::before,
 .dialog-close > svg {
@@ -278,8 +292,13 @@ dialog > .dialog-title-bar > h2 {
   color: var(--close-ink);
   opacity: 0;
 }
-.dialog-close:enabled:is(:hover, :focus-visible) > svg {
+.dialog-close:enabled:focus-visible > svg {
   opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dialog-close:enabled:hover > svg {
+    opacity: 1;
+  }
 }
 .dialog-close:enabled:active::before {
   background: color-mix(in srgb, var(--close-red) 82%, var(--close-ink));
@@ -315,8 +334,10 @@ dialog > .dialog-title-bar > h2 {
   width: 20px;
   height: calc(var(--spacing) * 5);
 }
-.panel-close:where(:not(:disabled)):hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .panel-close:where(:not(:disabled)):hover {
+    background: var(--bg-hover);
+  }
 }
 .active,
 .selected {
@@ -690,9 +711,11 @@ dialog > .dialog-title-bar > h2 {
   background: transparent;
   color: var(--muted);
 }
-.theme-toggle-compact:enabled:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .theme-toggle-compact:enabled:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
 .action-label {
   display: inline-grid;
@@ -721,8 +744,10 @@ dialog > .dialog-title-bar > h2 {
   white-space: nowrap;
   transition: opacity var(--dur-pop) var(--ease-out);
 }
-.sidebar-bottom .logout-link:hover {
-  color: var(--fg);
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-bottom .logout-link:hover {
+    color: var(--fg);
+  }
 }
 .sidebar-bottom p {
   display: none;
@@ -772,7 +797,6 @@ dialog > .dialog-title-bar > h2 {
 .search:focus-within {
   border-color: var(--accent);
   background: var(--surface-subtle);
-  box-shadow: 0 0 0 3px var(--accent-tint);
 }
 .search:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -1008,8 +1032,10 @@ dialog > .dialog-title-bar > h2 {
   gap: 0;
   display: block;
 }
-.track-title:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .track-title:hover {
+    background: transparent;
+  }
 }
 /* A song row reacts as one surface. The title button stays the accessible play
    action, while its stretched hit area also covers the cover and the gaps;
@@ -1018,7 +1044,6 @@ dialog > .dialog-title-bar > h2 {
 .track-row,
 .discovery-track {
   position: relative;
-  -webkit-tap-highlight-color: transparent;
 }
 .discovery-track .track-title::after {
   content: '';
@@ -1075,10 +1100,15 @@ dialog > .dialog-title-bar > h2 {
   font: inherit;
   cursor: pointer;
 }
-.track-artist-link:hover,
 .track-artist-link:focus-visible {
   color: var(--accent-text);
   text-decoration: underline;
+}
+@media (hover: hover) and (pointer: fine) {
+  .track-artist-link:hover {
+    color: var(--accent-text);
+    text-decoration: underline;
+  }
 }
 .album-column {
   color: var(--muted);
@@ -1099,13 +1129,17 @@ dialog > .dialog-title-bar > h2 {
   vertical-align: middle;
   min-height: 32px;
 }
-.album-link:hover {
-  color: var(--accent-text);
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .album-link:hover {
+    color: var(--accent-text);
+    background: transparent;
+  }
 }
-.album-link:hover > span {
-  text-decoration: underline;
-  text-underline-offset: 4px;
+@media (hover: hover) and (pointer: fine) {
+  .album-link:hover > span {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
 }
 .ui-icon {
   display: block;
@@ -1206,7 +1240,6 @@ dialog > .dialog-title-bar > h2 {
   cursor: default;
   outline: none;
 }
-.queue-dismiss-scrim:hover,
 .queue-dismiss-scrim:focus,
 .queue-dismiss-scrim:focus-visible,
 .queue-dismiss-scrim:active {
@@ -1214,6 +1247,14 @@ dialog > .dialog-title-bar > h2 {
   border: 0 !important;
   outline: none !important;
   box-shadow: none !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .queue-dismiss-scrim:hover {
+    background: transparent !important;
+    border: 0 !important;
+    outline: none !important;
+    box-shadow: none !important;
+  }
 }
 @media (max-width: 980px) {
   .queue-dismiss-scrim {
@@ -1374,11 +1415,19 @@ dialog > .dialog-title-bar > h2 {
   font: inherit;
   background: transparent;
 }
-.now-playing .now-playing-link:is(:hover, :focus-visible) {
+.now-playing .now-playing-link:focus-visible {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 3px;
   background: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .now-playing .now-playing-link:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    background: transparent;
+  }
 }
 @media (min-width: 761px) {
   /* Share the remaining width across links. A long album must not collapse an artist. */
@@ -1440,9 +1489,11 @@ dialog > .dialog-title-bar > h2 {
   display: grid;
   place-items: center;
 }
-.play-button:hover:not(:disabled) {
-  background: var(--accent-hover);
-  color: var(--on-accent);
+@media (hover: hover) and (pointer: fine) {
+  .play-button:hover:not(:disabled) {
+    background: var(--accent-hover);
+    color: var(--on-accent);
+  }
 }
 .timeline {
   font-family: var(--font-mono);
@@ -1538,18 +1589,22 @@ dialog > .dialog-title-bar > h2 {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-button:enabled:active {
-  filter: brightness(0.9);
+@media (prefers-reduced-motion: no-preference) {
+  :is(button.primary, button.icon-button, button.play-button):where(:enabled, :not(:disabled)):not(
+      .reorder-grip
+    ):not(.queue-grip):not([popovertarget]) {
+    transition: transform var(--dur-press) var(--ease-out);
+  }
 }
-:is(button.primary, button.icon-button):where(:enabled, :not(:disabled)):not(.reorder-grip):not(
-    .queue-grip
-  ):not([popovertarget]):active {
+:is(button.primary, button.icon-button, button.play-button):where(:enabled, :not(:disabled)):not(
+    .reorder-grip
+  ):not(.queue-grip):not([popovertarget]):active {
   transform: scale(0.97);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(button.primary, button.icon-button):where(:enabled, :not(:disabled)):not(.reorder-grip):not(
-      .queue-grip
-    ):not([popovertarget]):active {
+  :is(button.primary, button.icon-button, button.play-button):where(:enabled, :not(:disabled)):not(
+      .reorder-grip
+    ):not(.queue-grip):not([popovertarget]):active {
     transform: none;
   }
 }
@@ -1608,7 +1663,7 @@ button:enabled:active {
     width: 100%;
   }
   .search input {
-    font-size: var(--text-md);
+    font-size: var(--text-lg);
   }
   .collection-heading {
     padding: 30px 0 27px;
@@ -1929,8 +1984,10 @@ button:enabled:active {
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--card) 70%, transparent);
 }
-.album-card:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .album-card:hover {
+    background: transparent;
+  }
 }
 .album-card .cover {
   width: 100%;
@@ -1965,10 +2022,15 @@ button:enabled:active {
   font: inherit;
   cursor: pointer;
 }
-.album-artist-link:hover,
 .album-artist-link:focus-visible {
   color: var(--accent-text);
   text-decoration: underline;
+}
+@media (hover: hover) and (pointer: fine) {
+  .album-artist-link:hover {
+    color: var(--accent-text);
+    text-decoration: underline;
+  }
 }
 .album-detail {
   flex-direction: column;
@@ -2182,9 +2244,11 @@ button:enabled:active {
   stroke: currentColor;
   stroke-width: 1.7;
 }
-.collapse-player:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .collapse-player:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
 .fullscreen-content {
   width: min(1180px, 100%);
@@ -2283,10 +2347,17 @@ button:enabled:active {
   cursor: pointer;
   transition: opacity var(--dur-pop) var(--ease-out);
 }
-.player-meta-link:is(:hover, :focus-visible) {
+.player-meta-link:focus-visible {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 4px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .player-meta-link:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
 }
 .player-artists .more-artists {
   flex: none;
@@ -2415,9 +2486,11 @@ button:enabled:active {
 .fullscreen-lyrics.lyric-size-large .lyric-line {
   font-size: clamp(27px, 2.7vw, 38px);
 }
-.lyric-line:hover {
-  color: var(--muted);
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .lyric-line:hover {
+    color: var(--muted);
+    background: transparent;
+  }
 }
 .lyric-line:disabled {
   opacity: 1;
@@ -2508,8 +2581,10 @@ button:enabled:active {
   padding: 0;
   border-radius: 50%;
 }
-.fullscreen-controls .transport-buttons .icon-button:where(:not(:disabled)):hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-controls .transport-buttons .icon-button:where(:not(:disabled)):hover {
+    background: var(--bg-hover);
+  }
 }
 .fullscreen-controls .transport-buttons .icon-button svg {
   width: 25px;
@@ -2521,9 +2596,11 @@ button:enabled:active {
   background: var(--accent);
   color: var(--on-accent);
 }
-.fullscreen-controls .play-button:where(:not(:disabled)):hover {
-  background: var(--accent-hover);
-  color: var(--on-accent);
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-controls .play-button:where(:not(:disabled)):hover {
+    background: var(--accent-hover);
+    color: var(--on-accent);
+  }
 }
 .fullscreen-controls .timeline {
   margin-top: 22px;
@@ -2772,9 +2849,11 @@ textarea {
   min-width: 0;
   background: transparent;
 }
-.artist-card:hover,
-.playlist-card:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .artist-card:hover,
+  .playlist-card:hover {
+    background: transparent;
+  }
 }
 .artist-card .cover {
   width: 100%;
@@ -2936,8 +3015,10 @@ textarea {
   place-items: center;
   border-radius: 50%;
 }
-.fullscreen-metadata > .favorite-button:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-metadata > .favorite-button:hover {
+    background: var(--bg-hover);
+  }
 }
 .fullscreen-metadata > .favorite-button.is-loved {
   color: var(--accent-text);
@@ -3130,8 +3211,9 @@ textarea {
 }
 @media (max-width: 760px) {
   .mobile-section {
-    display: block;
+    display: inline-flex;
     width: 100%;
+    max-width: none;
   }
   .topbar {
     gap: 14px;
@@ -3202,6 +3284,95 @@ textarea {
   }
   .listening-summary strong {
     font-size: 22px;
+  }
+}
+
+@media (max-width: 760px) and (max-height: 520px) {
+  :root {
+    --player-min-height: 60px;
+  }
+  .library {
+    padding: 10px 16px 12px;
+  }
+  .topbar {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .library > .topbar.topbar-context {
+    margin-bottom: 10px;
+  }
+  .topbar > .topbar-brand {
+    flex-shrink: 0;
+    gap: 8px;
+  }
+  .mobile-brand {
+    font-size: var(--text-sm);
+    letter-spacing: 1px;
+    white-space: nowrap;
+  }
+  .mobile-logout {
+    white-space: nowrap;
+    padding: 6px 8px;
+  }
+  .mobile-section {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+  }
+  .topbar-actions {
+    margin-left: 0;
+    flex-shrink: 0;
+  }
+  .collection-heading {
+    padding: 10px 0;
+  }
+  .player {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px 10px;
+    padding-top: 8px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+  .now-playing {
+    grid-column: 1;
+    grid-row: 1;
+    gap: 8px;
+  }
+  .record {
+    width: 32px;
+    height: calc(var(--spacing) * 8);
+    border-width: 3px;
+    font-size: 16px;
+  }
+  .transport {
+    grid-column: 2;
+    grid-row: 1;
+    flex-direction: row;
+    align-items: center;
+    gap: 0;
+  }
+  .transport-buttons:not(.podcast-transport) {
+    --transport-slot: 36px;
+    gap: 4px;
+  }
+  .timeline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+  }
+  .timeline time {
+    display: none;
+  }
+  .player-options {
+    grid-column: 3;
+    grid-row: 1;
+    gap: 4px;
   }
 }
 
@@ -3525,8 +3696,10 @@ textarea {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.folder-metadata-list button:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .folder-metadata-list button:hover {
+    background: var(--surface-subtle);
+  }
 }
 .folder-metadata-list button[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
@@ -4445,11 +4618,22 @@ dialog.account-dialog {
   color: var(--text);
   border-color: var(--border-strong);
 }
-[data-theme='light']
-  button:where(
-    :not(:disabled, .primary, .danger, .play-button, .track-title, .track-artist-link, .nav-button)
-  ):hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  [data-theme='light']
+    button:where(
+      :not(
+        :disabled,
+        .ws-control,
+        .primary,
+        .danger,
+        .play-button,
+        .track-title,
+        .track-artist-link,
+        .nav-button
+      )
+    ):hover {
+    background: var(--bg-hover);
+  }
 }
 [data-theme='light']
   :is(
@@ -4626,8 +4810,10 @@ dialog.account-dialog {
 .transport-buttons .playback-mode {
   color: var(--muted);
 }
-.transport-buttons .playback-mode:where(:not(:disabled)):hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .transport-buttons .playback-mode:where(:not(:disabled)):hover {
+    color: var(--text);
+  }
 }
 .transport-buttons .playback-mode[data-active='true'] {
   color: var(--accent-text);
@@ -4641,8 +4827,10 @@ dialog.account-dialog {
 .fullscreen-controls .transport-buttons .playback-mode {
   color: var(--muted);
 }
-.fullscreen-controls .transport-buttons .playback-mode:where(:not(:disabled)):hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-controls .transport-buttons .playback-mode:where(:not(:disabled)):hover {
+    color: var(--text);
+  }
 }
 .fullscreen-controls .transport-buttons .playback-mode[data-active='true'] {
   color: var(--accent-text);
@@ -5311,9 +5499,11 @@ dialog.account-dialog {
   color: inherit;
   opacity: 0.85;
 }
-.text-copy-button:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .text-copy-button:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+  }
 }
 .path-display-box {
   background: var(--surface-code, rgba(0, 0, 0, 0.25));
@@ -5457,8 +5647,10 @@ dialog.account-dialog {
   padding: 4px 8px;
   font-size: var(--text-sm);
 }
-.text-button:hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .text-button:hover {
+    color: var(--text);
+  }
 }
 .upload-overrides {
   margin: 12px 0;
@@ -5469,8 +5661,10 @@ dialog.account-dialog {
   cursor: pointer;
   user-select: none;
 }
-.upload-overrides summary:hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .upload-overrides summary:hover {
+    color: var(--text);
+  }
 }
 .overrides-form {
   display: grid;
@@ -5664,9 +5858,11 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   cursor: default;
 }
 
-.album-cover-dropzone:not([aria-disabled='true']):hover {
-  border-color: var(--accent);
-  background: rgba(0, 0, 0, 0.3);
+@media (hover: hover) and (pointer: fine) {
+  .album-cover-dropzone:not([aria-disabled='true']):hover {
+    border-color: var(--accent);
+    background: rgba(0, 0, 0, 0.3);
+  }
 }
 
 .album-cover-preview {
@@ -5691,8 +5887,10 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   transition: opacity var(--dur-shift) var(--ease-out);
 }
 
-.album-cover-dropzone:hover .cover-hover-overlay {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .album-cover-dropzone:hover .cover-hover-overlay {
+    opacity: 1;
+  }
 }
 
 .album-cover-actions {
@@ -5735,8 +5933,10 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--danger) !important;
 }
 
-.danger-text:hover {
-  color: color-mix(in srgb, var(--danger) 80%, var(--text)) !important;
+@media (hover: hover) and (pointer: fine) {
+  .danger-text:hover {
+    color: color-mix(in srgb, var(--danger) 80%, var(--text)) !important;
+  }
 }
 
 .album-fields-column {
@@ -5769,8 +5969,10 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--muted);
 }
 
-.advanced-fields-toggle button:hover {
-  color: var(--fg);
+@media (hover: hover) and (pointer: fine) {
+  .advanced-fields-toggle button:hover {
+    color: var(--fg);
+  }
 }
 
 .advanced-fields-box {
@@ -5851,10 +6053,15 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   cursor: pointer;
   z-index: 2;
 }
-.album-card:hover .album-card-action,
 .album-card:focus-within .album-card-action {
   opacity: 1;
   transform: scale(1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .album-card:hover .album-card-action {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 @media (hover: none), (max-width: 760px) {
   .album-card-action {
@@ -5868,9 +6075,11 @@ dialog.scroll-dialog > .scroll-dialog-frame {
     transform: scale(1);
   }
 }
-.album-card-action:hover {
-  background: var(--accent);
-  color: var(--on-accent);
+@media (hover: hover) and (pointer: fine) {
+  .album-card-action:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
 }
 
 /* Online Metadata Matcher for Track Editor */
@@ -5986,8 +6195,10 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-sm) - 2px);
 }
-.matcher-card:hover {
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .matcher-card:hover {
+    border-color: var(--accent);
+  }
 }
 .matcher-card-art {
   width: 44px;
@@ -6068,10 +6279,12 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   cursor: pointer;
   white-space: nowrap;
 }
-.matcher-card-action .fill-button:hover {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .matcher-card-action .fill-button:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+  }
 }
 .matcher-empty,
 .matcher-loading {
@@ -6133,9 +6346,13 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   font-variant-numeric: tabular-nums;
 }
 
-.fullscreen-player .lyric-line.active-line,
-.fullscreen-player .lyric-line:hover {
+.fullscreen-player .lyric-line.active-line {
   color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-player .lyric-line:hover {
+    color: var(--text);
+  }
 }
 .fullscreen-player .fullscreen-metadata h1 {
   font-weight: 600;
@@ -6231,13 +6448,20 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 }
 /* The dismiss layer must stay invisible; the global button:hover fill would otherwise cover the stage. */
 .fullscreen-queue-scrim,
-.fullscreen-queue-scrim:hover,
 .fullscreen-queue-scrim:focus-visible,
 .fullscreen-queue-scrim:active {
   background: transparent !important;
   border: 0 !important;
   outline: none !important;
   box-shadow: none !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fullscreen-queue-scrim:hover {
+    background: transparent !important;
+    border: 0 !important;
+    outline: none !important;
+    box-shadow: none !important;
+  }
 }
 /* With the queue open, blank space in the control strip also dismisses it; only real controls stay clickable. */
 .fullscreen-player:has(.fullscreen-queue-scrim) .fullscreen-controls {
@@ -6263,12 +6487,9 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--muted);
   font-size: 15px;
 }
-.queue-panel li:not(:hover, :focus-within, .reordering) .reorder-grip {
-  opacity: 0;
-}
-@media (hover: none) {
+@media (hover: hover) and (pointer: fine) {
   .queue-panel li:not(:hover, :focus-within, .reordering) .reorder-grip {
-    opacity: 1;
+    opacity: 0;
   }
 }
 [data-reorder-scroll] .reordering {
@@ -6336,8 +6557,10 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   padding: 4px 8px;
   border-radius: var(--radius-md);
 }
-.order-editor li:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .order-editor li:hover {
+    background: var(--bg-hover);
+  }
 }
 .order-editor li[data-selected='true'] {
   background: var(--nav-active);
@@ -6422,8 +6645,10 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   font-size: var(--text-xs);
   padding-inline: 4px;
 }
-.player .player-options > :is(button:not(.icon-button), .lyrics-toggle):enabled:hover {
-  background-color: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .player .player-options > :is(button:not(.icon-button), .lyrics-toggle):enabled:hover {
+    background-color: var(--bg-hover);
+  }
 }
 .player .player-options > .icon-button,
 .player .player-options .sleep-trigger,

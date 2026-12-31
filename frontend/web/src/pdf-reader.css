@@ -108,8 +108,10 @@
   color: var(--text);
   padding: 8px 10px;
 }
-.pdf-search-results button:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .pdf-search-results button:hover {
+    background: var(--bg-hover);
+  }
 }
 .pdf-search-results small {
   color: var(--accent-text);
@@ -183,8 +185,10 @@
   background: transparent;
   color: var(--text);
 }
-.pdf-contents .pdf-entries button:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .pdf-contents .pdf-entries button:hover {
+    background: var(--bg-hover);
+  }
 }
 .pdf-contents .pdf-entries button[aria-current] {
   background: var(--nav-active);

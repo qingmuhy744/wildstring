@@ -33,6 +33,7 @@ function declaration(prop, value) {
       /\dm?s\b|\b(ease|linear|cubic-bezier|steps)\b/.test(value.replace(/var\(--[\w-]+\)/g, ''))
     );
   }
+  if (prop === 'filter' && /\bbrightness\s*\(/i.test(value)) return true;
   return false;
 }
 
@@ -42,7 +43,14 @@ function stylesheet(file, source) {
       const selectors = node.selector.nodes?.map(({ source: range }) =>
         normalize(source.slice(range.startOffset, range.endOffset)),
       );
-      scope.push(selectors?.sort().join(',') ?? normalize(node.raws.selector));
+      const joined = selectors?.sort().join(',') ?? normalize(node.raws.selector);
+      scope.push(joined);
+      if (
+        /:hover\b/i.test(joined) &&
+        !scope.some((s) => /^@media\b/i.test(s) && /\bhover\s*:\s*hover\b/i.test(s))
+      ) {
+        findings.push([file, node.source.start.line, 'ungated :hover @ ' + scope.join(' ')]);
+      }
     }
     if (node.type === 'css-atrule' && ['media', 'container'].includes(node.name))
       scope.push('@' + node.name + ' ' + normalize(node.raws.params));

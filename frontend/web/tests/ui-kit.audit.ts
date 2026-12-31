@@ -7,6 +7,27 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/__ui-kit/');
     await expect(page.getByRole('heading', { name: '界面组件' })).toBeVisible();
     await expectRenderedTheme(page, theme);
+    const surfaceRules = await page.evaluate(() => ({
+      tapHighlight: getComputedStyle(document.documentElement).getPropertyValue(
+        '-webkit-tap-highlight-color',
+      ),
+      buttons: Array.from(document.querySelectorAll('.ws-button')).map((el) => ({
+        boxShadow: getComputedStyle(el).boxShadow,
+        filter: getComputedStyle(el).filter,
+      })),
+      indicatorShadows: Array.from(document.querySelectorAll('.ws-segmented .ws-indicator')).map(
+        (el) => getComputedStyle(el).boxShadow,
+      ),
+    }));
+    expect(surfaceRules.tapHighlight).toBe('rgba(0, 0, 0, 0)');
+    expect(surfaceRules.buttons.length).toBeGreaterThan(0);
+    for (const button of surfaceRules.buttons) {
+      expect(button).toEqual({ boxShadow: 'none', filter: 'none' });
+    }
+    expect(surfaceRules.indicatorShadows.length).toBeGreaterThan(0);
+    for (const shadow of surfaceRules.indicatorShadows) {
+      expect(shadow).not.toBe('none');
+    }
     await expect(
       page.getByRole('tab', { name: theme === 'dark' ? '深色' : '浅色' }),
     ).toHaveAttribute('aria-selected', 'true');

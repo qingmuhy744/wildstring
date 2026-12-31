@@ -100,8 +100,10 @@
 .collection-menu > summary::-webkit-details-marker {
   display: none;
 }
-.collection-menu > summary:hover {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .collection-menu > summary:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
 }
 .collection-menu > div {
   position: absolute;
@@ -427,8 +429,10 @@
   border-radius: 50%;
   color: var(--muted);
 }
-.library-refresh:hover:enabled {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .library-refresh:hover:enabled {
+    background: var(--bg-hover);
+  }
 }
 .album-track-heading {
   display: none;
@@ -591,9 +595,11 @@
   }
 }
 
-.collection-menu > div button:hover:enabled,
-.playlist-choices > :is(label, button):hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .collection-menu > div button:hover:enabled,
+  .playlist-choices > :is(label, button):hover {
+    background: var(--surface-subtle);
+  }
 }
 .collection-menu #order-filter {
   padding-inline: 12px;

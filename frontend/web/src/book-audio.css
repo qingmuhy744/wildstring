@@ -14,8 +14,10 @@
   min-block-size: 2.75rem;
   border-radius: var(--radius-md);
 }
-.book-detail-chapter-row:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .book-detail-chapter-row:hover {
+    background: var(--surface-subtle);
+  }
 }
 .book-detail-chapter-row.is-active {
   background: var(--nav-active);
@@ -34,8 +36,10 @@
   color: inherit;
   text-align: start;
 }
-.book-detail-chapter-row .book-detail-chapter-play:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .book-detail-chapter-row .book-detail-chapter-play:hover {
+    background: transparent;
+  }
 }
 .book-detail-chapter-row.is-active .book-detail-chapter-play {
   font-weight: 600;
@@ -51,8 +55,10 @@
   width: 16px;
   height: var(--icon-size);
 }
-.audio-chapters .book-detail-chapter-play:hover .book-chapter-symbol {
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .audio-chapters .book-detail-chapter-play:hover .book-chapter-symbol {
+    color: var(--accent-text);
+  }
 }
 .audio-chapters [data-completed] .book-detail-chapter-title {
   color: var(--muted);
@@ -303,8 +309,10 @@
   background: var(--nav-active);
   font-weight: 600;
 }
-.book-range-mode button:hover {
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .book-range-mode button:hover {
+    color: var(--accent-text);
+  }
 }
 .book-seek-track {
   position: relative;

@@ -164,3 +164,16 @@ def test_builtin_favorites_use_vector_artwork(tmp_path):
         (web.relative_to(tmp_path).as_posix(), 2),
         (android.relative_to(tmp_path).as_posix(), 1),
     ]
+
+
+@pytest.mark.skipif(not WEB_DEPS.is_dir(), reason="Web parser needs the Web dependencies")
+def test_web_forbids_brightness_filter_and_ungated_hover(tmp_path):
+    (tmp_path / "buttons.css").write_text("""
+        button:active { filter: brightness(0.9); }
+        button:hover { background: var(--bg-hover); }
+        @media (hover: hover) and (pointer: fine) {
+            button:hover { background: var(--bg-hover); }
+        }
+    """)
+    rules = [rule.split(" @ ")[0] for _, _, rule in CHECK["web_findings"](tmp_path)]
+    assert rules == ["filter: brightness(0.9)", "ungated :hover"]

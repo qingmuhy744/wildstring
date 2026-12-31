@@ -157,8 +157,10 @@
 .episode-dialog-description .transcript-toolbar:empty {
   display: none;
 }
-.episode-dialog-description .transcript-toolbar .primary:enabled:hover {
-  background: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .episode-dialog-description .transcript-toolbar .primary:enabled:hover {
+    background: var(--accent-hover);
+  }
 }
 .episode-reading-lines {
   width: 100%;
@@ -237,9 +239,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.episode-dialog-footer :is(button, a):hover {
-  background: var(--podcast-panel-hover);
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .episode-dialog-footer :is(button, a):hover {
+    background: var(--podcast-panel-hover);
+    border-color: var(--accent);
+  }
 }
 
 .episode-dialog-footer .primary {
@@ -250,8 +254,10 @@
   color: var(--on-accent);
 }
 
-.episode-dialog-footer .primary:hover {
-  background: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .episode-dialog-footer .primary:hover {
+    background: var(--accent-hover);
+  }
 }
 
 .episode-dialog-footer .primary .ui-icon {
@@ -271,9 +277,11 @@
   color: var(--podcast-ink);
 }
 
-.episode-dialog-files > .episode-favorite-btn:hover {
-  background: var(--podcast-panel-hover);
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .episode-dialog-files > .episode-favorite-btn:hover {
+    background: var(--podcast-panel-hover);
+    border-color: var(--accent);
+  }
 }
 
 .episode-dialog-files > .episode-favorite-btn.active {

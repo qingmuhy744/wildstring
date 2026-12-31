@@ -51,8 +51,10 @@
   border: 0;
   border-radius: var(--radius-md);
 }
-.scope-breakdown button:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .scope-breakdown button:hover {
+    background: var(--surface-subtle);
+  }
 }
 .scope-breakdown strong {
   overflow-wrap: anywhere;
@@ -128,13 +130,19 @@
   border-radius: var(--radius-md);
   background: var(--surface-input);
 }
-.library-management-card:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .library-management-card:hover {
+    background: var(--surface-subtle);
+  }
 }
-.library-management-card:hover,
 .library-management-card:focus-within,
 .library-management-card:has([aria-expanded='true']) {
   border-color: var(--accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .library-management-card:hover {
+    border-color: var(--accent);
+  }
 }
 .library-management-card .library-card-open {
   flex: 1;
@@ -151,8 +159,10 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
-.music-library-manager .library-management-card .library-card-open:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .music-library-manager .library-management-card .library-card-open:hover {
+    background: transparent;
+  }
 }
 .library-card-summary {
   display: flex;
@@ -170,10 +180,15 @@
   margin: 6px;
   border-radius: var(--radius-sm);
 }
-.music-library-manager .library-management-card .row-menu-trigger:hover,
 .library-management-card .row-menu-trigger[aria-expanded='true'] {
   background: var(--bg-hover);
   color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .music-library-manager .library-management-card .row-menu-trigger:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
 .library-detail-title {
   margin: 16px 0 12px;
@@ -416,8 +431,10 @@
   color: inherit;
   text-align: left;
 }
-.folder-picker-list > button:hover {
-  background: var(--surface-input);
+@media (hover: hover) and (pointer: fine) {
+  .folder-picker-list > button:hover {
+    background: var(--surface-input);
+  }
 }
 .folder-picker-list .folder-entry-label {
   flex: 1;
@@ -493,6 +510,21 @@
     align-self: center;
   }
 }
+@media (max-width: 760px) and (max-height: 520px) {
+  .library > .topbar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .library .topbar-actions {
+    display: flex;
+    flex-shrink: 0;
+  }
+  .topbar-actions > .notification-popover-wrap {
+    grid-area: auto;
+  }
+}
 
 .library-storage {
   margin-block: 1.5rem;
@@ -563,8 +595,10 @@
   border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
 }
 
-.book-library-section > button.danger:not(:disabled):hover {
-  border-color: var(--danger);
+@media (hover: hover) and (pointer: fine) {
+  .book-library-section > button.danger:not(:disabled):hover {
+    border-color: var(--danger);
+  }
 }
 
 .music-library-actions + .book-library-section {

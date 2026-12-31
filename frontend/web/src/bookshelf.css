@@ -136,8 +136,10 @@
   background: var(--surface);
   color: var(--text);
 }
-.bookshelf-note-search-card:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .bookshelf-note-search-card:hover {
+    background: var(--bg-hover);
+  }
 }
 .bookshelf-note-search-meta {
   display: flex;
@@ -172,11 +174,13 @@
   background: transparent;
   color: var(--text);
 }
-.book-reader-layout
-  .book-reader
-  :is(.book-bookmark-quote, .book-annotation-quote):not(.primary):hover {
-  background: transparent;
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout
+    .book-reader
+    :is(.book-bookmark-quote, .book-annotation-quote):not(.primary):hover {
+    background: transparent;
+    color: var(--accent-text);
+  }
 }
 .book-bookmark-quote {
   flex: 1;
@@ -310,9 +314,11 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.shelf-volumes button:is([data-book-id], .bookshelf-series-card):hover {
-  background: transparent;
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .shelf-volumes button:is([data-book-id], .bookshelf-series-card):hover {
+    background: transparent;
+    color: var(--accent-text);
+  }
 }
 .shelf-volumes .bookshelf-card-body strong {
   font-size: var(--text-lg);
@@ -354,9 +360,11 @@
   padding: 0;
   white-space: nowrap;
 }
-.shelf-volumes .bookshelf-card-actions button:hover,
-.shelf-volumes .book-actions-card > button:hover {
-  background: var(--art-ink);
+@media (hover: hover) and (pointer: fine) {
+  .shelf-volumes .bookshelf-card-actions button:hover,
+  .shelf-volumes .book-actions-card > button:hover {
+    background: var(--art-ink);
+  }
 }
 .shelf-volumes .bookshelf-card-actions button > span {
   position: absolute;
@@ -410,8 +418,10 @@
   color: var(--muted);
   background: transparent;
 }
-.shelf-volumes[data-sparse] .book-actions-card > button:hover {
-  background: var(--surface-low);
+@media (hover: hover) and (pointer: fine) {
+  .shelf-volumes[data-sparse] .book-actions-card > button:hover {
+    background: var(--surface-low);
+  }
 }
 .shelf-volumes[data-sparse] li:has(.bookshelf-card-actions) .bookshelf-card-body {
   padding-block-end: 56px;
@@ -434,8 +444,10 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-.shelf-volumes[data-sparse] .bookshelf-card-actions button.primary:hover {
-  background: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .shelf-volumes[data-sparse] .bookshelf-card-actions button.primary:hover {
+    background: var(--accent-hover);
+  }
 }
 @container (min-width:410px) {
   .shelf-volumes[data-sparse] .bookshelf-card-actions button > span {
@@ -565,8 +577,10 @@
   text-decoration: none;
   border: 1px solid var(--border);
 }
-.book-detail-actions .book-action-link:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .book-detail-actions .book-action-link:hover {
+    background: var(--bg-hover);
+  }
 }
 .book-detail-actions [aria-pressed='true'],
 .book-detail-actions [aria-expanded='true'] {
@@ -743,21 +757,31 @@ dialog.book-edit-panel {
   border-color: var(--accent);
   color: var(--on-accent);
 }
-.book-reader-layout .book-reader button:not(.primary, .dialog-close):hover {
-  background: var(--bg-hover);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout .book-reader button:not(.primary, .dialog-close):hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
-.book-reader-layout .book-reader button.primary:hover {
-  background: var(--accent-hover);
-  color: var(--on-accent);
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout .book-reader button.primary:hover {
+    background: var(--accent-hover);
+    color: var(--on-accent);
+  }
 }
-.book-reader-layout .book-reader button:is([aria-pressed='true'], [aria-expanded='true']),
-.book-reader-layout
-  .book-reader
-  button:is([aria-pressed='true'], [aria-expanded='true']):not(.primary):hover {
+.book-reader-layout .book-reader button:is([aria-pressed='true'], [aria-expanded='true']) {
   background: var(--nav-active);
   border-color: var(--border);
   color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout
+    .book-reader
+    button:is([aria-pressed='true'], [aria-expanded='true']):not(.primary):hover {
+    background: var(--nav-active);
+    border-color: var(--border);
+    color: var(--text);
+  }
 }
 .book-reader-topbar {
   border-bottom: 1px solid var(--border);
@@ -828,46 +852,64 @@ dialog.book-edit-panel {
   min-block-size: 1.875rem;
   padding: 0.25rem 0.7rem;
 }
-:root[data-theme='light'] .bookshelf .book-segmented button:not(.primary):hover,
-.book-reader-layout .book-reader .book-segmented button:not(.primary):hover,
-.book-segmented button:not(.primary):hover {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-  border-color: transparent;
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme='light'] .bookshelf .book-segmented button:not(.primary):hover,
+  .book-reader-layout .book-reader .book-segmented button:not(.primary):hover,
+  .book-segmented button:not(.primary):hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    border-color: transparent;
+    color: var(--text);
+  }
 }
 :is(.bookshelf, .book-reader-layout .book-reader)
   .book-segmented
-  button:is([aria-selected='true'], [aria-pressed='true']),
-:is(.bookshelf, .book-reader-layout .book-reader)
-  .book-segmented
-  button:is([aria-selected='true'], [aria-pressed='true']):not(.primary):hover {
+  button:is([aria-selected='true'], [aria-pressed='true']) {
   background: var(--bg-hover);
   border-color: var(--border);
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
 }
+@media (hover: hover) and (pointer: fine) {
+  :is(.bookshelf, .book-reader-layout .book-reader)
+    .book-segmented
+    button:is([aria-selected='true'], [aria-pressed='true']):not(.primary):hover {
+    background: var(--bg-hover);
+    border-color: var(--border);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  }
+}
 :root[data-theme='light']
   .bookshelf
   .book-segmented
   button:is([aria-selected='true'], [aria-pressed='true']),
-:root[data-theme='light']
-  .bookshelf
-  .book-segmented
-  button:is([aria-selected='true'], [aria-pressed='true']):not(.primary):hover,
 .book-reader-layout
   .book-reader:not(.book-reader-dark)
   .book-segmented
-  button:is([aria-selected='true'], [aria-pressed='true']),
-.book-reader-layout
-  .book-reader:not(.book-reader-dark)
-  .book-segmented
-  button:is([aria-selected='true'], [aria-pressed='true']):not(.primary):hover {
+  button:is([aria-selected='true'], [aria-pressed='true']) {
   background: var(--surface-input);
   border-color: var(--border);
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(42 43 37 / 8%);
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme='light']
+    .bookshelf
+    .book-segmented
+    button:is([aria-selected='true'], [aria-pressed='true']):not(.primary):hover,
+  .book-reader-layout
+    .book-reader:not(.book-reader-dark)
+    .book-segmented
+    button:is([aria-selected='true'], [aria-pressed='true']):not(.primary):hover {
+    background: var(--surface-input);
+    border-color: var(--border);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(42 43 37 / 8%);
+  }
 }
 .book-reader-panel-wrap {
   border-bottom: 1px solid var(--border);
@@ -1194,8 +1236,10 @@ dialog.book-edit-panel {
   padding: 2px 6px;
   font-variant-numeric: tabular-nums;
 }
-.book-reader-chat .reader-facts p button:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-chat .reader-facts p button:hover {
+    background: var(--bg-hover);
+  }
 }
 .reader-disclosure {
   line-height: 1.5;
@@ -1497,24 +1541,40 @@ dialog.book-edit-panel {
   color: var(--highlight-text);
 }
 .book-reader-layout .book-reader mark[data-color='amber'],
-.book-reader-layout .book-reader .book-color-dot[data-color='amber'],
-.book-reader-layout .book-reader .book-color-dot[data-color='amber']:not(.primary):hover {
+.book-reader-layout .book-reader .book-color-dot[data-color='amber'] {
   background: var(--highlight-amber);
 }
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout .book-reader .book-color-dot[data-color='amber']:not(.primary):hover {
+    background: var(--highlight-amber);
+  }
+}
 .book-reader-layout .book-reader mark[data-color='terracotta'],
-.book-reader-layout .book-reader .book-color-dot[data-color='terracotta'],
-.book-reader-layout .book-reader .book-color-dot[data-color='terracotta']:not(.primary):hover {
+.book-reader-layout .book-reader .book-color-dot[data-color='terracotta'] {
   background: var(--highlight-rust);
 }
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout .book-reader .book-color-dot[data-color='terracotta']:not(.primary):hover {
+    background: var(--highlight-rust);
+  }
+}
 .book-reader-layout .book-reader mark[data-color='sage'],
-.book-reader-layout .book-reader .book-color-dot[data-color='sage'],
-.book-reader-layout .book-reader .book-color-dot[data-color='sage']:not(.primary):hover {
+.book-reader-layout .book-reader .book-color-dot[data-color='sage'] {
   background: var(--highlight-moss);
 }
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout .book-reader .book-color-dot[data-color='sage']:not(.primary):hover {
+    background: var(--highlight-moss);
+  }
+}
 .book-reader-layout .book-reader mark[data-color='stone'],
-.book-reader-layout .book-reader .book-color-dot[data-color='stone'],
-.book-reader-layout .book-reader .book-color-dot[data-color='stone']:not(.primary):hover {
+.book-reader-layout .book-reader .book-color-dot[data-color='stone'] {
   background: var(--highlight-stone);
+}
+@media (hover: hover) and (pointer: fine) {
+  .book-reader-layout .book-reader .book-color-dot[data-color='stone']:not(.primary):hover {
+    background: var(--highlight-stone);
+  }
 }
 .book-reader-layout .book-reader mark[data-color^='#'] {
   background: color-mix(in srgb, var(--annotation-color) 25%, var(--bg));
@@ -1558,8 +1618,10 @@ dialog.book-edit-panel {
   color: var(--accent-text);
   padding-inline: 0.375rem;
 }
-.book-jump-notice button:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .book-jump-notice button:hover {
+    text-decoration: underline;
+  }
 }
 .book-align-notice {
   display: flex;
@@ -1793,8 +1855,10 @@ dialog.book-edit-panel {
   border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
 }
 
-.book-batch-controls button.danger:not(:disabled):hover {
-  border-color: var(--danger);
+@media (hover: hover) and (pointer: fine) {
+  .book-batch-controls button.danger:not(:disabled):hover {
+    border-color: var(--danger);
+  }
 }
 
 .bookshelf-banner-notice > span {

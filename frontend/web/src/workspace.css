@@ -295,9 +295,13 @@
   .prompt-pill {
     transition: none;
   }
-  .prompt-pill:hover,
   .prompt-pill:active {
     transform: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .prompt-pill:hover {
+      transform: none;
+    }
   }
 }
 .workspace-empty {
@@ -506,29 +510,47 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-:root[data-theme='light'] .notification-popover-tabs button:not(.primary):hover,
-.notification-popover-tabs button:not(.primary):hover {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-  border-color: transparent;
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme='light'] .notification-popover-tabs button:not(.primary):hover,
+  .notification-popover-tabs button:not(.primary):hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    border-color: transparent;
+    color: var(--text);
+  }
 }
-.notification-popover-tabs button[aria-pressed='true'],
-.notification-popover-tabs button[aria-pressed='true']:not(.primary):hover {
+.notification-popover-tabs button[aria-pressed='true'] {
   background: var(--bg-hover);
   border-color: var(--border);
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
 }
-:root[data-theme='light'] .notification-popover-tabs button[aria-pressed='true'],
-:root[data-theme='light']
-  .notification-popover-tabs
-  button[aria-pressed='true']:not(.primary):hover {
+@media (hover: hover) and (pointer: fine) {
+  .notification-popover-tabs button[aria-pressed='true']:not(.primary):hover {
+    background: var(--bg-hover);
+    border-color: var(--border);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  }
+}
+:root[data-theme='light'] .notification-popover-tabs button[aria-pressed='true'] {
   background: var(--surface-input);
   border-color: var(--border);
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(42 43 37 / 8%);
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme='light']
+    .notification-popover-tabs
+    button[aria-pressed='true']:not(.primary):hover {
+    background: var(--surface-input);
+    border-color: var(--border);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(42 43 37 / 8%);
+  }
 }
 .notification-mark-all {
   min-height: 30px;
@@ -664,8 +686,10 @@
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
 }
-.workspace-actions button.danger:not(:disabled):hover {
-  border-color: var(--danger);
+@media (hover: hover) and (pointer: fine) {
+  .workspace-actions button.danger:not(:disabled):hover {
+    border-color: var(--danger);
+  }
 }
 .workspace-message {
   margin: 18px 0;
@@ -850,8 +874,10 @@
   background: var(--accent-tint);
   color: var(--accent-text);
 }
-.assistant-workspace .workspace-session-entry .workspace-session:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .assistant-workspace .workspace-session-entry .workspace-session:hover {
+    background: transparent;
+  }
 }
 .assistant-workspace .assistant-history-toggle {
   display: inline-flex;
@@ -1042,10 +1068,14 @@
   min-width: 0;
   margin-bottom: 4px;
 }
-.workspace-session-entry:hover,
 .workspace-session-entry:focus-within,
 .workspace-session-entry:has([aria-pressed='true']) {
   background: var(--workspace-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .workspace-session-entry:hover {
+    background: var(--workspace-selected);
+  }
 }
 .workspace-session-entry .workspace-session {
   flex: 1;
@@ -1817,10 +1847,12 @@
   padding: 4px 8px;
   margin-inline-start: -8px;
 }
-.assistant-steps-toggle:hover,
-:root[data-theme='light'] .assistant-steps-toggle:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .assistant-steps-toggle:hover,
+  :root[data-theme='light'] .assistant-steps-toggle:hover {
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
 }
 .assistant-steps-toggle[aria-expanded='true'] {
   color: var(--text);
@@ -2169,8 +2201,10 @@ dialog.book-note-picker .scroll-dialog-body > label {
 dialog.book-note-picker .scroll-dialog-body > label + label {
   margin-block-start: 4px;
 }
-.book-note-picker label:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .book-note-picker label:hover {
+    background: var(--surface-subtle);
+  }
 }
 .book-note-picker label:has(:checked) {
   background: var(--nav-active);

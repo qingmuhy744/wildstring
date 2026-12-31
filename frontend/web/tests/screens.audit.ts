@@ -151,3 +151,52 @@ test('合成库逐页检查可见工具栏与页面边界', async ({ page }, inf
     await cleanModel();
   }
 });
+
+test('手机竖屏与横屏顶栏、下拉栏和紧凑播放栏几何检查', async ({ page }, info) => {
+  await login(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectRenderedTheme(page, theme);
+    const mobileSection = page.locator('.ws-select.mobile-section');
+    await expect(mobileSection).toBeVisible();
+    const portraitMetrics = await mobileSection.evaluate((el) => ({
+      display: getComputedStyle(el).display,
+      height: el.getBoundingClientRect().height,
+    }));
+    expect(['flex', 'inline-flex']).toContain(portraitMetrics.display);
+    expect(portraitMetrics.height).toBeLessThanOrEqual(48);
+    await expectSelectArrow(mobileSection);
+    const playStyle = await page
+      .locator('.play-button')
+      .first()
+      .evaluate((el) => ({
+        boxShadow: getComputedStyle(el).boxShadow,
+        filter: getComputedStyle(el).filter,
+      }));
+    expect(playStyle).toEqual({ boxShadow: 'none', filter: 'none' });
+    await assertLayoutInvariants(page);
+    await page.screenshot({
+      path: info.outputPath(`mobile-portrait-${theme}.png`),
+      animations: 'disabled',
+    });
+
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expectRenderedTheme(page, theme);
+    const landscapeMetrics = await page.evaluate(() => {
+      const topbar = document.querySelector('.topbar')!.getBoundingClientRect();
+      const player = document.querySelector('.player')!.getBoundingClientRect();
+      return { topbarHeight: topbar.height, playerHeight: player.height };
+    });
+    expect(landscapeMetrics.topbarHeight).toBeLessThanOrEqual(64);
+    expect(landscapeMetrics.playerHeight).toBeLessThanOrEqual(76);
+    expect(
+      360 - landscapeMetrics.topbarHeight - landscapeMetrics.playerHeight,
+    ).toBeGreaterThanOrEqual(200);
+    await assertLayoutInvariants(page);
+    await page.screenshot({
+      path: info.outputPath(`mobile-landscape-${theme}.png`),
+      animations: 'disabled',
+    });
+  }
+});

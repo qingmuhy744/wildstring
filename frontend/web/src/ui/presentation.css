@@ -181,8 +181,10 @@
     font-size: var(--text-sm);
     border: none;
   }
-  .ws-footprint-items button:hover {
-    background: var(--surface-low);
+  @media (hover: hover) and (pointer: fine) {
+    .ws-footprint-items button:hover {
+      background: var(--surface-low);
+    }
   }
   .ws-footprint-items strong {
     font-size: var(--text-lg);

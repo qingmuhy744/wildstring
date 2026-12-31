@@ -115,5 +115,5 @@
   justify-content: flex-start;
   white-space: nowrap;
   background: var(--panel, var(--surface));
-  box-shadow: 0 8px 20px rgb(0 0 0 / 18%);
+  box-shadow: var(--float-shadow);
 }

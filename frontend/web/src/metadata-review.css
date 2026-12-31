@@ -57,8 +57,13 @@
   height: calc(var(--spacing) * 8);
   background-color: transparent;
 }
-.metadata-review .review-more:is(:hover, [aria-expanded='true']) {
+.metadata-review .review-more[aria-expanded='true'] {
   background-color: var(--surface-subtle);
+}
+@media (hover: hover) and (pointer: fine) {
+  .metadata-review .review-more:hover {
+    background-color: var(--surface-subtle);
+  }
 }
 .review-releases {
   margin-block: 4px;
@@ -188,12 +193,16 @@
 .review-song-list small {
   margin-top: 4px;
 }
-.review-layout aside li button:hover,
-.review-song-list > div:not(.active):hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .review-layout aside li button:hover,
+  .review-song-list > div:not(.active):hover {
+    background: var(--bg-hover);
+  }
 }
-.metadata-review .review-song-list button:hover {
-  background: transparent;
+@media (hover: hover) and (pointer: fine) {
+  .metadata-review .review-song-list button:hover {
+    background: transparent;
+  }
 }
 .review-layout aside li [aria-pressed='true'],
 .review-song-list > .active {
@@ -358,8 +367,10 @@
   background: rgb(0 0 0 / 65%);
   color: white;
 }
-.review-cover-zoom:hover {
-  background: rgb(0 0 0 / 85%);
+@media (hover: hover) and (pointer: fine) {
+  .review-cover-zoom:hover {
+    background: rgb(0 0 0 / 85%);
+  }
 }
 .review-cover-section .check-label {
   margin-top: 8px;
@@ -453,8 +464,10 @@
   min-height: 28px;
   align-items: center;
 }
-.review-badges a:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .review-badges a:hover {
+    text-decoration: underline;
+  }
 }
 .review-lyric-body {
   padding: 12px;
@@ -519,9 +532,15 @@
   border-color: transparent;
   color: var(--muted);
 }
-.review-actions > div button:nth-child(2):not(:hover) {
+.review-actions > div button:nth-child(2) {
   background-color: var(--surface-subtle);
   border-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .review-actions > div button:nth-child(2):hover {
+    background-color: var(--bg-hover);
+    border-color: var(--border);
+  }
 }
 @media (max-width: 1100px) {
   .review-covers {

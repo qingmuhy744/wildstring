@@ -33,9 +33,11 @@ dialog.book-stage[open] {
   color: var(--muted);
   background: transparent;
 }
-.book-stage .collapse-player:hover {
-  color: var(--text);
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .book-stage .collapse-player:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
 }
 .book-stage-layout {
   width: min(100%, 1320px);
@@ -132,8 +134,10 @@ dialog.book-stage[open] {
   font-weight: 650;
   border-bottom-color: var(--accent);
 }
-.book-stage nav button:hover {
-  color: var(--accent-text);
+@media (hover: hover) and (pointer: fine) {
+  .book-stage nav button:hover {
+    color: var(--accent-text);
+  }
 }
 .book-stage-sheet > p {
   color: var(--muted);
@@ -150,8 +154,10 @@ dialog.book-stage[open] {
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
 }
-.book-stage-list label:hover {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .book-stage-list label:hover {
+    background: var(--bg-hover);
+  }
 }
 .book-stage-actions .ws-select {
   max-width: min(100%, 22em);
@@ -196,8 +202,10 @@ dialog.book-stage[open] {
   background: var(--surface-subtle);
   color: var(--text);
 }
-.book-follow-body button:hover:enabled {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .book-follow-body button:hover:enabled {
+    background: var(--bg-hover);
+  }
 }
 @media (max-width: 760px) {
   .book-stage-layout {
@@ -255,8 +263,10 @@ dialog.book-stage[open] {
   line-height: 1.65;
   font-weight: 400;
 }
-.book-recap-source:hover:enabled {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .book-recap-source:hover:enabled {
+    background: var(--bg-hover);
+  }
 }
 .book-recap time {
   color: var(--accent-text);
