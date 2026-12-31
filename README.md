@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.12.3](docs/releases/v0.12.3.md)** · 修复 Android `v0.12.2` 并发修改与播客榜单重复键闪退，消除切页头像/封面/书架闪烁与重复请求；统一通知设置等次级页的暖砂卡片分组与按钮容器；Web 音乐上传支持实时字节进度/速率/ETA、站内切页不中断、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端改为单次流式落盘配合同设备硬链接。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
+**升级到 [v0.12.4](docs/releases/v0.12.4.md)** · 前向替代未发布的 `v0.12.3`；修复 Android `v0.12.2` 并发修改与播客榜单重复键闪退，改用 SWR 刷新消除切页头像/封面/书架闪烁并确保权限与配对状态实时重验；统一通知设置等次级页的暖砂卡片分组与按钮容器；Web 音乐上传支持实时字节进度/速率/ETA、站内切页不中断、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端改为单次流式落盘配合同设备硬链接。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.3`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.4`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -77,7 +77,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.12.3](docs/releases/v0.12.3.md)** · 修复 Android 并发修改与播客榜单重复键闪退并消除切页闪烁/重复请求；统一通知设置等功能次级页暖砂卡片分组与按钮容器；Web 音乐上传升级为实时字节进度、站内续传、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端实现流式单次落盘与同设备硬链接。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.12.4](docs/releases/v0.12.4.md)** · 前向替代未发布的 `v0.12.3`；修复 Android 并发修改与播客榜单重复键闪退，采用 SWR 刷新消除切页闪烁并保证书架/每日推荐/播客权限回切重验；统一通知设置等功能次级页暖砂卡片分组与按钮容器；Web 音乐上传升级为实时字节进度、站内续传、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端实现流式单次落盘与同设备硬链接。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
