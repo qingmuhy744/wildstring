@@ -126,7 +126,12 @@ data class LyricLine(@SerializedName("time_ms") val timeMs: Long?, val text: Str
     val translation: String? = null, val romanization: String? = null)
 data class Lyrics(val kind: String = "none", val lines: List<LyricLine> = emptyList(), val source: String? = null)
 data class FavoriteRequest(val loved: Boolean)
-data class PlaylistRequest(val name: String, val kind: String = "manual", val definition: com.google.gson.JsonObject? = null)
+data class PlaylistRequest(
+    val name: String,
+    val kind: String = "manual",
+    val definition: com.google.gson.JsonObject? = null,
+    @SerializedName("track_ids") val trackIds: List<String>? = null,
+)
 data class RenamePlaylist(val name: String, val version: Int)
 data class AddTracks(val version: Int, @SerializedName("track_ids") val trackIds: List<String>)
 data class ListeningRequest(@SerializedName("session_id") val sessionId: String,

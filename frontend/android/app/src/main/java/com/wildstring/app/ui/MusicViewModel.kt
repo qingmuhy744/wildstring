@@ -2339,15 +2339,21 @@ class MusicViewModel @Inject constructor(
     }
     suspend fun createPlaylistAndAdd(name: String, tracks: List<Track>) {
         val owner = repository.session.cacheScope(); requireOwner(owner)
-        val created = repository.api().createPlaylist(PlaylistRequest(name.trim(), "manual"))
-        requireOwner(owner)
-        if (tracks.isNotEmpty()) {
-            repository.api().addTracks(repository.url("api", "v1", "playlists", created.id, "tracks"), AddTracks(created.version, tracks.map { it.id }.distinct()))
-            requireOwner(owner)
-        }
+        // Submit both changes in one transaction, with connection retries disabled.
+        val created = repository.agentApi().createPlaylist(PlaylistRequest(name.trim(), trackIds = tracks.map { it.id }.distinct()))
+        playlistTracksAdded(created, owner)
+    }
+    private suspend fun playlistTracksAdded(playlist: Playlist, owner: String?) {
         invalidateCatalog(owner)
         if (mutable.value.kind == "playlists" || mutable.value.collection == "playlists") load()
-        notify(AppLanguage.string(R.string.vm_added_to_playlist, created.name))
+        notify(AppLanguage.string(R.string.vm_added_to_playlist, playlist.name))
+    }
+    suspend fun confirmPlaylistTracks(playlist: Playlist, tracks: List<Track>): Boolean {
+        val owner = repository.session.cacheScope()
+        val current = playlistTracks(playlist).mapTo(mutableSetOf()) { it.id }
+        if (tracks.any { it.id !in current }) return false
+        playlistTracksAdded(playlist, owner)
+        return true
     }
     fun renamePlaylist(playlist: Playlist, name: String) = viewModelScope.launch {
         if (!playlistJobs.add(playlist.id)) return@launch
@@ -2376,8 +2382,8 @@ class MusicViewModel @Inject constructor(
     }
     suspend fun addTracksToPlaylist(tracks: List<Track>, playlist: Playlist) {
         val owner = repository.session.cacheScope(); requireOwner(owner)
-        repository.api().addTracks(repository.url("api", "v1", "playlists", playlist.id, "tracks"), AddTracks(playlist.version, tracks.map { it.id }.distinct()))
-        requireOwner(owner); invalidateCatalog(owner); load(); notify(AppLanguage.string(R.string.vm_added_to_playlist, playlist.name))
+        repository.agentApi().addTracks(repository.url("api", "v1", "playlists", playlist.id, "tracks"), AddTracks(playlist.version, tracks.map { it.id }.distinct()))
+        playlistTracksAdded(playlist, owner)
     }
     suspend fun savePlaylist(name: String, definition: com.google.gson.JsonObject?, existing: Playlist?) {
         val owner = repository.session.cacheScope(); requireOwner(owner)
@@ -2425,21 +2431,6 @@ class MusicViewModel @Inject constructor(
         requireOwner(owner)
         navigation.page.query = query().copy(playlist = fresh)
         mutable.update { it.copy(activePlaylist = fresh) }; invalidateCatalog(owner); load(); notify(AppLanguage.string(R.string.vm_playlist_order_saved))
-    }
-    fun addToPlaylist(track: Track, playlist: Playlist) = viewModelScope.launch {
-        if (!playlistJobs.add(playlist.id)) return@launch
-        val generation = authGeneration
-        val profile = repository.session.cacheScope()
-        try {
-            repository.api().addTracks(repository.url("api", "v1", "playlists", playlist.id, "tracks"), AddTracks(playlist.version, listOf(track.id)))
-            if (generation == authGeneration && profile == repository.session.cacheScope()) {
-                invalidateCatalog(); mutable.update { it.copy(mutationMessage = AppLanguage.string(R.string.vm_added_to_playlist, playlist.name)) }
-                if (mutable.value.kind == "playlists" || mutable.value.collection == "playlists") load()
-            }
-        }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) notify(friendlyError(e)) }
-        finally { playlistJobs.remove(playlist.id) }
     }
     private fun rebuildQueue() {
         val c = controller

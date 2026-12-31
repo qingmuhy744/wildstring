@@ -334,6 +334,9 @@
     <string name="lyrics_edit_timing">Edit lyrics &amp; timing</string>
     <string name="playlist_empty_hint">No standard playlists yet. Create one and add these songs.</string>
     <string name="playlist_create_add">Create playlist and add</string>
+    <string name="playlist_unconfirmed">The server may have saved these tracks. Refresh to check before submitting again.</string>
+    <string name="playlist_not_found_after_refresh">No new playlist with this name was found. Check the name before retrying.</string>
+    <string name="playlist_check_selection">Check the updated list and select a playlist to add the tracks again.</string>
     <string name="album_actions_close">Close album actions</string>
     <string name="album_play">Play album</string>
     <string name="queued_next">Queued to play next</string>
@@ -1216,7 +1219,11 @@
     <string name="pod_dl_dialog_title">Auto-download settings</string>
     <string name="pod_dl_downloaded_badge">✓ Downloaded</string>
     <string name="pod_dl_episode_fallback">Episode</string>
-    <string name="pod_dl_failed_count">Failed downloads (%1$d)</string>
+    <string name="pod_dl_failed_count">Failed downloads (%1$d). Check the retry list for details.</string>
+    <string name="pod_dl_err_invalid_audio">Invalid podcast audio URL or format.</string>
+    <string name="pod_dl_err_upstream">The podcast host did not return playable audio. Try again later.</string>
+    <string name="pod_dl_err_drive_access">Unable to save to Google Drive. Ask the server owner to check access.</string>
+    <string name="pod_dl_err_drive_busy">Google Drive is unavailable. Try again later.</string>
     <string name="pod_dl_fetching_data">Fetching data…</string>
     <string name="pod_dl_manual_unaffected">Manually saved episodes are unaffected</string>
     <string name="pod_dl_no_active_tasks">No active download tasks</string>
@@ -1706,8 +1713,6 @@
     <string name="pod_dl_err_ssl">Origin SSL certificate verification failed</string>
     <string name="pod_dl_err_retry_waiting">Retry %1$d/%2$d waiting (%3$ds): %4$s</string>
     <string name="pod_dl_err_upstream_http">Origin HTTP request failed (%1$d)</string>
-    <string name="pod_dl_err_network_reason">Network connection failed (%1$s)</string>
-    <string name="pod_dl_err_exception_reason">Download error: %1$s</string>
     <string name="player_landscape_enter">Landscape player</string>
     <string name="player_landscape_exit">Exit landscape</string>
     <string name="podcast_select_show">Select a show</string>

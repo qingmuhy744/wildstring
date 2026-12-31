@@ -16,6 +16,7 @@ import com.wildstring.app.data.networkGson
 import com.wildstring.app.data.rebaseDraft
 import com.wildstring.app.data.saveBookMetadata
 import com.wildstring.app.data.withBookMetadataVersion
+import com.wildstring.app.ui.readerMessage
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -30,6 +31,15 @@ import retrofit2.Response
 class BookshelfSafetyTest {
     private val base = snapshot(1)
     private val series = listOf("series_name", "series_index")
+
+    @Test fun searchDenialsIncludingHiddenBooksRequireAccessInsteadOfRetry() {
+        for (code in listOf(401, 403, 404)) {
+            assertEquals(R.string.books_read_denied, httpError(code, "book_not_found").readerMessage(R.string.books_search_failed))
+        }
+        for (cause in listOf(IOException(), httpError(503, "unavailable"))) {
+            assertEquals(R.string.books_search_failed, cause.readerMessage(R.string.books_search_failed))
+        }
+    }
 
     @Test fun versionAndUploadCapabilityDecodeFromServerAndOldCache() {
         val gson = networkGson()
