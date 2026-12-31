@@ -43,7 +43,7 @@
 Web 从本地多选、选择文件夹或拖入文件后，按曲目逐个发送 `multipart/form-data` 至 `POST /manage/library/upload?library_id=…`。每次只提交一首，重试与取消不回滚已成功的曲目。
 
 - 表单传 `intent=add` 及音频 `file`（原文件名，最多 500 MiB）。仅支持已授权的本地复制库。库管理员从此入口添加同样遵守只新增规则。其他成员即使省略 `intent` 也只能新增。禁止提交 `relative_path`、`override_*` 或单独上传歌词。管理中心和 Drive 的库管理员导入不传此标记，保留原有路径和覆盖字段。
-- 管理中心向本地复制库批量上传音频前，可先调用 `POST /manage/library/upload/check?library_id=…`（仅库管理员可用，只读且不使目录缓存失效），提交最多 2000 条 `{"items":[{"relative_path":"…","size_bytes":123}]}`。服务端按确定性 `web-upload` 路径 ID、可用状态、`size_bytes` 及托管文件存在性返回 `{"existing":[…]}`；命中项由前端零字节跳过并标为重复，未命中项及远端库仍按单曲上传走完整 `source_sha256` 校验。
+- 管理中心向本地复制库批量上传音频前，可先调用 `POST /manage/library/upload/check?library_id=…`（仅库管理员可用，只读且不使目录缓存失效），提交最多 2000 条 `{"items":[{"relative_path":"…","size_bytes":123}]}`。预检排除回收站记录，服务端按确定性 `web-upload` 路径 ID、可用状态、`size_bytes` 及托管文件存在性返回 `{"existing":[…]}`；命中项由前端零字节跳过并标为重复，未命中项及远端库仍按单曲上传走完整 `source_sha256` 校验。管理中心向本地复制库上传新路径时，同库内已有相同内容、状态可用且托管文件仍在的非回收站曲目直接返回 200、`status=duplicate` 及原 `id`、`target_path`，不新增曲目。
 - 每首可附一份 `lyrics` 与一份 `cover`。Web 只在同次选择的同目录内匹配，文件名忽略大小写。歌词依次找同名 `.lrc`、`.lryc`、`.txt`（最多 512 KiB）。封面依次找同名、`cover`、`folder`、`front`，每种名称依次找 `.jpg`、`.jpeg`、`.png`（最多 8 MiB）。服务端检查名称、类型与内容，文件超限返回 413 `file_too_large`，无效附件返回 422 `invalid_lyrics` 或 `invalid_cover`。入库沿用[歌词优先级](lyrics-editing.md)和内嵌封面优先规则。
 - 同库对已入库、待确认和待整理的音频按文件字节摘要查重。内容相同即使改名也返回 200 `{"status":"duplicate"}`，不替换原有资料、歌词或封面。同名不同内容返回 202 `conflict`，解决时保留原曲并为新版本分配独立标识。其余按入库确认设置返回 202 `pending` 或 200 `imported`。
 - 待确认和待整理的音频与附件一起暂存，退回后保留供重新提交。发布时一起导入托管库，发布或撤回后移除整份暂存文件。

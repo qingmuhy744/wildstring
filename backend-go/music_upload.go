@@ -104,7 +104,7 @@ func (s *server) checkMusicUploads(w http.ResponseWriter, r *http.Request, u use
 		relativePath string
 	}
 	rows, err := s.db.Query(ctx, `SELECT id,size_bytes,relative_path FROM tracks
-		WHERE library_id=$1 AND id=ANY($2) AND coalesce(metadata->>'status','available')='available'`, library, ids)
+		WHERE library_id=$1 AND id=ANY($2) AND NOT trashed AND coalesce(metadata->>'status','available')='available'`, library, ids)
 	if err != nil {
 		return err
 	}
@@ -552,12 +552,13 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return nil
 	}
 	id := importID(library, "web-upload", name)
+	digest := hex.EncodeToString(hash.Sum(nil))
 	var before string
+	var newPath bool
 	if addOnly {
 		if err := stageBufferedMusicSidecars(source, name, sidecars); err != nil {
 			return err
 		}
-		digest := hex.EncodeToString(hash.Sum(nil))
 		var duplicate, conflict bool
 		err := s.db.QueryRow(ctx, `WITH queued AS (
 			SELECT filename,data->>'source_sha256' AS digest FROM media_submissions
@@ -579,7 +580,8 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		}
 	} else {
 		err = s.db.QueryRow(ctx, "SELECT relative_path FROM tracks WHERE id=$1", id).Scan(&before)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		newPath = errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !newPath {
 			return err
 		}
 	}
@@ -588,6 +590,28 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	defer dest.release()
+	if newPath {
+		rows, err := s.db.Query(ctx, `SELECT id,relative_path FROM tracks
+			WHERE library_id=$1 AND source_sha256=$2 AND NOT trashed
+			AND coalesce(metadata->>'status','available')='available'`, library, digest)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var existingID, rel string
+			if err := rows.Scan(&existingID, &rel); err != nil {
+				return err
+			}
+			if info, err := dest.storage.Stat(rel); err == nil && info.Mode().IsRegular() {
+				writeJSON(w, 200, object{"id": existingID, "status": "duplicate", "target_path": rel})
+				return nil
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
 	tags := importOverrides{addOnly: addOnly, artist: trimText(formValue("override_artist"), 256), album: trimText(formValue("override_album"), 256)}
 	if sameDevice(temp, dest.managed) {
 		tags.hardlinkSource = source
