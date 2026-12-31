@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -596,7 +597,7 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 	if json.Unmarshal(search, &raw) != nil {
 		return nil, providerRemoteError{"source_plugin_invalid_response", 0, false}
 	}
-	raw = raw[:min(len(raw), 3)]
+	raw = raw[:min(len(raw), pluginSearchLimit)]
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -619,7 +620,7 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 		return nil, providerRemoteError{"source_plugin_invalid_response", 0, false}
 	}
 	result := []providerCandidate{}
-	for _, candidate := range matches[:min(len(matches), 3)] {
+	for _, candidate := range matches[:min(len(matches), pluginSearchLimit)] {
 		if candidate.ID == "" || len(candidate.ID) > 300 {
 			continue
 		}
@@ -654,6 +655,12 @@ func (s *server) pluginMetadataCandidates(ctx context.Context, id, title, artist
 		}
 		result = append(result, providerCandidate{id, candidate.URL, candidate.Cover, candidate.Fields, match})
 	}
+	// saveProviderCandidates keeps the first suggestion for a shared cover.
+	slices.SortStableFunc(result, func(a, b providerCandidate) int {
+		left, _ := a.Match["score"].(float64)
+		right, _ := b.Match["score"].(float64)
+		return cmp.Compare(right, left)
+	})
 	return result, nil
 }
 

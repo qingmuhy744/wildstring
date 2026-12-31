@@ -407,7 +407,7 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			continue
 		}
 		fetches := 0
-		for _, candidate := range candidates[:min(8, len(candidates))] {
+		for _, candidate := range candidates[:min(pluginSearchLimit, len(candidates))] {
 			if fetches == 3 {
 				break
 			}

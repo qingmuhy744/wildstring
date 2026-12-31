@@ -87,7 +87,17 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 			fetched = append(fetched, song.ID)
 			return json.RawMessage(`{"format":"lrc","original":"[00:01.00]Line"}`), nil
 		case "metadata":
-			return json.RawMessage(`[{"id":"song","source_url":"https://catalog.example/album","cover_url":"https://catalog.example/cover","release_id":"edition","duration_ms":60000,"fields":{"title":"Song","artists":["Tester"],"album":"Album"}}]`), nil
+			batch := value.(object)["candidates"].([]json.RawMessage)
+			if len(batch) != 8 {
+				t.Errorf("metadata received %d search candidates, want 8", len(batch))
+			}
+			// A shared cover must be attributed to the best match, even when it is last.
+			var matches []object
+			for i := range 8 {
+				matches = append(matches, object{"id": fmt.Sprint(i), "source_url": "https://catalog.example/album", "cover_url": "https://catalog.example/cover", "release_id": "other", "duration_ms": 72000, "fields": object{"title": "Song", "artists": []string{"Tester"}, "album": "Album"}})
+			}
+			matches[7]["release_id"], matches[7]["duration_ms"] = "edition", 60000
+			return json.Marshal(matches)
 		}
 		return nil, fmt.Errorf("unexpected method %q", method)
 	})
@@ -130,9 +140,12 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 	if err = s.processProviderJob(ctx, providerSettings{}, providerCredentials{}); err != nil {
 		t.Fatal(err)
 	}
+	if calls != 9 {
+		t.Fatalf("metadata should add one search and one details call, got %d", calls-7)
+	}
 	var id, release string
 	var score float64
-	if err = s.db.QueryRow(ctx, "SELECT id,match->>'release_id',(match->>'score')::float8 FROM music_provider_suggestions").Scan(&id, &release, &score); err != nil || release != "edition" || score != 1 {
+	if err = s.db.QueryRow(ctx, "SELECT id,match->>'release_id',(match->>'score')::float8 FROM music_provider_suggestions WHERE cover_url IS NOT NULL").Scan(&id, &release, &score); err != nil || release != "edition" || score != 1 {
 		t.Fatalf("match %q score %v: %v", release, score, err)
 	}
 	var img bytes.Buffer
