@@ -5,7 +5,7 @@ import { api, artist, listeningTime, type Track } from './api';
 import { Cover } from './cover';
 import { FavoriteButton, type Favorites } from './favorites';
 import type { Player } from './player';
-import { readMusicWindow, musicWindow, MUSIC_QUEUE_LIMIT } from './playback-state';
+import { readMusicWindow, MUSIC_QUEUE_LIMIT } from './playback-state';
 import { errorText } from './workspace-ui';
 import { Icon } from './icons';
 interface RankingRow {
@@ -37,8 +37,7 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
     [error, setError] = useState(''),
     [revision, setRevision] = useState(0);
   const request = useRef<AbortController | null>(null),
-    queueRequest = useRef<AbortController | null>(null),
-    epoch = useRef(0);
+    queueRequest = useRef<AbortController | null>(null);
   const query = new URLSearchParams({ scope, period, metric }).toString();
   async function load(offset: number, signal: AbortSignal) {
     const page = await api<RankingPage>(
@@ -52,7 +51,6 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
   }
   useEffect(() => {
     const controller = new AbortController();
-    ++epoch.current;
     request.current?.abort();
     queueRequest.current?.abort();
     request.current = controller;
@@ -68,7 +66,6 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      ++epoch.current;
       controller.abort();
       request.current?.abort();
       queueRequest.current?.abort();
@@ -89,31 +86,26 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
     }
   }
   async function play(id?: string) {
-    if (playing) return;
-    const c = new AbortController(),
-      token = epoch.current;
+    queueRequest.current?.abort();
+    const c = new AbortController();
     queueRequest.current = c;
     setPlaying(true);
     setError('');
     try {
       const selected = id ? rows.findIndex((item) => item.track.id === id) : 0;
       if (selected < 0) throw new Error(t('rankings.missing'));
-      const { offset, count, index } = musicWindow(total, selected);
-      const items =
-        offset + count <= rows.length
-          ? rows.slice(offset, offset + count)
-          : await readMusicWindow(total, selected, (cursor, limit) =>
-              api<RankingPage>(
-                `/recommendations/rankings?${query}&limit=${limit}&offset=${cursor}`,
-                { signal: c.signal },
-              ),
-            );
-      if (c.signal.aborted || token !== epoch.current) return;
-      if (id && items[index]?.track.id !== id) throw new Error(t('rankings.missing'));
-      player.startCollection(
-        items.map((item) => item.track),
-        index,
-        total,
+      await player.startCollection(
+        { items: rows.map((item) => item.track), offset: 0, total },
+        id ? selected : undefined,
+        c,
+        async (signal) => {
+          const items = await readMusicWindow(total, selected, (cursor, limit) =>
+            api<RankingPage>(`/recommendations/rankings?${query}&limit=${limit}&offset=${cursor}`, {
+              signal,
+            }),
+          );
+          return items.map((item) => item.track);
+        },
       );
     } catch (reason) {
       if (!c.signal.aborted) setError(errorText(reason));
@@ -208,7 +200,6 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
             <button
               className="track-title"
               aria-label={t('rankings.playAria', { title: item.track.title })}
-              disabled={playing}
               onClick={() => void play(item.track.id)}
             >
               <strong>{item.track.title}</strong>

@@ -46,7 +46,7 @@ async function offline(context: BrowserContext, page: Page) {
   await expect(page.getByRole('heading', { name: '离线保存' })).toBeVisible();
 }
 
-test('短列表收齐跨页歌曲，读取失败或列表变化保留已有播放', async ({ page }) => {
+test('短列表收齐跨页歌曲，补齐失败保留已点播的歌曲和可用队列', async ({ page }) => {
   await login(page);
   const source = (await allTracks(page))[0];
   const tracks = Array.from({ length: 57 }, (_, i) => ({
@@ -83,19 +83,35 @@ test('短列表收齐跨页歌曲，读取失败或列表变化保留已有播�
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect.poll(async () => (await persisted(page))?.tracks.length).toBe(57);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
-  const before = await audio(page);
   fail = true;
   await page.getByRole('button', { name: '播放 跨页曲目 2', exact: true }).click();
   await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('请求未完成');
-  expect((await persisted(page)).tracks.length).toBe(57);
-  expect((await audio(page)).source).toBe(before.source);
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+  expect((await persisted(page)).tracks.length).toBe(50);
+  expect((await persisted(page)).index).toBe(1);
+  expect((await audio(page)).source).toContain(tracks[1].id);
   fail = false;
   huge = true;
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
     '曲库内容已变化',
   );
-  expect((await audio(page)).source).toBe(before.source);
+  await expect.poll(async () => (await audio(page)).source).toContain(tracks[0].id);
+  expect((await persisted(page)).tracks.length).toBe(50);
+  expect((await persisted(page)).index).toBe(0);
+
+  // The album menu has no loaded tracks. A failed first read must leave playback alone.
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const before = await audio(page);
+  await section(page, '专辑');
+  await page.route('**/api/v1/albums/*/tracks?*', (route) =>
+    route.fulfill({ status: 503, json: {} }),
+  );
+  await page.locator('.album-card-action').first().press('Enter');
+  await page.getByRole('menuitem', { name: '播放全专' }).click();
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('请求未完成');
+  expect(await audio(page)).toEqual(before);
+  expect((await persisted(page)).tracks.length).toBe(50);
 });
 
 test('模式、睡眠与账号播放恢复，恢复时暂停', async ({ page }) => {

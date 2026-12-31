@@ -118,12 +118,7 @@ import type {
 import { AssistantLoading, useWorkspaceResource } from './workspace-ui';
 import './workspace.css';
 import { followPlaylist, followedPlaylists, useOfflinePlaylistSync } from './offline-playlists';
-import {
-  collectTracks,
-  catalogMusicWindow,
-  musicWindow,
-  MUSIC_QUEUE_LIMIT,
-} from './playback-state';
+import { collectTracks, catalogMusicWindow, MUSIC_QUEUE_LIMIT } from './playback-state';
 import { saveDownloads, usingOfflineAccess } from './offline';
 
 const Bookshelf = lazy(() =>
@@ -1534,50 +1529,22 @@ export function Library({
     setCollectionBusy(true);
     setNotice(download ? t('library.preparingOffline') : t('library.loadingFullQueue'));
     try {
-      const row = target && page ? page.items.findIndex((track) => track.id === target.id) : 0;
-      if (row < 0) throw new Error(t('library.trackRemovedFromCollection'));
-      const selected = target ? (page?.offset ?? 0) + row : 0;
-      const { offset, count } = musicWindow(total, selected);
-      let collection: Track[];
       if (download) {
-        collection = await collectTracks(source, controller.signal, browseLibraryId);
-      } else if (
-        page &&
-        source === browseSource &&
-        offset >= page.offset &&
-        offset + count <= page.offset + page.items.length
-      ) {
-        collection = page.items.slice(offset - page.offset, offset - page.offset + count);
-      } else {
-        collection = await catalogMusicWindow(
-          source,
-          total,
-          selected,
-          controller.signal,
-          browseLibraryId,
-        );
-      }
-      if (target && total > MUSIC_QUEUE_LIMIT && collection[0]?.id !== target.id)
-        throw new Error(t('library.trackRemovedFromCollection'));
-      if (target && trackUnavailableReason(target)) {
-        throw new Error(
-          t('library.trackUnavailable', {
-            title: target.title,
-            reason: trackUnavailableReason(target),
-          }),
-        );
-      }
-      const tracks = collection.filter((track) => !trackUnavailableReason(track));
-      if (!tracks.length) throw new Error(t('library.noPlayableTracks'));
-      if (controller.signal.aborted) return;
-      if (download) {
+        const collection = await collectTracks(source, controller.signal, browseLibraryId);
+        if (controller.signal.aborted) return;
+        const tracks = collection.filter((track) => !trackUnavailableReason(track));
+        if (!tracks.length) throw new Error(t('library.noPlayableTracks'));
         await saveDownloads(tracks);
         setNotice(t('library.offlineAdded', { count: tracks.length }));
       } else {
-        const index = target ? tracks.findIndex((t) => t.id === target.id) : 0;
-        if (index < 0) throw new Error(t('library.trackRemovedFromCollection'));
-        player.startCollection(tracks, index, total);
-        setNotice(t('library.fullQueueReady', { count: tracks.length }));
+        const visible = source === browseSource && page ? page : { items: [], offset: 0, total };
+        const row = target ? visible.items.findIndex((track) => track.id === target.id) : 0;
+        if (row < 0) throw new Error(t('library.trackRemovedFromCollection'));
+        const selected = target ? visible.offset + row : undefined;
+        const count = await player.startCollection(visible, selected, controller, (signal) =>
+          catalogMusicWindow(source, total, selected ?? 0, signal, browseLibraryId),
+        );
+        if (count && !controller.signal.aborted) setNotice(t('library.fullQueueReady', { count }));
       }
     } catch (e) {
       if (!controller.signal.aborted)
