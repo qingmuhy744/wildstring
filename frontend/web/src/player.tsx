@@ -2727,6 +2727,11 @@ export function usePlayer(userId: string) {
     mode: current?.podcast_id ? ('sequential' as const) : mode,
     setMode: (value: PlaybackMode) => {
       heartRequest.current?.abort();
+      const entry = queueEntries[index];
+      if (entry?.search)
+        setQueueEntries((items) =>
+          items.map((item) => (item === entry ? { ...item, search: false } : item)),
+        );
       setMode(value);
     },
     sleep,
