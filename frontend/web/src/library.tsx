@@ -94,7 +94,7 @@ import { MetadataReviewDialog } from './metadata-review';
 import { LyricScanDialog } from './lyric-scans';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
 
-import { resetWorkspaceDetail } from './workspace-history';
+import { clearCatalogScroll, resetWorkspaceDetail, scrollPrefix } from './workspace-history';
 import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
 import { DesktopInstall } from './desktop-install';
@@ -656,6 +656,7 @@ export function Library({
   const [resets, setResets] = useState({ discover: 0, books: 0, podcasts: 0 });
   const forgetTabs = useEffectEvent(() => {
     tabs.current.clear();
+    clearCatalogScroll();
     setResets(({ discover, books, podcasts }) => ({
       discover: discover + 1,
       books: books + 1,
@@ -1012,6 +1013,7 @@ export function Library({
   const trackMeasurements = useRef<TrackBlockMeasurements>(new Map());
   const listStart = useRef<HTMLDivElement>(null);
   const scrollToRestore = useRef<number | null>(null);
+  const restoredY = useRef<number | null>(null);
   const pendingJump = useRef(false);
   const prependAnchor = useRef<{ id: string; top: number } | null>(null);
   const lastScroll = useRef(0);
@@ -1042,8 +1044,16 @@ export function Library({
     return () => window.removeEventListener('scroll', scroll);
   });
   useLayoutEffect(() => {
-    // Discover restores its own scroll position once daily recommendations load.
-    if (manageOpen || accountOpen || view === 'discover' || (!visible && !specialView)) return;
+    // Async workspaces consume the offset when their first page is ready.
+    if (
+      manageOpen ||
+      accountOpen ||
+      view === 'discover' ||
+      view === 'books' ||
+      view === 'podcasts' ||
+      (!visible && !specialView)
+    )
+      return;
     if (prependAnchor.current) {
       const anchor = prependAnchor.current;
       const element = Array.from(
@@ -1065,6 +1075,7 @@ export function Library({
     } else if (scrollToRestore.current !== null) {
       const top = scrollToRestore.current;
       repositionList(() => window.scrollTo({ top, behavior: 'instant' }));
+      restoredY.current = top > 0 ? window.scrollY : null;
       scrollToRestore.current = null;
     }
   }, [visible, lyricsOpen, navigation.length, manageOpen, accountOpen, specialView, view]);
@@ -1085,8 +1096,10 @@ export function Library({
   useEffect(() => {
     if (!browse.hasNext || browse.busy || browse.error || !listEnd.current) return;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void browse.loadNext();
+      ([entry]) => {
+        // Clamping to page one must not count as scrolling into the next page.
+        if (entry.isIntersecting && restoredY.current !== window.scrollY) void browse.loadNext();
+        restoredY.current = null;
       },
       { rootMargin: '350px' },
     );
@@ -1175,7 +1188,7 @@ export function Library({
     ) {
       catalogEntry.current = existing;
       restoringCatalog.current = true;
-      restoreLocation(existing.location);
+      restoreLocation(existing.location, existing.id);
       setNavigation(existing.navigation);
       return;
     }
@@ -1229,6 +1242,10 @@ export function Library({
     // The list restores its own scroll after the catalog window has rendered.
     const previousRestoration = window.history.scrollRestoration;
     window.history.scrollRestoration = 'manual';
+    const rememberScroll = () => {
+      const entry = catalogEntry.current;
+      if (entry) sessionStorage.setItem(scrollPrefix + entry.id, String(window.scrollY));
+    };
     const restore = (event: PopStateEvent) => {
       const entry = event.state?.catalog;
       if (!entry) return;
@@ -1237,6 +1254,7 @@ export function Library({
         return;
       }
       if (entry.id === catalogEntry.current?.id) return;
+      rememberScroll();
       catalogEntry.current = entry;
       restoringCatalog.current = true;
       navigationRequest.current?.abort();
@@ -1245,11 +1263,13 @@ export function Library({
       setFocusPodcastId(null);
       setManagementAction(null);
       setNotificationsOpen(false);
-      restoreLocation(entry.location);
+      restoreLocation(entry.location, entry.id);
       setNavigation(entry.navigation);
     };
+    window.addEventListener('pagehide', rememberScroll);
     window.addEventListener('popstate', restore);
     return () => {
+      window.removeEventListener('pagehide', rememberScroll);
       window.removeEventListener('popstate', restore);
       window.history.scrollRestoration = previousRestoration;
     };
@@ -1269,7 +1289,7 @@ export function Library({
     setNavigation((items) => [...items, location]);
     return location;
   }
-  function restoreLocation(previous: CatalogLocation) {
+  function restoreLocation(previous: CatalogLocation, historyId?: number) {
     selectLibrary(previous.libraryId || '');
     setTemporary(previous.space);
     setView(previous.view);
@@ -1296,6 +1316,14 @@ export function Library({
     setQueueOpen(previous.queueOpen);
     setError('');
     scrollToRestore.current = previous.scroll;
+    if (historyId !== undefined) {
+      const key = scrollPrefix + historyId;
+      const saved = sessionStorage.getItem(key);
+      if (saved !== null) {
+        scrollToRestore.current = Number(saved);
+        sessionStorage.removeItem(key);
+      }
+    }
   }
   function backToLocation() {
     const previous = navigation.at(-1);
@@ -2539,6 +2567,7 @@ export function Library({
           >
             <Workspace active={view === 'books' && !focusPodcastId} key={'books-' + resets.books}>
               <Bookshelf
+                restoreScroll={scrollToRestore}
                 onAsk={hasAI ? ask : undefined}
                 renderQuick={
                   hasAI
@@ -2573,6 +2602,7 @@ export function Library({
               key={'podcasts-' + resets.podcasts}
             >
               <PodcastsPage
+                restoreScroll={scrollToRestore}
                 sharingFeedback={sharing.feedback}
                 favorites={favorites.episodes}
                 userId={currentUser.id}

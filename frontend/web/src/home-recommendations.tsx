@@ -1,7 +1,8 @@
 import { BookCoverCard, PageHeader, SectionHeader } from './ui/presentation';
 import { ControlRow } from './ui/controls';
 import { LoadingPlaceholder } from './ui/feedback';
-import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { useRestoreScroll } from './workspace-history';
+import type { ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist, type Album, type Track } from './api';
 import type { Book } from './book-session';
@@ -74,11 +75,7 @@ export function HomeRecommendations({
   const { t } = useTranslation();
   const spaces = useSpaces();
   const { data, loading, error, refresh } = useSharingResource<Home>('/recommendations/home');
-  useLayoutEffect(() => {
-    if (restoreScroll.current === null || loading || musicPending) return;
-    window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
-    restoreScroll.current = null;
-  }, [loading, musicPending, restoreScroll]);
+  useRestoreScroll(restoreScroll, !loading && !musicPending);
 
   const casting = !!cast.activeTargetId;
   const current = casting ? cast.activeTrack : player.current;

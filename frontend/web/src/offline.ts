@@ -1,3 +1,4 @@
+import { clearCatalogScroll } from './workspace-history';
 import { bindPreferences, readPreference, writePreference } from './user-preferences';
 import { musicCoverUrl, streamUrl, type Track, type User } from './api';
 import i18n from './i18n';
@@ -143,6 +144,7 @@ export function offlineUser(): User | null {
 }
 export function setOfflineAccount(user: User, remember = true) {
   if (account?.id !== user.id) {
+    if (account) clearCatalogScroll();
     generation++;
     active.forEach((c) => c.abort());
     active.clear();
@@ -164,6 +166,7 @@ export function setOfflineAccount(user: User, remember = true) {
 export async function clearOfflineAccount() {
   const user = account || (!rememberedCleared ? offlineUser() : null);
   rememberedCleared = true;
+  clearCatalogScroll();
   if (window.history.state?.catalog) window.history.replaceState(null, '', '/');
   if (account) writePreference('wildstring:active_view', 'tracks');
   account = null;
