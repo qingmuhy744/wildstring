@@ -154,6 +154,10 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 | 个人笔记 | `/api/v1/books/notes/search` | 汇总本人勾选书库的批注、划线、书签与已同步的手写识别文字，优先人工校正。可用 `library_id` 限定单库。合并后按 `offset`、`limit` 分页，默认 50 条，最多 100 条，附 `total` 和 `has_more`。 |
 | 有声书逐字稿 | `/api/v1/books/{book_id}/audiobook/transcripts/search` | 跨章查找与当前音频签名、分章边界一致的最近成功稿件，优先校订层，跳过隐藏章。最多 50 条，返回 `chapter_index`、章内秒数 `start` 和 `end` 及 `text`。 |
 
+**前文回顾** 使用 `GET /api/v1/books/{book}/ebook/recall?q=吴承瀚&spine_index=2&block_index=9&char_offset=40`。按书籍成员资格校验，外部 Bearer 另需 `books:text`。去首尾空白后查询须为 1–120 个 Unicode 码点。三项坐标从零开始，必须指向已有章节、正文块和块内码点位置，允许块尾。无效参数返回 `422 invalid_request`，不可见返回 404。
+
+只在光标前逐块按原文匹配，匹配和摘录均不越过光标，不调用模型或向量服务。返回 `{query,total_before,first_mention,recent_mentions}`。每次出现包含 `spine_index,chapter_title,block_index,char_offset,match_length,excerpt`，长度和偏移以码点计。最早一次单列，其余按由近到远返回最多三次。无结果时最早一次为 `null`，最近列表为 `[]`。
+
 服务端按当前账号、已勾选书库和内容版本筛选向量，等待查询向量后重新核对权限。笔记和识别文字另需本人开启 `allow_worker_note_processing`。Web 书架的「笔记」页与 Android 共用该授权，修改时保留识别文字同步偏好。没有本人授权时，笔记内容和笔记查询都不发送给节点。没有可用索引、没有已授权的在线 `text_embed` 节点、等待超时或只查关键词时，`semantic_available` 为 `false`，保留原有关键词检索。
 
 查询向量可用时，服务端按关键词原始次序与向量余弦相似度次序做倒数排名融合（RRF）。每路从第 1 名起按 `1 / (60 + 排名)` 计分，命中同一笔记、正文段落、PDF 页或章内起点时合计，两路同分优先保留关键词次序。同一段落或页的多个精确命中保留各自定位，只有第一条叠加该位置最高的语义分。此时 `semantic_available` 为 `true`，即使没有额外语义命中。
