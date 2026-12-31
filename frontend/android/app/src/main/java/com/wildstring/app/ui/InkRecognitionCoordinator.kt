@@ -307,9 +307,9 @@ internal class IdleInkPages(private val scope: CoroutineScope, private val idleM
     }
 
     fun cancelAll() {
-        val active = jobs.values.toList()
-        jobs.clear()
-        active.forEach { it.cancel() }
+        jobs.forEach { key, job ->
+            if (jobs.remove(key, job)) job.cancel()
+        }
     }
 }
 
