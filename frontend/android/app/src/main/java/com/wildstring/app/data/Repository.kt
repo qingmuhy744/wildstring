@@ -96,9 +96,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         // The music view must not narrow an existing queue, a personal playlist or another media type.
         val path = request.url.encodedPath.substringAfter("/api/v1/")
         val scoped = path == "tracks" || path.substringBefore('/') in setOf("albums", "artists", "browse-index")
-        // Both scan endpoints wait for the final report, even for a full library.
-        val scan = path == "manage/library/scan" || (path.startsWith("book-libraries/") && path.endsWith("/scan"))
-        val sender = if (scan) chain.withReadTimeout(1, java.util.concurrent.TimeUnit.HOURS) else chain
+        // Scans and audio splitting wait for the final result, including file I/O.
+        val longRequest = path == "manage/library/scan" || (path.startsWith("book-libraries/") && path.endsWith("/scan")) ||
+            (path.startsWith("manage/tracks/") && (path.endsWith("/split") || path.endsWith("/split/analyze")))
+        val sender = if (longRequest) chain.withReadTimeout(1, java.util.concurrent.TimeUnit.HOURS) else chain
         val response = sender.proceed(if (scoped && selection != null && request.header("X-Wildstring-Library") == null) {
             request.newBuilder().header("X-Wildstring-Library", selection).build()
         } else request)
@@ -625,7 +626,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             addQueryParameter("sort", sort)
             if (order != null) addQueryParameter("order", order)
             if (recent) addQueryParameter("played_only", "true")
-            if (collection == "artists") { addQueryParameter("role", role); if (albumFilter != null) addQueryParameter("album_id", albumFilter) }
+            if (collection == "artists") addQueryParameter("role", role)
+            if (!albumFilter.isNullOrBlank()) addQueryParameter("album_id", albumFilter)
+            if ((collection == "albums" && !collectionId.isNullOrBlank()) || !albumFilter.isNullOrBlank())
+                addQueryParameter("fold_editions", "1")
         }.build().toString()
         return api().tracks(target, query, limit = limit, offset = offset,
             tag = tagFilter?.takeIf(String::isNotBlank), genre = genreFilter?.takeIf(String::isNotBlank),
