@@ -39,12 +39,15 @@ var musicSchema string
 //go:embed drive.sql
 var driveSchema string
 
+//go:embed book_embeddings.sql
+var bookEmbeddingSchema string
+
 var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema + musicSchema +
 	agentSchema + agentMCPSchema + agentOAuthSchema + agentModelSchema + agentDraftSchema + agentRunSchema +
 	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
 	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
 	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema +
-	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema
+	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema
 
 type server struct {
 	baseCtx           context.Context

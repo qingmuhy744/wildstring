@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -22,6 +23,14 @@ import (
 )
 
 func (s *server) searchBookText(w http.ResponseWriter, r *http.Request, u user) error {
+	query := r.URL.Query().Get("q")
+	if query == "" || utf8.RuneCountInString(query) > 200 {
+		return failure(422, "invalid_request")
+	}
+	semantic, available, err := s.bookSearchVectors(r, u, "", "text", query)
+	if err != nil {
+		return err
+	}
 	_, _, _, filename, chapters, _, err := s.bookRecord(r, u)
 	if err != nil {
 		return err
@@ -29,12 +38,9 @@ func (s *server) searchBookText(w http.ResponseWriter, r *http.Request, u user) 
 	if filename == "" {
 		return failure(404, "ebook_not_found")
 	}
-	query := r.URL.Query().Get("q")
-	if query == "" || utf8.RuneCountInString(query) > 200 {
-		return failure(422, "invalid_request")
-	}
 	needle := strings.ToLower(query)
 	items := []object{}
+search:
 	for spine, chapter := range chapters {
 		for _, block := range chapter.Blocks {
 			lower := strings.ToLower(block.Text)
@@ -50,16 +56,18 @@ func (s *server) searchBookText(w http.ResponseWriter, r *http.Request, u user) 
 				textRunes := []rune(block.Text)
 				start := max(0, runeStart-35)
 				end := min(len(textRunes), runeStart+runeLength+55)
-				items = append(items, object{"spine_index": spine, "block_index": block.BlockIndex, "char_offset": runeStart, "excerpt": string(textRunes[start:end])})
+				items = append(items, object{"spine_index": spine, "block_index": block.BlockIndex, "char_offset": runeStart, "excerpt": string(textRunes[start:end]), "match_kind": "exact"})
 				if len(items) >= 50 {
-					writeJSON(w, 200, object{"items": items})
-					return nil
+					break search
 				}
 				offset = position + len(needle)
 			}
 		}
 	}
-	writeJSON(w, 200, object{"items": items})
+	items = fuseBookMatches(items, semantic, func(hit object) string {
+		return fmt.Sprint(hit["spine_index"], ":", hit["block_index"])
+	})
+	writeJSON(w, 200, object{"items": items[:min(len(items), 50)], "semantic_available": available})
 	return nil
 }
 func (s *server) removeUnusedBookCover(r *http.Request, library, name string) {
