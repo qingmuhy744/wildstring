@@ -1,7 +1,7 @@
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
+import type { TFunction } from 'i18next';
 import { managementLibrary } from './library-context';
 import { Icon } from './icons';
 import { SharingDialog, type Space } from './sharing';
@@ -13,9 +13,20 @@ import {
   pairMusicFiles,
   type UploadFile,
 } from './upload-files';
+import {
+  cancelMusicUploads,
+  clearMusicUploads,
+  itemTotalBytes,
+  setMusicUploadMessage,
+  setMusicUploadOverrides,
+  stageMusicUploads,
+  startMusicUploads,
+  uploadFormWithProgress,
+  useMusicUploads,
+  type UploadItem,
+  type UploadStatus,
+} from './upload-manager';
 
-type Status = 'pending' | 'review' | 'conflict' | 'uploading' | 'imported' | 'duplicate' | 'error';
-type UploadItem = UploadFile & { status: Status; error?: string };
 const labels = {
   pending: 'musicUploader.statusPending',
   uploading: 'musicUploader.statusUploading',
@@ -33,6 +44,12 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
+export function formatEta(seconds: number | null, t: TFunction): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return t('musicUploader.etaSeconds', { count: Math.ceil(seconds) });
+  return t('musicUploader.etaMinutes', { count: Math.ceil(seconds / 60) });
+}
+
 export function MusicUploader({
   canImport,
   cloud = false,
@@ -45,18 +62,34 @@ export function MusicUploader({
   dialog?: { targets: Space[]; close: () => void };
 }) {
   const { t } = useTranslation();
+  const shared = useMusicUploads();
+
+  // Dialog mode stays component-local with sequential 1-at-a-time uploads.
   const [destination, setDestination] = useState('');
-  const [items, setItems] = useState<UploadItem[]>([]);
+  const [localItems, setLocalItems] = useState<UploadItem[]>([]);
+  const [localUploading, setLocalUploading] = useState(false);
+  const [localMessage, setLocalMessage] = useState('');
+  const [localSpeed, setLocalSpeed] = useState(0);
+  const [localEta, setLocalEta] = useState<number | null>(null);
+  const localActive = useRef<AbortController | null>(null);
+  const localSamples = useRef<{ t: number; bytes: number }[]>([]);
+
   const [dragActive, setDragActive] = useState(false);
   const [reading, setReading] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [message, setMessage] = useState('');
-  const [overrideArtist, setOverrideArtist] = useState('');
-  const [overrideAlbum, setOverrideAlbum] = useState('');
   const folder = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => () => active.current?.abort(), []);
+
+  useEffect(() => {
+    if (!dialog) return;
+    return () => localActive.current?.abort();
+  }, [dialog]);
+
+  const isDialog = !!dialog;
+  const items = isDialog ? localItems : shared.items;
+  const uploading = isDialog ? localUploading : shared.uploading;
+  const message = isDialog ? localMessage : shared.message;
+  const overrideArtist = shared.overrideArtist;
+  const overrideAlbum = shared.overrideAlbum;
 
   const target = dialog?.targets.find((space) => space.id === destination);
   const libraryId = dialog ? target?.id : managementLibrary();
@@ -67,16 +100,33 @@ export function MusicUploader({
     : cloud
       ? [...managementFiles, '.ogg', '.opus']
       : managementFiles;
+
+  function setMsg(value: string) {
+    if (isDialog) setLocalMessage(value);
+    else setMusicUploadMessage(value);
+  }
+
   function stage(selection: UploadFile[]) {
+    if (!libraryId) return;
     const additions = dialog
       ? pairMusicFiles(selection)
       : selection.filter(({ file }) => accept.some((ext) => file.name.toLowerCase().endsWith(ext)));
-    setMessage(additions.length ? '' : t('musicUploader.noAudio'));
-    setItems((previous) => [
-      ...previous,
-      ...additions.map((item) => ({ ...item, status: 'pending' as const })),
-    ]);
+    if (isDialog) {
+      setLocalMessage(additions.length ? '' : t('musicUploader.noAudio'));
+      setLocalItems((previous) => [
+        ...previous,
+        ...additions.map((item) => ({
+          ...item,
+          status: 'pending' as const,
+          loadedBytes: 0,
+          totalBytes: itemTotalBytes(item),
+        })),
+      ]);
+    } else {
+      stageMusicUploads(additions, libraryId, t('musicUploader.noAudio'));
+    }
   }
+
   async function drop(event: React.DragEvent) {
     event.preventDefault();
     setDragActive(false);
@@ -85,102 +135,175 @@ export function MusicUploader({
     try {
       stage(await droppedFiles(event.dataTransfer));
     } catch {
-      setMessage(t('musicUploader.readFailed'));
+      setMsg(t('musicUploader.readFailed'));
     } finally {
       setReading(false);
     }
   }
 
-  async function startUpload() {
-    if (!canPick || !libraryId || active.current) return;
+  function recordLocalSpeed(uploaded: number, total: number) {
+    const now = performance.now();
+    const list = localSamples.current;
+    const last = list[list.length - 1];
+    if (!last || now - last.t >= 200) list.push({ t: now, bytes: uploaded });
+    else last.bytes = uploaded;
+    while (list.length > 2 && list[0].t < now - 3500) list.shift();
+    if (list.length >= 2) {
+      const dt = (now - list[0].t) / 1000;
+      const db = uploaded - list[0].bytes;
+      if (dt > 0.25 && db > 0) {
+        const bps = db / dt;
+        setLocalSpeed(bps);
+        setLocalEta(total > uploaded ? Math.ceil((total - uploaded) / bps) : 0);
+        return;
+      }
+    }
+  }
+
+  async function startLocalDialogUpload() {
+    if (!canPick || !libraryId || localActive.current) return;
     const controller = new AbortController();
-    active.current = controller;
-    setUploading(true);
-    setMessage('');
-    const queue = items
+    localActive.current = controller;
+    setLocalUploading(true);
+    setLocalMessage('');
+    setLocalSpeed(0);
+    setLocalEta(null);
+    localSamples.current = [{ t: performance.now(), bytes: 0 }];
+
+    const queue = localItems
       .map((item, index) => ({ item, index }))
       .filter(({ item }) => item.status === 'pending' || item.status === 'error');
-    if (!dialog) {
-      const lyric = (file: File) => Number(/\.(lrc|lryc|txt)$/i.test(file.name));
-      queue.sort((a, b) => lyric(a.item.file) - lyric(b.item.file));
-    }
-    function update(index: number, status: Status, error?: string) {
-      setItems((prev) => {
-        const next = prev.slice();
-        next[index] = { ...next[index], status, error };
-        return next;
-      });
+    const allTotal = localItems.reduce((n, i) => n + i.totalBytes, 0);
+    let working = localItems.slice();
+
+    function update(index: number, patch: Partial<UploadItem>) {
+      working = working.slice();
+      working[index] = { ...working[index], ...patch };
+      setLocalItems(working);
+      const bytesDone = working.reduce((sum, entry) => {
+        if (entry.status === 'uploading')
+          return sum + Math.min(entry.loadedBytes, entry.totalBytes);
+        if (entry.status === 'pending') return sum;
+        return sum + entry.totalBytes;
+      }, 0);
+      recordLocalSpeed(bytesDone, allTotal);
     }
 
     let imported = false;
     for (const { item, index } of queue) {
       if (controller.signal.aborted) break;
-      update(index, 'uploading');
+      update(index, { status: 'uploading', phase: 'uploading', loadedBytes: 0, error: undefined });
       const body = new FormData();
       body.append('file', item.file, item.file.name);
-      if (dialog) {
-        body.append('intent', 'add');
-        if (item.lyrics) body.append('lyrics', item.lyrics, item.lyrics.name);
-        if (item.cover) body.append('cover', item.cover, item.cover.name);
-      } else {
-        body.append('relative_path', item.relativePath);
-        if (overrideArtist.trim()) body.append('override_artist', overrideArtist.trim());
-        if (overrideAlbum.trim()) body.append('override_album', overrideAlbum.trim());
-      }
+      body.append('intent', 'add');
+      if (item.lyrics) body.append('lyrics', item.lyrics, item.lyrics.name);
+      if (item.cover) body.append('cover', item.cover, item.cover.name);
       try {
-        const { status } = await api<{ status: 'imported' | 'duplicate' | 'pending' | 'conflict' }>(
-          '/manage/library/upload?library_id=' + encodeURIComponent(libraryId),
-          {
-            method: 'POST',
-            libraryId,
-            body,
-            signal: controller.signal,
-            timeoutMs: 0,
+        const { status } = await uploadFormWithProgress<{
+          status: 'imported' | 'duplicate' | 'pending' | 'conflict';
+        }>('/manage/library/upload?library_id=' + encodeURIComponent(libraryId), body, {
+          libraryId,
+          signal: controller.signal,
+          onProgress: ({ loaded, total: reqTotal, phase }) => {
+            const scaled =
+              reqTotal > 0 && item.totalBytes > 0
+                ? Math.min(item.totalBytes, Math.round((loaded / reqTotal) * item.totalBytes))
+                : item.totalBytes;
+            update(index, {
+              phase,
+              loadedBytes: phase === 'processing' ? item.totalBytes : scaled,
+            });
           },
-        );
-        update(index, status === 'pending' ? 'review' : status);
+        });
+        update(index, {
+          status: status === 'pending' ? 'review' : status,
+          phase: undefined,
+          loadedBytes: item.totalBytes,
+        });
         if (status === 'imported') imported = true;
       } catch (reason) {
         if (controller.signal.aborted) {
-          update(index, 'pending');
+          update(index, { status: 'pending', phase: undefined, loadedBytes: 0 });
           break;
         }
-        update(
-          index,
-          'error',
-          reason instanceof Error ? reason.message : t('musicUploader.uploadFailed'),
-        );
+        update(index, {
+          status: 'error',
+          phase: undefined,
+          loadedBytes: 0,
+          error: reason instanceof Error ? reason.message : t('musicUploader.uploadFailed'),
+        });
       }
     }
-    active.current = null;
-    setUploading(false);
-    if (controller.signal.aborted) setMessage(t('musicUploader.stopped'));
+    localActive.current = null;
+    localSamples.current = [];
+    setLocalSpeed(0);
+    setLocalEta(null);
+    setLocalUploading(false);
+    if (controller.signal.aborted) setLocalMessage(t('musicUploader.stopped'));
     if (imported) onUploaded();
+  }
+
+  function start() {
+    if (isDialog) {
+      void startLocalDialogUpload();
+    } else if (canPick && libraryId) {
+      startMusicUploads(libraryId, onUploaded);
+    }
+  }
+
+  function cancel() {
+    if (isDialog) localActive.current?.abort();
+    else cancelMusicUploads();
+  }
+
+  function clear() {
+    if (isDialog) {
+      setLocalItems([]);
+      setLocalMessage('');
+    } else {
+      clearMusicUploads();
+    }
   }
 
   const pending = items.filter((i) => i.status === 'pending').length;
   const failed = items.filter((i) => i.status === 'error').length;
-  const completed = items.length - pending - items.filter((i) => i.status === 'uploading').length;
-  const total = items.reduce(
-    (n, i) => n + i.file.size + (i.lyrics?.size ?? 0) + (i.cover?.size ?? 0),
-    0,
-  );
+  const total = items.reduce((n, i) => n + i.totalBytes, 0);
+  const completed = isDialog
+    ? items.length - pending - items.filter((i) => i.status === 'uploading').length
+    : shared.completedCount;
+  const uploadedBytes = isDialog
+    ? items.reduce((sum, i) => {
+        if (i.status === 'uploading') return sum + Math.min(i.loadedBytes, i.totalBytes);
+        if (i.status === 'pending') return sum;
+        return sum + i.totalBytes;
+      }, 0)
+    : shared.uploadedBytes;
+  const percent = isDialog
+    ? total > 0
+      ? Math.min(100, Math.round((uploadedBytes / total) * 100))
+      : 0
+    : shared.percent;
+  const speedBps = isDialog ? localSpeed : shared.speedBps;
+  const etaSeconds = isDialog ? localEta : shared.etaSeconds;
+  const etaLabel = formatEta(etaSeconds, t);
+  const speedText =
+    speedBps > 0
+      ? etaLabel
+        ? t('musicUploader.speedEta', { speed: formatBytes(speedBps), eta: etaLabel })
+        : t('musicUploader.speedOnly', { speed: formatBytes(speedBps) })
+      : '';
+
   const actions = uploading ? (
     <>
       <span className="tnum" role="status">
         {t('musicUploader.uploadingProgress', { completed, total: items.length })}
       </span>
-      <button type="button" onClick={() => active.current?.abort()}>
+      <button type="button" onClick={cancel}>
         {t('musicUploader.cancel')}
       </button>
     </>
   ) : pending || failed ? (
-    <button
-      type="button"
-      className="primary"
-      disabled={!canPick}
-      onClick={() => void startUpload()}
-    >
+    <button type="button" className="primary" disabled={!canPick} onClick={start}>
       {t(pending ? 'musicUploader.startUpload' : 'musicUploader.retry', { count: failed })}
     </button>
   ) : dialog && items.length ? (
@@ -188,6 +311,21 @@ export function MusicUploader({
       {t('common.close')}
     </button>
   ) : null;
+
+  function renderStatus(item: UploadItem) {
+    if (item.error) return item.error;
+    if (item.status === 'uploading') {
+      if (item.phase === 'processing') return t('musicUploader.statusProcessing');
+      const itemPercent =
+        item.totalBytes > 0
+          ? Math.min(99, Math.round((item.loadedBytes / item.totalBytes) * 100))
+          : 0;
+      return itemPercent > 0
+        ? t('musicUploader.statusUploadingPercent', { percent: itemPercent })
+        : t('musicUploader.statusUploading');
+    }
+    return t(labels[item.status as UploadStatus]);
+  }
 
   const body = (
     <>
@@ -261,14 +399,7 @@ export function MusicUploader({
               })}
             </strong>
             {!locked && (
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => {
-                  setItems([]);
-                  setMessage('');
-                }}
-              >
+              <button type="button" className="text-button" onClick={clear}>
                 {t('musicUploader.clearList')}
               </button>
             )}
@@ -285,7 +416,7 @@ export function MusicUploader({
                       value={overrideArtist}
                       placeholder={t('musicUploader.overrideArtistPlaceholder')}
                       disabled={uploading}
-                      onChange={(e) => setOverrideArtist(e.target.value)}
+                      onChange={(e) => setMusicUploadOverrides(e.target.value, overrideAlbum)}
                     />
                   </label>
                   <label>
@@ -295,7 +426,7 @@ export function MusicUploader({
                       value={overrideAlbum}
                       placeholder={t('musicUploader.overrideAlbumPlaceholder')}
                       disabled={uploading}
-                      onChange={(e) => setOverrideAlbum(e.target.value)}
+                      onChange={(e) => setMusicUploadOverrides(overrideArtist, e.target.value)}
                     />
                   </label>
                 </div>
@@ -303,12 +434,24 @@ export function MusicUploader({
             </div>
           )}
           {uploading && (
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: (100 * completed) / items.length + '%' }}
-              />
+            <div className="upload-progress-summary">
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${percent}%` }} />
+              </div>
+              <div className="upload-progress-meta tnum" role="status">
+                <span>
+                  {t('musicUploader.byteProgress', {
+                    uploaded: formatBytes(uploadedBytes),
+                    total: formatBytes(total),
+                    percent,
+                  })}
+                </span>
+                {speedText && <span className="muted">{speedText}</span>}
+              </div>
             </div>
+          )}
+          {!dialog && uploading && (
+            <p className="upload-background-hint muted">{t('musicUploader.backgroundHint')}</p>
           )}
           {!uploading && completed > 0 && (
             <p role="status" className="upload-results tnum">
@@ -339,8 +482,16 @@ export function MusicUploader({
                       .join(' · ')}
                   </span>
                 </div>
-                <span className={'status-tag ' + item.status}>
-                  {item.error || t(labels[item.status])}
+                <span
+                  className={
+                    'status-tag tnum ' +
+                    item.status +
+                    (item.status === 'uploading' && item.phase === 'processing'
+                      ? ' processing'
+                      : '')
+                  }
+                >
+                  {renderStatus(item)}
                 </span>
               </div>
             ))}

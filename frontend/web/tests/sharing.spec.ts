@@ -725,3 +725,45 @@ test('隐藏音乐库保留正在播放的曲目，撤销成员资格后重新�
     await listener.close();
   }
 });
+
+test('管理工作台上传切离页面不中断，侧栏显示迷你进度并可点回', async ({ page }, info) => {
+  const folder = info.outputPath('persistent-upload');
+  await mkdir(folder, { recursive: true });
+  const firstFile = folder + '/第一首.mp3';
+  const secondFile = folder + '/第二首.mp3';
+  await writeFile(firstFile, Buffer.alloc(64 * 1024, 1));
+  await writeFile(secondFile, Buffer.alloc(64 * 1024, 2));
+  await login(page);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started: string[] = [];
+  await page.route('**/api/v1/manage/library/upload?*', async (route) => {
+    started.push(route.request().url());
+    await hold;
+    return route.fulfill({ json: { status: 'imported', id: 't-' + started.length } });
+  });
+  await manageTab(page, '导入与整理');
+  const uploader = page.getByRole('region', { name: '上传音乐工作台' });
+  const chooser = page.waitForEvent('filechooser');
+  await uploader.getByRole('button', { name: '选择音频文件' }).click();
+  await (await chooser).setFiles([firstFile, secondFile]);
+  await uploader.getByRole('button', { name: '开始上传' }).click();
+  await expect(uploader.locator('.upload-item-row .status-tag.uploading')).toHaveCount(2);
+  await expect(uploader.getByText('上传中 0 / 2')).toBeVisible();
+  await expect(uploader.getByText(/可切换站内其他页面继续上传/)).toBeVisible();
+  await expect.poll(() => started.length).toBeGreaterThanOrEqual(1);
+
+  await page.getByRole('button', { name: '音乐', exact: true }).click();
+  const pill = page.locator('.sidebar-upload-pill:visible');
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText(/上传 \d+\/2/);
+  await pill.click();
+  await expect(uploader).toBeVisible();
+  await expect(uploader.getByRole('button', { name: '取消上传' })).toBeVisible();
+
+  release();
+  await expect(uploader.getByText(/已导入 2/)).toBeVisible();
+  await expect(pill).toHaveCount(0);
+});

@@ -5,13 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -170,6 +170,11 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 	return nil
 }
 
+type bufferedSidecar struct {
+	name string
+	data []byte
+}
+
 func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) error {
 	if selectedLibrary(r) == "" {
 		return failure(422, "library_required")
@@ -201,16 +206,128 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 510<<20)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) {
-			return failure(413, "file_too_large")
-		}
+	mr, err := r.MultipartReader()
+	if err != nil {
 		return failure(422, "invalid_request")
 	}
-	defer r.MultipartForm.RemoveAll()
-	intent := r.FormValue("intent")
-	if (intent != "" && intent != "add") || len(r.Form["intent"]) > 1 || len(r.MultipartForm.File["file"]) != 1 {
+	// Stream straight into a temp directory on the media volume so local copy-mode
+	// libraries can hardlink instead of copying large audio files multiple times.
+	temp, err := os.MkdirTemp(s.media.Name(), "wildstring-upload-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+
+	const (
+		maxAudioBytes  = int64(500 << 20)
+		maxLyricsBytes = int64(512 << 10)
+		maxCoverBytes  = int64(8 << 20)
+		maxFieldBytes  = int64(64 << 10)
+	)
+	form := map[string][]string{}
+	sidecars := map[string]bufferedSidecar{}
+	var (
+		hasFile     bool
+		rawFileName string
+		stagedPath  string
+		fileSize    int64
+	)
+	hash := sha256.New()
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				return failure(413, "file_too_large")
+			}
+			return failure(422, "invalid_request")
+		}
+		field := part.FormName()
+		filename := part.FileName()
+		if filename == "" {
+			data, readErr := io.ReadAll(io.LimitReader(part, maxFieldBytes+1))
+			_ = part.Close()
+			if readErr != nil {
+				var limit *http.MaxBytesError
+				if errors.As(readErr, &limit) {
+					return failure(413, "file_too_large")
+				}
+				return failure(422, "invalid_request")
+			}
+			if int64(len(data)) > maxFieldBytes {
+				return failure(422, "invalid_request")
+			}
+			form[field] = append(form[field], string(data))
+			continue
+		}
+		switch field {
+		case "file":
+			if hasFile {
+				_ = part.Close()
+				return failure(422, "invalid_request")
+			}
+			hasFile = true
+			rawFileName = filename
+			out, createErr := os.CreateTemp(temp, ".stream-*")
+			if createErr != nil {
+				_ = part.Close()
+				return createErr
+			}
+			stagedPath = out.Name()
+			n, copyErr := io.Copy(io.MultiWriter(out, hash), io.LimitReader(part, maxAudioBytes+1))
+			closeErr := errors.Join(out.Close(), part.Close())
+			if copyErr != nil {
+				var limit *http.MaxBytesError
+				if errors.As(copyErr, &limit) {
+					return failure(413, "file_too_large")
+				}
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if n > maxAudioBytes {
+				return failure(413, "file_too_large")
+			}
+			fileSize = n
+		case "lyrics", "cover":
+			if _, exists := sidecars[field]; exists {
+				_ = part.Close()
+				return failure(422, "invalid_request")
+			}
+			maxBytes := maxLyricsBytes
+			if field == "cover" {
+				maxBytes = maxCoverBytes
+			}
+			data, readErr := io.ReadAll(io.LimitReader(part, maxBytes+1))
+			_ = part.Close()
+			if readErr != nil {
+				var limit *http.MaxBytesError
+				if errors.As(readErr, &limit) {
+					return failure(413, "file_too_large")
+				}
+				return failure(422, "invalid_request")
+			}
+			if int64(len(data)) > maxBytes {
+				return failure(413, "file_too_large")
+			}
+			sidecars[field] = bufferedSidecar{name: filename, data: data}
+		default:
+			_ = part.Close()
+			return failure(422, "invalid_request")
+		}
+	}
+	formValue := func(key string) string {
+		if values := form[key]; len(values) > 0 {
+			return values[0]
+		}
+		return ""
+	}
+	intent := formValue("intent")
+	if (intent != "" && intent != "add") || len(form["intent"]) > 1 || !hasFile {
 		return failure(422, "invalid_request")
 	}
 	addOnly = addOnly || intent == "add"
@@ -218,7 +335,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		if remoteAccount != nil {
 			return failure(409, "local_copy_required")
 		}
-		for field := range r.Form {
+		for field := range form {
 			if (field == "relative_path" && !bearer) || strings.HasPrefix(field, "override_") {
 				return failure(403, "permission_denied")
 			}
@@ -226,17 +343,17 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 				return failure(422, "invalid_"+field)
 			}
 		}
-	} else if len(r.MultipartForm.File) != 1 && !(bearer && len(r.MultipartForm.File) == 2 && len(r.MultipartForm.File["lyrics"]) == 1) {
-		return failure(422, "invalid_request")
+	} else {
+		if _, hasCover := sidecars["cover"]; hasCover {
+			return failure(422, "invalid_request")
+		}
+		if _, hasLyrics := sidecars["lyrics"]; hasLyrics && !bearer {
+			return failure(422, "invalid_request")
+		}
 	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		return failure(422, "invalid_request")
-	}
-	defer file.Close()
-	name := strings.ReplaceAll(strings.TrimSpace(r.FormValue("relative_path")), "\\", "/")
+	name := strings.ReplaceAll(strings.TrimSpace(formValue("relative_path")), "\\", "/")
 	if name == "" || addOnly {
-		name = header.Filename
+		name = rawFileName
 	}
 	target, err := filepath.Localize(name)
 	if len(name) > 2048 || err != nil || name == "." {
@@ -254,55 +371,35 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	if !lyrics && mediaTypes[kind].media == "" {
 		return failure(422, "unsupported_audio_format")
 	}
-	if header.Size == 0 {
+	if fileSize == 0 {
 		return failure(422, "invalid_file")
 	}
-	if header.Size > 500<<20 || (lyrics && header.Size > 1<<20) {
+	if lyrics && fileSize > 1<<20 {
 		return failure(413, "file_too_large")
 	}
-	// Stage additions on the submissions volume so a review can retain the
-	// audio and its sidecars together without copying a second time.
-	var parent string
-	if addOnly {
-		parent = s.media.Name()
-	}
-	temp, err := os.MkdirTemp(parent, "wildstring-upload-")
-	if err != nil {
+	targetPath := filepath.Join(temp, target)
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0700); err != nil {
 		return err
 	}
-	defer os.RemoveAll(temp)
+	if err := os.Rename(stagedPath, targetPath); err != nil {
+		return err
+	}
 	source, err := os.OpenRoot(temp)
 	if err != nil {
 		return err
 	}
 	defer source.Close()
-	if err := source.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		return err
-	}
-	out, err := source.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	var destination io.Writer = out
-	hash := sha256.New()
-	if addOnly {
-		destination = io.MultiWriter(out, hash)
-	}
-	_, copyErr := io.Copy(destination, file)
-	if err := errors.Join(copyErr, out.Close()); err != nil {
-		return err
-	}
-	if !addOnly && len(r.MultipartForm.File["lyrics"]) > 0 {
+	if !addOnly && len(sidecars) > 0 {
 		if remoteAccount != nil || lyrics {
 			return failure(422, "invalid_lyrics")
 		}
-		if err := stageMusicSidecars(source, name, r.MultipartForm); err != nil {
+		if err := stageBufferedMusicSidecars(source, name, sidecars); err != nil {
 			return err
 		}
 	}
 	if remoteAccount != nil {
 		drive := s.drive()
-		return drive.uploadDriveMusic(w, r, u, library, *remoteAccount, *remoteFolder, source, name, header.Size, lyrics)
+		return drive.uploadDriveMusic(w, r, u, library, *remoteAccount, *remoteFolder, source, name, fileSize, lyrics)
 	}
 	if lyrics {
 		base := strings.TrimSuffix(name, path.Ext(name))
@@ -329,7 +426,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	id := importID(library, "web-upload", name)
 	var before string
 	if addOnly {
-		if err := stageMusicSidecars(source, name, r.MultipartForm); err != nil {
+		if err := stageBufferedMusicSidecars(source, name, sidecars); err != nil {
 			return err
 		}
 		digest := hex.EncodeToString(hash.Sum(nil))
@@ -363,7 +460,10 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	defer dest.release()
-	tags := importOverrides{addOnly: addOnly, artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
+	tags := importOverrides{addOnly: addOnly, artist: trimText(formValue("override_artist"), 256), album: trimText(formValue("override_album"), 256)}
+	if sameDevice(temp, dest.managed) {
+		tags.hardlinkSource = source
+	}
 	if err := importTrack(ctx, s.db, source, dest.storage.Name(), dest.managed, library, "web-upload", name, kind, tags); err != nil {
 		if errors.Is(err, errTrackUploadConflict) {
 			return failure(409, "track_upload_conflict")
@@ -386,25 +486,32 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	return nil
 }
 
-func stageMusicSidecars(source *os.Root, name string, form *multipart.Form) error {
+func sameDevice(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	statA, okA := infoA.Sys().(*syscall.Stat_t)
+	statB, okB := infoB.Sys().(*syscall.Stat_t)
+	return okA && okB && statA.Dev == statB.Dev
+}
+
+func stageBufferedMusicSidecars(source *os.Root, name string, sidecars map[string]bufferedSidecar) error {
 	stem := strings.TrimSuffix(name, path.Ext(name))
-	for field, files := range form.File {
-		if field == "file" {
-			continue
-		}
-		if len(files) != 1 {
-			return failure(422, "invalid_request")
-		}
-		header := files[0]
-		base := strings.TrimSuffix(header.Filename, path.Ext(header.Filename))
-		ext := strings.ToLower(path.Ext(header.Filename))
+	for field, item := range sidecars {
+		base := strings.TrimSuffix(item.name, path.Ext(item.name))
+		ext := strings.ToLower(path.Ext(item.name))
 		match := strings.EqualFold(base, filepath.Base(stem))
+		if item.name == "" || !filepath.IsLocal(item.name) {
+			return failure(422, "invalid_"+field)
+		}
 		switch field {
 		case "lyrics":
 			if !match || (ext != ".lrc" && ext != ".lryc" && ext != ".txt") {
 				return failure(422, "invalid_lyrics")
 			}
-			if header.Size > 512<<10 {
+			if len(item.data) > 512<<10 {
 				return failure(413, "file_too_large")
 			}
 		case "cover":
@@ -412,25 +519,16 @@ func stageMusicSidecars(source *os.Root, name string, form *multipart.Form) erro
 			if (!match && !albumArt) || (ext != ".jpg" && ext != ".jpeg" && ext != ".png") {
 				return failure(422, "invalid_cover")
 			}
-			if header.Size > 8<<20 {
+			if len(item.data) > 8<<20 {
 				return failure(413, "file_too_large")
+			}
+			if !validMusicCover(item.data) {
+				return failure(422, "invalid_cover")
 			}
 		default:
 			return failure(422, "invalid_request")
 		}
-		file, err := header.Open()
-		if err != nil {
-			return err
-		}
-		data, err := io.ReadAll(file)
-		file.Close()
-		if err != nil {
-			return err
-		}
-		if field == "cover" && !validMusicCover(data) {
-			return failure(422, "invalid_cover")
-		}
-		if err := source.WriteFile(filepath.Join(filepath.Dir(name), header.Filename), data, 0600); err != nil {
+		if err := source.WriteFile(filepath.Join(filepath.Dir(name), item.name), item.data, 0600); err != nil {
 			return err
 		}
 		if field == "lyrics" {

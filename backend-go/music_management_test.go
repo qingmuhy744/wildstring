@@ -310,6 +310,68 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if path != expectedPath {
 		t.Fatalf("new import not organized: got %q want %q", path, expectedPath)
 	}
+	// Streaming upload accepts the file part before trailing text fields and handles duplicates.
+	var streamBody bytes.Buffer
+	streamForm := multipart.NewWriter(&streamBody)
+	streamPart, err := streamForm.CreateFormFile("file", "streamed.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = streamPart.Write(original); err != nil {
+		t.Fatal(err)
+	}
+	if err = streamForm.WriteField("relative_path", "Streamed/Track.mp3"); err != nil {
+		t.Fatal(err)
+	}
+	if err = streamForm.WriteField("override_artist", "Stream Artist"); err != nil {
+		t.Fatal(err)
+	}
+	if err = streamForm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sendStream := func(raw []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/v1/manage/library/upload?library_id="+lib.ID, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", streamForm.FormDataContentType())
+		req.Header.Set("X-Wildstring-Client", "web")
+		req.Header.Set("X-Wildstring-Library", lib.ID)
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	firstStream := sendStream(streamBody.Bytes())
+	if firstStream.Code != 200 || !strings.Contains(firstStream.Body.String(), `"status":"imported"`) {
+		t.Fatal("streaming upload first", firstStream.Code, firstStream.Body.String())
+	}
+	secondStream := sendStream(streamBody.Bytes())
+	if secondStream.Code != 200 || !strings.Contains(secondStream.Body.String(), `"status":"duplicate"`) {
+		t.Fatal("streaming upload duplicate", secondStream.Code, secondStream.Body.String())
+	}
+	var oversizeBody bytes.Buffer
+	oversizeForm := multipart.NewWriter(&oversizeBody)
+	oversizeLyrics, err := oversizeForm.CreateFormFile("lyrics", "Track.lrc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = oversizeLyrics.Write(bytes.Repeat([]byte("a"), (512<<10)+1)); err != nil {
+		t.Fatal(err)
+	}
+	if err = oversizeForm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oversizeReq := httptest.NewRequest("POST", "/api/v1/manage/library/upload?library_id="+lib.ID, &oversizeBody)
+	oversizeReq.Header.Set("Content-Type", oversizeForm.FormDataContentType())
+	oversizeReq.Header.Set("X-Wildstring-Client", "web")
+	oversizeReq.Header.Set("X-Wildstring-Library", lib.ID)
+	oversizeReq.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
+	oversizeRes := httptest.NewRecorder()
+	mux.ServeHTTP(oversizeRes, oversizeReq)
+	if oversizeRes.Code != 413 {
+		t.Fatal("oversize sidecar upload", oversizeRes.Code, oversizeRes.Body.String())
+	}
+	if matches, _ := filepath.Glob(filepath.Join(s.media.Name(), "wildstring-upload-*")); len(matches) != 0 {
+		t.Fatal("leftover streaming temp dir", matches)
+	}
 	var details map[string]any
 	if err := db.QueryRow(ctx, `SELECT metadata FROM tracks WHERE id=$1`, track).Scan(&details); err != nil {
 		t.Fatal(err)
