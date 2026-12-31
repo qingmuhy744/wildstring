@@ -820,6 +820,7 @@
     <string name="agent_ws_name_label">Name</string>
     <string name="agent_ws_new_chat">New chat</string>
     <string name="agent_ws_no_deliveries">No external deliveries yet. Not configuring Telegram does not affect in-app notifications.</string>
+    <string name="agent_ws_no_targets">No Telegram targets added yet.</string>
     <string name="agent_ws_not_revertible_hint">Revert is not available for this record.</string>
     <string name="agent_ws_run_failed">Generation failed. Retry or check your AI model settings.</string>
     <string name="agent_ws_run_interrupted">Generation was interrupted. Send your message again to continue.</string>

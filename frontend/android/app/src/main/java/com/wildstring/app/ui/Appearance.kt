@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.ButtonColors
@@ -11,6 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.wildstring.app.ui.designsystem.WildStringColors
 import com.wildstring.app.ui.designsystem.WildStringShapes
 
@@ -51,6 +53,17 @@ internal val appShapes = Shapes(
 internal fun tonalActionColors() = ButtonDefaults.filledTonalButtonColors(
     containerColor = MaterialTheme.colorScheme.primaryContainer,
     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+)
+
+@Composable
+internal fun destructiveOutlinedColors() = ButtonDefaults.outlinedButtonColors(
+    contentColor = MaterialTheme.colorScheme.error,
+)
+
+@Composable
+internal fun destructiveOutlinedBorder() = BorderStroke(
+    1.dp,
+    MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
 )
 
 internal val lightColors = WildStringColors.materialScheme(dark = false)

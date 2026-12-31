@@ -565,9 +565,19 @@ internal fun managementWebLink(endpoint: okhttp3.HttpUrl?) =
 internal fun WebManagement(vm: MusicViewModel, taskId: String? = null, compact: Boolean = false) {
     val endpoint = vm.repository.session.endpoint
     val uri = if (taskId == null) managementWebLink(endpoint) else draftWebLink(endpoint, taskId, task = true)
-    Column(Modifier.padding(horizontal = 16.dp, vertical = if (compact) 4.dp else 16.dp)) {
-        if (!compact) Text(stringResource(R.string.manage_on_web))
-        WebLinkActions(uri, R.string.manage_open_web)
+    if (compact) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            WebLinkActions(uri, R.string.manage_open_web)
+        }
+    } else {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            SettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.manage_on_web), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    WebLinkActions(uri, R.string.manage_open_web)
+                }
+            }
+        }
     }
 }
 
@@ -590,21 +600,21 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
         Text(stringResource(R.string.review_invalid), color = MaterialTheme.colorScheme.error)
         return
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextButton({
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton({
             try {
                 browser.openUri(uri)
                 feedback = null
             } catch (_: IllegalArgumentException) { feedback = R.string.review_browser }
             catch (_: android.content.ActivityNotFoundException) { feedback = R.string.review_browser }
-        }) { Text(stringResource(openLabel)) }
-        TextButton({
+        }, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(stringResource(openLabel)) }
+        OutlinedButton({
             context.getSystemService(android.content.ClipboardManager::class.java)
                 .setPrimaryClip(android.content.ClipData.newPlainText("WildString", uri))
             feedback = R.string.review_copied
-        }) { Text(stringResource(R.string.review_copy)) }
+        }, shape = WildStringShapes.control) { Text(stringResource(R.string.review_copy)) }
     }
-    feedback?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+    feedback?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable private fun AgentDraftDetail(vm: MusicViewModel, initial: JsonObject, dismiss: () -> Unit, updated: (JsonObject) -> Unit) {
@@ -1545,38 +1555,126 @@ internal fun aiUsage(access: AiAccess): String = access.dailyLimit?.let {
         retention = vm.agent.request("assistant-preferences").number("retention_days", 30).toString()
     }
     LaunchedEffect(Unit) { action.run { load() }; if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null }
-    LazyColumn(Modifier.fillMaxSize().testTag("agent-channels"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("agent-channels"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
         item {
-            Text(stringResource(R.string.agent_ws_in_app_notifications_always_on), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.agent_ws_in_app_notifications_hint), style = MaterialTheme.typography.bodySmall)
-            Row { TextButton({ edit = true }, enabled = preferences != null) { Text(stringResource(R.string.agent_ws_telegram_sub_and_quiet)) }; IconButton({ scope.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_channel_settings)) } }
-            ActionStatus(action)
-        }
-        item { Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_telegram_targets), Modifier.weight(1f), fontWeight = FontWeight.Medium); TextButton({ add = true }) { Text(stringResource(R.string.agent_ws_add)) } } }
-        items(targets, key = { it.text("id") }) { target -> AgentCard {
-            Text(target.text("name"), fontWeight = FontWeight.Medium)
-            Text(if (!target.flag("verified")) stringResource(R.string.agent_ws_target_pending_verify) else if (target.flag("enabled")) stringResource(R.string.agent_ws_target_verified_enabled) else stringResource(R.string.agent_ws_target_verified_disabled), style = MaterialTheme.typography.bodySmall)
-            Row {
-                if (!target.flag("verified")) TextButton({ scope.launch { action.run { vm.agent.request("telegram-targets/${target.text("id")}/verify-send", "POST"); verify = target; code = ""; action.message = AppLanguage.string(R.string.agent_ws_verify_code_sent) } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_send_verify_code)) }
-                else {
-                    TextButton({ scope.launch { action.run { vm.agent.request("telegram-targets/${target.text("id")}/test", "POST"); action.message = AppLanguage.string(R.string.agent_ws_test_submitted); load() } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_send_test)) }
-                    TextButton({ scope.launch { action.run { vm.agent.request("telegram-targets/${target.text("id")}", "PATCH", jsonBody("enabled" to !target.flag("enabled"), "version" to target.number("version"))); load() } } }, enabled = !action.busy) { Text(if (target.flag("enabled")) stringResource(R.string.agent_ws_disable) else stringResource(R.string.agent_ws_enable)) }
+            SettingsGroup(stringResource(R.string.agent_ws_in_app_notifications_always_on)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(R.string.agent_ws_in_app_notifications_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            { edit = true },
+                            enabled = preferences != null,
+                            shape = WildStringShapes.control,
+                            colors = tonalActionColors(),
+                        ) { Text(stringResource(R.string.agent_ws_telegram_sub_and_quiet)) }
+                        OutlinedIconButton({ scope.launch { action.run { load() } } }, enabled = !action.busy) {
+                            Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_channel_settings))
+                        }
+                    }
+                    ActionStatus(action)
                 }
-                TextButton({ deleting = target }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_delete)) }
             }
-        } }
-        item { Text(stringResource(R.string.agent_ws_delivery_history), fontWeight = FontWeight.Medium) }
-        if (deliveries.isEmpty()) item { Text(stringResource(R.string.agent_ws_no_deliveries), style = MaterialTheme.typography.bodySmall) }
-        items(deliveries, key = { "delivery-${it.text("id")}" }) { delivery -> AgentCard {
-            Text(mapOf("queued" to AppLanguage.string(R.string.agent_ws_delivery_status_queued), "sending" to AppLanguage.string(R.string.agent_ws_delivery_status_sending), "retry_wait" to AppLanguage.string(R.string.agent_ws_delivery_status_retry_wait), "sent" to AppLanguage.string(R.string.agent_ws_delivery_status_sent), "failed" to AppLanguage.string(R.string.agent_ws_delivery_status_failed), "unknown" to AppLanguage.string(R.string.agent_ws_delivery_status_unknown), "cancelled" to AppLanguage.string(R.string.agent_ws_delivery_status_cancelled))[delivery.text("status")] ?: delivery.text("status"), fontWeight = FontWeight.Medium)
-            Text(stringResource(R.string.agent_ws_delivery_attempts, delivery.number("attempt")), style = MaterialTheme.typography.bodySmall)
-            delivery.text("error_code").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }; AgentTrace(delivery)
-            if (delivery.text("status") in listOf("failed", "unknown", "retry_wait")) TextButton({ retry = delivery }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_retry_delivery)) }
-        } }
-        item { HorizontalDivider(); Text(stringResource(R.string.agent_ws_assistant_history), Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium)
-            OutlinedTextField(retention, { retention = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_retention_days_label)) }, singleLine = true)
-            Text(stringResource(R.string.agent_ws_retention_days_hint), style = MaterialTheme.typography.bodySmall)
-            TextButton({ scope.launch { action.run { vm.agent.request("assistant-preferences", "PUT", jsonBody("retention_days" to (retention.toIntOrNull() ?: 0))) } } }, enabled = !action.busy && (retention.toIntOrNull() ?: 0) in 1..365) { Text(stringResource(R.string.agent_ws_save_retention)) }
+        }
+        item {
+            SettingsGroup(
+                title = stringResource(R.string.agent_ws_telegram_targets),
+                trailing = {
+                    FilledTonalButton(
+                        { add = true },
+                        shape = WildStringShapes.control,
+                        colors = tonalActionColors(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    ) { Text(stringResource(R.string.agent_ws_add)) }
+                },
+            ) {
+                if (targets.isEmpty()) {
+                    Text(
+                        stringResource(R.string.agent_ws_no_targets),
+                        Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    targets.forEachIndexed { idx, target ->
+                        if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(target.text("name"), fontWeight = FontWeight.Medium)
+                            Text(
+                                if (!target.flag("verified")) stringResource(R.string.agent_ws_target_pending_verify)
+                                else if (target.flag("enabled")) stringResource(R.string.agent_ws_target_verified_enabled)
+                                else stringResource(R.string.agent_ws_target_verified_disabled),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (!target.flag("verified")) FilledTonalButton({ scope.launch { action.run { vm.agent.request("telegram-targets/${target.text("id")}/verify-send", "POST"); verify = target; code = ""; action.message = AppLanguage.string(R.string.agent_ws_verify_code_sent) } } }, enabled = !action.busy, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(stringResource(R.string.agent_ws_send_verify_code)) }
+                                else {
+                                    FilledTonalButton({ scope.launch { action.run { vm.agent.request("telegram-targets/${target.text("id")}/test", "POST"); action.message = AppLanguage.string(R.string.agent_ws_test_submitted); load() } } }, enabled = !action.busy, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(stringResource(R.string.agent_ws_send_test)) }
+                                    OutlinedButton({ scope.launch { action.run { vm.agent.request("telegram-targets/${target.text("id")}", "PATCH", jsonBody("enabled" to !target.flag("enabled"), "version" to target.number("version"))); load() } } }, enabled = !action.busy, shape = WildStringShapes.control) { Text(if (target.flag("enabled")) stringResource(R.string.agent_ws_disable) else stringResource(R.string.agent_ws_enable)) }
+                                }
+                                OutlinedButton({ deleting = target }, enabled = !action.busy, shape = WildStringShapes.control, colors = destructiveOutlinedColors(), border = destructiveOutlinedBorder()) { Text(stringResource(R.string.agent_ws_delete)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsGroup(stringResource(R.string.agent_ws_delivery_history)) {
+                if (deliveries.isEmpty()) {
+                    Text(
+                        stringResource(R.string.agent_ws_no_deliveries),
+                        Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    deliveries.forEachIndexed { idx, delivery ->
+                        if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(mapOf("queued" to AppLanguage.string(R.string.agent_ws_delivery_status_queued), "sending" to AppLanguage.string(R.string.agent_ws_delivery_status_sending), "retry_wait" to AppLanguage.string(R.string.agent_ws_delivery_status_retry_wait), "sent" to AppLanguage.string(R.string.agent_ws_delivery_status_sent), "failed" to AppLanguage.string(R.string.agent_ws_delivery_status_failed), "unknown" to AppLanguage.string(R.string.agent_ws_delivery_status_unknown), "cancelled" to AppLanguage.string(R.string.agent_ws_delivery_status_cancelled))[delivery.text("status")] ?: delivery.text("status"), fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.agent_ws_delivery_attempts, delivery.number("attempt")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            delivery.text("error_code").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                            AgentTrace(delivery)
+                            if (delivery.text("status") in listOf("failed", "unknown", "retry_wait")) {
+                                OutlinedButton({ retry = delivery }, enabled = !action.busy, shape = WildStringShapes.control) { Text(stringResource(R.string.agent_ws_retry_delivery)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsGroup(stringResource(R.string.agent_ws_assistant_history)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        retention,
+                        { retention = it.filter(Char::isDigit) },
+                        Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.agent_ws_retention_days_label)) },
+                        singleLine = true,
+                    )
+                    Text(
+                        stringResource(R.string.agent_ws_retention_days_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        { scope.launch { action.run { vm.agent.request("assistant-preferences", "PUT", jsonBody("retention_days" to (retention.toIntOrNull() ?: 0))) } } },
+                        enabled = !action.busy && (retention.toIntOrNull() ?: 0) in 1..365,
+                        shape = WildStringShapes.control,
+                    ) { Text(stringResource(R.string.agent_ws_save_retention)) }
+                }
+            }
         }
     }
     if (add) AgentTelegramForm(vm, { add = false }) { scope.launch { action.run { load() } } }

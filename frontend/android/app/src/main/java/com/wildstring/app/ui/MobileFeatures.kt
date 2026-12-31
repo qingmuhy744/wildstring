@@ -105,6 +105,11 @@ internal fun secondaryWindow(maxWidth: androidx.compose.ui.unit.Dp = 720.dp): Mo
             .fillMaxSize().clip(MaterialTheme.shapes.extraLarge)
     else Modifier.fillMaxSize()
 
+private val groupedFeatureRoutes = setOf(
+    "channels", "research", "devices", "login-devices", "offline",
+    "gain", "playlist", "management", "source-plugins", "lyric-scans", "suggestions",
+)
+
 @Composable
 internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = null, playlist: Playlist? = null, albumId: String? = null, albumLibraryId: String? = null, initialBatchId: String? = null, onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }, dismiss: () -> Unit) {
     val account by vm.state.collectAsStateWithLifecycle()
@@ -175,11 +180,13 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                 }
             }
         }
-        Surface(secondaryWindow(limit).testTag("feature-$route")) {
+        val pageColor = if (route in groupedFeatureRoutes) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
+        Surface(secondaryWindow(limit).testTag("feature-$route"), color = pageColor) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 TopAppBar(
                     title = { Text(title) },
                     navigationIcon = { IconButton(leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor),
                     actions = {
                         if (phoneOffline && subpage == null) {
                             IconButton({ subpage = "offline-settings" }, Modifier.testTag("offline-settings")) {
@@ -369,12 +376,23 @@ private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, 
                         Text(stringResource(R.string.offline_capacity_hint), style = MaterialTheme.typography.bodySmall, color = muted)
                     }
                     val batchSize = if (phone) 2 else 1
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (active >= batchSize) {
-                            TextButton({ vm.changeOfflineQueue { pauseAll(it) } }) { Text(stringResource(R.string.download_pause_all)) }
+                            OutlinedButton(
+                                { vm.changeOfflineQueue { pauseAll(it) } },
+                                shape = WildStringShapes.control,
+                            ) { Text(stringResource(R.string.download_pause_all)) }
                         }
                         if (paused + failed >= batchSize) {
-                            TextButton({ vm.changeOfflineQueue(restart = true) { resumeAll(it) } }) { Text(stringResource(R.string.download_resume_all)) }
+                            FilledTonalButton(
+                                { vm.changeOfflineQueue(restart = true) { resumeAll(it) } },
+                                shape = WildStringShapes.control,
+                                colors = tonalActionColors(),
+                            ) { Text(stringResource(R.string.download_resume_all)) }
                         }
                     }
                 }
@@ -394,8 +412,12 @@ private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, 
                     Icon(Icons.Default.Download, null, Modifier.size(32.dp), tint = muted)
                     Text(stringResource(R.string.offline_empty_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.offline_empty_hint), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = muted)
-                    TextButton(onClick = browse) {
-                        Text(stringResource(R.string.download_browse), color = if (phone) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    FilledTonalButton(
+                        onClick = browse,
+                        shape = WildStringShapes.control,
+                        colors = tonalActionColors(),
+                    ) {
+                        Text(stringResource(R.string.download_browse))
                     }
                 }
             }
@@ -468,43 +490,58 @@ private fun DevicesPanel(vm: MusicViewModel) {
     LaunchedEffect(manualOpen) {
         if (manualOpen) fetchQueue()
     }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.handoff_mode), style = MaterialTheme.typography.titleMedium)
-        Column(Modifier.selectableGroup()) {
-            listOf(
-                Triple("ask", R.string.handoff_ask_option, R.string.handoff_ask_hint),
-                Triple("auto", R.string.handoff_auto_option, R.string.handoff_auto_hint),
-                Triple("off", R.string.handoff_off_option, R.string.handoff_off_hint),
-            ).forEach { (id, label, hint) ->
-                val selected = syncMode == id
-                Row(Modifier.fillMaxWidth().testTag("handoff-$id")
-                    .selectable(selected, role = Role.RadioButton) {
-                        if (!selected) {
-                            vm.syncMode(id)
-                            if (id == "off") manualOpen = true
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        SettingsGroup(stringResource(R.string.handoff_mode)) {
+            Column(Modifier.selectableGroup()) {
+                val options = listOf(
+                    Triple("ask", R.string.handoff_ask_option, R.string.handoff_ask_hint),
+                    Triple("auto", R.string.handoff_auto_option, R.string.handoff_auto_hint),
+                    Triple("off", R.string.handoff_off_option, R.string.handoff_off_hint),
+                )
+                options.forEachIndexed { index, (id, label, hint) ->
+                    if (index > 0) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    val selected = syncMode == id
+                    Row(Modifier.fillMaxWidth().testTag("handoff-$id")
+                        .selectable(selected, role = Role.RadioButton) {
+                            if (!selected) {
+                                vm.syncMode(id)
+                                if (id == "off") manualOpen = true
+                            }
+                        }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selected, onClick = null)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }.padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = selected, onClick = null)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
+            Text(
+                stringResource(R.string.handoff_behavior_hint),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Text(stringResource(R.string.handoff_behavior_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth().testTag("handoff-manual").clickable { manualOpen = !manualOpen }.heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.handoff_manual), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Icon(if (manualOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (manualOpen) {
-            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SettingsGroup {
+            Row(
+                Modifier.fillMaxWidth().testTag("handoff-manual").clickable { manualOpen = !manualOpen }
+                    .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.handoff_manual), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Icon(if (manualOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (manualOpen) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val saved = remote
@@ -516,22 +553,24 @@ private fun DevicesPanel(vm: MusicViewModel) {
                                 Text(stringResource(R.string.handoff_this_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        IconButton({ scope.launch { fetchQueue() } }, enabled = !action.busy) {
+                        OutlinedIconButton({ scope.launch { fetchQueue() } }, enabled = !action.busy) {
                             Icon(Icons.Default.Refresh, stringResource(R.string.handoff_refresh))
                         }
                     }
                     remote?.takeIf { it.trackIds.isNotEmpty() || player.queue.isNotEmpty() }?.let { saved ->
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { scope.launch { action.run { vm.resumeShared(saved); action.message = resources.getString(R.string.handoff_loaded) } } },
                                 modifier = Modifier.weight(1f).testTag("handoff-load"),
+                                shape = WildStringShapes.control,
                                 enabled = !action.busy && saved.trackIds.isNotEmpty(),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) { Text(stringResource(R.string.handoff_continue)) }
                             OutlinedButton(
                                 onClick = { scope.launch { action.run { remote = vm.sharePlayback(); action.message = resources.getString(R.string.handoff_synced) } } },
                                 modifier = Modifier.weight(1f).testTag("handoff-upload"),
+                                shape = WildStringShapes.control,
                                 enabled = !action.busy && player.queue.isNotEmpty(),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) { Text(stringResource(R.string.handoff_upload)) }

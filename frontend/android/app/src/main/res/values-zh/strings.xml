@@ -820,6 +820,7 @@
     <string name="agent_ws_name_label">名称</string>
     <string name="agent_ws_new_chat">新对话</string>
     <string name="agent_ws_no_deliveries">暂无外部投递。未配置 Telegram 不影响站内通知。</string>
+    <string name="agent_ws_no_targets">尚未添加 Telegram 目标。</string>
     <string name="agent_ws_not_revertible_hint">此记录暂不支持撤销。</string>
     <string name="agent_ws_run_failed">生成失败，请重试或检查 AI 模型设置。</string>
     <string name="agent_ws_run_interrupted">生成已中断，请重新发送消息继续。</string>

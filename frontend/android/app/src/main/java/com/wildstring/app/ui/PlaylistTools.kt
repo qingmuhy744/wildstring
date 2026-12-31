@@ -17,6 +17,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import kotlinx.coroutines.launch
 
 @Composable
@@ -47,37 +48,45 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
         (smart && definition != (serverRecord?.definition?.toString() ?: defaultDefinition)))
     GuardEditor(dirty)
     val editable = loaded && !action.busy
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        OutlinedTextField(name, { name = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_playlist_name)) }, singleLine = true, enabled = editable)
-        if (existing == null) Row(Modifier.fillMaxWidth().clickable(enabled = editable) { smart = !smart }, verticalAlignment = Alignment.CenterVertically) {
-            Switch(smart, { smart = it }, Modifier.testTag("playlist-smart"), enabled = editable)
-            Text(stringResource(R.string.pl_tools_smart_playlist), Modifier.padding(start = 12.dp))
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        SettingsGroup {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(name, { name = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_playlist_name)) }, singleLine = true, enabled = editable)
+                if (existing == null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = editable) { smart = !smart }, verticalAlignment = Alignment.CenterVertically) {
+                    Switch(smart, { smart = it }, Modifier.testTag("playlist-smart"), enabled = editable)
+                    Text(stringResource(R.string.pl_tools_smart_playlist), Modifier.padding(start = 12.dp))
+                }
+            }
         }
         if (smart && loaded) {
-            Text(stringResource(R.string.pl_tools_smart_playlist_hint), style = MaterialTheme.typography.bodySmall)
-            val canSwitchMode = editable && (!advanced || simple != null)
-            Row(Modifier.fillMaxWidth().clickable(enabled = canSwitchMode) { advanced = !advanced }, verticalAlignment = Alignment.CenterVertically) {
-                Switch(advanced, { advanced = it }, Modifier.testTag("playlist-advanced"), enabled = canSwitchMode)
-                Text(stringResource(R.string.pl_tools_advanced_json), Modifier.padding(start = 12.dp))
-            }
-            if (advanced) {
-                OutlinedTextField(definition, { definition = it.take(32000) }, Modifier.fillMaxWidth().heightIn(min = 220.dp).testTag("playlist-rule-json"), label = { Text(stringResource(R.string.pl_tools_rules_label)) }, enabled = editable)
-                if (simple == null) Text(stringResource(R.string.pl_tools_simple_mode_unavailable), style = MaterialTheme.typography.bodySmall)
-            } else if (simple != null) {
-                fun update(rules: SimplePlaylistRules) {
-                    definition = simplePlaylistRules(rules.onlyLoved, rules.artist, rules.tag, rules.genre, rules.days).toString()
+            SettingsGroup(stringResource(R.string.pl_tools_smart_playlist)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.pl_tools_smart_playlist_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val canSwitchMode = editable && (!advanced || simple != null)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = canSwitchMode) { advanced = !advanced }, verticalAlignment = Alignment.CenterVertically) {
+                        Switch(advanced, { advanced = it }, Modifier.testTag("playlist-advanced"), enabled = canSwitchMode)
+                        Text(stringResource(R.string.pl_tools_advanced_json), Modifier.padding(start = 12.dp))
+                    }
+                    if (advanced) {
+                        OutlinedTextField(definition, { definition = it.take(32000) }, Modifier.fillMaxWidth().heightIn(min = 220.dp).testTag("playlist-rule-json"), label = { Text(stringResource(R.string.pl_tools_rules_label)) }, enabled = editable)
+                        if (simple == null) Text(stringResource(R.string.pl_tools_simple_mode_unavailable), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (simple != null) {
+                        fun update(rules: SimplePlaylistRules) {
+                            definition = simplePlaylistRules(rules.onlyLoved, rules.artist, rules.tag, rules.genre, rules.days).toString()
+                        }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = editable) { update(simple.copy(onlyLoved = !simple.onlyLoved)) }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(simple.onlyLoved, { update(simple.copy(onlyLoved = it)) }, enabled = editable)
+                            Text(stringResource(R.string.pl_tools_only_loved))
+                        }
+                        OutlinedTextField(simple.artist, { update(simple.copy(artist = it.take(200))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_artist_contains)) }, enabled = editable)
+                        if (supportsRichMetadataFilters) {
+                            OutlinedTextField(simple.tag, { update(simple.copy(tag = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-tag"), label = { Text(stringResource(R.string.pl_tools_tag_contains)) }, singleLine = true, enabled = editable)
+                            OutlinedTextField(simple.genre, { update(simple.copy(genre = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-genre"), label = { Text(stringResource(R.string.pl_tools_genre_contains)) }, singleLine = true, enabled = editable)
+                        }
+                        OutlinedTextField(simple.days, { update(simple.copy(days = it.filter { digit -> digit in '0'..'9' }.take(4))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_days_unplayed)) }, enabled = editable)
+                        Text(stringResource(R.string.pl_tools_smart_sort_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Row(Modifier.fillMaxWidth().clickable(enabled = editable) { update(simple.copy(onlyLoved = !simple.onlyLoved)) }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(simple.onlyLoved, { update(simple.copy(onlyLoved = it)) }, enabled = editable)
-                    Text(stringResource(R.string.pl_tools_only_loved))
-                }
-                OutlinedTextField(simple.artist, { update(simple.copy(artist = it.take(200))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_artist_contains)) }, enabled = editable)
-                if (supportsRichMetadataFilters) {
-                    OutlinedTextField(simple.tag, { update(simple.copy(tag = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-tag"), label = { Text(stringResource(R.string.pl_tools_tag_contains)) }, singleLine = true, enabled = editable)
-                    OutlinedTextField(simple.genre, { update(simple.copy(genre = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-genre"), label = { Text(stringResource(R.string.pl_tools_genre_contains)) }, singleLine = true, enabled = editable)
-                }
-                OutlinedTextField(simple.days, { update(simple.copy(days = it.filter { digit -> digit in '0'..'9' }.take(4))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_days_unplayed)) }, enabled = editable)
-                Text(stringResource(R.string.pl_tools_smart_sort_hint), style = MaterialTheme.typography.bodySmall)
             }
         }
         ActionStatus(action)
@@ -90,7 +99,7 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
                 vm.savePlaylist(name.trim(), rule, serverRecord)
                 dismiss()
             } }
-        }, enabled = editable && dirty && name.isNotBlank()) {
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = WildStringShapes.control, enabled = editable && dirty && name.isNotBlank()) {
             Text(if (action.busy) stringResource(R.string.pl_tools_saving) else stringResource(R.string.pl_tools_save_playlist))
         }
     }

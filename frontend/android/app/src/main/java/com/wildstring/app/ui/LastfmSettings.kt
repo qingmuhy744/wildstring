@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.data.LastfmPreferences
 import com.wildstring.app.data.LastfmStatus
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -58,14 +59,8 @@ import kotlinx.coroutines.launch
             ListItem(headlineContent = { Text(stringResource(R.string.lastfm_scrobble)) }, trailingContent = { Switch(current.scrobble, { update(it, current.nowPlaying) }, enabled = !busy) })
             ListItem(headlineContent = { Text(stringResource(R.string.lastfm_now_playing)) }, trailingContent = { Switch(current.nowPlaying, { update(current.scrobble, it) }, enabled = !busy) })
         }
-        FlowRow(Modifier.offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (current?.connected == true) TextButton(enabled = !busy, onClick = { busy = true; scope.launch {
-                try { vm.repository.api().disconnectLastfm().let { if (!it.isSuccessful) throw retrofit2.HttpException(it) }; status = vm.repository.api().lastfm() }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { message = resources.getString(R.string.lastfm_disconnect_failed) }
-                finally { busy = false }
-            } }) { Text(stringResource(R.string.lastfm_disconnect)) }
-            if (!loadFailed && (current?.connected != true || current.needsAuth)) TextButton(enabled = !busy, onClick = { busy = true; scope.launch {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!loadFailed && (current?.connected != true || current.needsAuth)) FilledTonalButton(enabled = !busy, shape = WildStringShapes.control, colors = tonalActionColors(), onClick = { busy = true; scope.launch {
                 try {
                     val target = Uri.parse(vm.repository.api().authorizeLastfm().url)
                     require(target.scheme == "https" && target.host == "www.last.fm")
@@ -76,7 +71,13 @@ import kotlinx.coroutines.launch
                 catch (_: Exception) { message = resources.getString(R.string.lastfm_configure_hint) }
                 finally { busy = false }
             } }) { Text(if (current?.needsAuth == true) stringResource(R.string.lastfm_authorize_again) else stringResource(R.string.lastfm_connect)) }
-            TextButton(enabled = !busy, onClick = ::refresh) { Text(if (busy) stringResource(R.string.connecting) else stringResource(R.string.lastfm_refresh)) }
+            if (current?.connected == true) OutlinedButton(enabled = !busy, shape = WildStringShapes.control, onClick = { busy = true; scope.launch {
+                try { vm.repository.api().disconnectLastfm().let { if (!it.isSuccessful) throw retrofit2.HttpException(it) }; status = vm.repository.api().lastfm() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { message = resources.getString(R.string.lastfm_disconnect_failed) }
+                finally { busy = false }
+            } }) { Text(stringResource(R.string.lastfm_disconnect)) }
+            OutlinedButton(enabled = !busy, shape = WildStringShapes.control, onClick = ::refresh) { Text(if (busy) stringResource(R.string.connecting) else stringResource(R.string.lastfm_refresh)) }
         }
         if (!loadFailed) message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }

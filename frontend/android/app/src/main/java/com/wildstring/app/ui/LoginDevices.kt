@@ -27,6 +27,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -134,34 +135,47 @@ internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
         }
     }
     val enabled = !action.busy && !scanning
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Button({
-                    scanning = true
-                    scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setOrientationLocked(false).setPrompt(prompt).setBeepEnabled(false)
-                        .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false))
-                }, enabled = enabled) {
-                    Icon(Icons.Default.QrCodeScanner, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.qr_scan))
-                }
-                IconButton({ scope.launch { refresh() } }, enabled = enabled) {
-                    Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
+            SettingsGroup {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Button({
+                            scanning = true
+                            scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                .setOrientationLocked(false).setPrompt(prompt).setBeepEnabled(false)
+                                .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false))
+                        }, enabled = enabled, shape = WildStringShapes.control) {
+                            Icon(Icons.Default.QrCodeScanner, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.qr_scan))
+                        }
+                        OutlinedIconButton({ scope.launch { refresh() } }, enabled = enabled) {
+                            Icon(Icons.Default.Refresh, stringResource(R.string.refresh))
+                        }
+                    }
+                    ActionStatus(action)
+                    if (devices?.isEmpty() == true) {
+                        Text(stringResource(R.string.login_devices_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            ActionStatus(action)
-            if (devices?.isEmpty() == true) Text(stringResource(R.string.login_devices_empty))
         }
         items(devices.orEmpty(), key = { it.id }) { device ->
             LoginDeviceRow(device, enabled) { revoke = RevokeLogin(device) }
         }
         if (devices.orEmpty().any { !it.current }) item {
-            TextButton({ revoke = RevokeLogin(null) }, enabled = enabled) {
-                Text(stringResource(R.string.login_revoke_others), color = MaterialTheme.colorScheme.error)
+            OutlinedButton(
+                { revoke = RevokeLogin(null) },
+                enabled = enabled,
+                shape = WildStringShapes.control,
+                colors = destructiveOutlinedColors(),
+                border = destructiveOutlinedBorder(),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                Text(stringResource(R.string.login_revoke_others))
             }
         }
     }
@@ -225,17 +239,34 @@ internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
 private fun LoginDeviceRow(device: LoginDevice, enabled: Boolean, revoke: () -> Unit) {
     val time = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault()) }
     fun localTime(value: String) = time.format(Instant.parse(value))
-    Column(Modifier.fillMaxWidth().testTag("login-device-${device.id}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (device.transport.isBlank()) device.device else device.device + " · " + device.transport.uppercase(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (device.current) Text(stringResource(R.string.login_current), color = MaterialTheme.colorScheme.primary)
-            else TextButton(revoke, enabled = enabled) { Text(stringResource(R.string.logout)) }
+    Surface(
+        Modifier.fillMaxWidth().testTag("login-device-${device.id}"),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (device.transport.isBlank()) device.device else device.device + " · " + device.transport.uppercase(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (device.current) {
+                    Surface(shape = WildStringShapes.pill, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Text(
+                            stringResource(R.string.login_current),
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                } else {
+                    OutlinedButton(revoke, enabled = enabled, shape = WildStringShapes.control) {
+                        Text(stringResource(R.string.logout))
+                    }
+                }
+            }
+            val style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.login_last_seen, localTime(device.last_seen_at)), style = style)
+            Text(stringResource(R.string.login_created, localTime(device.created_at)), style = style)
+            Text(stringResource(R.string.login_expires, localTime(device.expires_at)), style = style)
         }
-        val style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(stringResource(R.string.login_last_seen, localTime(device.last_seen_at)), style = style)
-        Text(stringResource(R.string.login_created, localTime(device.created_at)), style = style)
-        Text(stringResource(R.string.login_expires, localTime(device.expires_at)), style = style)
     }
 }

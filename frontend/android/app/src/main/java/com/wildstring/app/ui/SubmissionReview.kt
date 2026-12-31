@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.WildStringShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
@@ -53,7 +54,7 @@ internal fun SubmissionDialog(
         }
     }
     Dialog(onDismissRequest = leave, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(secondaryWindow(1040.dp).testTag("submission-dialog")) {
+        Surface(secondaryWindow(1040.dp).testTag("submission-dialog"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 val split = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp && items.isNotEmpty()
                 Column {
@@ -67,22 +68,30 @@ internal fun SubmissionDialog(
                             Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_notifications))
                         }
                     }
-                    Row(Modifier.weight(1f).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (split || selected.isEmpty()) {
-                            LazyColumn(if (split) Modifier.width(280.dp) else Modifier.fillMaxWidth(), state = list) {
+                            LazyColumn(
+                                if (split) Modifier.width(280.dp) else Modifier.fillMaxWidth(),
+                                state = list,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 if (state.error != null) item { ErrorMessage(state.error, retry) }
                                 else if (state.data == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                                else if (items.isEmpty()) item { Text(stringResource(R.string.sharing_none)) }
+                                else if (items.isEmpty()) item { Text(stringResource(R.string.sharing_none), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 items(items, key = { it.id }) { item ->
-                                    ListItem(
-                                        modifier = Modifier.testTag("submission-${item.id}").clickable(enabled = !busy) { selected = item.id },
-                                        headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                        supportingContent = {
-                                            Text(stringResource(R.string.sharing_item, item.libraryName, stringResource(item.statusLabel())))
-                                        },
-                                        colors = ListItemDefaults.colors(containerColor = if (selected == item.id)
-                                            MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface),
-                                    )
+                                    Surface(
+                                        shape = MaterialTheme.shapes.large,
+                                        color = if (selected == item.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.fillMaxWidth().testTag("submission-${item.id}").clickable(enabled = !busy) { selected = item.id },
+                                    ) {
+                                        ListItem(
+                                            headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                            supportingContent = {
+                                                Text(stringResource(R.string.sharing_item, item.libraryName, stringResource(item.statusLabel())))
+                                            },
+                                            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -91,7 +100,7 @@ internal fun SubmissionDialog(
                                 retry()
                                 if (initial.isNotEmpty()) close() else selected = ""
                             }
-                        } else if (split) Text(stringResource(R.string.sharing_pick), Modifier.padding(top = 16.dp))
+                        } else if (split) Text(stringResource(R.string.sharing_pick), Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -163,45 +172,54 @@ private fun SubmissionDetail(
             }
         }
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(
-            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("submission-content"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(item.title, style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.sharing_item, item.libraryName, stringResource(item.statusLabel())),
-                fontWeight = FontWeight.Medium)
-            Text(stringResource(R.string.sharing_by, item.submitter, item.version),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            item.reason?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-            if (item.status == "conflict" && !canResolve) Text(stringResource(R.string.sharing_conflict_help))
-            listOfNotNull(item.author, item.filename, item.sourceUrl, item.description).filter(String::isNotBlank).forEach {
-                Text(it, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (!item.previewUrl.isNullOrBlank()) SubmissionPreview(vm.repository, item, owner)
-            if (item.canWithdraw) TextButton({ mode = "withdraw" }, enabled = !busy, destructive = true) {
-                Text(stringResource(R.string.sharing_withdraw))
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(Modifier.weight(1f, fill = false).fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp).testTag("submission-content"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(item.title, style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.sharing_item, item.libraryName, stringResource(item.statusLabel())),
+                    fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.sharing_by, item.submitter, item.version),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                item.reason?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                if (item.status == "conflict" && !canResolve) Text(stringResource(R.string.sharing_conflict_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOfNotNull(item.author, item.filename, item.sourceUrl, item.description).filter(String::isNotBlank).forEach {
+                    Text(it, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (!item.previewUrl.isNullOrBlank()) SubmissionPreview(vm.repository, item, owner)
+                if (item.canWithdraw) OutlinedButton(
+                    { mode = "withdraw" },
+                    enabled = !busy,
+                    shape = WildStringShapes.control,
+                    colors = destructiveOutlinedColors(),
+                    border = destructiveOutlinedBorder(),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Text(stringResource(R.string.sharing_withdraw))
+                }
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (review) {
-                Button({ decide("approve") }, Modifier.testTag("submission-approve"), enabled = !busy) {
+                Button({ decide("approve") }, Modifier.testTag("submission-approve"), shape = WildStringShapes.control, enabled = !busy) {
                     Text(stringResource(R.string.sharing_approve))
                 }
-                TextButton({ mode = "return" }, Modifier.testTag("submission-return"), enabled = !busy) {
+                OutlinedButton({ mode = "return" }, Modifier.testTag("submission-return"), shape = WildStringShapes.control, enabled = !busy) {
                     Text(stringResource(R.string.sharing_return))
                 }
             }
-            if (item.canEdit || submitting) TextButton({
+            if (item.canEdit || submitting) OutlinedButton({
                 mode = when {
                     canResolve -> "resolve"
                     item.canResubmit -> "resubmit"
                     else -> "edit"
                 }
-            }, enabled = !busy) {
+            }, shape = WildStringShapes.control, enabled = !busy) {
                 Text(stringResource(when {
                     canResolve -> R.string.sharing_resolve
                     item.canResubmit -> R.string.sharing_resubmit
