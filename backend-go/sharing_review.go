@@ -205,7 +205,7 @@ func (p *previewWriter) WriteHeader(code int) {
 	p.status = code
 	kind, _, _ := mime.ParseMediaType(p.Header().Get("Content-Type"))
 	switch kind {
-	case "application/octet-stream", "video/mp4", "text/plain", "application/pdf", "application/epub+zip", "multipart/byteranges":
+	case "application/octet-stream", "video/mp4", "text/plain", "application/pdf", "application/epub+zip", "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "multipart/byteranges":
 	default:
 		if !strings.HasPrefix(kind, "audio/") {
 			p.Header().Set("Content-Type", "application/octet-stream")

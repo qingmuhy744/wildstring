@@ -811,12 +811,19 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if isBookAudioSuffix(extension) {
 		return failure(422, "audio_upload_forbidden")
 	}
-	if extension != ".epub" && extension != ".txt" && extension != ".pdf" {
+	if !ebookExtension(extension) {
 		return failure(422, "unsupported_ebook_format")
 	}
-	data, err := io.ReadAll(f)
+	limit := int64(256 << 20)
+	if extension == ".mobi" || extension == ".azw3" {
+		limit = maxMOBIBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return failure(422, "invalid_request")
+	}
+	if int64(len(data)) > limit {
+		return failure(413, "ebook_too_large")
 	}
 	if bookAudioHeader(data) {
 		return failure(422, "audio_upload_forbidden")
@@ -833,7 +840,7 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 		return failure(422, "invalid_epub")
 	}
 	sub := mediaSubmission{Kind: "book", LibraryID: lib, SubmitterID: u.ID, Title: parsed.title, Author: strings.Join(parsed.authors, ", "),
-		FileName: name, ContentType: bookContentType(extension), Data: object{"authors": parsed.authors}}
+		FileName: name, ContentType: bookContentType(extension), Data: object{"authors": parsed.authors, "metadata": parsed.extra}}
 	return s.submitBook(w, r, u, sub, parsed, data, attachID, space)
 }
 
@@ -841,7 +848,7 @@ func (chapter bookChapter) headingOnly(ext string) bool {
 	switch ext {
 	case ".txt":
 		return len(chapter.Blocks) == 1 && (chapter.Level == 1 || chapter.Level == 2)
-	case ".epub":
+	case ".epub", ".mobi", ".azw3":
 		for _, b := range chapter.Blocks {
 			if len(b.Tag) != 2 || b.Tag[0] != 'h' || b.Tag[1] < '1' || b.Tag[1] > '6' {
 				return false
@@ -936,6 +943,10 @@ func bookContentType(extension string) string {
 		return "application/pdf"
 	case ".txt":
 		return "text/plain"
+	case ".mobi":
+		return "application/x-mobipocket-ebook"
+	case ".azw3":
+		return "application/vnd.amazon.ebook"
 	default:
 		return "application/epub+zip"
 	}

@@ -157,7 +157,7 @@ func (s *server) archiveBookText(ctx context.Context, u user, needle string, lim
  CROSS JOIN LATERAL jsonb_array_elements(nullif(b.chapters,'null')) WITH ORDINALITY ch(doc,n)
  CROSS JOIN LATERAL jsonb_array_elements(nullif(ch.doc->'blocks','null')) WITH ORDINALITY blk(block,n)
  CROSS JOIN LATERAL (SELECT strpos(lower(block->>'text'),$3) pos) found
- WHERE `+displayedBook+` AND lower(b.path) ~ '[.](epub|txt)$' AND pos>0
+ WHERE `+displayedBook+` AND lower(b.path) ~ '[.](epub|txt|mobi|azw3)$' AND pos>0
  ORDER BY b.title,b.id,ch.n,blk.n LIMIT $4`, u.ID, u.Profile, needle, limit)
 	if err != nil {
 		return nil, err

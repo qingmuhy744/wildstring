@@ -171,30 +171,34 @@ func importBookCover(root, storage *os.Root, library, group string, titles ...st
 			if err != nil {
 				continue
 			}
-			sum := sha256.Sum256(normalized)
-			coverDir := "books/" + library + "/covers"
-			if err = storage.MkdirAll(coverDir, 0700); err != nil {
-				return "", err
-			}
-			name := coverDir + "/" + hex.EncodeToString(sum[:]) + ".jpg"
-			out, err := storage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-			if errors.Is(err, fs.ErrExist) {
-				return name, nil
-			}
-			if err != nil {
-				return "", err
-			}
-			_, writeErr := out.Write(normalized)
-			closeErr := out.Close()
-			if err = errors.Join(writeErr, closeErr); err != nil {
-				_ = storage.Remove(name)
-				return "", err
-			}
-			return name, nil
+			return writeBookCover(storage, library, normalized)
 		}
 	}
 	return "", nil
 }
+func writeBookCover(storage *os.Root, library string, normalized []byte) (string, error) {
+	sum := sha256.Sum256(normalized)
+	coverDir := "books/" + library + "/covers"
+	if err := storage.MkdirAll(coverDir, 0700); err != nil {
+		return "", err
+	}
+	name := coverDir + "/" + hex.EncodeToString(sum[:]) + ".jpg"
+	out, err := storage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, fs.ErrExist) {
+		return name, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := out.Write(normalized)
+	closeErr := out.Close()
+	if err = errors.Join(writeErr, closeErr); err != nil {
+		_ = storage.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
 func bookImageOrientation(data []byte) int {
 	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
 		return 1
@@ -255,8 +259,12 @@ func bookImageOrientation(data []byte) int {
 	return 1
 }
 func normalizeBookImage(data []byte, maxPixels int64) ([]byte, error) {
+	return normalizeBookImageFormat(data, maxPixels, false)
+}
+
+func normalizeBookImageFormat(data []byte, maxPixels int64, allowGIF bool) ([]byte, error) {
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > maxPixels || (kind != "jpeg" && kind != "png" && kind != "webp") {
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > maxPixels || (kind != "jpeg" && kind != "png" && kind != "webp" && !(allowGIF && kind == "gif")) {
 		return nil, errors.New("invalid image")
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))

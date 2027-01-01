@@ -190,7 +190,7 @@ func (s *server) importBookFolderMetadata(r *http.Request, id string, fields obj
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	if err = mergeBookSidecar(r, tx, id, fields); err != nil {
+	if err = mergeBookSidecar(r.Context(), tx, id, fields); err != nil {
 		return err
 	}
 	return tx.Commit(r.Context())

@@ -41,7 +41,17 @@ func (s *server) requireBookLibraryManager(r *http.Request, u user, library stri
 	return nil
 }
 
-type parsedUploadBook struct {
+func ebookExtension(ext string) bool {
+	switch ext {
+	case ".epub", ".txt", ".pdf", ".mobi", ".azw3":
+		return true
+	}
+	return false
+}
+
+type parsedEbook struct {
+	extra    object
+	cover    []byte
 	size     int
 	title    string
 	authors  []string
@@ -51,12 +61,14 @@ type parsedUploadBook struct {
 	digest   string
 }
 
-func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedUploadBook, error) {
-	p := parsedUploadBook{size: len(data), authors: []string{}}
+func parseEbookContent(ctx context.Context, ext string, data []byte) (parsedEbook, error) {
+	p := parsedEbook{size: len(data), authors: []string{}}
 	var err error
 	switch ext {
 	case ".epub":
 		p.title, p.authors, p.chapters, p.assets, err = parseBookEPUBFull(data)
+	case ".mobi", ".azw3":
+		err = parseBookMOBI(data, &p)
 	case ".pdf":
 		p.chapters, err = parseBookPDF(ctx, data)
 	case ".txt":
@@ -64,6 +76,11 @@ func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedUplo
 	default:
 		return p, failure(422, "unsupported_ebook_format")
 	}
+	return p, err
+}
+
+func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedEbook, error) {
+	p, err := parseEbookContent(ctx, ext, data)
 	if err != nil {
 		return p, err
 	}
@@ -77,7 +94,7 @@ func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedUplo
 	return p, nil
 }
 
-func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub mediaSubmission, parsed parsedUploadBook, data []byte, attachID string, space mediaSpace) error {
+func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub mediaSubmission, parsed parsedEbook, data []byte, attachID string, space mediaSpace) error {
 	ctx := r.Context()
 	if space.StorageMode != "copy" {
 		return failure(409, "book_upload_library_required")
@@ -139,7 +156,7 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 	if pending {
 		id, err = s.enqueueSubmission(ctx, tx, sub)
 	} else {
-		id, err = storeUploadedBook(ctx, tx, id, sub, parsed)
+		id, err = s.storeUploadedBook(ctx, tx, id, sub, parsed)
 	}
 	if err != nil {
 		return err
@@ -163,7 +180,7 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 }
 
 func (s *server) publishSharedBook(ctx context.Context, tx pgx.Tx, sub mediaSubmission) (string, error) {
-	root, closeRoot, err := s.bookStorageRoot(ctx, sub.LibraryID)
+	root, closeRoot, err := s.bookStorageRootWith(ctx, tx, sub.LibraryID)
 	if err != nil {
 		return "", err
 	}
@@ -181,10 +198,10 @@ func (s *server) publishSharedBook(ctx context.Context, tx pgx.Tx, sub mediaSubm
 		return "", failure(409, "book_repair_source_changed")
 	}
 	id := strings.TrimSuffix(filepath.Base(sub.Path), ext)
-	return storeUploadedBook(ctx, tx, id, sub, parsed)
+	return s.storeUploadedBook(ctx, tx, id, sub, parsed)
 }
 
-func storeUploadedBook(ctx context.Context, tx pgx.Tx, id string, sub mediaSubmission, parsed parsedUploadBook) (string, error) {
+func (s *server) storeUploadedBook(ctx context.Context, tx pgx.Tx, id string, sub mediaSubmission, parsed parsedEbook) (string, error) {
 	if attachID, ok := sub.Data["attach_id"].(string); ok {
 		id = attachID
 		result, err := tx.Exec(ctx, `UPDATE books b SET path=$2,ebook_bytes=$7,sha256=$3,chapters=$4,total_chars=$5,
@@ -203,7 +220,7 @@ func storeUploadedBook(ctx context.Context, tx pgx.Tx, id string, sub mediaSubmi
 			return "", err
 		}
 	}
-	return id, storeBookAssets(ctx, tx, id, parsed.assets)
+	return id, s.storeEbookResources(ctx, tx, id, sub.LibraryID, parsed)
 }
 
 func (s *server) bookTrash(w http.ResponseWriter, r *http.Request, u user) error {
