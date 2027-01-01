@@ -65,6 +65,55 @@ func isolatedContractServer(t *testing.T) (context.Context, *server) {
 	return ctx, s
 }
 
+func TestProviderAutoScanBackoff(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('lib','Music');
+	 INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+	 SELECT n::text,'lib',n||'.mp3',1,1,'song','song','{"title":"Song","status":"available"}'
+	 FROM generate_series(1,10000) n;
+	 INSERT INTO music_provider_seen SELECT id FROM tracks`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var scan providerAutoScan
+	for _, delay := range []time.Duration{5 * time.Second, 15 * time.Second, time.Minute, time.Minute} {
+		if err := s.enqueueNewProviderTracks(ctx, now, &scan); err != nil {
+			t.Fatal(err)
+		}
+		if got := scan.next.Sub(now); got != delay {
+			t.Fatalf("idle scan delay %v, want %v", got, delay)
+		}
+		before := s.db.Stat().AcquireCount()
+		for d := time.Second; d < delay; d += time.Second {
+			if err := s.enqueueNewProviderTracks(ctx, now.Add(d), &scan); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if reads := s.db.Stat().AcquireCount() - before; reads != 0 {
+			t.Fatalf("idle interval %v borrowed %d connections", delay, reads)
+		}
+		now = scan.next
+	}
+	if _, err := s.db.Exec(ctx, "DELETE FROM music_provider_seen WHERE track_id::int<=21"); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		offset time.Duration
+		queued int
+	}{{-time.Second, 0}, {0, 20}, {time.Second, 21}, {2 * time.Second, 21}} {
+		if err := s.enqueueNewProviderTracks(ctx, now.Add(step.offset), &scan); err != nil {
+			t.Fatal(err)
+		}
+		var queued int
+		if err := s.db.QueryRow(ctx, "SELECT count(*) FROM music_provider_jobs").Scan(&queued); err != nil || queued != step.queued {
+			t.Fatalf("offset %v: queued %d, want %d: %v", step.offset, queued, step.queued, err)
+		}
+	}
+	if got := scan.next.Sub(now); got != 7*time.Second {
+		t.Fatalf("first empty scan after work should wait 5s, next scan at +%v", got)
+	}
+}
+
 func TestProvidersAndLastfmPostgres(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	defer func() {

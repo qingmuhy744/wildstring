@@ -873,7 +873,13 @@ func (s *server) finishMusicJob(ctx context.Context, id, kind, status string, re
 	if err := notifyMusicJob(ctx, tx, id, kind, status); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if kind == "import" || kind == "scan" {
+		s.providerWake.notify()
+	}
+	return nil
 }
 
 func (s *server) deleteMusicLibrary(w http.ResponseWriter, r *http.Request, u user) error {

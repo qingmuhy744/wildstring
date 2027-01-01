@@ -271,6 +271,7 @@ func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) e
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.providerWake.notify()
 	writeJSON(w, 200, result)
 	return nil
 }
@@ -530,6 +531,7 @@ func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user)
 		if err = tx.Commit(ctx); err != nil {
 			return err
 		}
+		s.providerWake.notify()
 		writeJSON(w, 200, object{"id": next, "status": "queued"})
 		return nil
 	}

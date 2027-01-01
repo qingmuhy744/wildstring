@@ -61,7 +61,13 @@ func TestUploadedTrackBatchesPostgres(t *testing.T) {
 		t.Fatalf("track preview: %v", preview)
 	}
 	scan := client.request("POST", scans+lib, body, 200)
+	wake := s.providerWake.subscribe()
 	batch := client.request("POST", refresh+lib, body, 200)
+	select {
+	case <-wake:
+	default:
+		t.Fatal("manual refresh did not wake automatic metadata lookup")
+	}
 	progress := client.request("GET", refresh+"/"+batch["batch_id"].(string)+lib, nil, 200)
 	for _, result := range []object{scan, progress} {
 		items := remoteItems(result["items"])
