@@ -2,7 +2,7 @@ name: wildstring-go
 
 services:
   api:
-    image: ${WILDSTRING_GO_IMAGE:-ghcr.io/qingmuhy744/wildstring-go:v0.13.0}
+    image: ${WILDSTRING_GO_IMAGE:-ghcr.io/qingmuhy744/wildstring-go:v0.13.1}
     restart: unless-stopped
     depends_on:
       postgres:
