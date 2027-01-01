@@ -1839,6 +1839,13 @@
     "memory_version_conflict": "这条记忆已变化，请刷新后再修改。",
     "album_metadata_version_conflict": "专辑简介已变更，请重新读取专辑并核对最新内容。",
     "metadata_version_conflict": "这首歌的信息已变化，请重新读取后再编辑。",
+    "model_checksum_mismatch": "模型文件校验失败，请重试下载。",
+    "model_download_incomplete": "模型下载中断，请检查服务器网络和代理后重试。",
+    "model_invalid_range": "上游返回的下载范围与断点不符，已保留断点，请稍后重试。",
+    "model_prefetch_in_progress": "模型正在下载或核验，请完成后再清理缓存。",
+    "model_size_mismatch": "模型文件大小与预期不符，请重试下载。",
+    "model_source_unavailable": "模型来源不可用，请检查服务器网络和代理后重试。",
+    "model_storage_error": "无法写入模型缓存，请检查媒体卷的可用空间和写入权限后重试。",
     "music_library_required": "请先在「存储与曲库」中新建音乐库。",
     "native_search_not_supported": "当前协议和供应商组合未配置原生搜索，请使用独立搜索服务。",
     "native_search_requires_deepseek_pro": "DeepSeek 原生联网需要支持该功能的 Pro 模型。",
@@ -6421,6 +6428,32 @@
       "upload": "回传"
     },
     "capabilities": "任务类型"
+  },
+  "modelMirror": {
+    "heading": "端侧模型镜像",
+    "narration": "ZONOS3-Mini 朗读",
+    "translation": "Hy-MT3 1.8B 翻译",
+    "source": "来源 {{source}}",
+    "license": "许可证 {{license}}",
+    "storage": "镜像存放在媒体卷的 cache/model-mirror/ 下。日常备份可排除 cache/。",
+    "credit": "感谢 {{project}}（{{license}}）提供的模型选型与双源下载思路。",
+    "empty": "服务器暂无可用的端侧模型。",
+    "listFailed": "无法加载模型清单",
+    "statusFailed": "无法读取模型状态，请重试。",
+    "failed": "模型预取失败，请重试。",
+    "status": {
+      "idle": "未下载",
+      "partial": "部分下载",
+      "downloading": "下载中",
+      "verifying": "核验中",
+      "ready": "已就绪",
+      "failed": "失败"
+    },
+    "prefetch": "预取",
+    "resume": "继续下载",
+    "clear": "清理缓存",
+    "busy": "下载或核验期间无法清理缓存。",
+    "confirmClear": "清理「{{name}}」的服务器缓存？所有版本的模型文件和下载断点都会删除。已下载到设备的模型不受影响。"
   },
   "transcriptionWorkers": {
     "heading": "算力节点",
