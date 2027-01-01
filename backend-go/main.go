@@ -63,6 +63,7 @@ type server struct {
 	baseCtx             context.Context
 	bgWG                sync.WaitGroup
 	workerQueue         workerQueueSignal
+	modelMirror         modelMirror
 	ebookDone           workerQueueSignal
 	ebookTTSCacheLimit  int64
 	ebookQueuedTTL      time.Duration
@@ -330,6 +331,7 @@ func run() error {
 		return err
 	}
 	s.spawn(s.backfillMediaSizes)
+	s.spawn(s.verifyModelMirror)
 	s.spawn(s.backfillArchiveSearch)
 	s.spawn(s.runPodcastJobs)
 	s.artworkJobs = make(chan string, 64)
@@ -567,6 +569,7 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/password", s.protected(s.changePassword))
 	s.registerPodcasts(mux)
 	s.registerBooks(mux)
+	s.registerModelMirror(mux)
 	s.registerSharing(mux)
 	s.registerAgent(mux)
 	s.registerAgentMCP(mux)

@@ -169,6 +169,12 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 | `speed` | 1.0 | 0.5 到 2.0，含端点。原速音频由客户端调速播放 |
 | `target_lang` | `null` | `zh-CN` 或 `en`，显式传 `null` 清除默认翻译目标 |
 
+### 端侧模型镜像
+
+登录后 `GET /api/v1/models/on-device` 返回 `{packs,attribution}`。朗读包 `zonos3-mini` 来自 `Zyphra/ZONOS3-Mini`，翻译包 `hy-mt3-1.8b-q4_k_m` 来自 `tencent/Hy-MT3-1.8B-GGUF`，两包均为 `Apache-2.0`。选型与双源下载设计致谢 `kyoro1123/baybook`（GPL-3.0）。`GET /api/v1/models/on-device/{pack_id}/files/{filename}` 只提供已核验文件，支持 HEAD、Range、If-Range 和 ETag，未就绪返回 404 `model_not_cached_on_server`。
+
+仅服务器所有者可在 `/api/v1/manage/on-device-models/{pack_id}` 查询状态（GET）、预取或续传（POST 追加 `/prefetch`）、清理（DELETE）。写操作需 `X-Wildstring-Client`。媒体卷 `cache/model-mirror/` 可随缓存排除备份。启动和下载后的后台核验显示 `verifying`，下载和核验期间禁止清理。预取前可用空间需达到剩余字节数加 512 MiB，否则返回 507 `model_storage_error`。固定版本、字段与状态见[模型镜像契约](../docs/architecture/model-mirror.md)。
+
 ### 段落朗读和翻译
 
 以下接口与阅读正文使用相同的成员授权。请求必须使用本版章节的零基整数 `spine_index` 和 `block_index`。服务端自行取出该段，去掉控制字符和多余空白，保留 `don’t`、`——`、`…` 等自然停顿和连写。位置缺失、负数、未知字段或超范围参数返回 422 `invalid_request`，找不到块返回 404 `book_block_not_found`，清洗后超过 4,000 个字符返回 422 `ebook_block_too_large`。仅获授权的节点朗读与翻译结果进入全书共享缓存；个人对话模型回退译文按账号隔离，**客户端不得上传本机生成的音频或译文**，请求体也不接收原文。
