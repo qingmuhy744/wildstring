@@ -689,3 +689,66 @@ func TestPodcastArtworkOfflineAndRefresh(t *testing.T) {
 		t.Fatal("mismatched RSS borrowed cover")
 	}
 }
+
+func TestPodcastArtworkColdRequests(t *testing.T) {
+	ctx, s := isolatedContractServer(t)
+	config := s.db.Config()
+	config.MaxConns = 1
+	db, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s.db = db
+	key, err := s.registerPodcastArtwork(ctx, "https://images.example/cold.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	picture := makeTestJPEG(t, 64, 64)
+	started, unblock := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	s.podcastHTTP = &http.Client{Transport: contractTransport(func(r *http.Request) (*http.Response, error) {
+		if requests.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-unblock:
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(picture))}, nil
+		}
+	})}
+	const readers = 8
+	done := make(chan error, readers)
+	for range readers {
+		go func() {
+			data, err := s.loadPodcastArtwork(ctx, key)
+			if err == nil && !validMusicCover(data) {
+				err = fmt.Errorf("invalid cover: %d bytes", len(data))
+			}
+			done <- err
+		}()
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(unblock)
+		t.Fatal("upstream never started")
+	}
+	// Extending the same entry must not wait for the HTTP response.
+	writeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	tag, err := s.db.Exec(writeCtx, "UPDATE podcast_artwork_sources SET expires_at=now()+interval '2 hours' WHERE key=$1", key)
+	cancel()
+	close(unblock)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Errorf("database write blocked by artwork download: %v", err)
+	}
+	for range readers {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := s.loadPodcastArtwork(ctx, key); err != nil || requests.Load() != 1 {
+		t.Fatalf("cold requests and cache hit: upstream=%d err=%v", requests.Load(), err)
+	}
+}
