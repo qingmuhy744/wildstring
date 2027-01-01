@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.14.0](docs/releases/v0.14.0.md)?** This release adds pure-Go DRM-free MOBI / AZW3 ebook support (`64 MiB` cap), bookshelf pinyin `A–Z/#` title sorting and jump rail, Worker-only ebook paragraph AI narration and inline translation, Android system `ACTION_VIEW`/`ACTION_SEND` import confirmation, Web wide-screen `1280px` aligned layout (Option B) with bottom scrim, and backend `P1-10` / `P1-3` / `P1-7` hardening. **Upgrade order**: **Server `v0.14.0` (with matching clients) → Worker `v0.1.5`**. Backups may exclude `cache/`.
+**Upgrading to [v0.14.1](docs/releases/v0.14.1.md)?** This release adds Android `arm64-v8a` native `ZONOS3-Mini` + `Hy-MT3 1.8B` dual engines (with `i8mm` guard, 8 aligned speaker embeddings, 3-mode selector, and model download manager), server-side `cache/model-mirror/` async-verified dual-source GGUF mirroring with an owner-only Web management card, backend `P1-11` streaming ebook/cover reads and batched PDF bbox caching, and `P1-9` `pg_trgm` GIN archive search indexing. **Compatibility**: Fully compatible with Worker `v0.1.5` (no Worker upgrade required). The PostgreSQL role must allow creating the built-in `pg_trgm` extension. Routine backups may exclude `cache/`.
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.1` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -74,7 +74,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.14.0](docs/releases/v0.14.0.md)** · Pure-Go DRM-free MOBI / AZW3 support, bookshelf pinyin `A–Z/#` rail, Worker-only ebook paragraph AI narration & inline translation (`1 GiB` LRU cache governance, single audio focus, reading-only coordinates), Android external ebook import dialog, Web `1280px` wide-screen Option B alignment with bottom scrim, and backend `P1-10` / `P1-3` / `P1-7` optimizations. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.14.1](docs/releases/v0.14.1.md)** · Android `arm64-v8a` native `ZONOS3-Mini` + `Hy-MT3 1.8B` dual `.so` offline narration/translation and model manager (`0 B` native bloat on the other 3 ABI splits), async-verified server GGUF model mirror with owner-only Web management card, and backend `P1-11` streaming ebooks/batched PDF bbox + `P1-9` `pg_trgm` GIN archive search index. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 ## Local development
 
