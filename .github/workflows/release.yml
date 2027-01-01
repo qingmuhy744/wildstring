@@ -87,7 +87,10 @@ jobs:
     needs: source
     uses: ./.github/workflows/desktop-tauri.yml
     with:
+      build_number: ${{ needs.source.outputs.build_number }}
       commit_sha: ${{ needs.source.outputs.commit_sha }}
+      commit_time: ${{ needs.source.outputs.commit_time }}
+      dirty: ${{ needs.source.outputs.dirty }}
 
   verify_android:
     needs: source

@@ -14,7 +14,16 @@ on:
     paths: *desktop-paths
   workflow_call:
     inputs:
+      build_number:
+        required: true
+        type: string
       commit_sha:
+        required: true
+        type: string
+      commit_time:
+        required: true
+        type: string
+      dirty:
         required: true
         type: string
 
@@ -57,6 +66,11 @@ jobs:
           cache-dependency-path: frontend/web/package-lock.json
       - &prepare
         name: Set up Rust and build Web assets
+        env:
+          WILDSTRING_BUILD_NUMBER: ${{ inputs.build_number }}
+          WILDSTRING_COMMIT_SHA: ${{ inputs.commit_sha }}
+          WILDSTRING_COMMIT_TIME: ${{ inputs.commit_time }}
+          WILDSTRING_DIRTY: ${{ inputs.dirty }}
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           npm --prefix ../../frontend/web ci
