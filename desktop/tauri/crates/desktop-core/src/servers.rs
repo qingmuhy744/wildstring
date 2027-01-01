@@ -1,4 +1,4 @@
-use crate::cache::Cache;
+use crate::{cache::Cache, save};
 use axum::http::StatusCode;
 use cookie_store::{CookieStore, serde::json};
 use reqwest::Url;
@@ -8,7 +8,6 @@ use std::{
     io::{self, BufReader},
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -17,10 +16,23 @@ pub struct Server {
     pub url: String,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseBehavior {
+    #[default]
+    Tray,
+    Quit,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     pub servers: Vec<Server>,
     pub active: Option<Uuid>,
+    pub loopback_port: Option<u16>,
+    #[serde(default)]
+    pub close_behavior: CloseBehavior,
+    #[serde(default)]
+    pub tray_hint_shown: bool,
 }
 
 pub struct Servers {
@@ -30,6 +42,7 @@ pub struct Servers {
     // A completed request must still belong to the selected login.
     pub generation: Uuid,
     pub switching: bool,
+    pub tray_available: fn() -> bool,
 }
 
 pub struct Profile {
@@ -57,14 +70,6 @@ pub fn normalize(input: &str) -> Result<String, StatusCode> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-fn save(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let mut tmp = NamedTempFile::new_in(dir)?;
-    write(tmp.as_file_mut())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(dir.join(name))?;
-    Ok(())
-}
-
 impl Servers {
     pub fn open(root: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
@@ -85,6 +90,7 @@ impl Servers {
             current,
             generation: Uuid::new_v4(),
             switching: false,
+            tray_available: || false,
         })
     }
 
