@@ -5,7 +5,7 @@
     <string name="reader_models_engine">Default processing</string>
     <string name="reader_models_book_engine">Processing for this book</string>
     <string name="reader_models_speech">Read aloud · ZONOS3-Mini</string>
-    <string name="reader_models_translation">Translation · Hy-MT3-1.8B Q4_K_M</string>
+    <string name="reader_models_translation">Translation · Hy-MT3 1.8B Q4_K_M</string>
     <string name="reader_models_amount">%1$s · %2$d%%</string>
     <string name="reader_models_checking">Verifying files…</string>
     <string name="reader_models_starting">Preparing download…</string>
