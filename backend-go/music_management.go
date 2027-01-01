@@ -523,6 +523,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 				addError(".", e)
 				continue
 			}
+			reviewCtx := withMusicAlbumArtistScan(ctx, source)
 			e = fs.WalkDir(source.FS(), sourcePath, func(name string, entry fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					addError(name, walkErr)
@@ -624,7 +625,7 @@ func (s *server) performMusicJob(ctx context.Context, requested string) (retErr 
 						options.review = review.Overrides
 						reviewID = review.ID
 					} else {
-						staged, err := s.stageMusicReview(ctx, source, lib, item.id, name, info, cue)
+						staged, err := s.stageMusicReview(reviewCtx, source, lib, item.id, name, info, cue)
 						if err != nil {
 							addError(name, err)
 							_, _ = s.db.Exec(ctx, `INSERT INTO music_source_files(source_id,path,size_bytes,mtime_ns,status,error_code) VALUES($1,$2,$3,$4,'failed','import_failed') ON CONFLICT(source_id,path) DO UPDATE SET status='failed',error_code='import_failed',version=music_source_files.version+1`, item.id, name, info.Size(), info.ModTime().UnixNano())

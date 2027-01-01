@@ -2,26 +2,50 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
+	"sync"
 )
+
+type musicAlbumArtistScanKey struct{ source *os.Root }
+
+type musicAlbumArtistScan struct {
+	dirs     sync.Map // directory -> func() map[album]ambiguous
+	readTags func(context.Context, *os.File, int64, string) (musicAudioTags, error)
+}
+
+func withMusicAlbumArtistScan(ctx context.Context, source *os.Root) context.Context {
+	return context.WithValue(ctx, musicAlbumArtistScanKey{source}, &musicAlbumArtistScan{readTags: readMusicReviewTags})
+}
 
 func musicAlbumArtistAmbiguous(ctx context.Context, source *os.Root, name string, tags musicAudioTags) bool {
 	album := tags.first("album")
 	if album == "" || tags.first("album_artist", "albumartist", "albumartists") != "" {
 		return false
 	}
-	entries, err := fs.ReadDir(source.FS(), filepath.Dir(name))
-	if err != nil {
-		return false
+	scan, _ := ctx.Value(musicAlbumArtistScanKey{source}).(*musicAlbumArtistScan)
+	if scan == nil {
+		// Single-file checks can stop at the first conflicting credit.
+		single := musicAlbumArtistScan{readTags: readMusicReviewTags}
+		return single.scanDir(ctx, source, name, tags, album)[album]
 	}
-	artists := map[string]bool{}
+	load, _ := scan.dirs.LoadOrStore(filepath.Dir(name), sync.OnceValue(func() map[string]bool {
+		return scan.scanDir(ctx, source, name, tags, "")
+	}))
+	return load.(func() map[string]bool)()[album]
+}
+
+func (scan *musicAlbumArtistScan) scanDir(ctx context.Context, source *os.Root, name string, tags musicAudioTags, target string) map[string]bool {
+	dir := filepath.Dir(name)
+	entries, err := fs.ReadDir(source.FS(), dir)
+	if err != nil {
+		return nil
+	}
+	// Keep only the ambiguous albums after this pass, not the full audio tags.
+	first := map[string]string{}
+	ambiguous := map[string]bool{}
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -30,7 +54,7 @@ func musicAlbumArtistAmbiguous(ctx context.Context, source *os.Root, name string
 		if ext != ".mp3" && ext != ".flac" && ext != ".m4a" {
 			continue
 		}
-		path := filepath.Join(filepath.Dir(name), entry.Name())
+		path := filepath.Join(dir, entry.Name())
 		observed := tags
 		if path != name {
 			file, err := source.Open(path)
@@ -38,36 +62,30 @@ func musicAlbumArtistAmbiguous(ctx context.Context, source *os.Root, name string
 				continue
 			}
 			format := strings.TrimPrefix(ext, ".")
-			var probe probeResult
 			if st, statErr := file.Stat(); statErr == nil {
-				if native, nativeErr := probeAudioNative(file, st.Size(), format); nativeErr == nil {
-					probe = native.toProbeResult()
-					_, _ = file.Seek(0, io.SeekStart)
-				} else {
-					_, _ = file.Seek(0, io.SeekStart)
-					probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-					cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_format", "-of", "json", "/dev/fd/3")
-					cmd.ExtraFiles = []*os.File{file}
-					raw, err := cmd.Output()
-					cancel()
-					if err != nil || json.Unmarshal(raw, &probe) != nil {
-						file.Close()
-						continue
-					}
-					_, _ = file.Seek(0, io.SeekStart)
-				}
+				observed, err = scan.readTags(ctx, file, st.Size(), format)
+			} else {
+				observed = readMusicAudioTags(file, format, nil)
 			}
-			observed = readMusicAudioTags(file, format, probe.Format.Tags)
 			file.Close()
+			if err != nil {
+				continue
+			}
 		}
-		if observed.first("album") != album {
+		album := observed.first("album")
+		if album == "" || ambiguous[album] || target != "" && album != target {
 			continue
 		}
 		names, _ := observed.artistLists()
-		artists[strings.Join(names, "\x00")] = true
-		if len(artists) > 1 {
-			return true
+		credit := strings.Join(names, "\x00")
+		if artist, ok := first[album]; !ok {
+			first[album] = credit
+		} else if artist != credit {
+			ambiguous[album] = true
+			if target != "" {
+				break
+			}
 		}
 	}
-	return false
+	return ambiguous
 }
