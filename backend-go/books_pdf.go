@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -16,7 +17,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -299,19 +302,33 @@ func (s *server) cachedPDFText(ctx context.Context, sha string, input *os.File) 
 }
 
 type pdfBBoxWord struct {
-	text string
-	xMin float64
-	yMin float64
-	xMax float64
-	yMax float64
+	start, end             int // Byte offsets in the original, space-joined page text.
+	xMin, yMin, xMax, yMax float64
 }
 
-func parsePDFBBoxWords(xmlData []byte) (pageW, pageH float64, words []pdfBBoxWord) {
-	dec := xml.NewDecoder(bytes.NewReader(xmlData))
+type pdfBBoxPage struct {
+	width, height float64
+	text          string
+	words         []pdfBBoxWord
+	bytes         int
+}
+
+// Read one complete page at a time. Poppler also emits empty pages, which
+// still occupy a page index even if there's nothing to highlight.
+func readPDFBBoxPage(dec *xml.Decoder) (*pdfBBoxPage, error) {
+	page := &pdfBBoxPage{}
+	var text strings.Builder
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			break
+			return nil, err
+		}
+		if end, ok := tok.(xml.EndElement); ok && end.Name.Local == "page" {
+			page.text = text.String()
+			// Retained array capacity, including two offsets and four float64
+			// coordinates per word on 64-bit builds. Page count bounds metadata.
+			page.bytes = text.Cap() + cap(page.words)*48
+			return page, nil
 		}
 		se, ok := tok.(xml.StartElement)
 		if !ok {
@@ -320,14 +337,27 @@ func parsePDFBBoxWords(xmlData []byte) (pageW, pageH float64, words []pdfBBoxWor
 		switch se.Name.Local {
 		case "page":
 			for _, a := range se.Attr {
-				if a.Name.Local == "width" {
-					pageW, _ = strconv.ParseFloat(a.Value, 64)
-				} else if a.Name.Local == "height" {
-					pageH, _ = strconv.ParseFloat(a.Value, 64)
+				switch a.Name.Local {
+				case "width":
+					page.width, _ = strconv.ParseFloat(a.Value, 64)
+				case "height":
+					page.height, _ = strconv.ParseFloat(a.Value, 64)
 				}
 			}
 		case "word":
-			var w pdfBBoxWord
+			var word string
+			if err := dec.DecodeElement(&word, &se); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(word) == "" {
+				continue
+			}
+			if text.Len() > 0 {
+				text.WriteByte(' ')
+			}
+			w := pdfBBoxWord{start: text.Len()}
+			text.WriteString(word)
+			w.end = text.Len()
 			for _, a := range se.Attr {
 				switch a.Name.Local {
 				case "xMin":
@@ -340,14 +370,84 @@ func parsePDFBBoxWords(xmlData []byte) (pageW, pageH float64, words []pdfBBoxWor
 					w.yMax, _ = strconv.ParseFloat(a.Value, 64)
 				}
 			}
-			var txt string
-			if dec.DecodeElement(&txt, &se) == nil && strings.TrimSpace(txt) != "" {
-				w.text = txt
-				words = append(words, w)
-			}
+			page.words = append(page.words, w)
 		}
 	}
-	return pageW, pageH, words
+}
+
+type pdfBBoxKey struct {
+	sha   string
+	index int
+}
+
+type pdfBBoxEntry struct {
+	key  pdfBBoxKey
+	page *pdfBBoxPage
+}
+
+type pdfBBoxCache struct {
+	mu                        sync.Mutex
+	entries                   map[pdfBBoxKey]*list.Element
+	order                     list.List
+	bytes, maxPages, maxBytes int
+}
+
+func newPDFBBoxCache(maxPages, maxBytes int) *pdfBBoxCache {
+	return &pdfBBoxCache{entries: make(map[pdfBBoxKey]*list.Element), maxPages: maxPages, maxBytes: maxBytes}
+}
+
+var globalPDFBBoxCache = newPDFBBoxCache(256, 16<<20)
+
+func (c *pdfBBoxCache) get(key pdfBBoxKey) *pdfBBoxPage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem := c.entries[key]; elem != nil {
+		c.order.MoveToFront(elem)
+		return elem.Value.(pdfBBoxEntry).page
+	}
+	return nil
+}
+
+func (c *pdfBBoxCache) put(key pdfBBoxKey, page *pdfBBoxPage) {
+	if page.bytes > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem := c.entries[key]; elem != nil {
+		c.order.MoveToFront(elem)
+		return
+	}
+	c.entries[key] = c.order.PushFront(pdfBBoxEntry{key, page})
+	c.bytes += page.bytes
+	for c.order.Len() > c.maxPages || c.bytes > c.maxBytes {
+		evicted := c.order.Remove(c.order.Back()).(pdfBBoxEntry)
+		delete(c.entries, evicted.key)
+		c.bytes -= evicted.page.bytes
+	}
+}
+
+// Consume only complete pages, in order. The caller falls back to cached
+// plain text for any pages missing from a failed or truncated command.
+func readPDFBBoxRange(ctx context.Context, input *os.File, first, last int, consume func(*pdfBBoxPage) bool) {
+	ctx, cancel := context.WithTimeout(ctx, pdfCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "pdftotext", "-q", "-bbox", "-f", strconv.Itoa(first+1), "-l", strconv.Itoa(last+1), pdfInput, "-")
+	cmd.ExtraFiles = []*os.File{input}
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return
+	}
+	dec := xml.NewDecoder(out)
+	for i := first; i <= last; i++ {
+		page, err := readPDFBBoxPage(dec)
+		if err != nil || !consume(page) {
+			cancel()
+			break
+		}
+	}
+	_, _ = io.Copy(io.Discard, out)
+	_ = cmd.Wait()
 }
 
 func parsePDFBBoxLines(xmlData []byte) [][4]float64 {
@@ -447,123 +547,130 @@ func (s *server) bookPDFSearch(w http.ResponseWriter, r *http.Request, u user) e
 	if err != nil {
 		return failure(http.StatusUnprocessableEntity, "ebook_invalid")
 	}
-	needle := strings.ToLower(term)
-	matching := []int{}
+	items := globalPDFBBoxCache.search(r.Context(), input, sha, pages, strings.ToLower(term))
+	items = fuseBookMatches(items, semantic, func(hit object) string { return fmt.Sprint(hit["page"]) })
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, object{"items": items[:min(len(items), 100)], "semantic_available": available})
+	return nil
+}
+
+func (c *pdfBBoxCache) search(ctx context.Context, input *os.File, sha string, pages []string, needle string) []object {
+	type match struct {
+		index int
+		bbox  *pdfBBoxPage
+	}
+	var matching []match
 	for i, text := range pages {
-		if text != "" && strings.Contains(strings.ToLower(text), needle) {
-			matching = append(matching, i)
-			if len(matching) >= 50 {
+		if strings.Contains(strings.ToLower(text), needle) {
+			matching = append(matching, match{i, c.get(pdfBBoxKey{sha, i})})
+			if len(matching) == 50 {
 				break
 			}
 		}
 	}
 	items := []object{}
-	for _, pageIdx := range matching {
-		if len(items) >= 100 {
-			break
+	for i := 0; i < len(matching) && len(items) < 100; {
+		first := matching[i]
+		if first.bbox != nil {
+			items = appendPDFPageMatches(items, first.index, pages[first.index], needle, first.bbox)
+			i++
+			continue
 		}
-		pStr := strconv.Itoa(pageIdx + 1)
-		bboxOut, err := runPDFTool(r.Context(), input, "pdftotext", "-q", "-bbox", "-f", pStr, "-l", pStr, pdfInput, "-")
-		if err == nil {
-			pageW, pageH, words := parsePDFBBoxWords(bboxOut)
-			if pageW > 0 && pageH > 0 && len(words) > 0 {
-				var joined strings.Builder
-				offsets := make([]int, len(words))
-				ends := make([]int, len(words))
-				for i, wd := range words {
-					if i > 0 {
-						joined.WriteByte(' ')
-					}
-					offsets[i] = joined.Len()
-					joined.WriteString(wd.text)
-					ends[i] = joined.Len()
-				}
-				full := joined.String()
-				lowerFull := strings.ToLower(full)
-				searchFrom := 0
-				pageHits := 0
-				for len(items) < 100 {
-					idx := strings.Index(lowerFull[searchFrom:], needle)
-					if idx < 0 {
-						break
-					}
-					startByte := searchFrom + idx
-					endByte := startByte + len(needle)
-					rects := [][4]float64{}
-					for i, wd := range words {
-						if ends[i] > startByte && offsets[i] < endByte {
-							x0, y0 := wd.xMin/pageW, wd.yMin/pageH
-							x1, y1 := wd.xMax/pageW, wd.yMax/pageH
-							if 0 <= x0 && x0 < x1 && x1 <= 1 && 0 <= y0 && y0 < y1 && y1 <= 1 {
-								rects = append(rects, [4]float64{round5(x0), round5(y0), round5(x1), round5(y1)})
-								if len(rects) >= 32 {
-									break
-								}
-							}
-						}
-					}
-					ctxStart := startByte - 35
-					if ctxStart < 0 {
-						ctxStart = 0
-					}
-					for ctxStart > 0 && ctxStart < len(full) && (full[ctxStart]&0xC0) == 0x80 {
-						ctxStart--
-					}
-					ctxEnd := endByte + 55
-					if ctxEnd > len(full) {
-						ctxEnd = len(full)
-					}
-					for ctxEnd < len(full) && (full[ctxEnd]&0xC0) == 0x80 {
-						ctxEnd++
-					}
-					excerpt := strings.Join(strings.Fields(full[ctxStart:ctxEnd]), " ")
-					items = append(items, object{
-						"match_kind": "exact",
-						"page":       pageIdx,
-						"excerpt":    excerpt,
-						"rects":      rects,
-					})
-					pageHits++
-					searchFrom = startByte + len(needle)
-					if searchFrom >= len(lowerFull) {
-						break
-					}
-				}
-				if pageHits > 0 {
-					continue
-				}
-			}
+		end := i + 1
+		for end < len(matching) && matching[end].bbox == nil && matching[end].index == matching[end-1].index+1 {
+			end++
 		}
-		// Fallback to cached page text excerpt when bbox parsing yields no word hits.
-		text := pages[pageIdx]
-		pos := strings.Index(strings.ToLower(text), needle)
-		if pos >= 0 {
-			cs := pos - 35
-			if cs < 0 {
-				cs = 0
-			}
-			for cs > 0 && (text[cs]&0xC0) == 0x80 {
-				cs--
-			}
-			ce := pos + len(needle) + 55
-			if ce > len(text) {
-				ce = len(text)
-			}
-			for ce < len(text) && (text[ce]&0xC0) == 0x80 {
-				ce++
-			}
-			items = append(items, object{
-				"match_kind": "exact",
-				"page":       pageIdx,
-				"excerpt":    strings.Join(strings.Fields(text[cs:ce]), " "),
-				"rects":      [][4]float64{},
-			})
+		readPDFBBoxRange(ctx, input, first.index, matching[end-1].index, func(page *pdfBBoxPage) bool {
+			idx := matching[i].index
+			c.put(pdfBBoxKey{sha, idx}, page)
+			items = appendPDFPageMatches(items, idx, pages[idx], needle, page)
+			i++
+			return len(items) < 100
+		})
+		for ; i < end && len(items) < 100; i++ {
+			idx := matching[i].index
+			items = appendPDFPageMatches(items, idx, pages[idx], needle, nil)
 		}
 	}
-	items = fuseBookMatches(items, semantic, func(hit object) string { return fmt.Sprint(hit["page"]) })
-	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, http.StatusOK, object{"items": items[:min(len(items), 100)], "semantic_available": available})
-	return nil
+	return items
+}
+
+func appendPDFPageMatches(items []object, index int, fallback, needle string, page *pdfBBoxPage) []object {
+	var full, lower string
+	var words []pdfBBoxWord
+	if page != nil && page.width > 0 && page.height > 0 {
+		full, lower, words = page.text, strings.ToLower(page.text), page.words
+	}
+	match := strings.Index(lower, needle)
+	if match < 0 {
+		// The plain text layer can match even when word segmentation differs.
+		full, words = fallback, nil
+		lower = strings.ToLower(full)
+		match = strings.Index(lower, needle)
+	}
+	// Lowercasing preserves rune count but can change UTF-8 byte widths.
+	// Walk both strings once, only when a non-ASCII page has changed.
+	direct := lower == full || utf8.RuneCountInString(full) == len(full)
+	original, folded := 0, 0
+	offset := func(pos int) int {
+		if direct {
+			return pos
+		}
+		for folded < pos {
+			_, n := utf8.DecodeRuneInString(lower[folded:])
+			folded += n
+			_, n = utf8.DecodeRuneInString(full[original:])
+			original += n
+		}
+		return original
+	}
+	for match >= 0 && len(items) < 100 {
+		after := match + len(needle)
+		start, end := offset(match), offset(after)
+		rects := [][4]float64{}
+		for len(words) > 0 && words[0].end <= start {
+			words = words[1:]
+		}
+		for _, wd := range words {
+			if wd.start >= end || len(rects) == 32 {
+				break
+			}
+			x0, y0 := wd.xMin/page.width, wd.yMin/page.height
+			x1, y1 := wd.xMax/page.width, wd.yMax/page.height
+			if 0 <= x0 && x0 < x1 && x1 <= 1 && 0 <= y0 && y0 < y1 && y1 <= 1 {
+				rects = append(rects, [4]float64{round5(x0), round5(y0), round5(x1), round5(y1)})
+			}
+		}
+		left, right := max(0, start-35), min(len(full), end+55)
+		for left > 0 && !utf8.RuneStart(full[left]) {
+			left--
+		}
+		for right < len(full) && !utf8.RuneStart(full[right]) {
+			right++
+		}
+		// Join returns its only field unchanged. Keep a one-word excerpt
+		// from retaining the whole page after it leaves the cache.
+		fields := strings.Fields(full[left:right])
+		excerpt := strings.Join(fields, " ")
+		if len(fields) == 1 {
+			excerpt = strings.Clone(excerpt)
+		}
+		items = append(items, object{
+			"match_kind": "exact",
+			"page":       index,
+			"excerpt":    excerpt,
+			"rects":      rects,
+		})
+		if words == nil {
+			break
+		}
+		next := strings.Index(lower[after:], needle)
+		if next < 0 {
+			break
+		}
+		match = after + next
+	}
+	return items
 }
 
 func (s *server) bookPDFLines(w http.ResponseWriter, r *http.Request, u user) error {
