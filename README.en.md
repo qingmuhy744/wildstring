@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.13.0](docs/releases/v0.13.0.md)?** This milestone adds `pgvector` hybrid semantic search for books and podcasts, AI archive jump-to-source cards, spoiler-safe reading recall, managed-copy tag writeback, a built-in lossless audio split workbench (with per-segment fade-in/out) and multi-edition folding, unified outbound notifications (Zhi / Webhook / Telegram), mobile QR login for source plugins, first official **Tauri 2 desktop installers (Linux / Windows)** and **Cast Bridge** binaries/images, ultra-slim translucent bottom chrome with in-place handoff, a visual draggable reader tap-zone editor, unified UI primitives, and 3 P0 + 7 P1 backend performance fixes. **Upgrade notes**: PostgreSQL requires the `pgvector` extension (use `pg_dump`/`pg_restore` when moving from Alpine to Debian), and upgrade in order: **Server `v0.13.0` → Plugins `v2027.01.01` → Worker `v0.1.4`**, updating clients together.
+**Upgrading to [v0.13.1](docs/releases/v0.13.1.md)?** This milestone adds `pgvector` hybrid semantic search for books and podcasts, AI archive jump-to-source cards, spoiler-safe reading recall, managed-copy tag writeback, a built-in lossless audio split workbench (with per-segment fade-in/out) and multi-edition folding, unified outbound notifications (Zhi / Webhook / Telegram), mobile QR login for source plugins, first official **Tauri 2 desktop installers (Linux / Windows)** and **Cast Bridge** binaries/images, ultra-slim translucent bottom chrome with in-place handoff, a visual draggable reader tap-zone editor, unified UI primitives, and 3 P0 + 7 P1 backend performance fixes. **Upgrade notes**: PostgreSQL requires the `pgvector` extension (use `pg_dump`/`pg_restore` when moving from Alpine to Debian), and upgrade in order: **Server `v0.13.1` → Plugins `v2027.01.01` → Worker `v0.1.4`**, updating clients together.
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.13.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.13.1` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -74,7 +74,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.13.0](docs/releases/v0.13.0.md)** · Personal sound archive & full-client upgrade: `pgvector` hybrid semantic search for books/podcasts with jump-to-source AI cards, spoiler-safe reading recall, managed-copy tag writeback, lossless audio split workbench with per-segment fades & multi-edition folding, unified Zhi/Webhook/Telegram push and QR plugin login, first official Tauri 2 desktop (Linux/Windows) & Cast Bridge releases, ultra-slim translucent bottom chrome, visual reader tap-zone editor, unified UI primitives, and 3 P0 + 7 P1 backend performance hardening. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.13.1](docs/releases/v0.13.1.md)** · Personal sound archive & full-client upgrade: `pgvector` hybrid semantic search for books/podcasts with jump-to-source AI cards, spoiler-safe reading recall, managed-copy tag writeback, lossless audio split workbench with per-segment fades & multi-edition folding, unified Zhi/Webhook/Telegram push and QR plugin login, first official Tauri 2 desktop (Linux/Windows) & Cast Bridge releases, ultra-slim translucent bottom chrome, visual reader tap-zone editor, unified UI primitives, and 3 P0 + 7 P1 backend performance hardening. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 ## Local development
 
