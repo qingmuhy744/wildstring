@@ -63,6 +63,7 @@ export function offlineErrorMessage(error: string): string {
 }
 
 export const offlineDatabase = 'wildstring-offline-v1';
+export const ebookTtsCacheName = 'wildstring-ebook-tts-v1';
 const STORE = 'tracks';
 const SESSION = 'wildstring:offline-account';
 const MAX_ITEMS = 1000;
@@ -177,9 +178,21 @@ export async function clearOfflineAccount() {
   if (offlineUser()?.id === user?.id) localStorage.removeItem(SESSION);
   if (user) {
     localStorage.removeItem(`wildstring:playback:${user.id}`);
+    localStorage.removeItem(`wildstring:tts-cache:${user.id}`);
     await storage('readwrite', (s) =>
       s.delete(IDBKeyRange.bound(`${user.id}:`, `${user.id}:\uffff`)),
     );
+    if ('caches' in window) {
+      const cache = await caches.open(ebookTtsCacheName).catch(() => null);
+      if (cache) {
+        const prefix = new URL(`/__wildstring-tts/${encodeURIComponent(user.id)}/`, location.origin)
+          .href;
+        const keys = await cache.keys().catch(() => []);
+        await Promise.all(
+          keys.filter((req) => req.url.startsWith(prefix)).map((req) => cache.delete(req)),
+        );
+      }
+    }
   }
   changed();
 }

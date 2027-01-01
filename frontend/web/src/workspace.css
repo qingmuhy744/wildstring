@@ -37,12 +37,6 @@
     align-items: center;
     padding-right: 56px;
   }
-  /* Align the first row to the shell gutter when the page body reaches its width cap. */
-  .library-context
-    > :is(.completion-page, .podcasts-page)
-    > :is(.discovery-hero, .offline-heading, .podcasts-header) {
-    margin-inline-start: min(0px, (var(--page-max-width) - 100cqi) / 2);
-  }
   .library-context :is(.workspace-heading, .podcasts-header) button {
     min-height: 38px;
   }

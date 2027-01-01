@@ -2,8 +2,8 @@
 
 .library > .podcasts-page {
   width: 100%;
-  --page-max-width: 1280px;
-  max-width: var(--page-max-width);
+  max-width: none;
+  margin: 0;
   padding: 0 0 64px;
 }
 

@@ -762,7 +762,8 @@ dialog > .dialog-title-bar > h2 {
 .library {
   position: relative;
   isolation: isolate;
-  --library-gutter: 44px;
+  --shell-gutter-base: 44px;
+  --library-gutter: var(--shell-gutter-base);
   min-width: 0;
   flex: 1;
   margin-left: var(--sidebar-width);
@@ -884,6 +885,10 @@ dialog > .dialog-title-bar > h2 {
     padding-right: max(0px, calc(var(--library-gutter) - var(--modal-gutter, calc(100vw - 100%))));
   }
   .library {
+    --library-gutter: max(
+      var(--shell-gutter-base),
+      calc((100vw - var(--sidebar-width) - var(--shell-max)) / 2)
+    );
     --shell-top-pad: 20px;
     /* Absolute actions use the library padding box, excluding the sidebar. */
     --shell-action-inset: max(
@@ -893,6 +898,22 @@ dialog > .dialog-title-bar > h2 {
     --shell-header-height: 44px;
     container-type: inline-size;
     padding-top: var(--shell-top-pad);
+  }
+  .app-shell::after {
+    content: '';
+    position: fixed;
+    left: var(--sidebar-width);
+    right: 0;
+    bottom: 0;
+    height: calc(var(--player-bottom) + 18px);
+    background: linear-gradient(to bottom, transparent, var(--bg) 72%);
+    pointer-events: none;
+    z-index: 12;
+  }
+  @media (forced-colors: active) {
+    .app-shell::after {
+      display: none;
+    }
   }
   .library > .topbar {
     min-height: var(--shell-header-height);
@@ -1339,8 +1360,16 @@ dialog > .dialog-title-bar > h2 {
 .player {
   --muted: var(--player-muted);
   position: fixed;
-  left: calc(var(--sidebar-width) + 12px);
-  right: 12px;
+  left: calc(
+    var(--sidebar-width) + max(12px, (100vw - var(--sidebar-width) - var(--shell-max)) / 2)
+  );
+  right: max(
+    12px,
+    calc(
+      (100vw - var(--sidebar-width) - var(--shell-max)) / 2 -
+        var(--modal-gutter, calc(100vw - 100%))
+    )
+  );
   bottom: var(--player-bottom);
   min-height: var(--player-size);
   border-radius: var(--radius-lg);
@@ -1633,7 +1662,7 @@ dialog > .dialog-title-bar > h2 {
 }
 @media (min-width: 1550px) {
   .library {
-    --library-gutter: 64px;
+    --shell-gutter-base: 64px;
   }
   .track-row {
     min-height: 82px;
@@ -1644,7 +1673,7 @@ dialog > .dialog-title-bar > h2 {
     --sidebar-width: 190px;
   }
   .library {
-    --library-gutter: 26px;
+    --shell-gutter-base: 26px;
   }
   .quality-column {
     display: none;
@@ -1711,6 +1740,7 @@ dialog > .dialog-title-bar > h2 {
   }
   .player {
     left: 12px;
+    right: 12px;
     grid-template-columns: minmax(0, 1fr) auto auto;
     padding-inline: 10px;
     gap: 4px;

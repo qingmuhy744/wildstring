@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
+import { claimAudioFocus, releaseAudioFocus } from './audio-focus';
 import { playbackSyncMode } from './sync-mode';
 import type { CastController, CastDevice } from './cast';
 import { CastFixedRate, CastOutputControl, castHint } from './cast-output';
@@ -665,6 +666,7 @@ export function useBookAudioSession({
   const pause = useRef<() => void>(() => {});
   pause.current = () => {
     autoplay.current = false;
+    releaseAudioFocus('audiobook');
     if (remote && current && playing) {
       void cast.bookCommand('pause', trackId, positionMs.read(), current.duration_ms);
     } else {
@@ -695,6 +697,7 @@ export function useBookAudioSession({
     continuing.current = false;
     touched.current = false;
     audio.current?.pause();
+    releaseAudioFocus('audiobook');
     pendingChapter.current = null;
     alignment.current = null;
     autoplay.current = false;
@@ -720,6 +723,7 @@ export function useBookAudioSession({
   }, [activeElsewhere, book, close, cast.remoteQueue, remote, boundChapter]);
 
   const playAudio = useCallback(() => {
+    claimAudioFocus('audiobook', () => pause.current());
     setError('');
     void audio.current?.play().catch((cause: Error) => {
       if (cause.name !== 'AbortError' && !audio.current?.error) setError(cause.message);
@@ -781,9 +785,11 @@ export function useBookAudioSession({
       pause.current();
     } else if (casting && current) {
       if (remote?.state === 'paused') {
+        claimAudioFocus('audiobook', () => pause.current());
         onPlay();
         void cast.bookCommand('resume', trackId, positionMs.read(), current.duration_ms);
       } else {
+        claimAudioFocus('audiobook', () => pause.current());
         playChapter(current, positionMs.read() >= current.duration_ms ? 0 : positionMs.read());
       }
     } else {
@@ -1158,6 +1164,7 @@ export function useBookAudioSession({
       },
       onPlay: () => {
         if (sessionBookId.current !== book?.id) return;
+        claimAudioFocus('audiobook', () => pause.current());
         touched.current = true;
         setPlaying(true);
         lastSavedAt.current = Date.now();
@@ -1166,6 +1173,7 @@ export function useBookAudioSession({
       },
       onPause: () => {
         if (sessionBookId.current !== book?.id) return;
+        releaseAudioFocus('audiobook');
         setPlaying(false);
         void save(false, readPosition(), audio.current?.ended ? 'ended' : 'paused');
       },

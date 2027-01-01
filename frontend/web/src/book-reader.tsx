@@ -21,6 +21,7 @@ import {
 } from './book-session';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -44,6 +45,8 @@ import {
 } from './reader-fonts';
 import { readPreference, writePreference } from './user-preferences';
 import { usePageZones } from './reader-page-zones';
+import { EBOOK_VOICE_IDS, type EbookTargetLang, type EbookVoiceId } from './book-narration';
+import { useBookNarration } from './use-book-narration';
 
 function chapterKey(title: string | null) {
   return (
@@ -505,6 +508,7 @@ export function BookReader({
   listening = false,
   onToggleListen,
   audioSession,
+  canEdit = false,
 }: {
   book: Book;
   initialPosition?: Anchor | null;
@@ -638,6 +642,80 @@ export function BookReader({
   const pageTurn = useRef<{ transition: ViewTransition; left: number } | null>(null);
   const swipe = useRef<{ x: number; y: number; time: number } | null>(null);
   const wheel = useRef({ start: 0, last: 0, distance: 0, turned: false });
+  const programmaticScroll = useRef(false);
+  const scrollGuardTimer = useRef(0);
+  const guardProgrammaticScroll = () => {
+    programmaticScroll.current = true;
+    window.clearTimeout(scrollGuardTimer.current);
+    scrollGuardTimer.current = window.setTimeout(() => {
+      programmaticScroll.current = false;
+    }, 150);
+  };
+  useEffect(() => () => window.clearTimeout(scrollGuardTimer.current), []);
+  const nextSpineRef = useRef<number | undefined>(undefined);
+  const modeRef = useRef<Mode>(mode);
+  modeRef.current = mode;
+  const saveReadingBlockRef = useRef<(blockSpine: number, blockIndex: number) => void>(() => {});
+  const narration = useBookNarration({
+    bookId: book.id,
+    bookTitle: book.title,
+    spine,
+    blocks,
+    canEdit,
+    casting: Boolean(audioSession?.cast.activeTargetId),
+    pauseAudiobook: () => {
+      if (audioSession?.playing) audioSession.togglePlay();
+    },
+    onAdvanceChapter: () => {
+      const target = nextSpineRef.current;
+      if (target === undefined) return null;
+      setSpine(target);
+      return target;
+    },
+    onActiveBlock: (blockSpine, blockIndex) => {
+      saveReadingBlockRef.current(blockSpine, blockIndex);
+    },
+  });
+  useEffect(() => {
+    if (listening && narration.status === 'playing') narration.pause();
+  }, [listening]);
+  useEffect(() => {
+    if (narration.followPaused || !narration.active || narration.active.spine !== spine) return;
+    if (loadedSpine !== spine) return;
+    const viewport = scroll.current;
+    const target = viewport?.querySelector<HTMLElement>(
+      `[data-block="${narration.active.blockIndex}"]`,
+    );
+    if (!viewport || !target) return;
+    guardProgrammaticScroll();
+    if (mode === 'paginated') {
+      const box = viewport.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      const scale = viewport.offsetWidth ? box.width / viewport.offsetWidth : 1;
+      const column = Math.floor(
+        (viewport.scrollLeft + (rect.left - box.left) / scale + 1) / viewport.clientWidth,
+      );
+      viewport.scrollLeft = Math.max(0, column * viewport.clientWidth);
+    } else {
+      target.scrollIntoView({ block: 'center', behavior: 'auto' });
+    }
+  }, [narration.active, narration.followPaused, loadedSpine, spine, mode]);
+  const followNarration = () => {
+    narration.setFollowPaused(false);
+    const active = narration.active;
+    if (!active) return;
+    if (active.spine !== spine) {
+      setSpine(active.spine);
+      return;
+    }
+    const target = scroll.current?.querySelector<HTMLElement>(
+      `[data-block="${active.blockIndex}"]`,
+    );
+    if (target) {
+      guardProgrammaticScroll();
+      target.scrollIntoView({ block: 'center', behavior: 'auto' });
+    }
+  };
   const popover = useRef<HTMLDivElement>(null);
   const pending = useRef<(Anchor & { view?: ReadingView }) | null>(null);
   const visible = useRef<Anchor>({ spine_index: 0, block_index: 0, char_offset: 0 });
@@ -763,6 +841,10 @@ export function BookReader({
       });
     },
   );
+  saveReadingBlockRef.current = (blockSpine, blockIndex) => {
+    visible.current = { spine_index: blockSpine, block_index: blockIndex, char_offset: 0 };
+    if (checkpoint.ready) checkpoint.save({ ...visible.current, reading_mode: modeRef.current });
+  };
   saveInitialView.current = () => {
     if (loadedSpine === spine && blocks.length && checkpoint.ready && !checkpoint.started()) {
       checkpoint.save({ ...visible.current, reading_mode: mode });
@@ -1032,7 +1114,7 @@ export function BookReader({
     }
     const box = viewport.getBoundingClientRect();
     const range = document.createRange();
-    const elements = viewport.querySelector('.book-reader-document')!.children;
+    const elements = viewport.querySelectorAll<HTMLElement>('.book-reader-document [data-block]');
     let first = 0;
     // Scroll mode stacks blocks vertically. In paginated mode one block can span columns.
     if (mode === 'scroll') {
@@ -1306,7 +1388,10 @@ export function BookReader({
       ) {
         last = last.previousElementSibling;
       } else {
-        last = prevBlock;
+        const prevWrapBlock = last
+          .closest('.book-block-wrap')
+          ?.previousElementSibling?.querySelector<HTMLElement>('[data-block]');
+        last = prevWrapBlock ?? prevBlock;
       }
       endBlockIndex = Number(last.dataset.block);
       endCharOffset = codePointLength(last.textContent || '');
@@ -1317,6 +1402,7 @@ export function BookReader({
       setDraftNoteMode(false);
       return;
     }
+    if (narration.status === 'playing') narration.setFollowPaused(true);
     setActiveMark(null);
     setDraftNoteMode(false);
     setDraftColor('amber');
@@ -1436,6 +1522,7 @@ export function BookReader({
     .filter((chapter) => chapter.spine_index < spine)
     .at(-1)?.spine_index;
   const nextSpine = readable.find((chapter) => chapter.spine_index > spine)?.spine_index;
+  nextSpineRef.current = nextSpine;
   const contentsPosition = contents.filter((chapter) => chapter.spine_index <= spine).length - 1;
   const activeChapter =
     chapters.find((chapter) => chapter.spine_index === spine) || chapters[spine];
@@ -1532,6 +1619,7 @@ export function BookReader({
     <section
       data-recall={(!!recall && !narrow) || undefined}
       data-chat={chat?.open && chatPinned ? 'pinned' : undefined}
+      data-narration={narration.open ? 'open' : undefined}
       className={`book-reader ${dark ? 'book-reader-dark' : ''}`}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -1639,6 +1727,17 @@ export function BookReader({
               onClick={(event) => togglePanel('appearance', event.currentTarget)}
             >
               {t('bookshelf.appearance')}
+            </button>
+            <button
+              type="button"
+              className="book-reader-btn reader-chat-toggle"
+              data-testid="reader-narration-toggle"
+              aria-label={t('bookshelf.narration.title')}
+              title={t('bookshelf.narration.title')}
+              aria-pressed={narration.open}
+              onClick={() => narration.setOpen(!narration.open)}
+            >
+              <Icon name="headphones" />
             </button>
             {hasAI && (
               <button
@@ -2290,6 +2389,9 @@ export function BookReader({
           className={`book-reader-viewport book-reader-${mode}`}
           onScroll={() => {
             setActiveMark(null);
+            if (!programmaticScroll.current && narration.status === 'playing') {
+              narration.setFollowPaused(true);
+            }
             syncAnchor();
           }}
           onPointerUp={selectText}
@@ -2338,34 +2440,23 @@ export function BookReader({
                   );
                 }
                 const children = renderBlockContent(block, spineAnnotations);
-                if (/^h[1-6]$/.test(block.tag)) {
-                  return (
-                    <h2 key={block.block_index} data-block={block.block_index}>
-                      {children}
-                    </h2>
-                  );
-                }
-                if (block.tag === 'blockquote') {
-                  return (
-                    <blockquote key={block.block_index} data-block={block.block_index}>
-                      {children}
-                    </blockquote>
-                  );
-                }
-                if (block.tag === 'li') {
-                  return (
-                    <p
-                      key={block.block_index}
-                      data-block={block.block_index}
-                      className="book-list-item"
-                    >
-                      {children}
-                    </p>
-                  );
-                }
-                return (
+                const isNarrating =
+                  narration.active?.spine === spine &&
+                  narration.active?.blockIndex === block.block_index;
+                const trKey = `${spine}:${block.block_index}:${narration.prefs.target_lang ?? 'zh-CN'}`;
+                const translation = narration.translationOpen
+                  ? narration.translations[trKey]
+                  : undefined;
+                const textNode = /^h[1-6]$/.test(block.tag) ? (
+                  <h2 data-block={block.block_index}>{children}</h2>
+                ) : block.tag === 'blockquote' ? (
+                  <blockquote data-block={block.block_index}>{children}</blockquote>
+                ) : block.tag === 'li' ? (
+                  <p data-block={block.block_index} className="book-list-item">
+                    {children}
+                  </p>
+                ) : (
                   <p
-                    key={block.block_index}
                     data-block={block.block_index}
                     className={
                       block.tag === 'p' && !/^\s/.test(block.text) ? 'book-paragraph' : undefined
@@ -2373,6 +2464,48 @@ export function BookReader({
                   >
                     {children}
                   </p>
+                );
+                if (!narration.open && !translation) {
+                  return <Fragment key={block.block_index}>{textNode}</Fragment>;
+                }
+                return (
+                  <div
+                    key={block.block_index}
+                    className="book-block-wrap"
+                    data-narrating={isNarrating || undefined}
+                  >
+                    {narration.open && block.text.trim().length > 0 && (
+                      <button
+                        type="button"
+                        className="book-block-narrate"
+                        data-testid={`narrate-block-${block.block_index}`}
+                        aria-label={t('bookshelf.narration.jumpFrom')}
+                        aria-pressed={isNarrating && narration.status === 'playing'}
+                        onClick={() => {
+                          if (isNarrating && narration.status === 'playing') narration.pause();
+                          else void narration.startAt(spine, block.block_index);
+                        }}
+                      >
+                        <Icon
+                          name={isNarrating && narration.status === 'playing' ? 'pause' : 'play'}
+                        />
+                      </button>
+                    )}
+                    {textNode}
+                    {translation && (
+                      <p
+                        className="book-block-translation"
+                        data-translation-source={translation.source}
+                      >
+                        {translation.text}
+                        <span className="book-block-translation-source">
+                          {t(
+                            `bookshelf.narration.${translation.source === 'cache' ? 'cached' : translation.source}`,
+                          )}
+                        </span>
+                      </p>
+                    )}
+                  </div>
                 );
               })}
             </article>
@@ -2485,6 +2618,13 @@ export function BookReader({
             </Suspense>
           </aside>
         )}
+        {narration.open && narration.followPaused && narration.active && (
+          <div className="book-narration-follow">
+            <Button data-testid="narration-follow-btn" onClick={followNarration}>
+              {t('bookshelf.narration.follow')}
+            </Button>
+          </div>
+        )}
       </div>
       {fontsDialogOpen && (
         <ReaderFontsDialog
@@ -2499,6 +2639,153 @@ export function BookReader({
             }
           }}
         />
+      )}
+      {narration.open && (
+        <div
+          className="book-narration-bar"
+          role="region"
+          aria-label={t('bookshelf.narration.title')}
+          data-testid="book-narration-bar"
+        >
+          <div className="book-reader-rail book-narration-inner">
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="narration-play-toggle"
+              aria-label={t(
+                narration.status === 'playing'
+                  ? 'bookshelf.narration.pause'
+                  : 'bookshelf.narration.play',
+              )}
+              onClick={narration.togglePlay}
+            >
+              <Icon
+                name={
+                  narration.status === 'playing' ||
+                  narration.status === 'loading' ||
+                  narration.status === 'queued'
+                    ? 'pause'
+                    : 'play'
+                }
+              />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t('bookshelf.narration.prev')}
+              onClick={() => narration.step(-1)}
+            >
+              <Icon name="back" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t('bookshelf.narration.next')}
+              onClick={() => narration.step(1)}
+            >
+              <Icon name="forward" />
+            </Button>
+            <Select
+              aria-label={t('bookshelf.narration.voice')}
+              value={narration.prefs.voice_id}
+              onValueChange={(value) => narration.setVoice(value as EbookVoiceId)}
+              items={EBOOK_VOICE_IDS.map((voiceId) => ({
+                value: voiceId,
+                label: t(`bookshelf.narration.voices.${voiceId}`),
+              }))}
+            />
+            <Select
+              className="tnum"
+              aria-label={t('bookshelf.narration.speed')}
+              value={String(narration.prefs.speed)}
+              onValueChange={(value) => narration.setSpeed(Number(value))}
+              items={[0.75, 1, 1.25, 1.5, 2].map((speed) => ({
+                value: String(speed),
+                label: `${speed}×`,
+              }))}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={narration.stopAfterParagraph}
+              onClick={() => narration.setStopAfterParagraph(!narration.stopAfterParagraph)}
+            >
+              {t('bookshelf.narration.stopAfter')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="narration-translate-toggle"
+              aria-pressed={narration.translationOpen}
+              onClick={narration.toggleTranslation}
+            >
+              <Icon name="translate" />
+              <span>
+                {t(
+                  narration.translationOpen
+                    ? 'bookshelf.narration.hideTranslation'
+                    : 'bookshelf.narration.translate',
+                )}
+              </span>
+            </Button>
+            {narration.translationOpen && (
+              <Select
+                aria-label={t('bookshelf.narration.targetLang')}
+                value={narration.prefs.target_lang ?? 'zh-CN'}
+                onValueChange={(value) => narration.setTargetLang(value as EbookTargetLang)}
+                items={[
+                  { value: 'zh-CN', label: t('bookshelf.narration.zhCN') },
+                  { value: 'en', label: t('bookshelf.narration.en') },
+                ]}
+              />
+            )}
+            <span
+              className="book-narration-status"
+              role="status"
+              data-testid="narration-status"
+              data-tone={
+                [
+                  'unavailable',
+                  'viewOnly',
+                  'castBlocked',
+                  'failed',
+                  'tooLarge',
+                  'quota',
+                  'empty',
+                ].includes(narration.status) || narration.translationError
+                  ? 'error'
+                  : undefined
+              }
+            >
+              {narration.translationError
+                ? t(`bookshelf.narration.${narration.translationError}`)
+                : narration.status === 'queued'
+                  ? t('bookshelf.narration.queued')
+                  : narration.status === 'loading' || narration.translationBusy
+                    ? t('bookshelf.narration.loading')
+                    : narration.status === 'playing' || narration.status === 'paused'
+                      ? narration.source
+                        ? t(
+                            `bookshelf.narration.${narration.source === 'cache' ? 'cached' : narration.source}`,
+                          )
+                        : ''
+                      : narration.status !== 'idle'
+                        ? t(`bookshelf.narration.${narration.status}`)
+                        : narration.prefsUnsynced
+                          ? t('bookshelf.narration.unsynced')
+                          : ''}
+            </span>
+            <Button
+              iconOnly
+              size="sm"
+              variant="ghost"
+              aria-label={t('common.close')}
+              onClick={() => narration.setOpen(false)}
+            >
+              <Icon name="close" />
+            </Button>
+          </div>
+        </div>
       )}
       <footer className="book-reader-footer">
         <div className="book-reader-rail book-reader-footer-inner">
@@ -2547,6 +2834,7 @@ export function BookReader({
           </div>
         </div>
       </footer>
+      <audio ref={narration.audioRef} preload="auto" hidden onEnded={narration.handleEnded} />
     </section>
   );
 }
