@@ -112,16 +112,7 @@ func playbackPlan(r *http.Request, t trackRecord, f *os.File) (object, error) {
 			return nil, err
 		}
 	}
-	var bitDepth any
-	if f != nil && (t.Format == "flac" || t.Format == "wav") {
-		if st, err := f.Stat(); err == nil {
-			if native, err := probeAudioNative(f, st.Size(), t.Format); err == nil && native.BitDepth > 0 {
-				bitDepth = native.BitDepth
-			}
-		}
-		_, _ = f.Seek(0, io.SeekStart)
-	}
-	source := object{"codec": kind.codec, "lossless": kind.lossless, "container": t.Format, "duration_ms": t.Duration, "bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels, "bit_depth": bitDepth}
+	source := object{"codec": kind.codec, "lossless": kind.lossless, "container": t.Format, "duration_ms": t.Duration, "bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels, "bit_depth": nil}
 	streamURL := "/api/v1/tracks/" + url.PathEscape(r.PathValue("track")) + "/stream"
 	if format == "aac" && kind.lossless {
 		if int64(start) >= t.Duration {
@@ -170,7 +161,7 @@ func (s *server) openTrack(ctx context.Context, db queryable, t trackRecord) (*o
 }
 
 func (s *server) playback(w http.ResponseWriter, r *http.Request, u user) error {
-	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), r.PathValue("track"))
+	t, err := findPlaybackTrack(r.Context(), s.db, catalogArgs(r, u), r.PathValue("track"))
 	if err != nil {
 		return err
 	}
@@ -189,15 +180,16 @@ func (s *server) playback(w http.ResponseWriter, r *http.Request, u user) error 
 	if err != nil {
 		return err
 	}
+	plan["source"].(object)["bit_depth"] = playbackBitDepth(f, t.Size, t.Format)
 	if plan["mode"] == "transcode" && s.transcoding != nil {
-		plan["cache_state"] = s.transcoding.cacheState(r.Context(), cacheKey(r.PathValue("track"), t, plan))
+		plan["cache_state"] = s.transcoding.cacheState(cacheKey(r.PathValue("track"), t, plan))
 	}
 	writeJSON(w, 200, plan)
 	return nil
 }
 
 func (s *server) stream(w http.ResponseWriter, r *http.Request, u user) error {
-	t, err := findTrack(r.Context(), s.db, []any{u.ID, u.Profile, ""}, r.PathValue("track"))
+	t, err := findPlaybackTrack(r.Context(), s.db, []any{u.ID, u.Profile, ""}, r.PathValue("track"))
 	if err != nil {
 		return err
 	}

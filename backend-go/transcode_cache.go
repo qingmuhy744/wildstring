@@ -47,7 +47,8 @@ type transcodeCache struct {
 	entries map[string]*transcodeEntry
 	jobs    map[string]*transcodeJob
 	bytes   int64
-	limit   int64
+	config  transcodeSettings
+	slots   workerQueueSignal
 	epoch   uint64
 	initErr error
 }
@@ -89,10 +90,10 @@ func (c *transcodeCache) housekeep() {
 		case <-c.ctx.Done():
 			return
 		case <-ticker.C:
-			settings, err := c.settings(c.ctx)
+			_, err := c.settings(c.ctx)
 			if err == nil {
 				c.mu.Lock()
-				c.pruneLocked(settings, 0)
+				c.pruneLocked(c.config, 0)
 				c.mu.Unlock()
 			}
 		}
@@ -103,7 +104,15 @@ func (c *transcodeCache) settings(ctx context.Context) (transcodeSettings, error
 	err := c.db.QueryRow(ctx, "SELECT version,retention_days,max_size_mb,max_concurrent FROM transcoding_settings WHERE id=1").Scan(&s.Version, &s.RetentionDays, &s.MaxSizeMB, &s.MaxConcurrent)
 	if err == nil {
 		c.mu.Lock()
-		c.limit = int64(s.MaxSizeMB) * 1024 * 1024
+		if s.Version > c.config.Version {
+			if s.MaxConcurrent > c.config.MaxConcurrent {
+				c.slots.notify()
+			}
+			if s.RetentionDays < c.config.RetentionDays || c.bytes > int64(s.MaxSizeMB)<<20 {
+				c.pruneLocked(s, 0)
+			}
+			c.config = s
+		}
 		c.mu.Unlock()
 	}
 	return s, err
@@ -124,16 +133,24 @@ func (c *transcodeCache) pruneLocked(s transcodeSettings, needed int64) {
 		key   string
 		entry *transcodeEntry
 	}
-	list := make([]candidate, 0, len(c.entries))
-	for k, v := range c.entries {
-		list = append(list, candidate{k, v})
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].entry.used.Before(list[j].entry.used) })
 	cutoff := time.Now().Add(-time.Duration(s.RetentionDays) * 24 * time.Hour)
-	limit := int64(s.MaxSizeMB) * 1024 * 1024
+	limit := int64(s.MaxSizeMB) << 20
+	overLimit := c.bytes+needed > limit
+	var list []candidate
+	if overLimit {
+		list = make([]candidate, 0, len(c.entries))
+	}
+	for k, v := range c.entries {
+		if overLimit || v.used.Before(cutoff) {
+			list = append(list, candidate{k, v})
+		}
+	}
+	if overLimit {
+		sort.Slice(list, func(i, j int) bool { return list[i].entry.used.Before(list[j].entry.used) })
+	}
 	for _, e := range list {
 		if !e.entry.used.Before(cutoff) && c.bytes+needed <= limit {
-			continue
+			break
 		}
 		if err := os.Remove(filepath.Join(c.dir, e.key+".m4a")); err == nil || errors.Is(err, os.ErrNotExist) {
 			c.retireLocked(e.key, e.entry)
@@ -154,14 +171,9 @@ func (c *transcodeCache) retireLocked(key string, entry *transcodeEntry) {
 	}
 }
 
-func (c *transcodeCache) cacheState(ctx context.Context, key string) string {
-	settings, err := c.settings(ctx)
-	if err != nil {
-		return "miss"
-	}
+func (c *transcodeCache) cacheState(key string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.pruneLocked(settings, 0)
 	if entry, ok := c.entries[key]; ok {
 		info, err := os.Stat(filepath.Join(c.dir, key+".m4a"))
 		if err == nil && info.Mode().IsRegular() && info.Size() == entry.size {
@@ -215,12 +227,7 @@ func (s *server) updateTranscodingSettings(w http.ResponseWriter, r *http.Reques
 	if result.RowsAffected() == 0 {
 		return failure(409, "settings_version_conflict")
 	}
-	c := s.transcoding
-	c.mu.Lock()
-	c.limit = int64(body.MaxSizeMB) * 1024 * 1024
-	c.pruneLocked(body, 0)
-	c.mu.Unlock()
-	status, err := c.status(r.Context())
+	status, err := s.transcoding.status(r.Context())
 	if err != nil {
 		return err
 	}
@@ -315,14 +322,10 @@ func (c *transcodeCache) serveWithSource(w http.ResponseWriter, r *http.Request,
 	key := cacheKey(id, t, plan)
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
+	if _, err := c.settings(r.Context()); err != nil {
+		return err
+	}
 	for {
-		settings, err := c.settings(r.Context())
-		if err != nil {
-			return err
-		}
-		c.mu.Lock()
-		c.pruneLocked(settings, 0)
-		c.mu.Unlock()
 		if cached, info, release := c.open(key); cached != nil {
 			defer release()
 			transcodeHeaders(w, plan, "hit")
@@ -349,23 +352,43 @@ func (c *transcodeCache) serveWithSource(w http.ResponseWriter, r *http.Request,
 				return r.Context().Err()
 			}
 		}
-		if len(c.jobs) < settings.MaxConcurrent {
-			c.pruneLocked(settings, 0)
+		// A producer may have published between open and this lock.
+		if c.entries[key] != nil {
+			c.mu.Unlock()
+			continue
+		}
+		if len(c.jobs) < c.config.MaxConcurrent {
 			job := &transcodeJob{done: make(chan struct{}), epoch: c.epoch}
 			c.jobs[key] = job
 			c.mu.Unlock()
-			file, release, err := source()
-			if err == nil {
-				err = c.encode(w, r, file, t, plan, key, job, settings)
-				release()
+
+			result := errTranscodeAborted
+			func() {
+				defer func() {
+					c.mu.Lock()
+					c.bytes -= job.size
+					job.err = result
+					delete(c.jobs, key)
+					close(job.done)
+					c.slots.notify()
+					c.mu.Unlock()
+				}()
+				file, release, err := source()
+				if release != nil {
+					defer release()
+				}
+				if err != nil {
+					result = err
+					return
+				}
+				result = c.encode(w, file, t, plan, key, job)
+			}()
+			if result == errTranscodeAborted {
+				panic(http.ErrAbortHandler)
 			}
-			c.mu.Lock()
-			job.err = err
-			delete(c.jobs, key)
-			close(job.done)
-			c.mu.Unlock()
-			return err
+			return result
 		}
+		changed := c.slots.subscribe()
 		c.mu.Unlock()
 		select {
 		case <-deadline.C:
@@ -373,11 +396,14 @@ func (c *transcodeCache) serveWithSource(w http.ResponseWriter, r *http.Request,
 			return failure(429, "transcoding_busy")
 		case <-r.Context().Done():
 			return r.Context().Err()
-		case <-time.After(50 * time.Millisecond):
+		case <-changed:
 		}
 	}
 }
-func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *os.File, t trackRecord, plan object, key string, job *transcodeJob, settings transcodeSettings) error {
+
+var errTranscodeAborted = errors.New("transcode stream interrupted")
+
+func (c *transcodeCache) encode(w http.ResponseWriter, source *os.File, t trackRecord, plan object, key string, job *transcodeJob) error {
 	out := plan["output"].(object)
 	bitrate := out["bitrate_kbps"].(int)
 	channels := out["channels"].(int)
@@ -407,6 +433,12 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 	if err := cmd.Start(); err != nil {
 		return failure(503, "transcoding_unavailable")
 	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
 	buf := make([]byte, 32768)
 	wrote := false
 	clientGone := false
@@ -416,8 +448,11 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 		if n > 0 {
 			if cacheOK {
 				c.mu.Lock()
-				c.pruneLocked(settings, int64(n))
-				if c.bytes+int64(n) > c.limit || job.epoch != c.epoch {
+				limit := int64(c.config.MaxSizeMB) << 20
+				if job.epoch == c.epoch && c.bytes+int64(n) > limit {
+					c.pruneLocked(c.config, int64(n))
+				}
+				if c.bytes+int64(n) > limit || job.epoch != c.epoch {
 					cacheOK = false
 				} else {
 					c.bytes += int64(n)
@@ -425,12 +460,7 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 				}
 				c.mu.Unlock()
 				if cacheOK {
-					written, e := temp.Write(buf[:n])
-					c.mu.Lock()
-					job.size -= int64(n - written)
-					c.bytes -= int64(n - written)
-					c.mu.Unlock()
-					if e != nil || written != n {
+					if _, e := temp.Write(buf[:n]); e != nil {
 						cacheOK = false
 					}
 				}
@@ -482,14 +512,13 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 			cacheOK = false
 		}
 	}
-	c.bytes -= job.size
 	c.mu.Unlock()
 	if !wrote {
 		return failure(503, "transcoding_failed")
 	}
 	// Response has started. Failure is reflected by a truncated stream, never a JSON body.
 	if cmdErr != nil {
-		panic(http.ErrAbortHandler)
+		return errTranscodeAborted
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -245,4 +246,32 @@ func TestCoverCacheHTTP(t *testing.T) {
 	}
 	get(track, "listener", "*", 404)
 	get(book, "listener", "*", 404)
+}
+
+type countingAudioReader struct {
+	*bytes.Reader
+	read int
+}
+
+func (r *countingAudioReader) ReadAt(p []byte, offset int64) (int, error) {
+	n, err := r.Reader.ReadAt(p, offset)
+	r.read += n
+	return n, err
+}
+
+func TestFLACPlaybackSkipsPicture(t *testing.T) {
+	const pictureSize = 4 << 20
+	data := make([]byte, 42+4+pictureSize)
+	copy(data, "fLaC")
+	data[7] = 34
+	binary.BigEndian.PutUint64(data[18:26], 48000<<44|1<<41|23<<36|48000)
+	binary.BigEndian.PutUint32(data[42:46], 0x86<<24|pictureSize)
+	reader := &countingAudioReader{Reader: bytes.NewReader(data)}
+	if depth := playbackBitDepth(reader, reader.Size(), "flac"); depth != 24 || reader.read != 42 {
+		t.Fatalf("playback read %d bytes, depth=%v", reader.read, depth)
+	}
+	reader.read = 0
+	if _, err := probeAudioNative(reader, reader.Size(), "flac"); err != nil || reader.read != len(data) {
+		t.Fatalf("import probe read %d bytes: %v", reader.read, err)
+	}
 }

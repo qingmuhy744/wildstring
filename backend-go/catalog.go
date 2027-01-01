@@ -562,6 +562,22 @@ func findTrack(ctx context.Context, db queryable, args []any, id string) (trackR
 	return track, err
 }
 
+// Playback needs the file version and codec details, without the catalog
+// document, cover, or potentially large lyrics.
+func findPlaybackTrack(ctx context.Context, db queryable, args []any, id string) (trackRecord, error) {
+	var t trackRecord
+	err := db.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`) SELECT
+		jsonb_build_object('sample_rate',metadata->'sample_rate','channels',metadata->'channels',
+			'bitrate_kbps',metadata->'bitrate_kbps','codec',metadata->'codec'),
+		relative_path,size_bytes,mtime_ns,metadata->>'status',metadata->>'format',library_id,
+		(metadata->>'duration_ms')::bigint FROM visible WHERE id=$4`, append(args, id)...).
+		Scan(&t.Metadata, &t.RelativePath, &t.Size, &t.Mtime, &t.Status, &t.Format, &t.LibraryID, &t.Duration)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, failure(404, "track_not_found")
+	}
+	return t, err
+}
+
 func (s *server) track(w http.ResponseWriter, r *http.Request, u user) error {
 	t, err := findTrack(r.Context(), s.db, catalogArgs(r, u), r.PathValue("track"))
 	if err != nil {
