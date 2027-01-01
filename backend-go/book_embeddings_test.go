@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -347,4 +349,131 @@ func TestBookEmbeddingsProtocol(t *testing.T) {
 	sql("DELETE FROM books WHERE id='pdf'")
 	sql("DELETE FROM worker_book_libraries WHERE library_id='lib'")
 	count("book_embeddings", 0)
+}
+
+type embeddingStageTracer struct {
+	chapterReads atomic.Int64
+	txBegins     atomic.Int64
+	maxBatchLen  atomic.Int64
+}
+
+func (tr *embeddingStageTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "SELECT chapters FROM books") {
+		tr.chapterReads.Add(1)
+	}
+	if strings.EqualFold(strings.TrimSpace(data.SQL), "begin") {
+		tr.txBegins.Add(1)
+	}
+	return ctx
+}
+func (*embeddingStageTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (tr *embeddingStageTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	if data.Batch == nil {
+		return ctx
+	}
+	n := int64(data.Batch.Len())
+	for {
+		cur := tr.maxBatchLen.Load()
+		if n <= cur || tr.maxBatchLen.CompareAndSwap(cur, n) {
+			break
+		}
+	}
+	return ctx
+}
+func (*embeddingStageTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*embeddingStageTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
+func TestBookEmbeddingBatchStagingAndDirtySeparation(t *testing.T) {
+	ctx, fixture := isolatedContractServer(t)
+	tr := &embeddingStageTracer{}
+	config := fixture.db.Config()
+	config.MaxConns = 1
+	config.ConnConfig.Tracer = tr
+	db, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &server{db: db, media: fixture.media}
+
+	blocks := make([]object, 600)
+	for i := range blocks {
+		blocks[i] = object{"block_index": i, "text": fmt.Sprintf("paragraph number %d", i)}
+	}
+	chaptersJSON, err := json.Marshal([]object{{"title": "Long Chapter", "blocks": blocks}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('a','a','x','owner');
+		INSERT INTO user_note_settings(user_id,allow_worker_note_processing,updated_at) VALUES('a',true,1);
+		INSERT INTO transcription_workers(id,owner_user_id,name,token_prefix,token_hash) VALUES('node','a','Unit','mock','mock');
+		INSERT INTO book_libraries(id,name) VALUES('lib','Books');
+		INSERT INTO book_library_grants(library_id,user_id) VALUES('lib','a');
+		INSERT INTO worker_book_libraries VALUES('node','lib');
+		INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES('big','lib','Big','[]','big.epub','sha1',$1,12000)`,
+		pgx.QueryExecModeSimpleProtocol, string(chaptersJSON)); err != nil {
+		t.Fatal(err)
+	}
+
+	caps := workerCapabilities{Types: []string{"text_embed"}, TextEmbed: true, EmbeddingModel: embeddingModel, EmbeddingDim: embeddingDim}
+	w := httptest.NewRecorder()
+	ok, err := s.claimReadyJob(ctx, w, workerIdentity{ID: "node", Name: "Unit"}, caps, nil, nil)
+	if err != nil || !ok || w.Code != 200 {
+		t.Fatalf("claim failed: ok=%v code=%d err=%v body=%s", ok, w.Code, err, w.Body.String())
+	}
+	var claimed object
+	if err := json.Unmarshal(w.Body.Bytes(), &claimed); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(remoteItems(claimed["items"])); got != 16 {
+		t.Fatalf("expected 16 items leased in first claim, got %d", got)
+	}
+	var stagedCount int
+	var dirty, contentIndexed bool
+	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM book_embeddings WHERE book_id='big'), embedding_dirty, content_indexed FROM books WHERE id='big'`).
+		Scan(&stagedCount, &dirty, &contentIndexed); err != nil {
+		t.Fatal(err)
+	}
+	if stagedCount != 600 || dirty || !contentIndexed {
+		t.Fatalf("unexpected state after stage: count=%d dirty=%v contentIndexed=%v", stagedCount, dirty, contentIndexed)
+	}
+	if tr.maxBatchLen.Load() > embeddingStageBatchSize || tr.txBegins.Load() < 3 || tr.chapterReads.Load() != 1 {
+		t.Fatalf("unexpected staging profile: maxBatch=%d txBegins=%d chapterReads=%d", tr.maxBatchLen.Load(), tr.txBegins.Load(), tr.chapterReads.Load())
+	}
+
+	// Mark existing text rows embedded, then add a personal note. content_indexed must stay true
+	// and the next claim must NOT run SELECT chapters FROM books.
+	var zeros [embeddingDim]float32
+	zeros[0] = 1
+	vecJSON, _ := json.Marshal(zeros[:])
+	if _, err := db.Exec(ctx, `UPDATE book_embeddings SET embedding=$1::public.vector, job_id=NULL WHERE book_id='big';
+		INSERT INTO book_personal_items VALUES('note1','a','big','bookmarks','{"note":"fresh personal note","spine_index":0,"block_index":0,"char_offset":0}',now())`,
+		pgx.QueryExecModeSimpleProtocol, string(vecJSON)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `SELECT embedding_dirty, content_indexed FROM books WHERE id='big'`).Scan(&dirty, &contentIndexed); err != nil || !dirty || !contentIndexed {
+		t.Fatalf("note must dirty book while keeping content_indexed=true: dirty=%v indexed=%v err=%v", dirty, contentIndexed, err)
+	}
+	tr.chapterReads.Store(0)
+	w = httptest.NewRecorder()
+	ok, err = s.claimReadyJob(ctx, w, workerIdentity{ID: "node", Name: "Unit"}, caps, nil, nil)
+	if err != nil || !ok || w.Code != 200 || !strings.Contains(w.Body.String(), "fresh personal note") {
+		t.Fatalf("note claim failed: ok=%v code=%d err=%v body=%s", ok, w.Code, err, w.Body.String())
+	}
+	if tr.chapterReads.Load() != 0 {
+		t.Fatalf("expected 0 full chapter reads when content_indexed=true, got %d", tr.chapterReads.Load())
+	}
+
+	// Simulate crash recovery: content_indexed=false with only the first batch written.
+	if _, err := db.Exec(ctx, `DELETE FROM book_embeddings WHERE book_id='big' AND kind='text' AND split_part(source_id,':',2)::int >= 256;
+		UPDATE books SET content_indexed=false, embedding_dirty=true WHERE id='big'`); err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := s.stageNextEmbeddingBook(ctx, "node"); err != nil || !staged {
+		t.Fatalf("recovery stage failed: staged=%v err=%v", staged, err)
+	}
+	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM book_embeddings WHERE book_id='big' AND kind='text'), embedding_dirty, content_indexed FROM books WHERE id='big'`).
+		Scan(&stagedCount, &dirty, &contentIndexed); err != nil || stagedCount != 600 || dirty || !contentIndexed {
+		t.Fatalf("recovery state mismatch: count=%d dirty=%v indexed=%v err=%v", stagedCount, dirty, contentIndexed, err)
+	}
 }

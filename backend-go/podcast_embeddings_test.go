@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPodcastPassages(t *testing.T) {
@@ -262,4 +264,76 @@ func TestPodcastEmbeddingsProtocol(t *testing.T) {
 	complete(call("POST", claim, claimBody, 200), "document")
 	call("DELETE", "/podcasts/transcription-workers/node", nil, 200)
 	count("podcast_embeddings", 0)
+}
+
+func TestPodcastEmbeddingBatchStaging(t *testing.T) {
+	ctx, fixture := isolatedContractServer(t)
+	tr := &embeddingStageTracer{}
+	config := fixture.db.Config()
+	config.MaxConns = 1
+	config.ConnConfig.Tracer = tr
+	db, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &server{db: db, media: fixture.media}
+
+	segments := make([]object, 320)
+	for i := range segments {
+		speaker := "A"
+		if i%2 == 1 {
+			speaker = "B"
+		}
+		segments[i] = object{"start": float64(i * 10), "text": fmt.Sprintf("segment %d", i), "cluster_id": speaker}
+	}
+	rawSegments, err := json.Marshal(segments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner');
+		INSERT INTO transcription_workers(id,owner_user_id,name,token_prefix,token_hash) VALUES('node','owner','Test','mock','mock');
+		INSERT INTO podcast_libraries(id,name) VALUES('lib','Lib');
+		INSERT INTO podcast_library_members(library_id,user_id) VALUES('lib','owner');
+		INSERT INTO worker_podcast_libraries VALUES('node','lib');
+		INSERT INTO podcast_shows(id,title,metadata) VALUES('show','Show','{}');
+		INSERT INTO podcast_library_shows(library_id,show_id) VALUES('lib','show');
+		INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES('ep','show','',now(),'{"description":"notes"}');
+		INSERT INTO podcast_episode_transcripts(episode_id,status,raw_segments_json,speaker_map_json) VALUES('ep','ready',$1,'{"A":"Alice","B":"Bob"}')`,
+		pgx.QueryExecModeSimpleProtocol, string(rawSegments)); err != nil {
+		t.Fatal(err)
+	}
+	var initialStamp string
+	if err := db.QueryRow(ctx, `SELECT `+podcastEmbeddingStampExpr+` FROM podcast_episodes e
+		LEFT JOIN podcast_episode_transcripts t ON t.episode_id=e.id AND t.status='ready' WHERE e.id='ep'`).Scan(&initialStamp); err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := s.stageNextEmbeddingPodcast(ctx, "node"); err != nil || !staged {
+		t.Fatalf("stage podcast failed: staged=%v err=%v", staged, err)
+	}
+	var got int
+	var dirty bool
+	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM podcast_embeddings WHERE episode_id='ep'), embedding_dirty FROM podcast_episodes WHERE id='ep'`).Scan(&got, &dirty); err != nil {
+		t.Fatal(err)
+	}
+	if got != 321 || dirty {
+		t.Fatalf("expected 321 staged rows (1 notes + 320 transcript) and dirty=false, got count=%d dirty=%v", got, dirty)
+	}
+	if tr.maxBatchLen.Load() > embeddingStageBatchSize || tr.txBegins.Load() < 2 {
+		t.Fatalf("unexpected podcast staging profile: maxBatch=%d txBegins=%d", tr.maxBatchLen.Load(), tr.txBegins.Load())
+	}
+
+	// Changing episode metadata alters the stamp so a concurrent stale check must fail and keep dirty=true.
+	if _, err := db.Exec(ctx, `UPDATE podcast_episodes SET metadata='{"description":"updated notes"}' WHERE id='ep'`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	matches, err := podcastEpisodeMatches(ctx, tx, "ep", initialStamp, "node")
+	if err != nil || matches {
+		t.Fatalf("expected stale stamp mismatch after update, matches=%v err=%v", matches, err)
+	}
 }

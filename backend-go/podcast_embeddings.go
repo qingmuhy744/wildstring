@@ -61,35 +61,130 @@ func (s *server) setWorkerPodcastLibraries(w http.ResponseWriter, r *http.Reques
 	return nil
 }
 
-func queuePodcastDocuments(ctx context.Context, tx pgx.Tx, node string) error {
-	var episode, notes string
+const podcastEmbeddingStampExpr = `md5(jsonb_build_array(e.show_id, coalesce(e.metadata->>'description',''), coalesce(t.status,''), coalesce(nullif(nullif(t.polished_segments_json,'null'),'[]'),t.raw_segments_json,'[]'::jsonb), coalesce(t.speaker_map_json,'{}'::jsonb))::text)`
+
+type podcastEmbeddingRow struct {
+	kind, text, speaker string
+	chunk               int
+	start               *float64
+}
+
+func insertPodcastEmbeddingRows(ctx context.Context, tx pgx.Tx, episode string, rows []podcastEmbeddingRow) error {
+	for start := 0; start < len(rows); start += embeddingStageBatchSize {
+		batch := &pgx.Batch{}
+		end := min(len(rows), start+embeddingStageBatchSize)
+		for _, r := range rows[start:end] {
+			batch.Queue(`INSERT INTO podcast_embeddings(episode_id,kind,chunk,content,start_sec,speaker,embedding_model)
+ VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+				episode, r.kind, r.chunk, r.text, r.start, nullIfEmpty(r.speaker), embeddingModel)
+		}
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func podcastEpisodeMatches(ctx context.Context, tx pgx.Tx, episode, stamp, node string) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+ SELECT FROM podcast_episodes e
+ LEFT JOIN podcast_episode_transcripts t ON t.episode_id=e.id AND t.status='ready'
+ WHERE e.id=$1 AND `+podcastEmbeddingStampExpr+`=$2
+ AND EXISTS (SELECT FROM podcast_embedding_access a WHERE a.show_id=e.show_id AND a.worker_id=$3))`,
+		episode, stamp, node).Scan(&ok)
+	return ok, err
+}
+
+func (s *server) stageNextEmbeddingPodcast(ctx context.Context, node string) (bool, error) {
+	var episode, notes, stamp string
 	var segments []object
 	var aliases map[string]string
-	err := tx.QueryRow(ctx, `SELECT e.id, coalesce(e.metadata->>'description',''),
- coalesce(nullif(nullif(t.polished_segments_json,'null'),'[]'),t.raw_segments_json),t.speaker_map_json
+	err := s.db.QueryRow(ctx, `SELECT e.id, coalesce(e.metadata->>'description',''),
+ coalesce(nullif(nullif(t.polished_segments_json,'null'),'[]'),t.raw_segments_json),t.speaker_map_json,`+podcastEmbeddingStampExpr+`
  FROM podcast_episodes e LEFT JOIN podcast_episode_transcripts t ON t.episode_id=e.id AND t.status='ready'
  WHERE e.embedding_dirty AND (coalesce(e.metadata->>'description','')<>'' OR t.episode_id IS NOT NULL)
  AND EXISTS (SELECT FROM podcast_embedding_access a WHERE a.show_id=e.show_id AND a.worker_id=$1)
- ORDER BY e.show_id,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, node).Scan(&episode, &notes, &segments, &aliases)
-	if err == nil {
-		batch := &pgx.Batch{}
-		chunks := map[string]int{}
-		for _, part := range podcastPassages(notes, segments, aliases) {
-			batch.Queue(`INSERT INTO podcast_embeddings(episode_id,kind,chunk,content,start_sec,speaker,embedding_model)
- VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, episode, part.kind, chunks[part.kind], part.text, part.start, nullIfEmpty(part.speaker), embeddingModel)
-			chunks[part.kind]++
-		}
-		batch.Queue("UPDATE podcast_episodes SET embedding_dirty=false WHERE id=$1", episode)
-		if err = tx.SendBatch(ctx, batch).Close(); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
+ ORDER BY e.show_id,e.id LIMIT 1`, node).Scan(&episode, &notes, &segments, &aliases, &stamp)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	parts := podcastPassages(notes, segments, aliases)
+	chunks := map[string]int{}
+	rows := make([]podcastEmbeddingRow, 0, len(parts))
+	for _, part := range parts {
+		rows = append(rows, podcastEmbeddingRow{
+			kind: part.kind, text: part.text, speaker: part.speaker,
+			chunk: chunks[part.kind], start: part.start,
+		})
+		chunks[part.kind]++
+	}
+	tailStart := 0
+	if len(rows) > embeddingStageBatchSize {
+		rem := len(rows) % embeddingStageBatchSize
+		if rem == 0 {
+			rem = embeddingStageBatchSize
+		}
+		tailStart = len(rows) - rem
+		for start := 0; start < tailStart; start += embeddingStageBatchSize {
+			tx, err := s.db.Begin(ctx)
+			if err != nil {
+				return false, err
+			}
+			ok, err := podcastEpisodeMatches(ctx, tx, episode, stamp, node)
+			if err != nil {
+				tx.Rollback(ctx)
+				return false, err
+			}
+			if !ok {
+				tx.Rollback(ctx)
+				return true, nil
+			}
+			if err = insertPodcastEmbeddingRows(ctx, tx, episode, rows[start:start+embeddingStageBatchSize]); err != nil {
+				tx.Rollback(ctx)
+				return false, err
+			}
+			if err = tx.Commit(ctx); err != nil {
+				return false, err
+			}
+		}
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var locked string
+	err = tx.QueryRow(ctx, `SELECT id FROM podcast_episodes WHERE id=$1 AND embedding_dirty FOR UPDATE SKIP LOCKED`, episode).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ok, err := podcastEpisodeMatches(ctx, tx, episode, stamp, node)
+	if err != nil || !ok {
+		return ok || err == nil, err
+	}
+	if err = insertPodcastEmbeddingRows(ctx, tx, episode, rows[tailStart:]); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE podcast_episodes SET embedding_dirty=false WHERE id=$1", episode); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
-	var library string
+func queuePendingPodcastDocuments(ctx context.Context, tx pgx.Tx, node string) (bool, error) {
+	var episode, library string
 	var ids []string
-	err = tx.QueryRow(ctx, `WITH batch AS (
+	err := tx.QueryRow(ctx, `WITH batch AS (
  SELECT d.id,d.episode_id,a.library_id FROM podcast_embeddings d JOIN podcast_episodes e ON e.id=d.episode_id
  JOIN LATERAL (SELECT library_id FROM podcast_embedding_access WHERE worker_id=$1 AND show_id=e.show_id
  ORDER BY library_id LIMIT 1) a ON true
@@ -97,20 +192,22 @@ func queuePodcastDocuments(ctx context.Context, tx pgx.Tx, node string) error {
  ORDER BY d.episode_id,d.chunk LIMIT 16 FOR UPDATE OF d SKIP LOCKED)
  SELECT episode_id,library_id,array_agg(id) FROM batch GROUP BY episode_id,library_id ORDER BY episode_id LIMIT 1`, node).Scan(&episode, &library, &ids)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	id := newID("cj_")
 	// The audio queue reserves compute_jobs.episode_id for one active transcription.
 	opts := embeddingRequest{Purpose: "document", Kind: "podcast", Episode: episode, Library: library, Count: len(ids)}
 	if _, err = tx.Exec(ctx, `INSERT INTO compute_jobs(id,job_type,extract_voiceprints,extra_options_json)
  VALUES($1,'text_embed',false,$2)`, id, opts); err != nil {
-		return err
+		return false, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE podcast_embeddings SET job_id=$1 WHERE id=ANY($2)`, id, ids)
-	return err
+	if _, err = tx.Exec(ctx, `UPDATE podcast_embeddings SET job_id=$1 WHERE id=ANY($2)`, id, ids); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type podcastPassage struct {
