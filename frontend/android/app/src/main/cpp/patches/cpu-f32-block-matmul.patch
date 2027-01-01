@@ -1,0 +1,42 @@
+SPDX-License-Identifier: GPL-3.0-only
+Adapted from kyoro1123/Baybook, app/src/main/cpp (08f3acbe16ff38150d1826379477c64141d25bfe).
+WildString changes: Android CPU-only, isolated builds and per-paragraph JNI.
+
+Full-precision matrix products on ggml's own block kernels (llamafile sgemm), on phones too.
+ggml turns those kernels off wherever i8mm exists, because the quantized types have faster
+ones there. Full precision has none: it falls back to one dot product at a time, and that
+was 64% of all the time the voice took, nearly all of it in the codec. Only F32 comes back;
+quantized types keep the i8mm path. Measured on a Snapdragon 8 Elite Gen 5: 10 s of speech
+in 3.05 s instead of 4.6 s, the codec's samples within 7 of 32767 of the old ones.
+
+diff --git a/src/ggml-cpu/ggml-cpu.c b/src/ggml-cpu/ggml-cpu.c
+--- a/src/ggml-cpu/ggml-cpu.c
++++ b/src/ggml-cpu/ggml-cpu.c
+@@ -41,10 +41,6 @@
+
+ #ifdef GGML_USE_OPENMP
+ #include <omp.h>
+-#endif
+-
+-#if defined(__ARM_FEATURE_SVE) || defined(__ARM_FEATURE_MATMUL_INT8)
+-#undef GGML_USE_LLAMAFILE
+ #endif
+
+ #ifdef GGML_USE_LLAMAFILE
+@@ -1305,7 +1301,7 @@
+
+     const bool src1_cont = ggml_is_contiguous(src1);
+
+-    if (!params->use_ref && src1_cont) {
++    if (!params->use_ref && src1_cont && src0->type == GGML_TYPE_F32) {
+         for (int64_t i13 = 0; i13 < ne13; i13++)
+             for (int64_t i12 = 0; i12 < ne12; i12++)
+                 if (!llamafile_sgemm(params,
+@@ -1384,6 +1380,6 @@
+     ggml_barrier(params->threadpool);
+
+ #if GGML_USE_LLAMAFILE
+-    if (!params->use_ref && src1->type != vec_dot_type) {
++    if (!params->use_ref && src1->type != vec_dot_type && src0->type == GGML_TYPE_F32) {
+         const void* wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
+         const size_t row_size = ggml_row_size(vec_dot_type, ne10);

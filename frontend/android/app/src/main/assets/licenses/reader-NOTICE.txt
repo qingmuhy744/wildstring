@@ -1,0 +1,45 @@
+WildString Android reader
+
+The JNI bridge, build configuration, CPU matrix multiplication patch and
+UTF-8 conversion code adapt kyoro1123/Baybook (GPL-3.0, see GPL-3.0.txt).
+https://github.com/kyoro1123/baybook/tree/08f3acbe16ff38150d1826379477c64141d25bfe/app/src/main/cpp
+WildString uses a CPU-only build, its own JNI package and per-paragraph
+speech and translation operations. Model management also follows Baybook's
+choice of models and public download sources.
+
+Zyphra ZONOS3-Mini, runtime, alignment heads and default speaker embeddings
+https://github.com/Zyphra/ZONOS3-Mini/tree/77a3bafdeb2eb2b99d1c15d2bf3339b6062bfc74
+See ZONOS3-MIT.txt and ZONOS3-NOTICE.txt. The third-party license texts
+referenced by the upstream notices are in this same directory.
+Zyphra text normalization, Chinese and English, with NeMo, sacremoses and CLDR
+https://github.com/Zyphra/zyphra-textnorm/tree/bc3157c0e213bed7ee608c36c4e102f76994383b
+See zyphra-textnorm-MIT.txt and zyphra-textnorm-NOTICE.txt. Rust dependencies
+aho-corasick, bit-set, bit-vec, fancy-regex, memchr, regex, regex-automata
+and regex-syntax are used under Apache-2.0 (nemo-Apache-2.0.txt).
+The runtime also includes LMDB, nlohmann/json and pocketfft. See their
+accompanying licenses.
+
+ggml and llama.cpp (MIT, see llama.cpp-and-ggml-MIT.txt)
+https://github.com/ggml-org/ggml/tree/a05c9922613c6a2230dbb1d0de679519ecafb4f0
+https://github.com/ggml-org/llama.cpp/tree/752103e9522e2b61f4b71d76f96d0487a1cadb87
+
+Models downloaded on request (Apache-2.0, full text in nemo-Apache-2.0.txt)
+Zyphra ZONOS3-Mini
+https://huggingface.co/Zyphra/ZONOS3-Mini/tree/8843977b1f3340c2bd8d7082692809ad5189e33c
+Tencent Hy-MT3-1.8B-GGUF
+https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862
+
+All packaged voices are unmodified ZONOS3-Mini preset embeddings, 192
+float32 values each. The names below refer to assets/default_voices/*.embedding.npy.
+warm_narrator        Mandarin Chinese/Haoran_zh-energetic_M_1
+calm_narrator        English/Rupert_en-British_M_1
+bright_narrator      Mandarin Chinese/Meilin_zh-energetic_F_1
+deep_narrator        English/Wyatt_en-American_M_1
+gentle_storyteller   English/Savannah_en-American_F_1
+lively_storyteller   English/Jett_en-energetic_M_1
+clear_reader         English/Imogen_en-British_F_1
+soft_reader          English/Willow_en-asrm_F_1
+
+Baybook also credits ATH-MaaS/CSEMOTIONS (Apache-2.0) for its custom
+Chinese voices. WildString uses the Zyphra presets listed above.
+https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS
