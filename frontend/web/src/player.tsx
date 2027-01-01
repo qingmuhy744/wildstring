@@ -1,4 +1,5 @@
 import { ActionPopover } from './ui/overlays';
+import { claimAudioFocus, releaseAudioFocus } from './audio-focus';
 import { ControlRow, Select } from './ui/controls';
 import { playbackSyncMode } from './sync-mode';
 import { AudioChapterDrawer } from './book-chapter-list';
@@ -813,6 +814,7 @@ export function usePlayer(userId: string) {
 
   function playLocal() {
     if (previewingCut) return;
+    claimAudioFocus('player', () => pauseUser());
     desiredPlay.current = true;
     playbackGain.prepare();
     if (podcastRead.current) return;
@@ -1403,6 +1405,7 @@ export function usePlayer(userId: string) {
   }
 
   function pauseUser() {
+    releaseAudioFocus('player');
     heartRequest.current?.abort();
     desiredPlay.current = false;
     cancelPodcastIntent();

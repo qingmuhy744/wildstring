@@ -41,6 +41,7 @@ import {
 } from './book-curation-batch';
 import { useModelConnections } from './model-connection';
 import { BookCurationAction } from './book-curation-dialog';
+import { AlphabetRail, type BrowseIndex } from './continuous-browse';
 import { BookIntakeQueue } from './book-intake';
 import {
   alignmentAvailable,
@@ -457,6 +458,9 @@ export function Bookshelf({
   const [noteSearching, setNoteSearching] = useState(false);
   const [format, setFormat] = useState('all');
   const [status, setStatus] = useState('all');
+  const [sort, setSort] = useState<'default' | 'title'>('default');
+  const [titleIndex, setTitleIndex] = useState<BrowseIndex | null>(null);
+  const [pageOffset, setPageOffset] = useState(0);
   const [error, setError] = useState('');
   const [staleNotice, setStaleNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -747,18 +751,45 @@ export function Bookshelf({
     0,
   );
 
-  function buildBooksQuery(offset: number) {
-    const params = new URLSearchParams({ limit: String(BOOKS_PAGE_SIZE) });
+  function buildFilterParams() {
+    const params = new URLSearchParams();
     if (seriesNameFilter) params.set('series_name', seriesNameFilter);
     if (groupBySeries) params.set('group_by_series', 'true');
-    if (offset > 0) params.set('offset', String(offset));
     if (libraryId) params.set('library_id', libraryId);
     const trimmed = debouncedFilter.trim();
     if (trimmed) params.set('q', trimmed);
     if (format !== 'all') params.set('format', format === 'audio' ? 'audiobook' : format);
     if (status !== 'all') params.set('progress_status', status);
+    return params;
+  }
+
+  function buildBooksQuery(offset: number) {
+    const params = buildFilterParams();
+    params.set('limit', String(BOOKS_PAGE_SIZE));
+    if (sort === 'title') params.set('sort', 'title');
+    if (offset > 0) params.set('offset', String(offset));
     return `/books?${params.toString()}`;
   }
+
+  const indexQuery =
+    sort === 'title' && searchMode === 'books' && !selected
+      ? `/books/index?${buildFilterParams().toString()}`
+      : '';
+  useEffect(() => {
+    if (!indexQuery) {
+      setTitleIndex(null);
+      return;
+    }
+    const request = new AbortController();
+    void api<BrowseIndex>(indexQuery, { signal: request.signal })
+      .then((next) => {
+        if (!request.signal.aborted) setTitleIndex(next);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setTitleIndex(null);
+      });
+    return () => request.abort();
+  }, [indexQuery, revision]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -840,6 +871,7 @@ export function Bookshelf({
     const request = new AbortController();
     setLoading(true);
     setLoadingMore(false);
+    setPageOffset(0);
     setError('');
     void fetchShelf(0, request.signal)
       .then((nextBooks) => {
@@ -912,7 +944,7 @@ export function Bookshelf({
     setLoadingMore(true);
     setError('');
     try {
-      const next = await fetchShelf(books.length, request.signal);
+      const next = await fetchShelf(pageOffset + books.length, request.signal);
       if (request.signal.aborted) return;
       if (next.resume_book) {
         const book = next.resume_book;
@@ -933,6 +965,28 @@ export function Bookshelf({
         loadMoreController.current = null;
       }
       if (!request.signal.aborted) setLoadingMore(false);
+    }
+  }
+
+  async function jumpToTitleOffset(offset: number) {
+    loadMoreController.current?.abort();
+    const request = new AbortController();
+    loadMoreController.current = request;
+    setLoading(true);
+    setError('');
+    try {
+      const next = await fetchShelf(offset, request.signal);
+      if (request.signal.aborted) return;
+      setPageOffset(offset);
+      setBooks(next.items);
+      setSeriesTotal(next.total ?? next.items.length);
+      setHasMore(next.has_more ?? next.items.length === BOOKS_PAGE_SIZE);
+      shelfRef.current?.scrollIntoView({ block: 'start' });
+    } catch (cause) {
+      if (!request.signal.aborted) setError((cause as Error).message);
+    } finally {
+      if (loadMoreController.current === request) loadMoreController.current = null;
+      if (!request.signal.aborted) setLoading(false);
     }
   }
 
@@ -1701,7 +1755,7 @@ export function Bookshelf({
               setListening(!listening);
             }}
             audioSession={audioSession}
-            canEdit={canEdit}
+            canEdit={hasRole(selected.role, 'editor')}
           />
         )}
       </ModalShell>
@@ -2002,7 +2056,7 @@ export function Bookshelf({
                     type="file"
                     tabIndex={-1}
                     aria-hidden="true"
-                    accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
+                    accept=".epub,.txt,.pdf,.mobi,.azw3,application/epub+zip,text/plain,application/pdf,application/x-mobipocket-ebook,application/vnd.amazon.ebook"
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
@@ -2581,7 +2635,7 @@ export function Bookshelf({
                       type="file"
                       tabIndex={-1}
                       aria-hidden="true"
-                      accept=".epub,.txt,.pdf,application/epub+zip,text/plain,application/pdf"
+                      accept=".epub,.txt,.pdf,.mobi,.azw3,application/epub+zip,text/plain,application/pdf,application/x-mobipocket-ebook,application/vnd.amazon.ebook"
                       onChange={(event) => {
                         const file = event.currentTarget.files?.[0];
                         event.currentTarget.value = '';
@@ -2877,6 +2931,19 @@ export function Bookshelf({
                   {libraryFilter}
                   {searchMode === 'books' && (
                     <>
+                      <FilterPill
+                        aria-label={t('bookshelf.sortLabel')}
+                        value={sort}
+                        disabled={pending}
+                        onValueChange={(selectedValue) => {
+                          clearBookSelection();
+                          setSort(selectedValue as 'default' | 'title');
+                        }}
+                        items={[
+                          { value: 'default', label: t('bookshelf.sortDefault') },
+                          { value: 'title', label: t('bookshelf.sortTitle') },
+                        ]}
+                      />
                       <FilterPill
                         aria-label={t('bookshelf.format')}
                         value={format}
@@ -3417,6 +3484,12 @@ export function Bookshelf({
                     {loadingMore ? t('bookshelf.loadingMore') : t('bookshelf.loadMore')}
                   </button>
                 </div>
+              )}
+              {sort === 'title' && titleIndex && !selecting && (
+                <AlphabetRail
+                  index={titleIndex}
+                  onJump={(offset) => void jumpToTitleOffset(offset)}
+                />
               )}
             </>
           ) : (

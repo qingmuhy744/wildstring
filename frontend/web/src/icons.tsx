@@ -153,6 +153,25 @@ const paths = {
     </>
   ),
   play: <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />,
+  pause: (
+    <>
+      <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+      <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  headphones: (
+    <>
+      <path d="M4 13v-1a8 8 0 0 1 16 0v1" />
+      <rect x="3" y="13" width="4" height="7" rx="1.5" />
+      <rect x="17" y="13" width="4" height="7" rx="1.5" />
+    </>
+  ),
+  translate: (
+    <>
+      <path d="M4 6h10M9 4v2m-3 0c0 4 2.5 7 6 8.5M12 6c-.5 3.5-3 6.5-6.5 8.5" />
+      <path d="M14 20l3.5-9 3.5 9M15.2 17h4.6" />
+    </>
+  ),
   album: (
     <>
       <circle cx="12" cy="12" r="8.5" />

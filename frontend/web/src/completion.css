@@ -1,8 +1,5 @@
 .completion-page {
   padding: 36px 0 70px;
-  --page-max-width: 1080px;
-  max-width: var(--page-max-width);
-  margin: auto;
 }
 .completion-page h1 {
   font-size: clamp(2rem, 4vw, 3.6rem);
