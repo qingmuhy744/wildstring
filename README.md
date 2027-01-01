@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.12.4](docs/releases/v0.12.4.md)** · 前向替代未发布的 `v0.12.3`；修复 Android `v0.12.2` 并发修改与播客榜单重复键闪退，改用 SWR 刷新消除切页头像/封面/书架闪烁并确保权限与配对状态实时重验；统一通知设置等次级页的暖砂卡片分组与按钮容器；Web 音乐上传支持实时字节进度/速率/ETA、站内切页不中断、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端改为单次流式落盘配合同设备硬链接。请先备份 PostgreSQL、配置与旧镜像，再同步更新 Go、Web 与 Android。使用 v0.11.0 或更早版本时，请先阅读 [v0.11.1 升级说明](docs/releases/v0.11.1.md) 和 [v0.11.2 升级说明](docs/releases/v0.11.2.md)。
+**升级到 [v0.13.0](docs/releases/v0.13.0.md)** · 新增 `pgvector` 书籍与播客混合语义检索、AI 个人档案直跳、零剧透「前文回顾」、托管副本标签原子写回、内置音频探刀无损分轨（含按段淡入淡出）与多版本折叠、统一外部推送（吱 Zhi / Webhook / Telegram）、数据源插件扫码登录，首次发布 **Tauri 2 桌面端（Linux / Windows）**与 **Cast Bridge 静态程序及镜像**，并完成四端通透超薄磨砂底栏、可视化阅读热区编辑器、全站原语统一与后端 3 P0 + 7 P1 性能加固。**升级要求**：PostgreSQL 须启用 `pgvector`（跨 Alpine→Debian 须 `pg_dump` / `pg_restore`），并按「服务端 `v0.13.0` → 插件 `v2027.01.01` → Worker `v0.1.4`」顺序升级，同步更新各客户端。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.12.4`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.13.0`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -42,6 +42,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 | 平台 | 使用方式 |
 | --- | --- |
 | Web | 浏览器打开服务地址即可使用。支持安装的浏览器可将 Web 应用固定到桌面。 |
+| 桌面端（Linux / Windows） | 从 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) 下载 Tauri 2 安装包（`.deb` / `.AppImage` / `.exe` / `.msi`），支持多服务器、托盘后台、系统媒体键与本机离线缓存。 |
 | Android | 从 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) 下载 APK，或查看[构建说明](frontend/android/README.md)。 |
 
 > 原生 macOS 与 iOS 客户端目前已暂时归档，优先集中精力做好 Web 与 Android 体验：一方面个人维护精力有限，另一方面 Apple Developer Program（ADP）一直未能成功注册，缺少签名、公证与 TestFlight 分发条件。完整历史代码快照保留在 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) 标签，早期构建过的 macOS DMG 仍可在历史 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 中找到。
@@ -77,9 +78,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.12.4](docs/releases/v0.12.4.md)** · 前向替代未发布的 `v0.12.3`；修复 Android 并发修改与播客榜单重复键闪退，采用 SWR 刷新消除切页闪烁并保证书架/每日推荐/播客权限回切重验；统一通知设置等功能次级页暖砂卡片分组与按钮容器；Web 音乐上传升级为实时字节进度、站内续传、零字节预检去重、断流超时跳过与「待上传」状态区分；Go 端实现流式单次落盘与同设备硬链接。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-
-Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
+- **稳定版本 [v0.13.0](docs/releases/v0.13.0.md)** · 个人声音档案与全端体验代际升级：`pgvector` 书籍/播客语义检索与 AI 档案直跳、零剧透「前文回顾」、托管副本标签写回与内置音频探刀无损分轨/多版本折叠、吱 Zhi / Webhook / Telegram 统一推送与插件扫码授权、首次随版发布 Tauri 2 桌面端（Linux / Windows）与 Cast Bridge，以及四端通透超薄磨砂底栏、可视化阅读热区编辑、全站视觉原语统一与后端 3 P0 + 7 P1 性能加固。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 ## 本地开发
 
