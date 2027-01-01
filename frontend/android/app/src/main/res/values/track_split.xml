@@ -14,7 +14,7 @@
     <string name="track_split_manual">No reliable cut found. Split a segment in half or adjust the times manually.</string>
     <string name="track_split_single">Split a segment in half to create at least two tracks.</string>
     <string name="track_split_too_short">Splitting requires at least 10 seconds of audio.</string>
-    <string name="track_split_preview_hint">Preview 3 seconds on each side of a cut. The buttons move shared cuts together. Type to change one edge.</string>
+    <string name="track_split_preview_hint">Preview 3 seconds on each side of a cut. Drag a handle or use the buttons to move a shared cut. Type to change one edge.</string>
     <string name="track_split_segment">Segment %1$d</string>
     <string name="track_split_name">Title</string>
     <string name="track_split_version">Version (optional)</string>

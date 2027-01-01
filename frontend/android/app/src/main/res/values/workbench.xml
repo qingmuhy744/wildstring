@@ -1,4 +1,5 @@
 <resources>
+    <string name="workbench_back_to_list">Back to list</string>
     <string name="workbench_drafts">AI suggestions</string>
     <string name="workbench_speakers">Identify speakers</string>
     <string name="workbench_pending">Pending</string>

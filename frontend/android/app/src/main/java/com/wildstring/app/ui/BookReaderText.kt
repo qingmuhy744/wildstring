@@ -88,6 +88,7 @@ internal data class ReaderTypography(
 internal fun ReaderSettings(
     type: ReaderTypography,
     paperPicker: @Composable () -> Unit,
+    editTapZones: () -> Unit,
     fontsState: ReaderFontsUiState = ReaderFontsUiState(),
     onSelectCustomFont: (ReaderFont) -> Unit = {},
     onUploadFont: (() -> Unit)? = null,
@@ -98,6 +99,7 @@ internal fun ReaderSettings(
         Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group),
     ) {
+        EditTapZonesItem(editTapZones)
         ReaderSettingsCard(R.string.reader_paper_heading) { paperPicker() }
         ReaderSettingsCard(R.string.books_font) {
             val activeCustomFont = type.fontId != null && fontsState.items.any { it.id == type.fontId }

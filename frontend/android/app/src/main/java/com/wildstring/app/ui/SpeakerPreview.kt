@@ -33,6 +33,10 @@ import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
 import kotlin.math.roundToLong
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun SpeakerPreview(repository: Repository, owner: RequestOwner, episodeId: String, start: Double) {
@@ -43,7 +47,7 @@ internal fun SpeakerPreview(repository: Repository, owner: RequestOwner, episode
         val startMs = (start * 1000).roundToLong()
         val stream = repository.url("api", "v1", "podcasts", "episodes", episodeId, "stream") + "?proxy=1"
         AudioClip(repository, owner, stream, startMs, startMs + 5_000, speech = true,
-            onPlaying = { playing = it }, onStop = { failed = it; requested = false; playing = false })
+            onPlaying = { playing = it != null }, onStop = { failed = it; requested = false; playing = false })
     }
     FilledTonalButton({ failed = false; requested = !requested; playing = false },
         Modifier.heightIn(min = WildStringSizes.touchTarget).testTag("workbench-preview"), shape = WildStringShapes.control) {
@@ -56,7 +60,9 @@ internal fun SpeakerPreview(repository: Repository, owner: RequestOwner, episode
 }
 
 @Composable
-internal fun SplitPreview(vm: MusicViewModel, track: Track, durationMs: Long, cutMs: Long?, onStop: () -> Unit) {
+internal fun SplitPreview(
+    vm: MusicViewModel, track: Track, durationMs: Long, cutMs: Long?, playhead: MutableLongState, onStop: () -> Unit,
+) {
     var failed by remember { mutableStateOf(false) }
     if (cutMs == null) {
         if (failed) Text(stringResource(R.string.split_preview_failed), color = MaterialTheme.colorScheme.error)
@@ -64,17 +70,38 @@ internal fun SplitPreview(vm: MusicViewModel, track: Track, durationMs: Long, cu
     }
     val repository = vm.repository
     val owner = RequestOwner(repository.session.cacheScope())
-    var playing by remember(cutMs) { mutableStateOf(false) }
+    var ready by remember(cutMs) { mutableStateOf(false) }
+    var active by remember(cutMs) { mutableStateOf<Player?>(null) }
     val stream = repository.url("api", "v1", "tracks", track.id, "stream")
-    AudioClip(repository, owner, stream, maxOf(0, cutMs - 3_000), minOf(durationMs, cutMs + 3_000),
-        speech = false, beforePlay = {
-            failed = false
-            if (vm.bookPlayback.state.value.playing) vm.bookPlayback.pause()
-            else if (vm.cast.state.value.activeState?.state == "playing") vm.cast.pauseRemote()
-            else if (vm.controller?.playWhenReady == true) vm.pausePlayback()
-        },
-        onPlaying = { playing = it }, onStop = { failed = it; onStop() })
-    Spacer(Modifier.testTag(if (playing) "split-clip-playing" else "split-clip-buffering"))
+    val start = maxOf(0, cutMs - 3_000)
+    LaunchedEffect(vm, cutMs) {
+        failed = false
+        val playingStates = setOf("playing", "buffering")
+        if (vm.controller?.playWhenReady == true) vm.pausePlayback()
+        if (!vm.bookPlayback.state.value.casting) vm.bookPlayback.pause()
+        if (vm.cast.state.value.activeState?.state in playingStates) vm.cast.pauseRemote()
+        val globalPaused = combine(vm.state, vm.bookPlayback.state, vm.cast.state) { music, book, cast ->
+            !music.playing && !book.playing && cast.activeState?.state !in playingStates
+        }
+        // Remote pause is asynchronous. Do not start the clip before the speaker confirms it.
+        val paused = withTimeoutOrNull(repository.client.readTimeoutMillis.toLong()) { globalPaused.first { it } }
+        if (paused == true) {
+            ready = true
+            // A media key can resume the real session without touching this panel.
+            globalPaused.first { !it }
+        } else failed = true
+        onStop()
+    }
+    AudioClip(repository, owner, stream, start, minOf(durationMs, cutMs + 3_000),
+        speech = false, ready = ready, onPlaying = { active = it }, onStop = { failed = it; onStop() })
+    LaunchedEffect(active) {
+        val player = active ?: return@LaunchedEffect
+        while (player.isPlaying) {
+            playhead.longValue = start + player.currentPosition
+            delay(32)
+        }
+    }
+    Spacer(Modifier.testTag(if (active != null) "split-clip-playing" else "split-clip-buffering"))
 }
 
 // A short-lived player with no MediaSession, queue registration, cache writer or progress reporter.
@@ -82,12 +109,12 @@ internal fun SplitPreview(vm: MusicViewModel, track: Track, durationMs: Long, cu
 @Composable
 private fun AudioClip(
     repository: Repository, owner: RequestOwner, stream: String, startMs: Long, endMs: Long, speech: Boolean,
-    beforePlay: () -> Unit = {}, onPlaying: (Boolean) -> Unit, onStop: (failed: Boolean) -> Unit,
+    ready: Boolean = true, onPlaying: (Player?) -> Unit, onStop: (failed: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { onStop(false) }
+    if (!ready) return
     DisposableEffect(owner, stream, startMs, endMs) {
-        beforePlay()
         val audio = context.getSystemService(AudioManager::class.java)
         val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(PlatformAudioAttributes.Builder()
@@ -112,7 +139,7 @@ private fun AudioClip(
                 .setHandleAudioBecomingNoisy(true)
                 .build().apply {
                     addListener(object : Player.Listener {
-                        override fun onIsPlayingChanged(isPlaying: Boolean) = onPlaying(isPlaying)
+                        override fun onIsPlayingChanged(isPlaying: Boolean) = onPlaying(if (isPlaying) this@apply else null)
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             if (playbackState == Player.STATE_ENDED) onStop(false)
                         }

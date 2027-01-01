@@ -233,9 +233,13 @@ class PdfInkTest {
 
     @Test fun gestureRangesKeepPanningAndCenterTapsOutOfPageTurns() {
         val both = PdfGestures()
-        assertEquals(0, both.tap(.25f))
-        assertEquals(-1, both.copy(edgePercent = 30).tap(.25f))
-        assertNull(both.copy(turn = PageTurn.Swipe).tap(.9f))
+        val zones = ReaderTapZones(18, 36)
+        assertEquals(0, both.tap(.25f, zones, 1f))
+        assertEquals(-1, both.tap(.15f, zones, 1.01f))
+        assertEquals(1, both.tap(.65f, zones, 1f))
+        assertNull(both.tap(.9f, zones, 1.02f))
+        assertEquals(0, both.tap(.5f, zones, 2f))
+        assertNull(both.copy(turn = PageTurn.Swipe).tap(.9f, zones, 1f))
         assertNull(both.swipe(-80f, 5f, canPan = true))
         assertNull(both.swipe(-80f, 90f, canPan = false))
         assertNull(both.swipe(-45f, 10f, canPan = false))

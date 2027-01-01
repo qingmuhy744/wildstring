@@ -1,11 +1,13 @@
 package com.wildstring.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -39,7 +41,7 @@ internal fun PadWorkbench(vm: MusicViewModel) {
                 Modifier.padding(horizontal = WildStringSpacing.section, vertical = WildStringSpacing.related),
             )
             pages.SaveableStateProvider(speakers) {
-                if (speakers) WorkbenchSpeakers(vm.repository, RequestOwner(owner))
+                if (speakers) WorkbenchSpeakers(vm, RequestOwner(owner))
                 else WorkbenchDrafts(vm, owner)
             }
         }
@@ -47,14 +49,46 @@ internal fun PadWorkbench(vm: MusicViewModel) {
 }
 
 @Composable
-internal fun WorkbenchSplit(sidebar: @Composable () -> Unit, detail: @Composable () -> Unit) {
+internal fun WorkbenchSplit(
+    navigation: LibraryNavigation, action: FeatureAction, hasSelection: Boolean,
+    sidebar: @Composable (openDetail: () -> Unit) -> Unit, detail: @Composable () -> Unit,
+) {
+    val wide = wideWorkspace()
+    var detailOpen by rememberSaveable { mutableStateOf(wide) }
+    LaunchedEffect(wide) { if (wide) detailOpen = true }
+    val singleDetail = !wide && detailOpen && hasSelection
+    val backToList = { detailOpen = false }
+    BackHandler(singleDetail && navigation.layers.last() == LibraryLayer.Workbench, backToList)
+    val panels = rememberSaveableStateHolder()
+    val list: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize().testTag("workbench-list")) { sidebar { detailOpen = true } }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         TwoPaneSplitShell(
-            (maxWidth * .34f).coerceIn(264.dp, 380.dp), Modifier.fillMaxSize(),
-            sidebar = { Box(Modifier.fillMaxSize().testTag("workbench-list")) { sidebar() } },
+            if (wide) (maxWidth * .34f).coerceIn(264.dp, 380.dp) else null,
+            Modifier.fillMaxSize(), sidebar = list,
         ) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .testTag("workbench-detail")) { detail() }
+            if (wide || singleDetail) {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .testTag("workbench-detail")) {
+                    if (singleDetail) {
+                        TextButton(backToList, Modifier.padding(horizontal = WildStringSpacing.related)
+                            .heightIn(min = WildStringSizes.touchTarget).testTag("workbench-back-to-list")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                            Spacer(Modifier.width(WildStringSpacing.related))
+                            Text(stringResource(R.string.workbench_back_to_list))
+                        }
+                        ActionStatus(action)
+                    }
+                    // Keep the keyed editor and its scroll position while the list replaces it.
+                    if (hasSelection) panels.SaveableStateProvider("detail") { detail() } else detail()
+                }
+            } else {
+                Column {
+                    if (!hasSelection) detail()
+                    list()
+                }
+            }
         }
     }
 }
@@ -148,7 +182,7 @@ private fun WorkbenchDrafts(vm: MusicViewModel, owner: String) {
                 if (!history) {
                     val next = visible.getOrNull(visible.indexOf(draft) + 1) ?: visible.firstOrNull { it !== draft }
                     selectedId = next?.text("id")
-                    if (next != null) list.scrollToItem(visible.filterNot { it === draft }.indexOf(next))
+                    if (next != null) list.requestScrollToItem(visible.filterNot { it === draft }.indexOf(next))
                 }
                 if (operation == "apply") {
                     if (draft.text("kind") == "playlist") vm.refreshPlaylistCatalog(null, owner) else vm.load()
@@ -159,7 +193,7 @@ private fun WorkbenchDrafts(vm: MusicViewModel, owner: String) {
             }
         }
     }
-    WorkbenchSplit(sidebar = {
+    WorkbenchSplit(vm.navigation, action, current != null, sidebar = { openDetail ->
         Column(Modifier.fillMaxSize().padding(WildStringSpacing.group),
             verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -176,7 +210,10 @@ private fun WorkbenchDrafts(vm: MusicViewModel, owner: String) {
                 items(visible, key = { it.text("id") }) { draft ->
                     val subtitle = listOfNotNull(draftKindLabel(draft.text("kind")), draftLabel(draft.text("status")))
                     WorkbenchItem(draft.text("title"), draft === current, "workbench-draft-${draft.text("id")}",
-                        !action.busy, subtitle.joinToString(" · ")) { selectedId = draft.text("id") }
+                        !action.busy, subtitle.joinToString(" · ")) {
+                        selectedId = draft.text("id")
+                        openDetail()
+                    }
                 }
             }
         }

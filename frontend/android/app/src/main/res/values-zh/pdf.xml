@@ -46,8 +46,6 @@
     <string name="pdf_both">点按或滑动</string>
     <string name="pdf_tap">仅点按</string>
     <string name="pdf_swipe">仅滑动</string>
-    <string name="pdf_center">显隐工具栏</string>
-    <string name="pdf_edge">左右点按区各占</string>
     <string name="pdf_swipe_distance">翻页所需滑动距离</string>
     <string name="pdf_off">关闭</string>
     <string name="pdf_snap_distance">吸附距离</string>
@@ -117,8 +115,6 @@
     <string name="pdf_turn_method">翻页方式</string>
     <string name="pdf_short_swipe">短</string>
     <string name="pdf_long_swipe">长</string>
-    <string name="pdf_tap_previous">向前</string>
-    <string name="pdf_tap_next">向后</string>
     <string name="pdf_tap_hint">左滑下一页，右滑上一页。轻点中间显隐工具栏。</string>
     <string name="pdf_swipe_hint">左滑下一页，右滑上一页。</string>
     <string name="pdf_screens_hint">轻点右侧先向下看一屏，到页底再点才翻页。</string>
@@ -130,7 +126,6 @@
     <string name="pdf_predict_hint">书写时预估笔尖走向，保存时只保留真实笔迹。</string>
     <string name="pdf_reset_question">恢复阅读默认设置？</string>
     <string name="pdf_reset_scope">重置翻页、缩放、手写笔、荧光笔吸附和笔栏位置。保留笔迹、自建笔具和缓存设置。</string>
-    <string name="pdf_centre_tap">点按示意</string>
     <string name="pdf_hand_signals">设备检测</string>
     <string name="pdf_box_text">框选文字</string>
     <string name="pdf_box_image">框选图片</string>

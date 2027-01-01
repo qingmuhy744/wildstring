@@ -745,9 +745,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
     var focusSearch by remember { mutableStateOf(false) }
     val wideWorkspace = wideWorkspace()
     val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad || wideWorkspace
-    val showWorkbench = wideWorkspace && state.canUseWorkbench()
-    LaunchedEffect(showWorkbench, page) {
-        if (!showWorkbench) navigation.layers.remove(LibraryLayer.Workbench)
+    val canUseWorkbench = state.canUseWorkbench()
+    LaunchedEffect(canUseWorkbench, page) {
+        if (!canUseWorkbench) navigation.layers.remove(LibraryLayer.Workbench)
     }
     val focusManager = LocalFocusManager.current
     fun selectTab(tab: String) {
@@ -1004,7 +1004,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    if (showWorkbench) NavigationRailItem(
+                                    if (wideWorkspace && canUseWorkbench) NavigationRailItem(
                                         selected = workbench, onClick = { selectTab("workbench") },
                                         modifier = Modifier.testTag("nav-workbench"),
                                         icon = { Icon(Icons.AutoMirrored.Filled.FactCheck, null) },
@@ -1033,7 +1033,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             if (workbench) {
-                                if (showWorkbench) PadWorkbench(vm)
+                                if (canUseWorkbench) PadWorkbench(vm)
                             } else if (assistant) {
                                 MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
                                     onNotifications = if (rail) null else ({ feature = "notifications" }),

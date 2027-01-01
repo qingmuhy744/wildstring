@@ -1,6 +1,5 @@
 package com.wildstring.app.ui
 
-import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -32,9 +31,11 @@ import com.wildstring.app.R
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.SegmentedControl
+import com.wildstring.app.ui.designsystem.WildMenuItem
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.WildStringType
 import kotlinx.coroutines.launch
 
 private val channels = mapOf("zhi" to "吱 Zhi", "webhook" to "Webhook", "telegram" to "Telegram")
@@ -118,7 +119,8 @@ internal fun AgentChannels(vm: MusicViewModel) {
                         val id = target.text("id")
                         val kind = target.text("kind")
                         val name = target.text("name")
-                        val pending = kind == "telegram" && !target.flag("verified")
+                        val action = target.channelAction()
+                        val pending = action == ChannelAction.Verify
                         val enabled = target.flag("enabled")
                         val status = stringResource(when {
                             pending -> R.string.push_pending
@@ -142,7 +144,7 @@ internal fun AgentChannels(vm: MusicViewModel) {
                                     targetAction.message = AppLanguage.string(R.string.push_test_sent)
                                     scope.launch { loadDeliveries() }
                                 }
-                            } } }, enabled = !targetAction.busy, modifier = Modifier.testTag("channel-test-$id"),
+                            } } }, enabled = !targetAction.busy && action != ChannelAction.Disabled, modifier = Modifier.testTag("channel-test-$id"),
                                 shape = WildStringShapes.control, contentPadding = PaddingValues(horizontal = WildStringSpacing.group)) {
                                 Text(stringResource(if (pending) R.string.push_verify else R.string.push_test))
                             }
@@ -152,17 +154,15 @@ internal fun AgentChannels(vm: MusicViewModel) {
                                     Icon(Icons.Default.MoreVert, stringResource(R.string.push_more, name))
                                 }
                                 DropdownMenu(menu, { menu = false }) {
-                                    if (!pending) DropdownMenuItem(
-                                        text = { Text(stringResource(if (enabled) R.string.agent_ws_disable else R.string.agent_ws_enable)) },
-                                        onClick = {
-                                            menu = false
-                                            updateTarget(target, "PATCH", body = jsonBody("enabled" to !enabled, "version" to target.number("version")))
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                                        onClick = { menu = false; targetAction.message = null; deleting = target },
-                                    )
+                                    if (!pending) WildMenuItem(stringResource(if (enabled) R.string.agent_ws_disable else R.string.agent_ws_enable)) {
+                                        menu = false
+                                        updateTarget(target, "PATCH", body = jsonBody("enabled" to !enabled, "version" to target.number("version")))
+                                    }
+                                    WildMenuItem(stringResource(R.string.delete)) {
+                                        menu = false
+                                        targetAction.message = null
+                                        deleting = target
+                                    }
                                 }
                             }
                         }
@@ -286,7 +286,8 @@ private fun DeliveryRow(delivery: JsonObject, enabled: Boolean, retry: () -> Uni
     Text(detail.filter(String::isNotBlank).joinToString(" · "), style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     delivery.text("error_code").takeIf { it.isNotBlank() }?.let {
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Text(stringResource(notificationErrorResource(it) ?: R.string.push_error_delivery),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
     AgentTrace(delivery)
     if (status in listOf("failed", "unknown", "retry_wait")) {

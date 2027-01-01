@@ -585,7 +585,7 @@ class BookReaderSelectionTest {
         }
     }
 
-    @Test fun pagedTapsKeepTextStableWithAndWithoutAudio() {
+    private fun withPagedReader(pdf: Boolean = false, check: (MusicViewModel, String) -> Unit) {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
         MockWebServer().use { server ->
@@ -599,71 +599,14 @@ class BookReaderSelectionTest {
                 compose.runOnIdle {
                     vm.openArchiveHit(JsonObject().apply {
                         addProperty("kind", "ebook")
-                        addProperty("book_id", "letters")
-                        addProperty("spine_index", 3)
+                        addProperty("book_id", if (pdf) "atlas" else "letters")
+                        if (pdf) addProperty("format", "pdf") else addProperty("spine_index", 3)
                     })
                 }
-                compose.waitUntil(15_000) { pager.isDisplayed() && body.isDisplayed() }
-                val pages = indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text.substringAfter(" / ").toInt()
-                assertTrue("Expected a multi-page chapter", pages > 1)
-                indicator.assertTextEquals("1 / $pages")
-                val initial = pager.fetchSemanticsNode().boundsInRoot
-                checkFullscreen(vm, "tap")
-                val controls = listOf(
-                    R.string.books_back, R.string.books_search, R.string.books_contents,
-                    R.string.books_companion_audio, R.string.books_tools,
-                ).map {
-                    compose.onNode(hasContentDescription(uiString(it)) and hasAnyAncestor(hasTestTag("book-reader-top-bar")))
-                        .assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).getBoundsInRoot()
+                compose.waitUntil(15_000) {
+                    if (pdf) compose.onNodeWithTag("pdf-surface").isDisplayed() else pager.isDisplayed() && body.isDisplayed()
                 }
-                assertTrue(controls.zipWithNext().all { (a, b) -> a.right <= b.left && a.top == b.top })
-                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-                val inTools = hasAnyAncestor(hasTestTag("book-reader-tools"))
-                for (label in listOf(R.string.books_search, R.string.books_listen, R.string.books_companion_audio)) {
-                    compose.onNode(inTools and (hasText(uiString(label)) or hasContentDescription(uiString(label)))).assertDoesNotExist()
-                }
-                compose.onNode(inTools and hasText(uiString(R.string.ask_assistant))).assertHasClickAction()
-                compose.onNodeWithText(uiString(R.string.books_pages)).assertIsSelected().performClick().assertIsSelected()
-                compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsNotSelected()
-                compose.onNodeWithText(uiString(if (theme == "dark") R.string.books_night else R.string.books_day))
-                    .performClick().assertIsSelected()
-                auditShot("reader-tools", settle = true)
-                compose.onNodeWithTag("book-reader-tools-backdrop").performTouchInput { click(Offset(4f, centerY)) }
-                compose.onNodeWithTag("book-reader-tools").assertDoesNotExist()
-                topBar.assertIsDisplayed()
-                indicator.assertTextEquals("1 / $pages")
-                tapReader(0.85f)
-                topBar.assertDoesNotExist()
-                indicator.assertTextEquals("2 / $pages")
-                auditShot("reader-tap-right", settle = true)
-                tapReader(0.5f)
-                topBar.assertIsDisplayed()
-                indicator.assertTextEquals("2 / $pages")
-                tapReader(0.15f)
-                topBar.assertDoesNotExist()
-                indicator.assertTextEquals("1 / $pages")
-                auditShot("reader-tap-left", settle = true)
-                tapReader(0.5f)
-                topBar.assertIsDisplayed()
-                indicator.assertTextEquals("1 / $pages")
-
-                // Prepare a paused companion. Showing its controls must not require a media stream.
-                compose.runOnIdle { vm.bookPlayback.open(vm.shelf.bookDetails.getValue("letters"), autoplay = false) }
-                compose.waitUntil(10_000) { vm.bookPlayback.state.value.activeChapter != null }
-                compose.onNodeWithTag("book-reader-audio-toggle").performClick()
-                val audio = compose.onNodeWithTag("book-reader-audio-bar")
-                compose.waitUntil(5_000) { audio.isDisplayed() }
-                val pagerBounds = pager.fetchSemanticsNode().boundsInRoot
-                val audioBounds = audio.fetchSemanticsNode().boundsInRoot
-                assertTrue("Pager $pagerBounds overlaps audio bar $audioBounds", pagerBounds.bottom <= audioBounds.top)
-                assertTrue(pagerBounds.bottom < initial.bottom)
-                checkFullscreen(vm, "tap-audio")
-                assertEquals(pagerBounds, pager.fetchSemanticsNode().boundsInRoot)
-                audio.assertIsDisplayed()
-                compose.onNodeWithTag("book-reader-audio-hide").performClick()
-                audio.assertDoesNotExist()
-                assertEquals(initial, pager.fetchSemanticsNode().boundsInRoot)
-                indicator.assertTextEquals("1 / $pages")
+                check(vm, theme)
             } finally {
                 compose.runOnIdle {
                     vm.bookPlayback.stopAndClose()
@@ -672,6 +615,209 @@ class BookReaderSelectionTest {
                 }
             }
         }
+    }
+
+    @Test fun editZonesOnCurrentPageAndTurnInTheMargins() = withPagedReader { _, theme ->
+        val stamp = indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        val editor = compose.onNodeWithTag("tap-zone-editor")
+        fun edit() {
+            compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+            compose.onNodeWithText(uiString(if (theme == "dark") R.string.books_night else R.string.books_day)).performClick()
+            compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
+            compose.onNodeWithTag("edit-tap-zones").performClick()
+            editor.assertIsDisplayed()
+        }
+        edit()
+        val viewport = stage.fetchSemanticsNode().boundsInRoot
+        assertEquals(viewport.width, editor.fetchSemanticsNode().boundsInRoot.width, 1f)
+        compose.onNodeWithTag("tap-preset-28").performClick()
+        val handle = compose.onNodeWithTag("tap-handle-left")
+        handle.assertWidthIsAtLeast(48.dp).performTouchInput {
+            swipe(center, center - Offset(viewport.width * .1f, 0f), 450)
+        }
+        val left = compose.onNodeWithTag("tap-percent-0")
+        val right = compose.onNodeWithTag("tap-percent-2")
+        right.assertTextEquals("28%")
+        left.assert(!hasText("28%"))
+        compose.onNodeWithTag("tap-swap").performClick()
+        left.assertTextEquals("28%")
+        compose.onNodeWithTag("tap-linked").performClick()
+        handle.performTouchInput { swipe(center, center + Offset(viewport.width * .3f, 0f), 450) }
+        left.assertTextEquals("40%")
+        right.assertTextEquals("40%")
+        compose.onNodeWithTag("tap-percent-1").assertTextEquals("20%")
+        compose.onNodeWithTag("tap-preset-18").performClick()
+        left.assertTextEquals("18%")
+        right.assertTextEquals("36%")
+        compose.onNodeWithTag("tap-percent-1").assertTextEquals("46%")
+        compose.onNodeWithTag("tap-linked").assertIsNotSelected()
+        auditShot("wave9f-zones", settle = true)
+        compose.onNodeWithTag("tap-done").performClick()
+        editor.assertDoesNotExist()
+        indicator.assertTextEquals(stamp)
+        tapReader(.68f)
+        indicator.assertTextEquals(stamp.replaceFirst("1 /", "2 /"))
+        tapReader(.03f)
+        indicator.assertTextEquals(stamp)
+        tapReader(.97f)
+        indicator.assertTextEquals(stamp.replaceFirst("1 /", "2 /"))
+        tapReader(.03f)
+        tapReader(.5f)
+        edit()
+        right.assertTextEquals("36%")
+        compose.onNodeWithText(uiString(R.string.tap_reset)).performClick()
+        compose.onNodeWithTag("tap-done").performClick()
+        selectWord()
+        toolbar.assertIsDisplayed()
+        tapReader(.97f)
+        toolbar.assertDoesNotExist()
+        indicator.assertTextEquals(stamp)
+    }
+
+    @Test fun padReaderKeepsContentsAndPrivateConversationAcrossRotation() = rotateReadingPanel(pdf = false)
+
+    @Test fun padPdfUsesEditedZonesAndKeepsPrivateConversationAcrossRotation() = rotateReadingPanel(pdf = true)
+
+    private fun rotateReadingPanel(pdf: Boolean) {
+        val config = compose.activity.resources.configuration
+        org.junit.Assume.assumeTrue(config.screenWidthDp >= 840 && config.screenHeightDp < 840)
+        withPagedReader(pdf) { vm, _ ->
+            val animations = vm.settings.state.value.interfaceAnimations
+            compose.runOnIdle { vm.settings.interfaceAnimations(false) }
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val landscape = compose.activity.window.decorView.display.rotation
+            fun rotate(narrow: Boolean) {
+                assertTrue(automation.setRotation(if (narrow) (landscape + 1) % 4 else landscape))
+                compose.waitUntil(10_000) {
+                    (compose.activity.resources.configuration.screenWidthDp < 840) == narrow &&
+                        compose.onNodeWithTag("book-reader-panel").isDisplayed()
+                }
+            }
+            try {
+                if (pdf) {
+                    checkPdfZones()
+                    compose.onNodeWithTag("pdf-ask").performClick()
+                    compose.onNodeWithTag("pdf-ask-page").performClick()
+                    compose.waitUntil(10_000) { compose.onNodeWithTag("reading-input").isDisplayed() }
+                } else {
+                    compose.onNodeWithContentDescription(uiString(R.string.books_contents)).performClick()
+                    val query = compose.onNodeWithTag("book-contents-search")
+                    query.performTextReplacement("旧桥")
+                    rotate(true)
+                    query.assertTextContains("旧桥")
+                    rotate(false)
+                    query.assertTextContains("旧桥")
+                    compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+                    compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                    compose.onNodeWithText(uiString(R.string.ask_assistant)).performScrollTo().performClick()
+                }
+                compose.onNodeWithTag("reading-ephemeral-toggle").performClick()
+                val input = compose.onNodeWithTag("reading-input")
+                input.performTextReplacement("他们在哪里？")
+                compose.onNodeWithTag("reading-send").performClick()
+                val answer = compose.onNodeWithTag("reading-answer")
+                compose.waitUntil(10_000) { answer.isDisplayed() }
+                input.performTextReplacement("哪一座桥？")
+                for (narrow in listOf(true, false)) {
+                    rotate(narrow)
+                    input.assertTextContains("哪一座桥？")
+                    answer.assertTextContains("渡口旁。")
+                }
+            } finally {
+                automation.setRotation(landscape)
+                automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+                compose.runOnIdle { vm.settings.interfaceAnimations(animations) }
+            }
+        }
+    }
+
+    private fun checkPdfZones() {
+        val page = compose.onNodeWithTag("pdf-page-number")
+        val surface = compose.onNodeWithTag("pdf-surface")
+        fun preset(left: Int) {
+            compose.onNodeWithTag("pdf-gestures").performClick()
+            compose.onNodeWithTag("edit-tap-zones").performClick()
+            compose.onNodeWithTag("tap-preset-$left").performClick()
+            compose.onNodeWithTag("tap-done").performClick()
+        }
+        preset(18)
+        tapReader(.68f, surface)
+        compose.waitUntil(5_000) { page.isDisplayed() && page.fetchSemanticsNode().config[SemanticsProperties.Text].single().text == "2 / 2" }
+        // A double tap in a turn zone must zoom without changing pages. A subsequent edge tap
+        // while zoomed must also keep the page, including in fit-width mode.
+        surface.performTouchInput { doubleClick(Offset(width * .10f, centerY)) }
+        compose.waitUntil(5_000) { compose.onNodeWithText(uiString(R.string.pdf_width)).isDisplayed() }
+        tapReader(.1f, surface)
+        SystemClock.sleep(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 100)
+        page.assertTextEquals("2 / 2")
+        compose.onNodeWithTag("pdf-zoom").performClick()
+        compose.onNodeWithTag("pdf-scale-1.0").performClick()
+        tapReader(.1f, surface)
+        compose.waitUntil(5_000) { page.fetchSemanticsNode().config[SemanticsProperties.Text].single().text == "1 / 2" }
+        preset(28)
+    }
+
+    @Test fun pagedTapsKeepTextStableWithAndWithoutAudio() = withPagedReader { vm, theme ->
+        val pages = indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text.substringAfter(" / ").toInt()
+        assertTrue("Expected a multi-page chapter", pages > 1)
+        indicator.assertTextEquals("1 / $pages")
+        val initial = pager.fetchSemanticsNode().boundsInRoot
+        checkFullscreen(vm, "tap")
+        val controls = listOf(
+            R.string.books_back, R.string.books_search, R.string.books_contents,
+            R.string.books_companion_audio, R.string.books_tools,
+        ).map {
+            compose.onNode(hasContentDescription(uiString(it)) and hasAnyAncestor(hasTestTag("book-reader-top-bar")))
+                .assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).getBoundsInRoot()
+        }
+        assertTrue(controls.zipWithNext().all { (a, b) -> a.right <= b.left && a.top == b.top })
+        compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+        val inTools = hasAnyAncestor(hasTestTag("book-reader-tools"))
+        for (label in listOf(R.string.books_search, R.string.books_listen, R.string.books_companion_audio)) {
+            compose.onNode(inTools and (hasText(uiString(label)) or hasContentDescription(uiString(label)))).assertDoesNotExist()
+        }
+        compose.onNode(inTools and hasText(uiString(R.string.ask_assistant))).assertHasClickAction()
+        compose.onNodeWithText(uiString(R.string.books_pages)).assertIsSelected().performClick().assertIsSelected()
+        compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsNotSelected()
+        compose.onNodeWithText(uiString(if (theme == "dark") R.string.books_night else R.string.books_day))
+            .performClick().assertIsSelected()
+        auditShot("reader-tools", settle = true)
+        compose.onNodeWithTag("book-reader-tools-backdrop").performTouchInput { click(Offset(4f, centerY)) }
+        compose.onNodeWithTag("book-reader-tools").assertDoesNotExist()
+        topBar.assertIsDisplayed()
+        indicator.assertTextEquals("1 / $pages")
+        tapReader(0.85f)
+        topBar.assertDoesNotExist()
+        indicator.assertTextEquals("2 / $pages")
+        auditShot("reader-tap-right", settle = true)
+        tapReader(0.5f)
+        topBar.assertIsDisplayed()
+        indicator.assertTextEquals("2 / $pages")
+        tapReader(0.15f)
+        topBar.assertDoesNotExist()
+        indicator.assertTextEquals("1 / $pages")
+        auditShot("reader-tap-left", settle = true)
+        tapReader(0.5f)
+        topBar.assertIsDisplayed()
+        indicator.assertTextEquals("1 / $pages")
+
+        // Prepare a paused companion. Showing its controls must not require a media stream.
+        compose.runOnIdle { vm.bookPlayback.open(vm.shelf.bookDetails.getValue("letters"), autoplay = false) }
+        compose.waitUntil(10_000) { vm.bookPlayback.state.value.activeChapter != null }
+        compose.onNodeWithTag("book-reader-audio-toggle").performClick()
+        val audio = compose.onNodeWithTag("book-reader-audio-bar")
+        compose.waitUntil(5_000) { audio.isDisplayed() }
+        val pagerBounds = pager.fetchSemanticsNode().boundsInRoot
+        val audioBounds = audio.fetchSemanticsNode().boundsInRoot
+        assertTrue("Pager $pagerBounds overlaps audio bar $audioBounds", pagerBounds.bottom <= audioBounds.top)
+        assertTrue(pagerBounds.bottom < initial.bottom)
+        checkFullscreen(vm, "tap-audio")
+        assertEquals(pagerBounds, pager.fetchSemanticsNode().boundsInRoot)
+        audio.assertIsDisplayed()
+        compose.onNodeWithTag("book-reader-audio-hide").performClick()
+        audio.assertDoesNotExist()
+        assertEquals(initial, pager.fetchSemanticsNode().boundsInRoot)
+        indicator.assertTextEquals("1 / $pages")
     }
 
     @Test fun groupingSelectionBackAndPagerUseTheSameReader() {
@@ -855,10 +1001,10 @@ class BookReaderSelectionTest {
                 volume.performScrollTo().assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
                 checkFullscreen(vm, "scroll")
-                tapReader(0.15f, body)
+                tapReader(0.5f, body)
                 topBar.assertDoesNotExist()
                 body.assertIsDisplayed()
-                tapReader(0.85f, body)
+                tapReader(0.5f, body)
                 topBar.assertIsDisplayed()
                 body.assertIsDisplayed()
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
@@ -1055,6 +1201,7 @@ class BookReaderSelectionTest {
             val path = request.requestUrl!!.encodedPath
             return when {
                 path.endsWith("/ink-note") && request.method == "PUT" -> json("{}")
+                path.endsWith("/agent/reader/ask") -> json("""{"role":"assistant","content":"渡口旁。"}""")
                 path.endsWith("/agent/access") -> json("""{"enabled":true}""")
                 path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"${if (withProgress) "user" else "owner"}"}}""")
@@ -1088,6 +1235,24 @@ class BookReaderSelectionTest {
                     } else json("""{"items":[{"id":"synced","book_id":"photos","book_title":"山川影集","kind":"pdf_ink",
                         "page":2,"sha256":"edition","excerpt":"山间的风非常轻柔"}],"total":1}""")
                 path.endsWith("/books/river") -> json(book)
+                path.endsWith("/books/atlas") -> json("""{"id":"atlas","title":"渡口地图","library_id":"fiction",
+                    "authors":["林川"],"has_ebook":true,"ebook_summary":{"format":"pdf","chapter_count":2,"total_chars":0}}""")
+                path.endsWith("/atlas/ebook/manifest") -> json("""{"sha256":"atlas","chapters":[
+                    {"spine_index":0,"title":"旧桥"},{"spine_index":1,"title":"渡口"}]}""")
+                path.endsWith("/atlas/ebook/download") -> json("{}").setResponseCode(404)
+                path.contains("/ebook/pdf/atlas/") -> when (path.substringAfterLast('/')) {
+                    "page.jpg", "detail.png" -> {
+                        val buffer = okio.Buffer()
+                        val page = android.graphics.Bitmap.createBitmap(400, 600, android.graphics.Bitmap.Config.ARGB_8888)
+                        page.eraseColor(android.graphics.Color.WHITE)
+                        page.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, buffer.outputStream())
+                        page.recycle()
+                        MockResponse().setHeader("Content-Type", "image/png").setBody(buffer)
+                    }
+                    "ink" -> json("""{"version":0,"strokes":[]}""")
+                    "excerpt" -> MockResponse().setBody("渡口旁的桥")
+                    else -> json("[]")
+                }
                 path.endsWith("/books/letters") -> json("""{"id":"letters","title":"$pairedTitle","library_id":"fiction",
                     "authors":["林川"],"has_ebook":true,"has_audiobook":true}""")
                 path.endsWith("/letters/reading-progress") -> json("""{"version":1,"spine_index":3,"reading_mode":"paginated"}""")

@@ -4,11 +4,27 @@ import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.canSplit
 import com.wildstring.app.ui.isSplit
+import com.wildstring.app.ui.splitCuts
 import com.wildstring.app.ui.validSplit
 import org.junit.Assert.*
 import org.junit.Test
 
 class AudioSplitTest {
+    @Test fun dragMovesBothSharedEdgesButPreservesTheOtherSideOfAGap() {
+        val a = SplitSegment("one", startMs = 0, endMs = 6_000)
+        val b = SplitSegment("two", startMs = 6_000, endMs = 12_000)
+        val parts = listOf(a, b)
+        val cut = splitCuts(parts, 12_000).single()
+        assertEquals(listOf(a.copy(endMs = 5_000), b.copy(startMs = 5_000)), cut.move(parts, 0))
+        assertEquals(listOf(a.copy(endMs = 7_000), b.copy(startMs = 7_000)), cut.move(parts, 12_000))
+
+        val gap = listOf(a.copy(endMs = 5_100), b)
+        val (end, start) = splitCuts(gap, 12_000)
+        assertEquals(parts, end.move(gap, 7_000))
+        assertEquals(listOf(gap.first(), b.copy(startMs = 5_100)), start.move(gap, 0))
+        assertEquals(listOf(gap.first(), b.copy(startMs = 6_501)), start.move(gap, 6_501))
+    }
+
     @Test fun onlyManagersOfTheLocalSourceCanSplitAvailableMusic() {
         val track = Track("t", "Duet", listOf("Duo"), "Live", 42_000, libraryId = "room")
         val manager = MusicLibrary("room", "Room", role = LibraryRole.Manager, storageBackend = "local")

@@ -52,7 +52,8 @@ class AgentWorkspaceTest {
         @Volatile var rejectMessage = false
         @Volatile var archiveHits: String? = null
         @Volatile var deliveries = "[]"
-        private val targets = linkedMapOf<String, JsonObject>()
+        val targets = linkedMapOf<String, JsonObject>()
+        @Volatile var rejectChannelTest = false
         private var preferences = JsonParser.parseString("""
             {"outbound_enabled":false,"telegram_enabled":true,"event_types":["draft.pending"],"min_severity":"info",
              "quiet_start":null,"quiet_end":null,"timezone":"Asia/Shanghai"}
@@ -107,7 +108,7 @@ class AgentWorkspaceTest {
                     if (request.method == "POST") {
                         val kind = body.text("kind")
                         targets[kind] = jsonBody("id" to kind, "kind" to kind, "name" to body.text("name"),
-                            "verified" to false, "enabled" to true, "version" to 4,
+                            "verified" to (kind != "telegram"), "enabled" to body.flag("enabled"), "version" to 4,
                             "secret" to "hidden-server-secret", "webhook_url" to "https://hidden.example.test")
                         return@synchronized json(targets.getValue(kind).toString())
                     }
@@ -117,7 +118,12 @@ class AgentWorkspaceTest {
                     val id = path.substringAfter("/notification-targets/").substringBefore('/')
                     val target = targets.getValue(id)
                     when {
-                        path.endsWith("/verify") -> target.addProperty("verified", true)
+                        path.endsWith("/test") && rejectChannelTest ->
+                            return@synchronized json("""{"detail":{"code":"webhook_rejected"}}""").setResponseCode(422)
+                        path.endsWith("/verify") -> {
+                            target.addProperty("verified", true)
+                            target.addProperty("enabled", true)
+                        }
                         request.method == "DELETE" -> targets.remove(id)
                         request.method == "PATCH" -> target.addProperty("enabled", body.flag("enabled"))
                     }
@@ -1119,12 +1125,43 @@ class AgentWorkspaceTest {
         compose.runOnIdle { vm.settings.appearance(theme) }
         openPreferences()
         compose.onNodeWithText(uiString(R.string.settings_notifications)).performScrollTo().performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_no_targets)).fetchSemanticsNodes().isNotEmpty() }
+        val loaded = fixture.targets.keys.firstOrNull()?.let { hasTestTag("channel-test-$it") }
+            ?: hasText(uiString(R.string.agent_ws_no_targets))
+        compose.waitUntil(10_000) { compose.onAllNodes(loaded).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun channelControl(tag: String): SemanticsNodeInteraction {
         compose.onNodeWithTag("agent-channels").performScrollToNode(hasTestTag(tag))
         return compose.onNodeWithTag(tag).performScrollTo()
+    }
+
+    @Test fun disabledChannelAndLocalizedDeliveryFailure() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.targets["zhi"] = jsonBody("id" to "zhi", "kind" to "zhi", "name" to "随身听",
+                "verified" to true, "enabled" to false, "version" to 4)
+            fixture.targets["webhook"] = jsonBody("id" to "webhook", "kind" to "webhook", "name" to "家庭服务器",
+                "verified" to true, "enabled" to true, "version" to 1)
+            fixture.rejectChannelTest = true
+            fixture.deliveries = """[{"id":"d1","target_name":"家庭服务器","target_kind":"webhook","status":"failed","error_code":"unknown_service_code","attempt":1}]"""
+            openChannels(vm, fixture)
+            compose.onNodeWithTag("channel-test-zhi").assertIsDisplayed().assertIsNotEnabled()
+            compose.onNodeWithTag("channel-test-webhook").assertIsEnabled().performClick()
+            val message = uiString(R.string.push_error_rejected)
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(message).assertIsDisplayed()
+            compose.onNodeWithTag("channel-test-zhi").assertIsNotEnabled()
+            compose.onNodeWithTag("channel-test-webhook").assertIsEnabled()
+            compose.onNodeWithText("webhook_rejected", substring = true).assertDoesNotExist()
+            auditShot("wave9f-channels", settle = true)
+            channelControl("delivery-retry-d1").assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.push_error_delivery)).assertIsDisplayed()
+            compose.onNodeWithText("unknown_service_code", substring = true).assertDoesNotExist()
+            auditShot("wave9f-delivery", settle = true)
+            assertFalse(fixture.requests.any { it.first.endsWith("/zhi/test") })
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
     }
 
     @Test fun notificationTargetsProtectCredentialsAndVerifyTelegram() {
@@ -1215,6 +1252,7 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("channel-more-zhi").performClick()
             compose.onNodeWithText(uiString(R.string.agent_ws_disable)).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.push_disabled), substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("channel-test-zhi").assertIsNotEnabled()
             assertEquals(jsonBody("enabled" to false, "version" to 4), fixture.requests.single { it.first == "PATCH $base/zhi" }.second)
             for (secret in listOf("hidden-server-secret", "hidden.example", "synthetic-", "never-forward-this-key")) {
                 compose.onNodeWithText(secret, substring = true).assertDoesNotExist()
@@ -1269,7 +1307,8 @@ class AgentWorkspaceTest {
             channelControl("delivery-retry-d1").assertIsDisplayed()
             compose.onNodeWithText("东岸").assertExists()
             compose.onNodeWithText("Webhook", substring = true).assertExists()
-            compose.onNodeWithText("channel_timeout").assertExists()
+            compose.onNodeWithText(uiString(R.string.push_error_timeout)).assertExists()
+            compose.onNodeWithText("channel_timeout", substring = true).assertDoesNotExist()
             auditShot("channel-deliveries", settle = true)
             compose.onNodeWithTag("delivery-retry-d1").performClick()
             compose.onNodeWithText(uiString(R.string.push_unknown_retry)).assertIsDisplayed()

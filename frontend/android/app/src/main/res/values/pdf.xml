@@ -46,8 +46,6 @@
     <string name="pdf_both">Tap or swipe</string>
     <string name="pdf_tap">Tap only</string>
     <string name="pdf_swipe">Swipe only</string>
-    <string name="pdf_center">Show/hide controls</string>
-    <string name="pdf_edge">Tap area on each side</string>
     <string name="pdf_swipe_distance">Minimum swipe distance</string>
     <string name="pdf_off">Off</string>
     <string name="pdf_snap_distance">Text snap radius</string>
@@ -117,8 +115,6 @@
     <string name="pdf_turn_method">Turn pages with</string>
     <string name="pdf_short_swipe">Short</string>
     <string name="pdf_long_swipe">Long</string>
-    <string name="pdf_tap_previous">Back</string>
-    <string name="pdf_tap_next">Next</string>
     <string name="pdf_tap_hint">Tap the centre to show or hide controls. Swipe left for the next page, right to go back.</string>
     <string name="pdf_swipe_hint">Swipe left for the next page, right to go back.</string>
     <string name="pdf_screens_hint">Tap the right edge to move down. Tap again at the bottom for the next page.</string>
@@ -130,7 +126,6 @@
     <string name="pdf_predict_hint">Preview the next point while writing. Only actual strokes are saved.</string>
     <string name="pdf_reset_question">Reset reading settings?</string>
     <string name="pdf_reset_scope">Resets page turns, zoom, stylus options, highlighter snapping and toolbar position. Keeps ink, pen presets and cached files.</string>
-    <string name="pdf_centre_tap">Tap zones</string>
     <string name="pdf_hand_signals">Stylus detection</string>
     <string name="pdf_box_text">Text</string>
     <string name="pdf_box_image">Image</string>

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -100,6 +101,9 @@ internal fun PdfReader(
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val pens = remember { PdfPens(context.getSharedPreferences("pdf-tools", 0)) }
+    val tapSettings = rememberReaderTapSettings()
+    var editingZones by rememberSaveable { mutableStateOf(false) }
+    SideEffect { pens.tapZones = tapSettings.zones }
     val feedback = remember { SnackbarHostState() }
     val restored = stringResource(R.string.pdf_restored)
     val undo = stringResource(R.string.pdf_undo)
@@ -204,14 +208,14 @@ internal fun PdfReader(
         closing = true
         if (ink == null) close() else ink.flush(close)
     }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchReturnPage by remember { mutableStateOf<Int?>(null) }
     var highlightPage by remember { mutableIntStateOf(-1) }
     var highlightRects by remember { mutableStateOf<List<List<Float>>>(emptyList()) }
     var convertStrokes by remember { mutableStateOf<List<PdfStroke>?>(null) }
 
     val keysEnabled = !searchOpen && notebook == null && ask == null && !placing && stickies?.editor == null &&
-        !jump && !gestures && !magnify && !closing && convertStrokes == null && !pens.settings
+        !jump && !gestures && !editingZones && !magnify && !closing && convertStrokes == null && !pens.settings
     val find = rememberBookFind(foreground && keysEnabled && !split && edition != null) { searchOpen = true }
 
     val selectionTask by vm.inkRecognition.selectionTask.collectAsStateWithLifecycle()
@@ -315,18 +319,18 @@ internal fun PdfReader(
                                     ask == null && highlightPage == page -> highlightRects
                                     else -> emptyList()
                                 },
-                                previousScreen = { if (page > 0) move(page - 1, true) },
+                                previousScreen = { if (area == null && page > 0) move(page - 1, true) },
                                 discard = { drafts.discard(book.id, document.sha256, page) },
                                 chromeTopInset = if (chromeVisible) PdfToolbarHeight else 0.dp,
                                 closing = closing,
                                 keysEnabled = keysEnabled,
                             ) { delta ->
                                 if (delta == 0) chromeVisible = !chromeVisible
-                                else if (page + delta in 0 until count) move(page + delta)
+                                else if (area == null && page + delta in 0 until count) move(page + delta)
                             }
                         }
                     }
-                    if (pad && ask == null && !placing && !split) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) PdfToolbarHeight else 0.dp) { picked -> convertStrokes = picked }
+                    if (pad && ask == null && !placing && !split && !editingZones) PdfToolbox(pens, ink, aspect, topInset = if (chromeVisible) PdfToolbarHeight else 0.dp) { picked -> convertStrokes = picked }
                 }
 
                 // Overlay top bar preserves exact PDF coordinates and ink positions during chrome toggle.
@@ -474,23 +478,26 @@ internal fun PdfReader(
                             }
                         }
                     }
-                } else if (animateChrome) {
+                } else if (!editingZones && animateChrome) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = chromeVisible,
                         enter = fadeIn() + slideInVertically { -it },
                         exit = fadeOut() + slideOutVertically { -it },
                         modifier = Modifier.align(Alignment.TopCenter),
                     ) { barContent() }
-                } else if (chromeVisible) {
+                } else if (!editingZones && chromeVisible) {
                     Box(Modifier.align(Alignment.TopCenter)) { barContent() }
                 }
 
                 SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
                 if (ask != null && area != null && document != null && path != null) {
                     val title = stringResource(R.string.book_ask_ai) + " · " + stringResource(R.string.pdf_page_number_label, page + 1)
-                    BookReaderPanel(true, wide, animate = false, title, close = { asking = null }, companion = true) {
-                        PdfAskPanel(vm, book.id, document, page, path, owner, ask, area)
-                    }
+                    val content = rememberPdfAskPanel(vm, book.id, document, page, path, owner, ask, area)
+                    BookReaderPanel(true, wide, animate = false, title, close = { asking = null }, companion = true,
+                        bottomSheet = pad, halfSheet = pad, content = content)
+                }
+                if (editingZones) {
+                    ReaderTapEditor(tapSettings) { editingZones = false }
                 }
             }
 
@@ -619,6 +626,12 @@ internal fun PdfReader(
         vm = vm,
         pens = pens,
         openModels = openHandwritingModels,
+        editTapZones = {
+            gestures = false
+            asking = null
+            searchOpen = false
+            editingZones = true
+        },
         clear = {
             pages?.clear()
             vm.bookDirectories.clear()

@@ -1,0 +1,11 @@
+<resources>
+    <string name="tap_zones_edit">Adjust page turn zones</string>
+    <string name="tap_menu_select">Menu and selection</string>
+    <string name="tap_linked">Symmetric</string>
+    <string name="tap_swap">Swap sides</string>
+    <string name="tap_balanced">Balanced</string>
+    <string name="tap_one_hand">Right hand</string>
+    <string name="tap_narrow">Narrow</string>
+    <string name="tap_large">Wide</string>
+    <string name="tap_reset">Reset to default</string>
+</resources>

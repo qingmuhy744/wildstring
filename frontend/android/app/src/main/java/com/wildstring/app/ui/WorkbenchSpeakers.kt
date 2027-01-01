@@ -3,6 +3,7 @@ package com.wildstring.app.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -47,7 +48,8 @@ internal fun speakerChange(version: Long, speaker: EpisodeSpeaker, name: String,
 }
 
 @Composable
-internal fun WorkbenchSpeakers(repository: Repository, owner: RequestOwner) {
+internal fun WorkbenchSpeakers(vm: MusicViewModel, owner: RequestOwner) {
+    val repository = vm.repository
     var shows by remember { mutableStateOf<List<PodcastSummary>>(emptyList()) }
     var showId by rememberSaveable { mutableStateOf<String?>(null) }
     var episodes by remember { mutableStateOf<List<PodcastEpisode>>(emptyList()) }
@@ -62,6 +64,7 @@ internal fun WorkbenchSpeakers(repository: Repository, owner: RequestOwner) {
     val episode = available.firstOrNull { it.id == episodeId } ?: available.firstOrNull()
     val data = ready[episode?.id]
     val speaker = data?.speakers?.firstOrNull { it.id == speakerId } ?: data?.speakers?.firstOrNull()
+    val list = rememberLazyListState()
 
     suspend fun request(block: suspend () -> Unit) = action.run {
         try {
@@ -107,8 +110,8 @@ internal fun WorkbenchSpeakers(repository: Repository, owner: RequestOwner) {
     }
     LaunchedEffect(owner) { refresh() }
 
-    WorkbenchSplit(sidebar = {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(WildStringSpacing.group),
+    WorkbenchSplit(vm.navigation, action, speaker != null, sidebar = { openDetail ->
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(WildStringSpacing.group),
             verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,6 +153,7 @@ internal fun WorkbenchSpeakers(repository: Repository, owner: RequestOwner) {
                     WorkbenchItem(item.name, speaker === item, "workbench-speaker-${item.id}", !action.busy) {
                         speakerId = item.id
                         action.message = null
+                        openDetail()
                     }
                 }
             }
@@ -189,8 +193,8 @@ private fun WorkbenchPicker(
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             choices.forEach { (id, label) ->
-                DropdownMenuItem(
-                    text = { Text(label, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                WildMenuItem(
+                    label = label,
                     onClick = { expanded = false; select(id) },
                     modifier = Modifier.heightIn(min = WildStringSizes.touchTarget).testTag("$tag-$id"),
                 )

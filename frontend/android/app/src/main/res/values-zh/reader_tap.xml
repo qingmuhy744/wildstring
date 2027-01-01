@@ -1,0 +1,11 @@
+<resources>
+    <string name="tap_zones_edit">调整翻页热区</string>
+    <string name="tap_menu_select">菜单与选词</string>
+    <string name="tap_linked">对称联动</string>
+    <string name="tap_swap">左右互换</string>
+    <string name="tap_balanced">均衡</string>
+    <string name="tap_one_hand">右手单手</string>
+    <string name="tap_narrow">窄边缘</string>
+    <string name="tap_large">大翻页区</string>
+    <string name="tap_reset">恢复默认</string>
+</resources>

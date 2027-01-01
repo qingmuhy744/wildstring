@@ -1,8 +1,15 @@
 package com.wildstring.app
 
+import android.media.AudioManager
 import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
@@ -22,6 +29,64 @@ class TrackSplitTest {
     private fun control(tag: String): SemanticsNodeInteraction {
         node("split-list").performScrollToNode(hasTestTag(tag))
         return node(tag).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun dragCutAndPreview() {
+        AlbumFixture().use { f ->
+            val source = f.tracks.single()
+            val wave = List(120) { i -> (.14 + .78 * abs(sin(i * .13) * sin(i * 13.0))).toFloat() }
+            f.handler = { request ->
+                if (request.requestUrl!!.encodedPath.endsWith("/split/analyze")) {
+                    f.json(SplitAnalysis(source.id, source.title, 12_000, "subtrack", wave, "medley",
+                        listOf(SplitSegment("海边散步", startMs = 0, endMs = 6_000),
+                            SplitSegment("山谷回声", startMs = 6_000, endMs = 12_000)), emptyList()))
+                } else null
+            }
+            val vm = f.open(compose)
+            try {
+                node("track-action-0").performClick()
+                node("song-action-${uiString(R.string.track_split_title)}").performScrollTo().performClick()
+                val waveform = await("split-waveform")
+                waveform.assertHeightIsAtLeast(48.dp).performTouchInput {
+                    down(center + Offset(23.dp.toPx(), 0f))
+                    moveTo(centerRight)
+                }
+                node("split-drag-time").assertTextEquals(formatTime(7_000) + ".000")
+                waveform.performTouchInput { up() }
+                control("split-start-1").assertTextContains("7000")
+                control("split-end-0").assertTextContains("7000").performTextReplacement("6000")
+                node("split-end-0").performImeAction()
+                await("split-waveform").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                    formatTime(6_000) + ".000, " + formatTime(7_000) + ".000"))
+                control("split-preview-end-0").assertIsEnabled()
+                compose.runOnIdle { vm.play(listOf(source.copy(id = "other", title = "正在听的歌"))) }
+                compose.waitUntil(10_000) { vm.state.value.playing && vm.state.value.current?.id == "other" }
+                node("split-preview-end-0").performClick()
+                fun position() = waveform.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current
+                compose.waitUntil(10_000) { !vm.state.value.playing && exists("split-clip-playing") && position() != null }
+                val start = checkNotNull(position())
+                assertTrue("Preview should start around 3s, got $start", start in 3_000f..4_500f)
+                compose.waitUntil(3_000) { (position() ?: 0f) > start + 500 }
+                waveform.assertIsDisplayed()
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                auditShot("wave9f-split")
+                val audio = instrumentation.targetContext.getSystemService(AudioManager::class.java)
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    audio.dispatchMediaKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_MEDIA_PLAY))
+                }
+                compose.waitUntil(3_000) { vm.state.value.playing && !exists("split-clip-playing") && position() == null }
+                assertEquals("other", vm.state.value.current?.id)
+                node("split-close").performClick()
+                compose.waitUntil(5_000) { !exists("split-waveform") }
+            } finally {
+                compose.runOnIdle {
+                    vm.controller?.stop()
+                    vm.controller?.clearMediaItems()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
     }
 
     @Test fun previewDoesNotEnterTheQueueAndSplitCanBeUndone() {
@@ -112,7 +177,7 @@ class TrackSplitTest {
                 control("split-preview-end-0").performClick()
                 compose.waitUntil(10_000) { exists("split-clip-playing") && !vm.state.value.playing }
                 val begin = SystemClock.elapsedRealtime()
-                auditShot("split-preview", settle = true)
+                auditShot("split-preview")
                 compose.waitUntil(10_000) { !exists("split-clip-playing") && !exists("split-clip-buffering") }
                 val elapsed = SystemClock.elapsedRealtime() - begin
                 assertTrue("Six second cut preview lasted $elapsed ms", elapsed in 5000L..7500L)

@@ -17,7 +17,6 @@ internal enum class PageTurn { Both, Tap, Swipe }
 
 internal data class PdfGestures(
     val turn: PageTurn = PageTurn.Both,
-    val edgePercent: Int = 22,
     val swipeDp: Int = 56,
     val zoomPercent: Int = 5,
     val linePercent: Int = 80,
@@ -29,14 +28,9 @@ internal data class PdfGestures(
     val scratch: Boolean = false,
     val autoRecognize: Boolean = true,
 ) {
-    fun tap(fraction: Float): Int? {
-        val edge = edgePercent / 100f
-        return when {
-            fraction in edge..(1f - edge) -> 0
-            turn == PageTurn.Swipe -> null
-            fraction < edge -> -1
-            else -> 1
-        }
+    fun tap(fraction: Float, zones: ReaderTapZones, zoom: Float): Int? {
+        val direction = zones.turn(fraction)
+        return direction.takeIf { it == 0 || (turn != PageTurn.Swipe && zoom <= 1.01f) }
     }
 
     fun screenTop(direction: Int, top: Float, page: Float, viewport: Float): Float? {
@@ -339,10 +333,11 @@ internal class PdfPens(private val store: SharedPreferences) {
         private set
     var delayMs by mutableIntStateOf(store.getInt("delayMs", 350))
         private set
+    var tapZones = ReaderTapZones()
     var gestures by mutableStateOf(PdfGestures().let {
         PdfGestures(
             PageTurn.valueOf(store.getString("turn", null) ?: it.turn.name),
-            store.getInt("edge", it.edgePercent), store.getInt("swipe", it.swipeDp),
+            store.getInt("swipe", it.swipeDp),
             store.getInt("zoom", it.zoomPercent), store.getInt("line", it.linePercent),
             store.getBoolean("screens", it.screens), store.getBoolean("doubleTap", it.doubleTap),
             store.getBoolean("hoverOptIn", it.hover), store.getBoolean("sideErase", it.sideErase),
@@ -358,7 +353,6 @@ internal class PdfPens(private val store: SharedPreferences) {
         gestures = value
         store.edit {
             putString("turn", value.turn.name)
-            putInt("edge", value.edgePercent)
             putInt("swipe", value.swipeDp)
             putInt("zoom", value.zoomPercent)
             putInt("line", value.linePercent)
