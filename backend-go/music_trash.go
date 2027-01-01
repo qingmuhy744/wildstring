@@ -64,7 +64,7 @@ func (s *server) trashMusicAlbum(w http.ResponseWriter, r *http.Request, u user)
 	if err := musicManager(ctx, tx, u, library); err != nil {
 		return err
 	}
-	storage, release, _, err := s.musicStorageRoot(ctx, library)
+	storage, release, _, err := s.musicStorageRootWith(ctx, tx, library)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (s *server) trashMusicAlbum(w http.ResponseWriter, r *http.Request, u user)
 		if trashed || current != row.path || size != row.track.Size || mtime != row.track.Mtime {
 			return failure(409, "album_membership_changed")
 		}
-		file, err := s.openTrack(row.track)
+		file, err := s.openTrack(ctx, tx, row.track)
 		if err != nil {
 			return err
 		}
@@ -191,7 +191,7 @@ func (s *server) restoreMusicTrash(w http.ResponseWriter, r *http.Request, u use
 	if err != nil {
 		return err
 	}
-	storage, release, _, err := s.musicStorageRoot(ctx, library)
+	storage, release, _, err := s.musicStorageRootWith(ctx, tx, library)
 	if err != nil {
 		return err
 	}
@@ -254,7 +254,7 @@ func (s *server) purgeMusicTrash(w http.ResponseWriter, r *http.Request, u user)
 	if err != nil {
 		return err
 	}
-	storage, release, _, err := s.musicStorageRoot(ctx, library)
+	storage, release, _, err := s.musicStorageRootWith(ctx, tx, library)
 	if err != nil {
 		return err
 	}

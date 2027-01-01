@@ -480,13 +480,8 @@ type bookAudioCopy struct {
 	parts                   []bookAudioPart
 }
 
-func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id string, item bookScanFile) (bookAudioCopy, error) {
+func (s *server) copyBookAudio(r *http.Request, root, storage *os.Root, library, id string, item bookScanFile) (bookAudioCopy, error) {
 	var out bookAudioCopy
-	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
-	if err != nil {
-		return out, err
-	}
-	defer closeStorage()
 	in, err := root.Open(item.name)
 	if err != nil {
 		return out, err
@@ -676,7 +671,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 				return false, false, err
 			}
 		}
-		cover, err := s.importBookCover(r, root, library, group)
+		cover, err := importBookCover(root, storage, library, group)
 		if err != nil {
 			return false, false, err
 		}
@@ -834,7 +829,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	}
 	if err == nil {
 		var cover string
-		cover, err = s.importBookCover(r, root, library, group, title)
+		cover, err = importBookCover(root, storage, library, group, title)
 		if err == nil && cover != "" {
 			_, err = tx.Exec(r.Context(), `UPDATE books SET cover_path=COALESCE(cover_path,$2) WHERE id=$1`, bookID, cover)
 		}

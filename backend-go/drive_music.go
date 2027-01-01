@@ -765,7 +765,7 @@ func (d *driveService) openDriveTranscodeSource(r *http.Request, a driveAccount,
 
 func (s *server) openMusicAnalysisFile(ctx context.Context, id string, track trackRecord) (*os.File, func(), error) {
 	if !strings.HasPrefix(track.RelativePath, "gdrive/") {
-		file, err := s.openTrack(track)
+		file, err := s.openTrack(ctx, s.db, track)
 		return file, func() { _ = file.Close() }, err
 	}
 	var library, account, remote, version string

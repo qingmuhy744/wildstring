@@ -66,7 +66,7 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j *wor
 		if strings.HasPrefix(t.RelativePath, "gdrive/") {
 			return actor, nil, nil
 		}
-		file, err := s.openTrack(t)
+		file, err := s.openTrack(ctx, db, t)
 		return actor, file, err
 	}
 	if actor.Profile == "" {
@@ -115,7 +115,7 @@ func (s *server) authorizeWorkerMedia(ctx context.Context, db mediaQuery, j *wor
 		j.bookFileIndex = c.FileIndex
 		return actor, nil, nil
 	}
-	root, release, err := s.bookStorageRoot(ctx, library)
+	root, release, err := s.bookStorageRootWith(ctx, db, library)
 	if err != nil {
 		return actor, nil, err
 	}

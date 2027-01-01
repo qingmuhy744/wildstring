@@ -132,12 +132,7 @@ func (s *server) bookCover(w http.ResponseWriter, r *http.Request, u user) error
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	return nil
 }
-func (s *server) importBookCover(r *http.Request, root *os.Root, library, group string, titles ...string) (string, error) {
-	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
-	if err != nil {
-		return "", err
-	}
-	defer closeStorage()
+func importBookCover(root, storage *os.Root, library, group string, titles ...string) (string, error) {
 	dir := group
 	if strings.HasPrefix(group, "./") {
 		dir = "."

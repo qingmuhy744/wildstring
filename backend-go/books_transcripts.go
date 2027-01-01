@@ -84,12 +84,7 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	queued := 0
+	var backfill []*bookAudioFile
 	for _, chIdx := range unique {
 		chapter := audioChapters[chIdx]
 		f := &files[chapter.FileIndex]
@@ -119,11 +114,24 @@ func (s *server) transcribeBookAudiobook(w http.ResponseWriter, r *http.Request,
 			if err != nil || info.Size() != f.Size {
 				return failure(409, "book_chapter_changed")
 			}
-			if _, err = tx.Exec(ctx, "UPDATE book_audio_files SET source_sha256=$3 WHERE book_id=$1 AND file_index=$2", bookID, f.Index, sha); err != nil {
-				return err
-			}
 			f.SHA = sha
+			backfill = append(backfill, f)
 		}
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, f := range backfill {
+		if _, err = tx.Exec(ctx, "UPDATE book_audio_files SET source_sha256=$3 WHERE book_id=$1 AND file_index=$2", bookID, f.Index, f.SHA); err != nil {
+			return err
+		}
+	}
+	queued := 0
+	for _, chIdx := range unique {
+		chapter := audioChapters[chIdx]
+		f := &files[chapter.FileIndex]
 		snap := snapshotChapter(chapter, *f, body.ContentMode)
 		tag, err := tx.Exec(ctx, `INSERT INTO compute_jobs(id,book_id,chapter_index,requested_by_user_id,job_type,audio_fetch_mode,extract_voiceprints,extra_options_json,created_at)
  SELECT $1,$2,$3,$4,'transcribe','nas_only',false,$5,clock_timestamp()

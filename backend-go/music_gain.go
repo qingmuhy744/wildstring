@@ -115,7 +115,7 @@ func (s *server) gainTags(ctx context.Context, t trackRecord) map[string]*float6
 	if strings.HasPrefix(t.RelativePath, "gdrive/") {
 		return result
 	}
-	f, err := s.openTrack(t)
+	f, err := s.openTrack(ctx, s.db, t)
 	if err != nil {
 		return result
 	}

@@ -46,11 +46,6 @@ func checkSplitFile(storage *os.Root, path string, size, mtime int64) error {
 func (s *server) musicSplit(action string) actorHandler {
 	return func(w http.ResponseWriter, r *http.Request, u user) error {
 		ctx := r.Context()
-		tx, err := s.db.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback(ctx)
 		requested := r.PathValue("track")
 		var m splitMaster
 		var manager, remote, trashed bool
@@ -63,10 +58,19 @@ func (s *server) musicSplit(action string) actorHandler {
 			AND t.id=CASE WHEN $5 THEN coalesce(target.metadata->>'split_source_id',target.id) ELSE target.id END
 			JOIN libraries l ON l.id=t.library_id WHERE ` + allowedLibrary + `
 			AND ($3='' OR l.id=$3) AND target.id=$4`
+		var db queryable = s.db
+		var tx pgx.Tx
+		var err error
 		if action != "split/analyze" {
+			tx, err = s.db.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback(ctx)
+			db = tx
 			query += " FOR UPDATE OF t"
 		}
-		err = tx.QueryRow(ctx, query, append(catalogArgs(r, u), requested, action == "unsplit")...).Scan(
+		err = db.QueryRow(ctx, query, append(catalogArgs(r, u), requested, action == "unsplit")...).Scan(
 			&m.id, &m.library, &m.path, &size, &mtime, &m.metadata, &m.number, &m.duration, &trashed, &manager, &remote)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return failure(404, "track_not_found")
@@ -83,7 +87,7 @@ func (s *server) musicSplit(action string) actorHandler {
 		if trashed || m.metadata["status"] != "available" {
 			return failure(409, "managed_copy_unavailable")
 		}
-		storage, release, mode, err := s.musicStorageRoot(ctx, m.library)
+		storage, release, mode, err := s.musicStorageRootWith(ctx, db, m.library)
 		if err != nil {
 			return err
 		}
@@ -119,7 +123,7 @@ func (s *server) musicSplit(action string) actorHandler {
 		}
 		defer m.file.Close()
 		if action == "split/analyze" {
-			return m.analyze(w, r, tx)
+			return m.analyze(w, r, db)
 		}
 		return m.split(w, r, tx, u)
 	}
@@ -192,9 +196,9 @@ func (m splitMaster) split(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u 
 	return nil
 }
 
-func (m splitMaster) occupied(ctx context.Context, tx pgx.Tx, following int) (bool, error) {
+func (m splitMaster) occupied(ctx context.Context, db queryable, following int) (bool, error) {
 	var taken bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM tracks t JOIN tracks a ON a.id=$1
+	err := db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM tracks t JOIN tracks a ON a.id=$1
 		WHERE t.library_id=a.library_id AND NOT t.trashed AND t.metadata->>'album_id'=a.metadata->>'album_id'
 		AND coalesce((t.metadata->>'disc_number')::int,1)=coalesce((a.metadata->>'disc_number')::int,1)
 		AND (t.metadata->>'track_number')::int>$2 AND ($3::int=0 OR (t.metadata->>'track_number')::int<=$2+$3))`, m.id, m.number, following).Scan(&taken)
@@ -212,7 +216,7 @@ func (m splitMaster) numberSegments(segments []splitSegment, numbering string) {
 	}
 }
 
-func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, tx pgx.Tx) error {
+func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, db queryable) error {
 	var input struct {
 		Expected *int `json:"expected_parts"`
 	}
@@ -241,7 +245,7 @@ func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, tx pgx.Tx) 
 		out.DurationMS = m.duration
 	}
 	out.TrackID, out.Title, out.NumberingDefault = m.id, title, "subtrack"
-	taken, err := m.occupied(ctx, tx, 0)
+	taken, err := m.occupied(ctx, db, 0)
 	if err != nil {
 		return err
 	}

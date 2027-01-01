@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -349,7 +350,44 @@ func (s *server) claimReadyJob(ctx context.Context, w http.ResponseWriter, node 
 		return false, err
 	}
 	if job.ID == "" && slices.Contains(c.Types, "text_embed") {
-		if err = s.queueEmbeddingDocuments(ctx, tx, node.ID); err != nil {
+		book, err := nextEmbeddingBook(ctx, tx, node.ID)
+		if err != nil {
+			return false, err
+		}
+		var pages []string
+		if !book.indexed && bookPathFormat(book.path) == "pdf" {
+			// Opening a Drive original may need the pool. Release the book lock
+			// and connection, then recheck the worker, grant and edition.
+			if err = tx.Commit(ctx); err != nil {
+				return false, err
+			}
+			pages, err = s.embeddingPDFPages(ctx, book.library, book.id, book.path, book.sha)
+			if err != nil {
+				// An unavailable PDF must not block authorized notes or other books.
+				log.Print("PDF text unavailable for semantic indexing")
+			}
+			tx, err = s.db.Begin(ctx)
+			if err != nil {
+				return false, err
+			}
+			defer tx.Rollback(ctx)
+			if err = node.heartbeat(ctx, tx, nil, nil); err != nil {
+				return false, err
+			}
+			current, err := nextEmbeddingBook(ctx, tx, node.ID)
+			if err != nil {
+				return false, err
+			}
+			if current != book {
+				book = embeddingBook{}
+			}
+		}
+		if book.id != "" {
+			if err = book.stage(ctx, tx, pages); err != nil {
+				return false, err
+			}
+		}
+		if err = queueEmbeddingDocuments(ctx, tx, node.ID); err != nil {
 			return false, err
 		}
 		job, err = s.nextWorkerJob(ctx, tx, node.ID, c)

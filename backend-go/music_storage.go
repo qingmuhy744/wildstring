@@ -11,11 +11,15 @@ import (
 )
 
 func (s *server) musicStorageRoot(ctx context.Context, library string) (*os.Root, func(), string, error) {
+	return s.musicStorageRootWith(ctx, s.db, library)
+}
+
+func (s *server) musicStorageRootWith(ctx context.Context, db queryable, library string) (*os.Root, func(), string, error) {
 	if library == "" {
 		return s.media, func() {}, "copy", nil
 	}
 	var configured, mode string
-	err := s.db.QueryRow(ctx, "SELECT managed_root,mode FROM music_library_storage WHERE library_id=$1", library).Scan(&configured, &mode)
+	err := db.QueryRow(ctx, "SELECT managed_root,mode FROM music_library_storage WHERE library_id=$1", library).Scan(&configured, &mode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.media, func() {}, "copy", nil
 	}
