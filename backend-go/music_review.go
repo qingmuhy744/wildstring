@@ -37,17 +37,10 @@ func readMusicReview(row pgx.Row) (musicReview, error) {
 
 const musicReviewColumns = `id,library_id,source_id,source_path,source_size,source_mtime,source_sha256,stage_root,state,version,metadata,overrides,issues`
 
-func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library, sourceID, name string, info os.FileInfo, cue *musicCue) (*musicReview, error) {
-	f, err := source.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+func readMusicReviewTags(ctx context.Context, f *os.File, size int64, format string) (musicAudioTags, error) {
 	var probe probeResult
-	if native, nativeErr := probeAudioNative(f, info.Size(), format); nativeErr == nil {
+	if native, nativeErr := probeAudioNative(f, size, format); nativeErr == nil {
 		probe = native.toProbeResult()
-		_, _ = f.Seek(0, io.SeekStart)
 	} else {
 		_, _ = f.Seek(0, io.SeekStart)
 		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -56,14 +49,27 @@ func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library,
 		cmd.ExtraFiles = []*os.File{f}
 		raw, err := cmd.Output()
 		if err != nil {
-			return nil, errors.New("audio_probe_failed")
+			return musicAudioTags{}, errors.New("audio_probe_failed")
 		}
-		if err = json.Unmarshal(raw, &probe); err != nil {
-			return nil, err
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return musicAudioTags{}, err
 		}
-		_, _ = f.Seek(0, io.SeekStart)
 	}
-	tags := readMusicAudioTags(f, format, probe.Format.Tags)
+	_, _ = f.Seek(0, io.SeekStart)
+	return readMusicAudioTags(f, format, probe.Format.Tags), nil
+}
+
+func (s *server) stageMusicReview(ctx context.Context, source *os.Root, library, sourceID, name string, info os.FileInfo, cue *musicCue) (*musicReview, error) {
+	f, err := source.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+	tags, err := readMusicReviewTags(ctx, f, info.Size(), format)
+	if err != nil {
+		return nil, err
+	}
 	metadata := object{}
 	tags.observeTrack(metadata, name)
 	missingTitle := metadata["title_source"] == "filename"
