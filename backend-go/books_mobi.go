@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	_ "image/gif"
+	"io"
 	"maps"
 	"strconv"
 	"strings"
@@ -31,23 +32,43 @@ func mobiUint(data []byte, offset int) int {
 	return int(v)
 }
 
-func mobiRecords(data []byte) ([][]byte, error) {
-	if len(data) < 78 || (string(data[60:68]) != "BOOKMOBI" && string(data[60:68]) != "TEXtREAd") {
+type mobiRecord struct {
+	ra     io.ReaderAt
+	offset int64
+	size   int
+}
+
+// A nil buffer requests the complete record. Scans reuse a small buffer to
+// inspect signatures without loading unreferenced images or control records.
+func (r mobiRecord) read(buf []byte) ([]byte, error) {
+	if buf == nil {
+		buf = make([]byte, r.size)
+	}
+	buf = buf[:min(len(buf), r.size)]
+	if n, _ := r.ra.ReadAt(buf, r.offset); n != len(buf) {
 		return nil, errInvalidMOBI
 	}
-	count := int(binary.BigEndian.Uint16(data[76:]))
+	return buf, nil
+}
+
+func mobiRecords(ra io.ReaderAt, size int64, count int) ([]mobiRecord, error) {
 	end := 78 + count*8
-	if count < 2 || end > len(data) {
+	if count < 2 || int64(end) > size {
 		return nil, errInvalidMOBI
 	}
-	records := make([][]byte, count)
-	next := len(data)
+	// PalmDB uses a 16-bit count, so the offset table fits in 512 KiB.
+	table := make([]byte, count*8)
+	if n, _ := ra.ReadAt(table, 78); n != len(table) {
+		return nil, errInvalidMOBI
+	}
+	records := make([]mobiRecord, count)
+	next := int(size)
 	for i := count - 1; i >= 0; i-- {
-		start := mobiUint(data, 78+8*i)
+		start := mobiUint(table, 8*i)
 		if start < end || start >= next {
 			return nil, errInvalidMOBI
 		}
-		records[i] = data[start:next:next]
+		records[i] = mobiRecord{ra, int64(start), next - start}
 		next = start
 	}
 	return records, nil
@@ -80,16 +101,17 @@ func (h mobiHeader) decode(data []byte) ([]byte, error) {
 	}
 }
 
-func readMOBIHeader(record []byte, palmDOC bool) (mobiHeader, error) {
+func readMOBIHeader(src mobiRecord, palmDOC bool) (mobiHeader, error) {
 	h := mobiHeader{extra: object{}, coverOffset: -1}
-	if len(record) < 16 {
+	record, err := src.read(nil)
+	if err != nil || len(record) < 16 {
 		return h, errInvalidMOBI
 	}
 	if !palmDOC && binary.BigEndian.Uint16(record[12:]) != 0 {
 		return h, failure(422, "drm_protected_ebook")
 	}
 	h.compression = int(binary.BigEndian.Uint16(record))
-	h.size = mobiUint(record, 4)
+	h.size = int(binary.BigEndian.Uint32(record[4:]))
 	h.count = int(binary.BigEndian.Uint16(record[8:]))
 	if palmDOC {
 		if len(record) != 16 {
@@ -216,13 +238,16 @@ func appendPalmDOC(dst, src []byte, maxSize int) ([]byte, error) {
 			dst = append(dst, ' ', c^0x80)
 		}
 		if len(dst) > maxSize {
+			if len(dst) > maxMOBIBytes {
+				return nil, failure(413, "ebook_too_large")
+			}
 			return nil, errInvalidMOBI
 		}
 	}
 	return dst, nil
 }
 
-func (h mobiHeader) text(records [][]byte) ([]byte, error) {
+func (h mobiHeader) text(records []mobiRecord) ([]byte, error) {
 	switch h.compression {
 	case 1, 2:
 	case 17480:
@@ -230,15 +255,38 @@ func (h mobiHeader) text(records [][]byte) ([]byte, error) {
 	default:
 		return nil, failure(422, "unsupported_mobi_compression")
 	}
-	if h.size < 1 || h.size > maxMOBIBytes || h.count < 1 || h.count >= len(records) {
+	if h.size > maxMOBIBytes {
+		return nil, failure(413, "ebook_too_large")
+	}
+	if h.size < 1 || h.count < 1 || h.count >= len(records) {
 		return nil, errInvalidMOBI
 	}
 	var flags uint16
 	if len(h.raw) >= 244 {
 		flags = binary.BigEndian.Uint16(h.raw[242:])
 	}
-	var text []byte
-	for _, record := range records[1 : 1+h.count] {
+	text := make([]byte, 0, h.size)
+	var scratch []byte
+	for _, src := range records[1 : 1+h.count] {
+		// Uncompressed records without trailers can go straight into the
+		// byte-addressed text that KF8 and NCX indices refer to.
+		if h.compression == 1 && flags == 0 {
+			if src.size > h.size-len(text) {
+				return nil, errInvalidMOBI
+			}
+			if _, err := src.read(text[len(text) : len(text)+src.size]); err != nil {
+				return nil, err
+			}
+			text = text[:len(text)+src.size]
+			continue
+		}
+		if len(scratch) < src.size {
+			scratch = make([]byte, src.size)
+		}
+		record, err := src.read(scratch)
+		if err != nil {
+			return nil, err
+		}
 		// Trailing index entries have a reverse variable-width length, followed
 		// by a separate flag for UTF-8 overlap at a record boundary.
 		for mask := flags >> 1; mask != 0; mask >>= 1 {
@@ -274,7 +322,6 @@ func (h mobiHeader) text(records [][]byte) ([]byte, error) {
 			}
 			text = append(text, record...)
 		} else {
-			var err error
 			text, err = appendPalmDOC(text, record, h.size)
 			if err != nil {
 				return nil, err
@@ -294,15 +341,25 @@ func (h mobiHeader) databaseName(data []byte) string {
 	return strings.TrimSpace(string(text))
 }
 
-func parseBookMOBI(data []byte, p *parsedEbook) error {
-	if len(data) > maxMOBIBytes {
+func parseBookMOBIReader(ra io.ReaderAt, size int64, p *parsedEbook) error {
+	if size > maxMOBIBytes {
 		return failure(413, "ebook_too_large")
 	}
-	records, err := mobiRecords(data)
+	var header [78]byte
+	if size < int64(len(header)) {
+		return errInvalidMOBI
+	}
+	if n, _ := ra.ReadAt(header[:], 0); n != len(header) {
+		return errInvalidMOBI
+	}
+	palmDOC := string(header[60:68]) == "TEXtREAd"
+	if !palmDOC && string(header[60:68]) != "BOOKMOBI" {
+		return errInvalidMOBI
+	}
+	records, err := mobiRecords(ra, size, int(binary.BigEndian.Uint16(header[76:])))
 	if err != nil {
 		return err
 	}
-	palmDOC := string(data[60:68]) == "TEXtREAd"
 	h, err := readMOBIHeader(records[0], palmDOC)
 	if err != nil {
 		return err
@@ -321,7 +378,7 @@ func parseBookMOBI(data []byte, p *parsedEbook) error {
 		if err != nil {
 			return err
 		}
-		p.title = h.databaseName(data)
+		p.title = h.databaseName(header[:])
 		p.chapters, err = parseBookTXT(raw)
 		return err
 	}
@@ -329,8 +386,12 @@ func parseBookMOBI(data []byte, p *parsedEbook) error {
 	// Hybrid books share the original image records. KF8 text and index
 	// numbers, by contrast, start at the second PalmDOC header.
 	if h.version < 8 {
+		var prefix [40]byte
 		for i := h.count + 1; i < len(records); i++ {
-			rec := records[i]
+			rec, err := records[i].read(prefix[:])
+			if err != nil {
+				return err
+			}
 			if bytes.Equal(rec, []byte("BOUNDARY")) {
 				base = i + 1
 				break
@@ -384,28 +445,45 @@ func parseBookMOBI(data []byte, p *parsedEbook) error {
 	}
 	p.title, p.extra = h.title, h.extra
 	if p.title == "" {
-		p.title = h.databaseName(data)
+		p.title = h.databaseName(header[:])
 	}
 	if len(h.authors) > 0 {
 		p.authors = h.authors
 	}
 	p.assets = map[string][]byte{}
 	keys := map[int]string{}
-	imageAt := func(offset int) (*string, error) {
-		if firstImage <= 0 || offset < 0 || offset >= len(records)-firstImage {
-			return nil, nil
+	images := map[int]mobiRecord{}
+	if firstImage > 0 {
+		var prefix [12]byte
+		for i := firstImage; i < len(records); i++ {
+			sig, err := records[i].read(prefix[:])
+			if err != nil {
+				return err
+			}
+			if bytes.HasPrefix(sig, []byte("AUDI")) || bytes.HasPrefix(sig, []byte("VIDE")) {
+				return failure(422, "audio_upload_forbidden")
+			}
+			if mobiImage(sig) {
+				images[i-firstImage] = records[i]
+				if h.coverOffset < 0 {
+					h.coverOffset = i - firstImage
+				}
+			}
 		}
+	}
+	imageAt := func(offset int) (*string, error) {
 		if key, ok := keys[offset]; ok {
 			return &key, nil
 		}
-		rec := records[firstImage+offset]
-		if !mobiImage(rec) {
+		img, ok := images[offset]
+		if !ok {
 			return nil, nil
 		}
-		if len(rec) > 8<<20 {
+		if img.size > 8<<20 {
 			return nil, failure(422, "book_image_invalid")
 		}
-		normalized, err := normalizeBookImageFormat(rec, 24_000_000, true)
+		input := io.NewSectionReader(img.ra, img.offset, int64(img.size))
+		normalized, err := normalizeBookImageReader(input, input.Size(), 24_000_000, true)
 		if err != nil {
 			return nil, failure(422, "book_image_invalid")
 		}
@@ -413,22 +491,12 @@ func parseBookMOBI(data []byte, p *parsedEbook) error {
 		p.assets[key], keys[offset] = normalized, key
 		return &key, nil
 	}
-	if firstImage > 0 {
-		for i := firstImage; i < len(records); i++ {
-			if bytes.HasPrefix(records[i], []byte("AUDI")) || bytes.HasPrefix(records[i], []byte("VIDE")) {
-				return failure(422, "audio_upload_forbidden")
-			}
-			if h.coverOffset < 0 && mobiImage(records[i]) {
-				h.coverOffset = i - firstImage
-			}
-		}
-		key, err := imageAt(h.coverOffset)
-		if err != nil {
-			return err
-		}
-		if key != nil {
-			p.cover = p.assets[*key]
-		}
+	key, err := imageAt(h.coverOffset)
+	if err != nil {
+		return err
+	}
+	if key != nil {
+		p.cover = p.assets[*key]
 	}
 	blocks := 0
 	for _, doc := range docs {

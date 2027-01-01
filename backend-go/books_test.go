@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func syntheticEPUB(t *testing.T, extra map[string]string) []byte {
+func syntheticEPUB(t testing.TB, extra map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
@@ -755,4 +756,14 @@ func TestBookChapterProjections(t *testing.T) {
 			t.Fatal(offset, got)
 		}
 	}
+}
+
+func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string][]byte, error) {
+	return parseBookEPUBReader(bytes.NewReader(data), int64(len(data)))
+}
+
+func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedEbook, error) {
+	p, err := parseEbookContent(ctx, ext, bytes.NewReader(data), int64(len(data)))
+	p.digest = fmt.Sprintf("%x", sha256.Sum256(data))
+	return p, err
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"image/jpeg"
-	"io"
 	"io/fs"
 	"net/http"
 	"path/filepath"
@@ -63,15 +62,11 @@ func readCoverUpload(w http.ResponseWriter, r *http.Request, book bool) ([]byte,
 			return nil, failure(422, invalid)
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(file, (8<<20)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > 8<<20 {
+	if header.Size > 8<<20 {
 		return nil, failure(413, "cover_too_large")
 	}
 	// DecodeConfig validates the signature and pixel count before a full decode.
-	normalized, err := normalizeBookImage(data, 24_000_000)
+	normalized, err := normalizeBookImageReader(file, header.Size, 24_000_000, false)
 	if err != nil {
 		return nil, failure(422, invalid)
 	}

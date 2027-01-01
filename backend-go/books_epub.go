@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -8,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -92,9 +95,178 @@ func (block *bookTextBlock) flush(chapter *bookChapter, tag string) string {
 	return text
 }
 
-func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)) (bookChapter, error) {
+// parseBookEPUBReader returns sanitized semantic blocks and normalized embedded images.
+func parseBookEPUBReader(input io.ReaderAt, size int64) (string, []string, []bookChapter, map[string][]byte, error) {
+	zr, err := zip.NewReader(input, size)
+	if err != nil {
+		return "", nil, nil, nil, failure(422, "invalid_epub")
+	}
+	if len(zr.File) > 5000 {
+		return "", nil, nil, nil, failure(422, "invalid_epub")
+	}
+	files := map[string]*zip.File{}
+	var unpacked uint64
+	for _, f := range zr.File {
+		n := path.Clean(f.Name)
+		if strings.HasPrefix(n, "../") || strings.HasPrefix(n, "/") || (n != f.Name && !(f.FileInfo().IsDir() && n+"/" == f.Name)) {
+			return "", nil, nil, nil, failure(422, "invalid_epub")
+		}
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if f.UncompressedSize64 > 512<<20-unpacked {
+			return "", nil, nil, nil, failure(422, "invalid_epub")
+		}
+		unpacked += f.UncompressedSize64
+		ext := strings.ToLower(path.Ext(n))
+		switch ext {
+		case ".mp3", ".m4a", ".m4b", ".wav", ".ogg", ".opus", ".flac", ".mp4", ".webm", ".aac":
+			return "", nil, nil, nil, failure(422, "audio_upload_forbidden")
+		}
+		if _, exists := files[n]; exists {
+			return "", nil, nil, nil, failure(422, "invalid_epub")
+		}
+		files[n] = f
+	}
+	open := func(name string, limit uint64) (io.ReadCloser, error) {
+		f := files[name]
+		if f == nil || f.UncompressedSize64 > limit {
+			return nil, failure(422, "invalid_epub")
+		}
+		h, e := f.Open()
+		if e != nil {
+			return nil, failure(422, "invalid_epub")
+		}
+		return h, nil
+	}
+	read := func(name string, limit int64) ([]byte, error) {
+		h, e := open(name, uint64(limit))
+		if e != nil {
+			return nil, e
+		}
+		defer h.Close()
+		b, e := io.ReadAll(io.LimitReader(h, limit+1))
+		if e != nil || int64(len(b)) > limit {
+			return nil, failure(422, "invalid_epub")
+		}
+		return b, nil
+	}
+	container, err := read("META-INF/container.xml", 16<<20)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	var c struct {
+		Rootfiles []struct {
+			FullPath string `xml:"full-path,attr"`
+		} `xml:"rootfiles>rootfile"`
+	}
+	if xml.Unmarshal(container, &c) != nil || len(c.Rootfiles) == 0 {
+		return "", nil, nil, nil, failure(422, "invalid_epub")
+	}
+	opfPath := c.Rootfiles[0].FullPath
+	opf, err := read(opfPath, 16<<20)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	var p struct {
+		Metadata struct {
+			Title    string   `xml:"title"`
+			Creators []string `xml:"creator"`
+		} `xml:"metadata"`
+		Manifest []struct {
+			ID        string `xml:"id,attr"`
+			Href      string `xml:"href,attr"`
+			MediaType string `xml:"media-type,attr"`
+		} `xml:"manifest>item"`
+		Spine []struct {
+			IDRef string `xml:"idref,attr"`
+		} `xml:"spine>itemref"`
+	}
+	if xml.Unmarshal(opf, &p) != nil || len(p.Spine) == 0 || len(p.Spine) > 1000 {
+		return "", nil, nil, nil, failure(422, "invalid_epub")
+	}
+	entries := map[string]string{}
+	for _, v := range p.Manifest {
+		if strings.HasPrefix(v.MediaType, "audio/") || strings.HasPrefix(v.MediaType, "video/") {
+			return "", nil, nil, nil, failure(422, "audio_upload_forbidden")
+		}
+		if v.MediaType == "application/xhtml+xml" || v.MediaType == "text/html" {
+			reference, err := url.Parse(v.Href)
+			if err != nil || reference.IsAbs() || reference.Host != "" {
+				return "", nil, nil, nil, failure(422, "invalid_epub")
+			}
+			entries[v.ID] = path.Join(path.Dir(opfPath), reference.Path)
+		}
+	}
+	chapters := []bookChapter{}
+	assets := map[string][]byte{}
+	assetKeys := map[string]string{}
+	parsedDocs := map[string]bool{}
+	totalBlocks := 0
+	for _, ref := range p.Spine {
+		docPath := entries[ref.IDRef]
+		if docPath == "" || parsedDocs[docPath] {
+			continue
+		}
+		parsedDocs[docPath] = true
+		doc, err := open(docPath, 16<<20)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+		resolver := func(raw string) (*string, error) {
+			reference, e := url.Parse(raw)
+			if e != nil || reference.IsAbs() || reference.Host != "" || reference.RawQuery != "" || strings.HasPrefix(reference.Path, "/") || strings.Contains(reference.Path, "\\") {
+				return nil, nil
+			}
+			name := path.Clean(path.Join(path.Dir(docPath), reference.Path))
+			if name == ".." || strings.HasPrefix(name, "../") {
+				return nil, nil
+			}
+			if key, ok := assetKeys[name]; ok {
+				return &key, nil
+			}
+			if files[name] == nil {
+				return nil, nil
+			}
+			imageBytes, e := read(name, 8<<20)
+			if e != nil {
+				return nil, failure(422, "book_image_invalid")
+			}
+			normalized, e := normalizeBookImage(imageBytes, 24_000_000)
+			if e != nil {
+				return nil, failure(422, "book_image_invalid")
+			}
+			key := fmt.Sprintf("%d.jpg", len(assets))
+			assets[key] = normalized
+			assetKeys[name] = key
+			return &key, nil
+		}
+		chapter, err := parseBookXHTMLWithAssets(doc, resolver)
+		doc.Close()
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+		totalBlocks += len(chapter.Blocks)
+		if totalBlocks > maxBookBlocksPerChapter {
+			return "", nil, nil, nil, failure(422, "epub_too_large")
+		}
+		if chapter.Title == "" {
+			chapter.Title = fmt.Sprintf("第 %d 段", len(chapters)+1)
+		}
+		chapters = append(chapters, chapter)
+	}
+	authors := []string{}
+	for _, a := range p.Metadata.Creators {
+		if a = strings.TrimSpace(a); a != "" {
+			authors = append(authors, a)
+		}
+	}
+	return strings.TrimSpace(p.Metadata.Title), authors, chapters, assets, nil
+}
+
+func parseBookXHTMLWithAssets(data io.Reader, resolve func(string) (*string, error)) (bookChapter, error) {
 	chapter := bookChapter{Blocks: []bookBlock{}}
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+	decoder := xml.NewDecoder(data)
 	decoder.Entity = map[string]string{"nbsp": "\u00a0", "mdash": "—", "ndash": "–", "hellip": "…", "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "copy": "©", "reg": "®"}
 	depth, skip, blockDepth := 0, 0, 0
 	tag := ""

@@ -21,7 +21,7 @@ type driveUploadedBook struct {
 	id, version string
 }
 
-func (d *driveService) beginBookUpload(r *http.Request, u user, library, name, contentType string, data []byte) (*driveUploadedBook, error) {
+func (d *driveService) beginBookUpload(r *http.Request, u user, library, name, contentType string, data io.ReaderAt, size int64) (*driveUploadedBook, error) {
 	var accountID, folderID string
 	err := d.s.db.QueryRow(r.Context(), `SELECT l.account_id, coalesce(g.folder_id, l.root_folder_id)
 		FROM drive_book_libraries l LEFT JOIN drive_book_groups g ON g.library_id=l.library_id AND g.book_id=$2
@@ -39,7 +39,7 @@ func (d *driveService) beginBookUpload(r *http.Request, u user, library, name, c
 	if err != nil {
 		return nil, err
 	}
-	return d.uploadDriveFile(r, account, folderID, name, contentType, bytes.NewReader(data), int64(len(data)))
+	return d.uploadDriveFile(r, account, folderID, name, contentType, data, size)
 }
 
 func (d *driveService) uploadDriveFile(r *http.Request, account driveAccount, folderID, name, contentType string, data io.ReaderAt, size int64) (*driveUploadedBook, error) {

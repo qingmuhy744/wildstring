@@ -158,16 +158,13 @@ func importBookCover(root, storage *os.Root, library, group string, titles ...st
 			if err != nil {
 				continue
 			}
-			data, err := io.ReadAll(io.LimitReader(file, 64<<20+1))
+			info, err := file.Stat()
+			if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
+				file.Close()
+				continue
+			}
+			normalized, err := normalizeBookImageReader(file, info.Size(), 80_000_000, false)
 			file.Close()
-			if err != nil || len(data) > 64<<20 {
-				continue
-			}
-			cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-			if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 80_000_000 {
-				continue
-			}
-			normalized, err := normalizeBookImage(data, 80_000_000)
 			if err != nil {
 				continue
 			}
@@ -199,29 +196,31 @@ func writeBookCover(storage *os.Root, library string, normalized []byte) (string
 	return name, nil
 }
 
-func bookImageOrientation(data []byte) int {
-	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
+func bookImageOrientation(data io.ReaderAt) int {
+	var header [4]byte
+	if _, err := data.ReadAt(header[:2], 0); err != nil || header[0] != 0xff || header[1] != 0xd8 {
 		return 1
 	}
-	for offset := 2; offset+4 <= len(data); {
-		if data[offset] != 0xff {
+	for offset := int64(2); ; {
+		if _, err := data.ReadAt(header[:], offset); err != nil || header[0] != 0xff {
 			return 1
 		}
-		marker := data[offset+1]
-		offset += 2
-		if marker == 0xda || marker == 0xd9 {
+		marker := header[1]
+		length := int(binary.BigEndian.Uint16(header[2:]))
+		if marker == 0xda || marker == 0xd9 || length < 2 {
 			return 1
 		}
-		if offset+2 > len(data) {
+		payload := offset + 4
+		offset += int64(length) + 2
+		if marker != 0xe1 || length < 16 {
+			continue
+		}
+		// JPEG segment lengths are 16-bit. Only buffer the APP1 metadata.
+		segment := make([]byte, length-2)
+		if _, err := data.ReadAt(segment, payload); err != nil {
 			return 1
 		}
-		length := int(binary.BigEndian.Uint16(data[offset:]))
-		if length < 2 || offset+length > len(data) {
-			return 1
-		}
-		segment := data[offset+2 : offset+length]
-		offset += length
-		if marker != 0xe1 || len(segment) < 14 || string(segment[:6]) != "Exif\x00\x00" {
+		if string(segment[:6]) != "Exif\x00\x00" {
 			continue
 		}
 		tiff := segment[6:]
@@ -256,24 +255,24 @@ func bookImageOrientation(data []byte) int {
 		}
 		return 1
 	}
-	return 1
 }
 func normalizeBookImage(data []byte, maxPixels int64) ([]byte, error) {
-	return normalizeBookImageFormat(data, maxPixels, false)
+	return normalizeBookImageReader(bytes.NewReader(data), int64(len(data)), maxPixels, false)
 }
 
-func normalizeBookImageFormat(data []byte, maxPixels int64, allowGIF bool) ([]byte, error) {
-	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
+func normalizeBookImageReader(ra io.ReaderAt, size, maxPixels int64, allowGIF bool) ([]byte, error) {
+	reader := io.NewSectionReader(ra, 0, size)
+	cfg, kind, err := image.DecodeConfig(reader)
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > maxPixels || (kind != "jpeg" && kind != "png" && kind != "webp" && !(allowGIF && kind == "gif")) {
 		return nil, errors.New("invalid image")
 	}
-	src, _, err := image.Decode(bytes.NewReader(data))
+	src, _, err := image.Decode(io.NewSectionReader(ra, 0, size))
 	if err != nil {
 		return nil, err
 	}
 	bounds := src.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
-	orientation := bookImageOrientation(data)
+	orientation := bookImageOrientation(reader)
 	if orientation != 1 {
 		newWidth, newHeight := width, height
 		if orientation >= 5 {

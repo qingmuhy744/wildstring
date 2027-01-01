@@ -173,24 +173,6 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 	writeJSON(w, 200, object{"status": status, "counts": object{"visited": len(all), "added": added, "updated": updated, "paired": paired, "errors": failed}})
 	return nil
 }
-func (d *driveService) downloadDriveBook(r *http.Request, a driveAccount, id string, limit int64) ([]byte, error) {
-	response, err := d.driveMedia(r, a, id, "")
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		return nil, driveHTTPError(response.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, failure(422, "remote_storage_file_too_large")
-	}
-	return data, nil
-}
 func (d *driveService) syncDriveBookAudio(r *http.Request, a driveAccount, library, folderID, folderName string, files []driveFile, uploaded map[string]bookAudioCopy) (bool, bool, error) {
 	collator := collate.New(language.English, collate.Numeric)
 	sort.Slice(files, func(i, j int) bool {
@@ -361,6 +343,30 @@ func (d *driveService) stageDriveAudio(ctx context.Context, name string, source 
 	return audio, out, nil
 }
 
+func (d *driveService) downloadDriveEbook(r *http.Request, a driveAccount, id, ext string) (parsedEbook, error) {
+	response, err := d.driveMedia(r, a, id, "")
+	if err != nil {
+		return parsedEbook{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return parsedEbook{}, driveHTTPError(response.StatusCode)
+	}
+	temp, err := os.CreateTemp(d.s.media.Name(), ".drive-ebook-*")
+	if err != nil {
+		return parsedEbook{}, err
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+	n, digest, err := copyEbook(r.Context(), ext, temp, response.Body)
+	if err != nil {
+		return parsedEbook{}, err
+	}
+	parsed, err := parseEbookContent(r.Context(), ext, temp, n)
+	parsed.digest = digest
+	return parsed, err
+}
+
 func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, library, folderID string, file driveFile, unique bool) (bool, bool, bool, error) {
 	var id, oldVersion string
 	err := d.s.db.QueryRow(r.Context(), `SELECT book_id,remote_version FROM drive_book_items WHERE library_id=$1 AND remote_file_id=$2`, library, file.ID).Scan(&id, &oldVersion)
@@ -376,15 +382,7 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 		return false, false, false, err
 	}
 	ext := strings.ToLower(filepath.Ext(file.Name))
-	maxBytes := int64(256 << 20)
-	if ext == ".mobi" || ext == ".azw3" {
-		maxBytes = maxMOBIBytes
-	}
-	data, err := d.downloadDriveBook(r, a, file.ID, maxBytes)
-	if err != nil {
-		return false, false, false, err
-	}
-	parsed, err := parseUploadedBook(r.Context(), ext, data)
+	parsed, err := d.downloadDriveEbook(r, a, file.ID, ext)
 	if err != nil {
 		return false, false, false, err
 	}
@@ -429,7 +427,7 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 		err = d.s.storeEbookResources(r.Context(), tx, id, library, parsed)
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5) ON CONFLICT(library_id,remote_file_id) DO UPDATE SET remote_version=excluded.remote_version,file_size=excluded.file_size,available=true`, library, file.ID, version, id, int64(len(data)))
+		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5) ON CONFLICT(library_id,remote_file_id) DO UPDATE SET remote_version=excluded.remote_version,file_size=excluded.file_size,available=true`, library, file.ID, version, id, parsed.size)
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func ebookExtension(ext string) bool {
 type parsedEbook struct {
 	extra    object
 	cover    []byte
-	size     int
+	size     int64
 	title    string
 	authors  []string
 	chapters []bookChapter
@@ -61,26 +62,58 @@ type parsedEbook struct {
 	digest   string
 }
 
-func parseEbookContent(ctx context.Context, ext string, data []byte) (parsedEbook, error) {
-	p := parsedEbook{size: len(data), authors: []string{}}
+func ebookLimit(ext string) int64 {
+	if ext == ".mobi" || ext == ".azw3" {
+		return maxMOBIBytes
+	}
+	return 256 << 20
+}
+
+type ebookReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r ebookReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+// Hash the exact bytes staged for parsing. For an existing snapshot dst is nil.
+func copyEbook(ctx context.Context, ext string, dst io.Writer, src io.Reader) (int64, string, error) {
+	h := sha256.New()
+	var out io.Writer = h
+	if dst != nil {
+		out = io.MultiWriter(dst, h)
+	}
+	limit := ebookLimit(ext)
+	n, err := io.Copy(out, io.LimitReader(ebookReader{ctx, src}, limit+1))
+	if err != nil {
+		return 0, "", err
+	}
+	if n > limit {
+		return 0, "", failure(413, "ebook_too_large")
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func parseEbookContent(ctx context.Context, ext string, input io.ReaderAt, size int64) (parsedEbook, error) {
+	p := parsedEbook{size: size, authors: []string{}}
 	var err error
 	switch ext {
 	case ".epub":
-		p.title, p.authors, p.chapters, p.assets, err = parseBookEPUBFull(data)
+		p.title, p.authors, p.chapters, p.assets, err = parseBookEPUBReader(input, size)
 	case ".mobi", ".azw3":
-		err = parseBookMOBI(data, &p)
+		err = parseBookMOBIReader(input, size, &p)
 	case ".pdf":
-		p.chapters, err = parseBookPDF(ctx, data)
+		p.chapters, err = parseBookPDF(ctx, io.NewSectionReader(input, 0, size))
 	case ".txt":
-		p.chapters, err = parseBookTXT(data)
+		p.chapters, err = parseBookTXTReader(input, size)
 	default:
 		return p, failure(422, "unsupported_ebook_format")
 	}
-	return p, err
-}
-
-func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedEbook, error) {
-	p, err := parseEbookContent(ctx, ext, data)
 	if err != nil {
 		return p, err
 	}
@@ -89,12 +122,10 @@ func parseUploadedBook(ctx context.Context, ext string, data []byte) (parsedEboo
 			p.total += b.CharLen
 		}
 	}
-	hash := sha256.Sum256(data)
-	p.digest = hex.EncodeToString(hash[:])
 	return p, nil
 }
 
-func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub mediaSubmission, parsed parsedEbook, data []byte, attachID string, space mediaSpace) error {
+func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub mediaSubmission, parsed parsedEbook, input io.ReaderAt, attachID string, space mediaSpace) error {
 	ctx := r.Context()
 	if space.StorageMode != "copy" {
 		return failure(409, "book_upload_library_required")
@@ -110,12 +141,16 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 		sub.Data["attach_id"] = attachID
 	}
 	sub.Path = filepath.Join("books", sub.LibraryID, dir, id+ext)
-	sub.Data["sha256"] = parsed.digest
+	src := io.NewSectionReader(input, 0, parsed.size)
 	var remote *driveUploadedBook
 	var rollback func()
 	if space.StorageBackend == "gdrive" {
+		_, parsed.digest, err = copyEbook(ctx, ext, nil, src)
+		if err != nil {
+			return err
+		}
 		service := s.drive()
-		remote, err = service.beginBookUpload(r, u, sub.LibraryID, sub.FileName, sub.ContentType, data)
+		remote, err = service.beginBookUpload(r, u, sub.LibraryID, sub.FileName, sub.ContentType, input, parsed.size)
 		if err != nil {
 			return err
 		}
@@ -135,12 +170,14 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 			return err
 		}
 		rollback = func() { _ = root.Remove(sub.Path) }
-		_, writeErr := f.Write(data)
+		var writeErr error
+		_, parsed.digest, writeErr = copyEbook(ctx, ext, f, src)
 		if err = errors.Join(writeErr, f.Close()); err != nil {
 			rollback()
 			return err
 		}
 	}
+	sub.Data["sha256"] = parsed.digest
 	committed := false
 	defer func() {
 		if !committed {
@@ -163,7 +200,7 @@ func (s *server) submitBook(w http.ResponseWriter, r *http.Request, u user, sub 
 	}
 	if remote != nil {
 		if _, err = tx.Exec(ctx, `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size)
-        VALUES($1,$2,$3,$4,'ebook',$5)`, sub.LibraryID, remote.id, remote.version, id, len(data)); err != nil {
+        VALUES($1,$2,$3,$4,'ebook',$5)`, sub.LibraryID, remote.id, remote.version, id, parsed.size); err != nil {
 			return err
 		}
 	}
@@ -185,18 +222,24 @@ func (s *server) publishSharedBook(ctx context.Context, tx pgx.Tx, sub mediaSubm
 		return "", err
 	}
 	defer closeRoot()
-	data, err := root.ReadFile(sub.Path)
+	file, err := root.Open(sub.Path)
 	if err != nil {
 		return "", failure(409, "book_file_unavailable")
 	}
+	defer file.Close()
 	ext := filepath.Ext(sub.Path)
-	parsed, err := parseUploadedBook(ctx, ext, data)
+	size, digest, err := copyEbook(ctx, ext, nil, file)
 	if err != nil {
 		return "", err
 	}
-	if sub.Data["sha256"] != parsed.digest {
+	if sub.Data["sha256"] != digest {
 		return "", failure(409, "book_repair_source_changed")
 	}
+	parsed, err := parseEbookContent(ctx, ext, file, size)
+	if err != nil {
+		return "", err
+	}
+	parsed.digest = digest
 	id := strings.TrimSuffix(filepath.Base(sub.Path), ext)
 	return s.storeUploadedBook(ctx, tx, id, sub, parsed)
 }

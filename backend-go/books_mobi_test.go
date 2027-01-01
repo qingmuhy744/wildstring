@@ -86,6 +86,11 @@ func mobiFixtureIndex(tags []byte, entries ...[]byte) ([]byte, []byte) {
 
 func syntheticMOBI(t testing.TB, kf8 bool) []byte {
 	t.Helper()
+	return palmFixture(syntheticMOBIRecords(t, kf8)...)
+}
+
+func syntheticMOBIRecords(t testing.TB, kf8 bool) [][]byte {
+	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 4, 2))
 	img.Set(1, 1, color.White)
 	var cover bytes.Buffer
@@ -111,7 +116,7 @@ func syntheticMOBI(t testing.TB, kf8 bool) []byte {
 			compressed = append(compressed, src[i])
 			i++
 		}
-		return palmFixture(append([][]byte{mobiFixtureHeader(6, 2, len(src), 2), compressed}, resources...)...)
+		return append([][]byte{mobiFixtureHeader(6, 2, len(src), 2), compressed}, resources...)
 	}
 	// KF8 stores the empty DOM skeletons first, with each document's body
 	// following its skeleton. The extra CSS flow must never enter the index.
@@ -138,7 +143,7 @@ func syntheticMOBI(t testing.TB, kf8 bool) []byte {
 		return append(entry, 1, 128, byte(n+128))
 	}
 	fragIndex, fragRows := mobiFixtureIndex([]byte{6, 2, 1, 0, 0, 0, 0, 1}, frag(12, len(part1)), frag(secondStart+12, len(part2)))
-	return palmFixture(append([][]byte{h, src, flow, skel, rows, fragIndex, fragRows}, resources...)...)
+	return append([][]byte{h, src, flow, skel, rows, fragIndex, fragRows}, resources...)
 }
 
 func TestBookMOBISpine(t *testing.T) {
@@ -189,9 +194,80 @@ func TestBookMOBIMalformed(t *testing.T) {
 	}
 }
 
+func TestBookMOBIReaderLimits(t *testing.T) {
+	if err := parseBookMOBIReader(bytes.NewReader(nil), maxMOBIBytes+1, &parsedEbook{}); err != failure(413, "ebook_too_large") {
+		t.Fatalf("oversized file: %v", err)
+	}
+	for _, version := range []int{6, 8} {
+		data := palmFixture(mobiFixtureHeader(version, 2, maxMOBIBytes+1, 0), []byte("a"))
+		if err := parseBookMOBIReader(bytes.NewReader(data), int64(len(data)), &parsedEbook{}); err != failure(413, "ebook_too_large") {
+			t.Fatalf("version %d oversized PalmDOC text: %v", version, err)
+		}
+	}
+
+	// End at the PNG cover. The decoder should not need to read padding
+	// beyond the PNG itself, but the record size still limits admission.
+	records := syntheticMOBIRecords(t, false)[:4]
+	data := palmFixture(records...)
+	atLimit := int64(len(data)-len(records[3])) + 8<<20
+	var p parsedEbook
+	if err := parseBookMOBIReader(bytes.NewReader(data), atLimit, &p); err != nil || len(p.cover) == 0 {
+		t.Fatalf("8 MiB cover: %v", err)
+	}
+	if err := parseBookMOBIReader(bytes.NewReader(data), atLimit+1, &parsedEbook{}); err != failure(422, "book_image_invalid") {
+		t.Fatalf("oversized cover: %v", err)
+	}
+}
+
+func TestBookMOBIReaderSkipsUnusedResources(t *testing.T) {
+	// The last record extends to 64 MiB but only its signature is readable.
+	// Loading the entire book or any unreferenced resource would hit EOF.
+	for _, kf8 := range []bool{false, true} {
+		records := syntheticMOBIRecords(t, kf8)
+		tail := make([]byte, 40)
+		data := palmFixture(append(records, tail)...)
+		for _, sig := range []string{"FONT", "\xff\xd8\xff", "AUDI", "VIDE"} {
+			copy(data[len(data)-len(tail):], sig)
+			var p parsedEbook
+			err := parseBookMOBIReader(bytes.NewReader(data), maxMOBIBytes, &p)
+			if sig == "AUDI" || sig == "VIDE" {
+				if err != failure(422, "audio_upload_forbidden") {
+					t.Fatalf("KF8=%t %q: %v", kf8, sig, err)
+				}
+			} else if err != nil || len(p.chapters) != 2 || len(p.assets) != 1 || len(p.cover) == 0 {
+				t.Fatalf("KF8=%t %q: %v, chapters=%d assets=%d", kf8, sig, err, len(p.chapters), len(p.assets))
+			}
+		}
+	}
+}
+
+func TestBookMOBITextRecords(t *testing.T) {
+	// The second record is shorter. Reused scratch space must not contribute
+	// stale bytes, and a PalmDOC back-reference cannot cross the boundary.
+	for _, compression := range []int{1, 2} {
+		first := []byte("abcabcabc")
+		h := mobiFixtureHeader(6, compression, len(first)+3, 0)
+		binary.BigEndian.PutUint16(h[8:], 2)
+		if compression == 2 {
+			first = []byte{'a', 'b', 'c', 0x80, 0x1b}
+		}
+		data := palmFixture(h, first, []byte("xyz"))
+		var p parsedEbook
+		if err := parseBookMOBIReader(bytes.NewReader(data), int64(len(data)), &p); err != nil || len(p.chapters) != 1 || p.chapters[0].Blocks[0].Text != "abcabcabcxyz" {
+			t.Fatalf("compression %d: %v %v", compression, err, p.chapters)
+		}
+		if compression == 2 {
+			data = palmFixture(h, first, []byte{0x80, 0x18})
+			if err := parseBookMOBIReader(bytes.NewReader(data), int64(len(data)), &parsedEbook{}); err != errInvalidMOBI {
+				t.Fatalf("cross-record back-reference: %v", err)
+			}
+		}
+	}
+}
+
 func TestBookMOBIHybridAndPalmDOC(t *testing.T) {
-	a, _ := mobiRecords(syntheticMOBI(t, false))
-	b, _ := mobiRecords(syntheticMOBI(t, true))
+	a := syntheticMOBIRecords(t, false)
+	b := syntheticMOBIRecords(t, true)
 	a[1] = []byte("not selected")
 	img := image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.White, color.Black})
 	var buf bytes.Buffer
@@ -400,13 +476,7 @@ func TestBookMOBIScanAndRepair(t *testing.T) {
 }
 
 func TestBookMOBIHardeningAndSinglePool(t *testing.T) {
-	// 1. Verify 64 MiB limit on MOBI/AZW3 parsing (returns 413 ebook_too_large).
-	var oversized parsedEbook
-	if err := parseBookMOBI(make([]byte, maxMOBIBytes+1), &oversized); err != failure(413, "ebook_too_large") {
-		t.Fatalf("expected 413 ebook_too_large for oversized MOBI, got %v", err)
-	}
-
-	// 2. Single-connection pool trace: upload, scan, share publish with embedded cover,
+	// Single-connection pool trace: upload, scan, share publish with embedded cover,
 	// asset fetch without reading chapters, and stageNextEmbeddingBook indexing MOBI text.
 	ctx, fixture := isolatedContractServer(t)
 	poolTrace := &serialPoolTrace{t: t}
@@ -550,7 +620,7 @@ func FuzzBookMOBI(f *testing.F) {
 	f.Add(syntheticMOBI(f, false))
 	f.Add(syntheticMOBI(f, true))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if _, err := parseUploadedBook(t.Context(), ".mobi", data); err != nil {
+		if _, err := parseUploadedBook(t.Context(), ".mobi", data); err != nil && err != failure(413, "ebook_too_large") {
 			if e, ok := err.(apiError); !ok || e.status != 422 {
 				t.Fatalf("unstructured rejection: %v", err)
 			}

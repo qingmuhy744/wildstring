@@ -88,14 +88,17 @@ func readMOBIEntry(data, table []byte, controls int) (mobiIndexEntry, error) {
 	return e, nil
 }
 
-func mobiIndex(records [][]byte, index int) ([]mobiIndexEntry, [][]byte, error) {
+func mobiIndex(records []mobiRecord, index int) ([]mobiIndexEntry, []mobiRecord, error) {
 	if index <= 0 {
 		return nil, nil, nil
 	}
 	if index >= len(records) {
 		return nil, nil, errInvalidMOBI
 	}
-	meta := records[index]
+	meta, err := records[index].read(nil)
+	if err != nil {
+		return nil, nil, err
+	}
 	start, count, stringsCount := mobiUint(meta, 4), mobiUint(meta, 24), mobiUint(meta, 52)
 	if !bytes.HasPrefix(meta, []byte("INDX")) || start < 0 || start > len(meta)-12 || count < 1 || count >= len(records)-index {
 		return nil, nil, errInvalidMOBI
@@ -107,7 +110,11 @@ func mobiIndex(records [][]byte, index int) ([]mobiIndexEntry, [][]byte, error) 
 	}
 	var entries []mobiIndexEntry
 	end := index + count + 1
-	for _, rec := range records[index+1 : end] {
+	for _, src := range records[index+1 : end] {
+		rec, err := src.read(nil)
+		if err != nil {
+			return nil, nil, err
+		}
 		table, n := mobiUint(rec, 20), mobiUint(rec, 24)
 		if !bytes.HasPrefix(rec, []byte("INDX")) || table < 0 || table > len(rec)-4 || n < 0 || n > (len(rec)-table-4)/2 || string(rec[table:table+4]) != "IDXT" {
 			return nil, nil, errInvalidMOBI
@@ -140,11 +147,18 @@ type mobiDocument struct {
 	data  []byte
 }
 
-func (h mobiHeader) documents(records [][]byte, raw []byte) ([]mobiDocument, error) {
+func (h mobiHeader) documents(records []mobiRecord, raw []byte) ([]mobiDocument, error) {
 	if h.version == 8 {
 		// Flow zero is HTML. Additional flows can contain CSS, SVG and fonts.
-		if index := mobiUint(h.raw, 192); index > 0 && index < len(records) && bytes.HasPrefix(records[index], []byte("FDST")) {
-			flow := records[index]
+		var flow []byte
+		if index := mobiUint(h.raw, 192); index > 0 && index < len(records) {
+			var err error
+			flow, err = records[index].read(make([]byte, 20))
+			if err != nil {
+				return nil, err
+			}
+		}
+		if bytes.HasPrefix(flow, []byte("FDST")) {
 			start, end := mobiUint(flow, 12), mobiUint(flow, 16)
 			if start != 0 || end <= 0 || end > len(raw) {
 				return nil, errInvalidMOBI
@@ -173,6 +187,8 @@ func (h mobiHeader) documents(records [][]byte, raw []byte) ([]mobiDocument, err
 	current := mobiDocument{data: raw}
 	if err == nil {
 		start := 0
+		labelPage := -1
+		var labelData []byte
 		for _, e := range entries {
 			if len(e.tags[1]) == 0 {
 				continue
@@ -190,8 +206,15 @@ func (h mobiHeader) documents(records [][]byte, raw []byte) ([]mobiDocument, err
 			if len(e.tags[3]) > 0 {
 				offset := e.tags[3][0]
 				page, at := offset>>16, offset&65535
-				if page < len(labels) && at < len(labels[page]) {
-					label := labels[page][at:]
+				if page < len(labels) && at < labels[page].size {
+					if page != labelPage {
+						labelData, err = labels[page].read(nil)
+						if err != nil {
+							return nil, err
+						}
+						labelPage = page
+					}
+					label := labelData[at:]
 					if n := mobiVInt(&label); n > 0 && n <= len(label) {
 						if decoded, err := h.decode(label[:n]); err == nil {
 							current.title = strings.TrimSpace(strings.ReplaceAll(string(decoded), "\x00", ""))

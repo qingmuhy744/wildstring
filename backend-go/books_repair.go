@@ -2,11 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,27 +62,24 @@ func (s *server) repairBookContent(r *http.Request, root *os.Root, name, id stri
 		return err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 256<<20+1))
+	ext := strings.ToLower(filepath.Ext(name))
+	size, digest, err := copyEbook(r.Context(), ext, nil, file)
 	if err != nil {
 		return err
-	}
-	if len(data) > 256<<20 {
-		return failure(422, "book_file_too_large")
 	}
 	var expected, library string
 	if err = s.db.QueryRow(r.Context(), `SELECT sha256,library_id FROM books WHERE id=$1`, id).Scan(&expected, &library); err != nil {
 		return err
 	}
-	hash := sha256.Sum256(data)
-	if hex.EncodeToString(hash[:]) != expected {
+	if digest != expected {
 		return failure(409, "book_repair_source_changed")
 	}
 	// A verified, unchanged PDF already has stable page indices. Text offsets
 	// cannot remap fixed-layout pages because every page has zero characters.
-	if strings.EqualFold(filepath.Ext(name), ".pdf") {
+	if ext == ".pdf" {
 		return nil
 	}
-	parsed, err := parseEbookContent(r.Context(), strings.ToLower(filepath.Ext(name)), data)
+	parsed, err := parseEbookContent(r.Context(), ext, file, size)
 	if err != nil {
 		return err
 	}
@@ -240,9 +234,8 @@ func (s *server) validateBookRepairSource(r *http.Request, id string) error {
 		return failure(409, "book_repair_source_changed")
 	}
 	defer file.Close()
-	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(file, 256<<20+1))
-	if err != nil || n > 256<<20 || hex.EncodeToString(hash.Sum(nil)) != expected {
+	_, digest, err := copyEbook(r.Context(), strings.ToLower(filepath.Ext(path)), nil, file)
+	if err != nil || digest != expected {
 		return failure(409, "book_repair_source_changed")
 	}
 	return nil

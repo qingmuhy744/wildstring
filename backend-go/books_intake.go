@@ -93,16 +93,17 @@ func skippedBookText(root *os.Root, item bookScanFile, hasAudio bool) string {
 			return ""
 		}
 	}
-	data, err := readPortableAsset(root, item.name, 16<<10)
+	file, size, err := openPortableAsset(root, item.name, 16<<10)
 	if err != nil {
 		return ""
 	}
-	text, err := decodeBookTXT(data)
+	defer file.Close()
+	text, err := decodeSmallBookTXT(file, size)
 	if err != nil {
 		return ""
 	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if bookTXTLevel(strings.TrimSpace(line)) > 0 {
 			return ""
 		}
