@@ -32,6 +32,9 @@ func (s *server) runCoverCleanup(ctx context.Context) {
 		if err := s.pruneProviderCovers(ctx, now); err != nil && ctx.Err() == nil {
 			log.Printf("provider cover cleanup: %v", err)
 		}
+		if err := s.pruneEbookTTSCache(ctx, now, ebookTTSWriteGrace); err != nil && ctx.Err() == nil {
+			log.Printf("ebook tts cache cleanup: %v", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

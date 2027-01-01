@@ -167,9 +167,22 @@ func (s *server) deleteBookLibrary(w http.ResponseWriter, r *http.Request, u use
 			return err
 		}
 	}
-	if _, err := s.db.Exec(r.Context(), `WITH removed AS (DELETE FROM book_libraries WHERE id=$1 RETURNING id) DELETE FROM media_submissions WHERE kind='book' AND library_id IN (SELECT id FROM removed)`, id); err != nil {
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
 		return err
 	}
+	defer tx.Rollback(r.Context())
+	ttsFiles, err := collectAndDeleteBookTTS(r.Context(), tx, `book_id IN (SELECT id FROM books WHERE library_id=$1)`, id)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(r.Context(), `WITH removed AS (DELETE FROM book_libraries WHERE id=$1 RETURNING id) DELETE FROM media_submissions WHERE kind='book' AND library_id IN (SELECT id FROM removed)`, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	s.removeEbookTTSFiles(ttsFiles)
 	if err := storage.RemoveAll("books/" + id); err != nil {
 		return err
 	}
@@ -204,9 +217,22 @@ func (s *server) deleteBook(w http.ResponseWriter, r *http.Request, u user) erro
 			return err
 		}
 	}
-	if _, err = s.db.Exec(r.Context(), `DELETE FROM books WHERE id=$1`, id); err != nil {
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
 		return err
 	}
+	defer tx.Rollback(r.Context())
+	ttsFiles, err := collectAndDeleteBookTTS(r.Context(), tx, `book_id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(r.Context(), `DELETE FROM books WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	s.removeEbookTTSFiles(ttsFiles)
 	if !remote {
 		if filename != "" {
 			if err = storage.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -357,8 +383,13 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 		return err
 	}
 	requeued := false
+	var ttsFiles []ebookTTSFile
 	if carrier == "ebook" {
 		requeued, err = requeueBookText(r.Context(), tx, library, id)
+		if err != nil {
+			return err
+		}
+		ttsFiles, err = collectAndDeleteBookTTS(r.Context(), tx, `book_id=$1`, id)
 		if err != nil {
 			return err
 		}
@@ -366,6 +397,8 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 			`DELETE FROM go_agent_conversations WHERE scope='book' AND book_id=$1`,
 			`DELETE FROM book_ebook_assets WHERE book_id=$1`,
 			`DELETE FROM book_ebook_sources WHERE book_id=$1`,
+			`DELETE FROM book_tts_preferences WHERE book_id=$1`,
+			`DELETE FROM book_paragraph_translations WHERE book_id=$1`,
 			`DELETE FROM book_reading_progress WHERE book_id=$1`,
 			`DELETE FROM book_pdf_ink_notes WHERE book_id=$1`,
 			`DELETE FROM book_pdf_ink WHERE book_id=$1`,
@@ -388,6 +421,7 @@ func (s *server) removeBookCarrier(w http.ResponseWriter, r *http.Request, u use
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
+	s.removeEbookTTSFiles(ttsFiles)
 	if !remote {
 		if carrier == "ebook" {
 			if err = storage.Remove(filename); err != nil && !errors.Is(err, fs.ErrNotExist) {

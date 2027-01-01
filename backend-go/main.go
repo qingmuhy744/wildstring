@@ -46,38 +46,48 @@ var bookEmbeddingSchema string
 //go:embed podcast_embeddings.sql
 var podcastEmbeddingSchema string
 
+//go:embed worker_ebook.sql
+var ebookWorkerSchema string
+
 var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema + musicSchema +
 	agentSchema + agentMCPSchema + agentOAuthSchema + agentModelSchema + agentDraftSchema + agentRunSchema +
 	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
 	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
 	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema +
-	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema + podcastEmbeddingSchema
+	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema + podcastEmbeddingSchema + ebookWorkerSchema
 
 type server struct {
-	baseCtx           context.Context
-	bgWG              sync.WaitGroup
-	workerQueue       workerQueueSignal
-	driveTransport    http.RoundTripper
-	outbound          outboundTransport
-	db                *pgxpool.Pool
-	qr                qrLogins
-	pluginQR          pluginQRLogins
-	media             *os.Root
-	dataDir           string
-	secureCookie      bool
-	dummyHash         string
-	podcastHTTP       *http.Client
-	podcastRoutes     podcastTransport
-	artworkJobs       chan string
-	artworkDownloads  singleflight.Group
-	providerWake      workerQueueSignal
-	providerTransport http.RoundTripper
-	providerPreviews  providerPreviewCache
-	agentTransport    http.RoundTripper
-	diagnostics       *diagnosticState
-	transcoding       *transcodeCache
-	catalogCache      *catalogCache
-	split             splitLimiter
+	baseCtx             context.Context
+	bgWG                sync.WaitGroup
+	workerQueue         workerQueueSignal
+	ebookDone           workerQueueSignal
+	ebookTTSCacheLimit  int64
+	ebookQueuedTTL      time.Duration
+	ebookFailureWindow  time.Duration
+	ebookTTSMu          sync.Mutex
+	ebookPrefetchMu     sync.Mutex
+	ebookPrefetchActive map[string]struct{}
+	driveTransport      http.RoundTripper
+	outbound            outboundTransport
+	db                  *pgxpool.Pool
+	qr                  qrLogins
+	pluginQR            pluginQRLogins
+	media               *os.Root
+	dataDir             string
+	secureCookie        bool
+	dummyHash           string
+	podcastHTTP         *http.Client
+	podcastRoutes       podcastTransport
+	artworkJobs         chan string
+	artworkDownloads    singleflight.Group
+	providerWake        workerQueueSignal
+	providerTransport   http.RoundTripper
+	providerPreviews    providerPreviewCache
+	agentTransport      http.RoundTripper
+	diagnostics         *diagnosticState
+	transcoding         *transcodeCache
+	catalogCache        *catalogCache
+	split               splitLimiter
 }
 
 type object map[string]any
@@ -261,6 +271,11 @@ func run() error {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
 	s := &server{db: db, media: media, dataDir: dataDir, catalogCache: newCatalogCache()}
+	if raw := os.Getenv("WILDSTRING_EBOOK_TTS_CACHE_MAX_MB"); raw != "" {
+		if mb, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && mb > 0 && mb <= 1<<20 {
+			s.ebookTTSCacheLimit = mb << 20
+		}
+	}
 	defer closeWasmResources()
 	stopBackground := s.startBackground()
 	defer stopBackground()

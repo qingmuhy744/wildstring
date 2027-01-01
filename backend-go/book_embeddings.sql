@@ -100,7 +100,7 @@ CREATE OR REPLACE TRIGGER embedding_library_grant AFTER INSERT OR DELETE ON book
 CREATE OR REPLACE FUNCTION revoke_embedding_library() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  UPDATE compute_jobs SET lease_expires_at=now()-interval '1 second'
- WHERE worker_id=OLD.worker_id AND job_type='text_embed' AND status='running'
+ WHERE worker_id=OLD.worker_id AND job_type IN ('text_embed','ebook_tts','ebook_translate') AND status='running'
  AND extra_options_json->>'kind' IS DISTINCT FROM 'podcast' AND extra_options_json->>'library_id'=OLD.library_id;
  IF NOT EXISTS (SELECT FROM worker_book_libraries w JOIN transcription_workers t ON t.id=w.worker_id
                 WHERE w.library_id=OLD.library_id AND t.revoked_at IS NULL) THEN
