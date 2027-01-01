@@ -439,6 +439,10 @@ class MusicViewModel @Inject constructor(
     internal val handwritingModels = HandwritingModelManager(viewModelScope)
     internal val readerFonts = ReaderFontManager(viewModelScope, context, repository)
     internal val inkRecognition = InkRecognitionCoordinator(viewModelScope, context, repository, handwritingModels, ::notify)
+    private val externalEbookFlow = MutableStateFlow<ExternalEbookImport?>(null)
+    internal val pendingExternalEbook: StateFlow<ExternalEbookImport?> = externalEbookFlow.asStateFlow()
+    internal fun queueExternalEbookImport(item: ExternalEbookImport) { externalEbookFlow.value = item }
+    internal fun clearExternalEbookImport() { externalEbookFlow.value = null }
 
     fun clearCache() = viewModelScope.launch {
         val owner = repository.session.cacheScope()
@@ -821,7 +825,10 @@ class MusicViewModel @Inject constructor(
     fun logout(): Job {
         DiagnosticLog.enable(false)
         selectionJob?.cancel()
+        val serverId = repository.session.activeServerId
+        val accountId = repository.session.account?.id
         return viewModelScope.launch {
+            clearBookVoicePrefs(context, serverId, accountId)
             stopForServerChange()
             val generation = authGeneration
             invalidationMessage = ""

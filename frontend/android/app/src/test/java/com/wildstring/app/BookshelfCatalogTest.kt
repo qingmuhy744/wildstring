@@ -1,6 +1,10 @@
 package com.wildstring.app
 
 import com.wildstring.app.data.BookAudioManifest
+import com.wildstring.app.data.BookTitleEntry
+import com.wildstring.app.data.BrowseGroup
+import com.wildstring.app.data.BrowseIndex
+import com.wildstring.app.data.ShelfGridEntry
 import com.wildstring.app.data.audioSections
 import com.wildstring.app.data.filterAudioChapters
 import com.wildstring.app.data.nextAudioChapter
@@ -11,13 +15,53 @@ import com.wildstring.app.data.cacheRows
 import com.wildstring.app.data.cachedManifest
 import com.wildstring.app.data.LibraryRole
 import com.wildstring.app.data.ebookContents
+import com.wildstring.app.data.ebookPickerTypes
+import com.wildstring.app.data.ebookUploadMimeType
 import com.wildstring.app.data.networkGson
+import com.wildstring.app.data.titleOrder
+import com.wildstring.app.ui.ShelfFilters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BookshelfCatalogTest {
     private val gson = networkGson()
+
+    @Test fun exactTagSkipsHiddenTitlesWithoutShiftingTheServerJumpOrReorderingVolumes() {
+        val filters = ShelfFilters(series = "山间", tag = "旅途", byTitle = true)
+        assertEquals(mapOf("series_name" to "山间"), filters.titleQuery(""))
+        val index = BrowseIndex("books", 3, listOf(BrowseGroup("A", 0, 1), BrowseGroup("S", 1, 2)))
+        val positions = listOf("hidden", "vol-two", "vol-one").mapIndexed { i, id ->
+            i to BookTitleEntry(id, null, "山间")
+        }.toMap()
+        val first = BookSummary("vol-one", "四季", null, libraryId = "home", hasEbook = true, hasAudiobook = false,
+            seriesName = "山间", seriesIndex = 1.0)
+        val second = first.copy(id = "vol-two", title = "山海", seriesIndex = 2.0)
+        val order = index.titleOrder(positions, listOf(first, second))
+        assertEquals(0, order.groups.first().count)
+        assertNull(order.groups.first().offset)
+        assertEquals(1, order.groups.last().offset)
+        assertEquals(0, order.positionAt(1))
+        assertEquals(listOf(second, first).map(ShelfGridEntry::Book), order.entries)
+    }
+
+    @Test fun kindleFilesUseTheirOwnUploadMimeAndSharedChapterAnchors() {
+        for ((format, mime) in mapOf("mobi" to "application/x-mobipocket-ebook", "azw3" to "application/vnd.amazon.ebook")) {
+            assertTrue(mime in ebookPickerTypes)
+            assertEquals(mime, ebookUploadMimeType("书名.${format.uppercase()}"))
+            val book = gson.fromJson("""{"id":"b","title":"Story","has_ebook":true,
+                "ebook_summary":{"format":"$format","chapter_count":1,"total_chars":50}}""", BookSummary::class.java)
+            assertEquals(format, book.ebookSummary?.format)
+            val manifest = gson.fromJson("""{"format":"$format","sha256":"b","chapters":[
+                {"spine_index":0,"title":"Part I","is_group":true,"target_spine_index":1},
+                {"spine_index":1,"title":"Chapter 1","block_count":1}]}""", BookManifest::class.java)
+            assertEquals(1, manifest.chapters.first().contentsTarget)
+            assertEquals(listOf(1), manifest.readingOrder())
+        }
+        assertThrows(IllegalArgumentException::class.java) { ebookUploadMimeType("book.azw3.bin") }
+    }
 
     @Test fun booksReturnIndependentRoleAndWithdrawalPermission() {
         val book = gson.fromJson("""{"id":"b","title":"Story","library_id":"family","role":"viewer","can_withdraw":true}""", BookSummary::class.java)

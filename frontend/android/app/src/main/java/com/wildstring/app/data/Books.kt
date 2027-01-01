@@ -1,5 +1,8 @@
 package com.wildstring.app.data
 
+import com.wildstring.app.AppLanguage
+import com.wildstring.app.R
+
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -78,6 +81,28 @@ data class BookEbookSummary(
     @SerializedName("chapter_count") val chapterCount: Int,
     @SerializedName("total_chars") val totalChars: Int,
 )
+
+private val ebookMimeTypes = mapOf(
+    "epub" to "application/epub+zip",
+    "txt" to "text/plain",
+    "pdf" to "application/pdf",
+    "mobi" to "application/x-mobipocket-ebook",
+    "azw3" to "application/vnd.amazon.ebook",
+)
+
+// Some document providers do not know Kindle extensions. Check the filename before upload.
+internal val ebookPickerTypes = (ebookMimeTypes.values + "application/octet-stream").toTypedArray()
+
+internal fun isSupportedEbookExtension(ext: String): Boolean = ext.lowercase() in ebookMimeTypes
+
+internal fun ebookExtensionFromMime(mimeType: String?): String? {
+    val clean = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+    return ebookMimeTypes.entries.firstOrNull { it.value == clean }?.key
+}
+
+internal fun ebookUploadMimeType(fileName: String): String =
+    ebookMimeTypes[fileName.substringAfterLast('.', "").lowercase()]
+        ?: throw IllegalArgumentException(AppLanguage.string(R.string.books_upload_unsupported_format))
 data class BookAudioSummary(
     @SerializedName("total_duration_ms") val totalDurationMs: Long,
     @SerializedName("chapter_count") val chapterCount: Int,

@@ -1416,6 +1416,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                 onDismiss = { outputPicker = null },
             )
         }
+        val externalEbook by vm.pendingExternalEbook.collectAsStateWithLifecycle()
+        externalEbook?.let { pending ->
+            if (state.connected && state.account != null) {
+                ExternalEbookImportDialog(vm, pending, state.account.isOwner, vm::clearExternalEbookImport)
+            }
+        }
         // Overlay keeps PdfReader alive underneath so page, zoom, and ink.selection survive returning from Settings.
         readerModelsLanguage?.let { lang ->
             BackHandler(enabled = true) { readerModelsLanguage = null }
