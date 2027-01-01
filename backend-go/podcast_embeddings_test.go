@@ -28,6 +28,35 @@ func TestPodcastPassages(t *testing.T) {
 	}
 }
 
+// Other shows can occupy every global neighbour even when none are visible
+// to the reader or authorized for the encoder in the reader's library.
+func TestPodcastEmbeddingRecall(t *testing.T) {
+	ctx := t.Context()
+	s, vector := embeddingRecallServer(t)
+	_, err := s.db.Exec(ctx, `INSERT INTO podcast_libraries(id,name) VALUES('hidden','Hidden'),('private','Private'),('offline','Offline');
+ INSERT INTO podcast_library_members(library_id,user_id,displayed) VALUES
+ ('family','reader',true),('hidden','reader',false),('private','owner',true),('offline','reader',true);
+ INSERT INTO worker_podcast_libraries VALUES('node','family'),('node','hidden'),('node','private');
+ INSERT INTO podcast_shows(id,title,metadata) SELECT id,id,'{}' FROM unnest(ARRAY['target','hidden','private','shared']) id;
+ INSERT INTO podcast_library_shows(library_id,show_id) VALUES
+ ('family','target'),('hidden','hidden'),('private','private'),('private','shared'),('offline','shared');
+ INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata)
+ SELECT id||n,id,'',now(),'{}' FROM podcast_shows CROSS JOIN generate_series(1,4) n;
+ INSERT INTO podcast_embeddings(episode_id,kind,chunk,content,embedding_model,embedding)
+ SELECT id,'notes',0,id,$1,test_vector(angle)
+ FROM (VALUES ('target1',1.2),('target2',0.8),('target3',0.6),('target4',2.0)) AS parts(id,angle)
+ UNION ALL
+ SELECT id,'transcript',n,id,$1,test_vector((n+20*right(id,1)::int)/400.0)
+ FROM podcast_episodes CROSS JOIN generate_series(1,20) n WHERE show_id<>'target'`, pgx.QueryExecModeSimpleProtocol, embeddingModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := s.podcastContentMatches(ctx, "reader", "query", vector, 50)
+	if err != nil || len(hits) != 3 || hits[0]["episode_id"] != "target3" || hits[1]["episode_id"] != "target2" || hits[2]["episode_id"] != "target1" {
+		t.Fatalf("podcast recall or authorization: %v %v", hits, err)
+	}
+}
+
 func TestPodcastEmbeddingsProtocol(t *testing.T) {
 	ctx := t.Context()
 	s, _ := readerTestServer(t)

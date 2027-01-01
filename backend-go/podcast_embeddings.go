@@ -210,16 +210,17 @@ func (s *server) podcastContentMatches(ctx context.Context, userID, query, vecto
 	if err != nil || vector == "" {
 		return exact, err
 	}
-	rows, err = s.db.Query(ctx, `SELECT jsonb_strip_nulls(jsonb_build_object('kind','podcast','match_kind','semantic',
-  'podcast_id',p.id,'podcast_title',left(p.title,200),'episode_id',e.id,
-  'episode_title',left(coalesce(e.metadata->>'title',''),200),'start_sec',d.start_sec,
-  'speaker',left(d.speaker,80),'snippet',left(d.content,240)))
+	const source = `SELECT p.id AS podcast_id,p.title,e.id AS episode_id,e.metadata,d.start_sec,d.speaker,d.content,d.embedding
  FROM podcast_embeddings d JOIN podcast_episodes e ON e.id=d.episode_id JOIN podcast_shows p ON p.id=e.show_id
  WHERE d.embedding_model=$2 AND d.embedding IS NOT NULL
  AND EXISTS (SELECT FROM podcast_embedding_access access JOIN podcast_library_members g USING(library_id)
-     WHERE access.show_id=e.show_id AND g.user_id=$1 AND g.displayed)
- AND d.embedding OPERATOR(public.<=>) $3::public.vector < 1
- ORDER BY d.embedding OPERATOR(public.<=>) $3::public.vector LIMIT 50`, userID, embeddingModel, vector)
+     WHERE access.show_id=e.show_id AND g.user_id=$1 AND g.displayed)`
+	rows, err = s.db.Query(ctx, rankedEmbeddings(source, false)+`
+ SELECT jsonb_strip_nulls(jsonb_build_object('kind','podcast','match_kind','semantic',
+  'podcast_id',podcast_id,'podcast_title',left(title,200),'episode_id',episode_id,
+  'episode_title',left(coalesce(metadata->>'title',''),200),'start_sec',start_sec,
+  'speaker',left(speaker,80),'snippet',left(content,240)))
+ FROM ranked WHERE distance<1 ORDER BY distance`, userID, embeddingModel, vector)
 	if err != nil {
 		return nil, err
 	}
