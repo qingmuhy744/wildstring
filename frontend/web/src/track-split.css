@@ -37,9 +37,82 @@
 }
 .split-wave {
   margin: 0;
-  padding: 14px;
+  padding: 20px 16px 14px;
+  overflow: clip;
   background: var(--surface-low);
   border-radius: var(--radius-md);
+}
+.split-timeline {
+  position: relative;
+}
+.split-handle {
+  position: absolute;
+  /* Leave the opposite grip reachable across a short gap. */
+  inset-block: -8px calc(var(--control-sm) - 8px);
+  width: var(--control-sm);
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.split-handle[data-edge='start_ms'] {
+  inset-block: calc(var(--control-sm) - 8px) -8px;
+}
+.split-handle[aria-disabled='true'] {
+  pointer-events: none;
+  opacity: 0.5;
+}
+.split-handle::before,
+.split-handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--accent);
+  box-shadow: 0 0 0 var(--hairline) var(--surface);
+}
+.split-handle::before {
+  inset-block: 8px calc(8px - var(--control-sm));
+  width: var(--track-sm);
+  pointer-events: none;
+}
+.split-handle[data-edge='start_ms']::before {
+  inset-block: calc(8px - var(--control-sm)) 8px;
+}
+.split-handle::after {
+  top: 0;
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  border-radius: var(--radius-pill);
+}
+.split-handle[data-edge='start_ms']::after {
+  top: auto;
+  bottom: 0;
+}
+.split-handle:is(:focus-visible, :active) {
+  z-index: 1;
+}
+.split-handle:is(:focus-visible, :active)::after {
+  outline: var(--track-sm) solid var(--accent);
+  outline-offset: var(--track-sm);
+}
+@media (hover: hover) and (pointer: fine) {
+  .split-handle:hover {
+    z-index: 1;
+  }
+  .split-handle:hover::after {
+    outline: var(--track-sm) solid var(--accent);
+    outline-offset: var(--track-sm);
+  }
+}
+.split-playhead {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-left: var(--hairline) solid var(--text);
+}
+.split-playhead:not([style]) {
+  visibility: hidden;
 }
 .split-wave svg {
   display: block;
@@ -59,8 +132,9 @@
   opacity: 0.45;
 }
 .split-wave figcaption {
-  margin-top: 10px;
+  margin-top: 14px;
   font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .split-numbering {
   justify-content: space-between;

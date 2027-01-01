@@ -2,7 +2,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
+import { api, ApiError, NetworkError } from './api';
 import { Button, ModalShell } from './ui';
 import { errorFeedback } from './workspace-ui';
 
@@ -70,6 +70,7 @@ export function PluginQrLogin({
         stop();
         setStatus('expired');
       }, session.expires_in * 1000);
+      let retries = 0;
       async function poll() {
         const { status } = await api<{ status: Status }>(`${path}/poll`, {
           method: 'POST',
@@ -77,6 +78,7 @@ export function PluginQrLogin({
           signal,
         });
         if (signal.aborted) return;
+        retries = 0;
         setStatus(status);
         if (status === 'waiting' || status === 'scanned') {
           schedule();
@@ -89,7 +91,20 @@ export function PluginQrLogin({
         }
       }
       function schedule() {
-        pollTimer = window.setTimeout(() => void poll().catch(fail), 2000);
+        pollTimer = window.setTimeout(() => {
+          void poll().catch((reason) => {
+            if (signal.aborted) return;
+            const transient =
+              reason instanceof NetworkError ||
+              (reason instanceof ApiError &&
+                !reason.code &&
+                [502, 503, 504].includes(reason.status));
+            if (transient && retries < 2) {
+              retries++;
+              schedule();
+            } else fail(reason);
+          });
+        }, 2000);
       }
       schedule();
     }

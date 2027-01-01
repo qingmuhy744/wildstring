@@ -237,7 +237,9 @@ test('不支持的音频明确提示并可重试', async ({ page }) => {
       });
   });
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('浏览器无法解码');
+  await expect(page.getByRole('alert')).toContainText(
+    '无法解码原始音频。无损曲目可切换到 AAC 音质重试。',
+  );
   const bar = page.locator('.player');
   await expect
     .poll(() =>

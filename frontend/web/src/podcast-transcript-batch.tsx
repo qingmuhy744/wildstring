@@ -1,4 +1,4 @@
-import { ControlRow } from './ui/controls';
+import { Button } from './ui/controls';
 import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
@@ -64,29 +64,25 @@ export function BatchConfirmation({
   const { t } = useTranslation();
   return (
     <ModalShell
-      layout="custom"
-      className="modal-dialog scroll-dialog episode-confirm"
-      aria-labelledby="episode-confirm-title"
       title={title}
-      titleId="episode-confirm-title"
       onClose={onClose}
       closeDisabled={pending}
       restoreFocus={false}
+      footer={
+        <>
+          <Button data-initial-focus onClick={onClose} disabled={pending}>
+            {t(submit ? 'common.cancel' : 'common.close')}
+          </Button>
+          {submit && (
+            <Button variant="primary" loading={pending} onClick={onSubmit}>
+              {submit}
+            </Button>
+          )}
+        </>
+      }
     >
-      <div className="scroll-dialog-body">
-        {children}
-        {error && <p role="alert">{error}</p>}
-      </div>
-      <ControlRow as="footer" className="scroll-dialog-footer">
-        <button type="button" onClick={onClose} disabled={pending}>
-          {t(submit ? 'common.cancel' : 'common.close')}
-        </button>
-        {submit && (
-          <button type="button" className="primary" disabled={pending} onClick={onSubmit}>
-            {pending ? t('episodeBatch.submitting') : submit}
-          </button>
-        )}
-      </ControlRow>
+      {children}
+      {error && <p role="alert">{error}</p>}
     </ModalShell>
   );
 }

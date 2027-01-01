@@ -1,0 +1,185 @@
+.reader-zone-editor {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  overflow: clip;
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.reader-zone-editor::backdrop {
+  background: color-mix(in srgb, var(--bg) 40%, transparent);
+}
+.reader-zone-map {
+  position: absolute;
+  inset: 0;
+  display: grid;
+}
+.reader-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  background: var(--accent-tint);
+  container-type: inline-size;
+}
+.reader-zone:nth-child(2) {
+  background: transparent;
+}
+.reader-zone-badge {
+  margin-block-start: 16px;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--surface);
+  color: var(--accent-text);
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  font-weight: 600;
+  box-shadow: var(--float-shadow);
+}
+.reader-zone strong {
+  position: absolute;
+  top: 40%;
+  transform: translateY(-50%);
+  padding: 8px;
+  max-width: calc(100cqw - 32px);
+  text-align: center;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--float-shadow);
+  font-size: var(--text-lg);
+}
+@container (width < 132px) {
+  .reader-zone strong:where(:lang(en)) {
+    padding: 4px;
+    font-size: var(--text-sm);
+  }
+}
+@container (width < 96px) {
+  .reader-zone strong {
+    max-width: calc(100cqw - 24px);
+    padding: 4px;
+    font-size: var(--text-sm);
+  }
+}
+@container (width < 80px) {
+  .reader-zone strong {
+    top: 23%;
+    writing-mode: vertical-rl;
+    max-width: none;
+    padding: 4px 0;
+  }
+  .reader-zone-badge {
+    padding: 4px 2px;
+    font-size: var(--text-xs);
+  }
+}
+/* At the 5% limit, let the badge extend past the divider into the middle. */
+@container (width < 32px) {
+  .reader-zone:first-child .reader-zone-badge {
+    align-self: flex-start;
+    margin-inline-start: 4px;
+  }
+  .reader-zone:nth-child(3) .reader-zone-badge {
+    align-self: flex-end;
+    margin-inline-end: 4px;
+  }
+}
+.reader-zone-divider {
+  position: absolute;
+  inset-block: 0;
+  width: var(--control-lg);
+  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  outline: none;
+}
+.reader-zone-divider::before {
+  content: '';
+  width: var(--track-sm);
+  background: var(--accent);
+}
+.reader-zone-divider span {
+  position: absolute;
+  top: 40%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: var(--control-lg);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--float-shadow);
+}
+.reader-zone-divider svg {
+  transform: rotate(90deg);
+}
+.reader-zone-divider:focus-visible span {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.reader-zone-card {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 16px;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  max-height: 45%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--modal-shadow);
+}
+.reader-zone-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.reader-zone-options {
+  justify-content: space-between;
+}
+.reader-zone-options label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: auto;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+@media (width < 560px) {
+  .reader-zone-presets,
+  .reader-zone-options {
+    gap: 4px;
+  }
+  .reader-zone-options label {
+    gap: 2px;
+    font-size: var(--text-xs);
+  }
+  .reader-zone-presets:lang(en) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (width < 370px) {
+  .reader-zone-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .reader-zone-card {
+    inset-inline: 8px;
+    max-width: calc(100% - 16px);
+    padding-inline: 8px;
+  }
+}

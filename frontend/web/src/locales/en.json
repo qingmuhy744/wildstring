@@ -1149,6 +1149,8 @@
     "confirmTitle": "Confirm action",
     "confirmAction": "Confirm",
     "holdAction": "Hold for 1.2 seconds or press Enter twice",
+    "releaseToCancel": "Release to cancel",
+    "holdCountdown": "Hold for {{seconds}}s…",
     "pressAgain": "Press Enter again to confirm"
   },
   "connection": {
@@ -1159,6 +1161,12 @@
     "unreachable": "Can't reach the music service."
   },
   "desktop": {
+    "onClose": "When closing the main window",
+    "tray": "Minimize to tray",
+    "quit": "Quit",
+    "noTray": "No system tray is available. Closing the window will quit the app automatically.",
+    "trayHint": "Playback continues after you close the window. Use the tray icon to reopen it or quit.",
+    "endOffline": "Stop offline playback",
     "title": "Servers and cache",
     "url": "Server URL",
     "test": "Test connection",
@@ -3564,6 +3572,22 @@
     "failed": "AI curation did not finish: {{error}}",
     "scanFailed": "Local scan completed; AI analysis did not finish: {{error}}"
   },
+  "pageZones": {
+    "settings": "Reader settings",
+    "adjust": "Adjust page turn zones",
+    "center": "Menu and selection",
+    "left": "Left divider",
+    "right": "Right divider",
+    "presets": "Page turn presets",
+    "balanced": "Balanced",
+    "rightHand": "Right hand",
+    "narrowEdges": "Narrow edges",
+    "largeEdges": "Wide zones",
+    "link": "Link sides",
+    "swap": "Swap sides",
+    "reset": "Reset",
+    "done": "Done"
+  },
   "bookshelf": {
     "allSeries": "All series",
     "seriesOption": "{{name}} ({{count}})",
@@ -4295,8 +4319,8 @@
     "volumeHelp": "Click the slider to use arrow keys or wheel, or use Shift + ↑/↓ and {{fineKey}} anywhere.",
     "audioDisconnected": "Audio connection was interrupted. Please click play to retry.",
     "audioFileChangedOrUnreadable": "Audio file has changed or is unreadable. Please rescan the library on the server.",
-    "browserCannotDecodeOriginal": "The browser cannot decode this original audio file. Try another browser or play a different track.",
-    "browserCannotDecodePodcast": "The browser cannot decode this podcast audio format.",
+    "cannotDecodeOriginal": "Cannot decode the original audio. For lossless tracks, switch to AAC and try again.",
+    "cannotDecodePodcast": "Cannot decode this episode. Try again or play another episode.",
     "buffering": "Buffering…",
     "cannotConnectMusicService": "Cannot connect to music service. Please check your connection and try again.",
     "cannotPlayPodcastStatus": "Unable to play this podcast episode ({{status}}). Please try again later.",
@@ -6522,6 +6546,8 @@
     "startFor": "Segment {{index}} start (s)",
     "endFor": "Segment {{index}} end (s)",
     "preview": "Preview cut ±3s",
+    "handle": "Cut · {{label}}",
+    "adjust": "Drag the cut or use the left and right arrow keys to move by 0.1 seconds. Hold Shift to move by 1 second.",
     "previewFailed": "Could not play the preview. Check the audio source.",
     "divide": "Divide in half",
     "divideFor": "Divide segment {{index}} in half",
@@ -6531,6 +6557,7 @@
     "invalid": "Check the times for segment {{index}}. Each segment must be at least 5 seconds, in order and within the recording.",
     "preserve": "The original recording is kept. Album playback uses the split tracks.",
     "replace": "Analyze again and replace your edits?",
+    "discard": "Discard unsaved changes to this split and close?",
     "errors": {
       "remote_storage_read_only": "Remote libraries are read-only. Use a local copy library.",
       "managed_copy_required": "Splitting requires an independent managed copy. Hard links are not supported.",
@@ -6538,7 +6565,13 @@
       "split_track_number_occupied": "A following track number is taken. Use part numbers instead.",
       "track_already_split": "This track is already split. Refresh the track list.",
       "split_analysis_failed": "Analysis failed. Check that the file plays and try again.",
+      "invalid_expected_parts": "Choose 2 to 8 segments or use automatic analysis.",
+      "invalid_split": "Choose a numbering scheme and split the recording into 2 to 12 segments.",
+      "invalid_split_segment": "Check the segment details, including titles, versions and times. Segments must last at least 5 seconds and cannot overlap.",
       "invalid_split_number": "Sequential numbering requires a valid original track number. Use part numbers.",
+      "split_encode_failed": "Could not encode the split tracks. Check that the original recording plays and try again.",
+      "split_tags_failed": "Could not write tags to the split tracks. Check the titles and versions and try again.",
+      "split_verification_failed": "Split track verification failed. Check the original recording and try again.",
       "split_format_unsupported": "Only FLAC, MP3 and M4A/MP4 audio can be split.",
       "split_group_changed": "Split tracks have changed. Scan the library before undoing the split.",
       "track_not_split": "This split is no longer available. Refresh the track list."

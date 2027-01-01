@@ -29,7 +29,7 @@
   justify-content: center;
   gap: 16px;
 }
-.pdf-reader :is(button) {
+.pdf-reader button:where(:not(.ws-control)) {
   min-height: 36px;
   min-width: 36px;
   padding: 4px 10px;

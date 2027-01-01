@@ -26,6 +26,19 @@
 .desktop-bridge :is(h3, p) {
   margin: 0;
 }
-.desktop-bridge audio {
-  width: 100%;
+#root:has(.desktop-cache-player) :is(.connection-page, .sign-in) {
+  padding-bottom: var(--player-bar-height);
+}
+
+/* No playback-mode selector for a sequential cache queue. */
+.desktop-cache-player + .transport .transport-track-button:first-child {
+  grid-column: 2;
+}
+
+.desktop-cache-queue .ws-modal-body .ws-button {
+  justify-content: start;
+}
+.desktop-cache-queue .ws-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

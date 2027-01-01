@@ -1736,7 +1736,7 @@ test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({
   );
 });
 
-test('分页按舞台左右各 28% 翻页，选区、批注与抽屉保持正文和锚点', async ({ page }, info) => {
+test('分页默认两侧各 28%，滚轮、选区、批注与抽屉保持正文和锚点', async ({ page }, info) => {
   await login(page);
   await page.setViewportSize({ width: 900, height: 720 });
   const title = '河灯';
@@ -1758,16 +1758,39 @@ test('分页按舞台左右各 28% 翻页，选区、批注与抽屉保持正文
   expect(await offset()).toBe(0);
   await reader.getByRole('button', { name: '分页', exact: true }).click();
   const width = await viewport.evaluate((el) => el.clientWidth);
+  await viewport.hover();
+  await page.mouse.wheel(143, 0);
+  await page.waitForTimeout(300);
+  expect(await offset()).toBe(0);
+  for (const [key, column] of [
+    ['ArrowRight', 1],
+    ['PageDown', 2],
+    ['ArrowLeft', 1],
+    ['PageUp', 0],
+    ['Space', 1],
+    ['ArrowLeft', 0],
+  ] as const) {
+    await viewport.press(key);
+    await expect.poll(offset).toBe(width * column);
+  }
+  // A short drag in the empty margin has no text selection to suppress the click.
+  await page.mouse.move(stage.x + stage.width * 0.95, stage.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width * 0.95, stage.y + 55);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await offset()).toBe(0);
   await tap(0.73);
   await expect.poll(offset).toBe(width);
   for (const fraction of [0.29, 0.5, 0.71]) {
     await tap(fraction);
+    await page.waitForTimeout(260);
     expect(await offset()).toBe(width);
   }
   await tap(0.27);
-  expect(await offset()).toBe(0);
+  await expect.poll(offset).toBe(0);
   await tap(0.95);
-  expect(await offset()).toBe(width);
+  await expect.poll(offset).toBe(width);
 
   const first = await viewport.evaluate((el) => {
     const left = el.getBoundingClientRect().left;
@@ -1795,6 +1818,13 @@ test('分页按舞台左右各 28% 翻页，选区、批注与抽屉保持正文
   expect(first.right).toBeLessThan(stage.x + stage.width * 0.28);
   const geometry = await viewport.boundingBox();
   const tools = reader.getByRole('toolbar', { name: '批注' });
+  for (const clickCount of [2, 3]) {
+    await page.mouse.click(first.left + 3, first.y, { clickCount });
+    await page.waitForTimeout(300);
+    expect(await offset()).toBe(width);
+    await expect(tools.getByRole('button', { name: '前文回顾' })).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
   async function selectText() {
     await page.mouse.move(first.left + 1, first.y);
     await page.mouse.down();
@@ -1814,7 +1844,11 @@ test('分页按舞台左右各 28% 翻页，选区、批注与抽屉保持正文
   const highlightedAnchor = { ...anchor, char_offset: 2 };
   await expect.poll(progress).toMatchObject(highlightedAnchor);
   await highlight.click();
-  await expect(reader.getByRole('textbox', { name: '批注想法' })).toBeVisible();
+  const note = reader.getByRole('textbox', { name: '批注想法' });
+  await note.fill('河灯');
+  await note.press('ArrowLeft');
+  await note.press('Space');
+  await expect(note).toHaveValue('河 灯');
   expect(await offset()).toBe(width);
   await page.keyboard.press('Escape');
   await reader.getByRole('button', { name: '目录', exact: true }).click();
@@ -1834,7 +1868,134 @@ test('分页按舞台左右各 28% 翻页，选区、批注与抽屉保持正文
   await expect(highlight).toBeInViewport();
   await expect.poll(offset).toBe(width);
   await tap(0.05);
+  await expect.poll(offset).toBe(0);
+});
+
+test('翻页热区覆盖阅读舞台，拖动、键盘和预设遵守边界并分宽窄保存', async ({ page }, info) => {
+  await login(page);
+  const { id } = await uploadReaderFixture(
+    page,
+    '云间小径',
+    '第一章\n' +
+      '溪水穿过石桥，云层在山腰缓缓散开。沿着湿润的山径向上走，林间忽然有鸟鸣传来。\n'.repeat(60),
+  );
+  await page.goto('/books/' + id + '/read');
+  const reader = page.locator('.book-reader');
+  const viewport = reader.locator('.book-reader-viewport');
+  const stage = reader.locator('.book-reader-stage');
+  const settings = reader.getByRole('button', { name: '排版', exact: true });
+  const editor = page.getByRole('dialog', { name: '调整翻页热区' });
+  const left = editor.getByRole('slider', { name: '左侧分界线' });
+  const right = editor.getByRole('slider', { name: '右侧分界线' });
+  const linked = editor.getByRole('switch', { name: '对称联动' });
+  const button = (name: string) => editor.getByRole('button', { name, exact: true });
+  const widths = (l: number, r: number) =>
+    expect(editor.locator('.reader-zone-badge')).toHaveText([l + '%', 100 - l - r + '%', r + '%']);
+  async function open(togglePaper = false) {
+    await settings.click();
+    if (togglePaper) await reader.getByRole('button', { name: '深色阅读' }).click();
+    await reader.getByRole('button', { name: '调整翻页热区' }).click();
+    await waitForEntrance(editor);
+    await expect(left).toBeFocused();
+    await expect(reader.locator('.book-reader-drawer')).toHaveCount(0);
+  }
+  await expect(viewport).toContainText('溪水');
+  await reader.getByRole('button', { name: '分页', exact: true }).click();
+  for (const theme of ['light', 'dark']) {
+    await open(theme === 'dark');
+    for (const width of [1360, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await widths(28, 28);
+      await expect.poll(() => editor.boundingBox()).toEqual(await stage.boundingBox());
+      await expect(editor.locator('.reader-zone strong')).toHaveText([
+        '上一页',
+        '菜单与选词',
+        '下一页',
+      ]);
+      const card = editor.locator('.reader-zone-card');
+      await expect(card).toBeInViewport({ ratio: 1 });
+      expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({
+        path: info.outputPath(`reader-zones-${width}-${theme}.png`),
+        animations: 'disabled',
+      });
+    }
+    await page.keyboard.press('Escape');
+    await expect(settings).toBeFocused();
+  }
+
+  await page.setViewportSize({ width: 320, height: 600 });
+  await open();
+  await expect(linked).not.toBeChecked();
+  await left.press('ArrowLeft');
+  await widths(27, 28);
+  await right.press('ArrowLeft');
+  await widths(27, 29);
+  const box = (await stage.boundingBox())!;
+  async function drag(handle: typeof left, fraction: number) {
+    const bounds = (await handle.boundingBox())!;
+    const y = bounds.y + bounds.height * 0.4;
+    await page.mouse.move(bounds.x + bounds.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * fraction, y, { steps: 5 });
+    await page.mouse.up();
+  }
+  await drag(left, 0.7);
+  await widths(45, 29);
+  await drag(right, 0.5);
+  await widths(45, 35);
+  await drag(left, 0.02);
+  await widths(5, 35);
+  await drag(right, 0.98);
+  await widths(5, 5);
+  await expect(editor.locator('.reader-zone-badge').first()).toBeInViewport({ ratio: 1 });
+  await expect(editor.locator('.reader-zone-badge').last()).toBeInViewport({ ratio: 1 });
+  await expect(button('完成')).toBeInViewport({ ratio: 1 });
+  expect((await button('完成').boundingBox())!.y).toBe((await linked.boundingBox())!.y);
+  await linked.click();
+  await drag(right, 0.53);
+  await widths(40, 40);
+  await left.press('ArrowLeft');
+  await widths(39, 39);
+  await button('右手单手').click();
+  await expect(linked).not.toBeChecked();
+  await widths(18, 36);
+  await button('左右互换').click();
+  await widths(36, 18);
+  await button('完成').click();
+  await expect(settings).toBeFocused();
+
+  await page.setViewportSize({ width: 768, height: 720 });
+  await open();
+  await widths(28, 28);
+  await button('大翻页区').click();
+  await widths(34, 34);
+  await button('恢复默认').click();
+  await widths(28, 28);
+  await button('窄边缘').click();
+  await widths(14, 14);
+  await button('完成').click();
+  await page.reload();
+  await expect(viewport).toContainText('溪水');
+  await open();
+  await widths(14, 14);
+  await page.setViewportSize({ width: 767, height: 720 });
+  await widths(36, 18);
+  await button('均衡').click();
+  await widths(28, 28);
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeFocused();
+  const current = (await stage.boundingBox())!;
+  const offset = () => viewport.evaluate((el) => el.scrollLeft);
+  const tap = (fraction: number) =>
+    page.mouse.click(current.x + current.width * fraction, current.y + current.height / 2);
+  await tap(0.78);
+  await page.waitForTimeout(300);
   expect(await offset()).toBe(0);
+  await tap(0.9);
+  await expect.poll(offset).toBe(await viewport.evaluate((el) => el.clientWidth));
+  await tap(0.32);
+  await expect.poll(offset).toBe(0);
 });
 
 test('阅读位置在滚动、分页和视口重排之间保留到字符', async ({ page }, info) => {
@@ -3905,6 +4066,35 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     await captureThemes(page, reader, info, 'pdf-' + width);
   }
   await expect(stroke).toHaveAttribute('stroke', '#19734a');
+  const viewport = reader.locator('.pdf-viewport');
+  const settings = reader.getByRole('button', { name: '阅读设置' });
+  await settings.click();
+  await page.getByRole('menuitem', { name: '调整翻页热区' }).click();
+  const editor = page.getByRole('dialog', { name: '调整翻页热区' });
+  await waitForEntrance(editor);
+  const box = (await viewport.boundingBox())!;
+  expect(await editor.boundingBox()).toEqual(box);
+  await editor.getByRole('button', { name: '右手单手' }).click();
+  await editor.getByRole('button', { name: '完成' }).click();
+  await expect(settings).toBeFocused();
+  const firstPage = reader.getByRole('img', { name: '第 1 页' });
+  const secondPage = reader.getByRole('img', { name: '第 2 页' });
+  const tap = (fraction: number, clickCount = 1) =>
+    page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2, { clickCount });
+  await tap(0.68, 2);
+  await page.waitForTimeout(300);
+  await expect(firstPage).toBeVisible();
+  await tap(0.68);
+  await expect(secondPage).toBeVisible();
+  await tap(0.22);
+  await page.waitForTimeout(300);
+  await expect(secondPage).toBeVisible();
+  await tap(0.1);
+  await expect(firstPage).toBeVisible();
+  await viewport.press('Space');
+  await expect(secondPage).toBeVisible();
+  await viewport.press('ArrowLeft');
+  await expect(firstPage).toBeVisible();
   await reader.getByRole('button', { name: '搜索', exact: true }).click();
   const searchPane = reader.getByRole('complementary', { name: '搜索' });
   const search = searchPane.getByRole('searchbox');
@@ -3951,7 +4141,13 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
     .poll(() => detail.evaluate((el) => (el as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(1000);
   const first = await detail.getAttribute('src');
-  await reader.locator('.pdf-viewport').evaluate((el) => el.scrollTo(200, 300));
+  await tap(0.9);
+  await page.waitForTimeout(300);
+  await expect(firstPage).toBeVisible();
+  await viewport.press('ArrowRight');
+  await expect.poll(() => viewport.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await expect(firstPage).toBeVisible();
+  await viewport.evaluate((el) => el.scrollTo(200, 300));
   await expect(detail).not.toHaveAttribute('src', first!);
   await expect(detail).toBeVisible();
   await captureThemes(page, reader, info, 'pdf-detail');
@@ -3988,4 +4184,9 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   await expect(reader.getByRole('button', { name: '恢复页宽' })).toHaveText('200%');
   await reader.getByRole('button', { name: '恢复页宽' }).click();
   await expect(reader.getByRole('button', { name: '恢复页宽' })).toHaveText('100%');
+  const text = await uploadReaderFixture(page, '翻页偏好');
+  await page.goto('/books/' + text.id + '/read');
+  await page.getByRole('button', { name: '排版', exact: true }).click();
+  await page.getByRole('button', { name: '调整翻页热区' }).click();
+  await expect(editor.locator('.reader-zone-badge')).toHaveText(['18%', '46%', '36%']);
 });

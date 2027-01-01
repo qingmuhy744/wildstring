@@ -6,6 +6,7 @@ import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
 import {
   type CSSProperties,
+  type ReactNode,
   lazy,
   Suspense,
   useEffect,
@@ -46,6 +47,7 @@ import type { CastController } from './cast';
 import { FavoriteButton, type Favorites } from './favorites';
 import { ListeningTracker } from './listening';
 import { useSeekPreview } from './seek-preview';
+import { previewingCut } from './cut-preview';
 import {
   PodcastProgressStore,
   episodeId,
@@ -158,6 +160,28 @@ export interface StartOptions {
   onDispatchClaimed?: (dispatchEpoch: number) => void;
 }
 
+export function usePlayerVolume(initial = 0.8) {
+  const [volume, setVolumeState] = useState(initial);
+  const volumeRef = useRef(volume);
+  const beforeMute = useRef(volume || 0.8);
+  function setVolume(value: number) {
+    if (!Number.isFinite(value)) return;
+    const clamped = Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+    if (clamped > 0) beforeMute.current = clamped;
+    volumeRef.current = clamped;
+    setVolumeState(clamped);
+  }
+  return {
+    volume,
+    setVolume,
+    stepVolume: (deltaPercent: number) => {
+      const next = Math.max(0, Math.min(100, Math.round(volumeRef.current * 100) + deltaPercent));
+      setVolume(next / 100);
+    },
+    toggleMute: () => setVolume(volumeRef.current === 0 ? beforeMute.current : 0),
+  };
+}
+
 export function usePlayer(userId: string) {
   const [saved] = useState(() => readPlayback(userId));
   const [activeBookId, setActiveBookId] = useState(saved?.bookId ?? null);
@@ -262,16 +286,8 @@ export function usePlayer(userId: string) {
   // artwork and timed lyrics subscribe to progress.
   const [position] = useState(() => playbackPosition(saved?.position || 0));
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(saved?.volume ?? 0.8);
-  const volumeRef = useRef(volume);
-  const beforeMute = useRef(volume || 0.8);
-  function setVolume(value: number) {
-    if (!Number.isFinite(value)) return;
-    const clamped = Math.max(0, Math.min(1, Math.round(value * 100) / 100));
-    if (clamped > 0) beforeMute.current = clamped;
-    volumeRef.current = clamped;
-    setVolumeState(clamped);
-  }
+  const volumeControl = usePlayerVolume(saved?.volume);
+  const { volume } = volumeControl;
   const [podcastPlaybackRate, setPlaybackRateState] = useState<PlaybackRate>(
     normalizePlaybackRate(saved?.playbackRate),
   );
@@ -796,6 +812,7 @@ export function usePlayer(userId: string) {
   }, [buffering, current]);
 
   function playLocal() {
+    if (previewingCut) return;
     desiredPlay.current = true;
     playbackGain.prepare();
     if (podcastRead.current) return;
@@ -2450,7 +2467,7 @@ export function usePlayer(userId: string) {
         void response.body?.cancel();
         setError(
           code === 3 || code === 4
-            ? i18n.t('playerPage.browserCannotDecodePodcast')
+            ? i18n.t('playerPage.cannotDecodePodcast')
             : i18n.t('playerPage.podcastAudioDisconnected'),
         );
         return;
@@ -2474,7 +2491,7 @@ export function usePlayer(userId: string) {
       }
       setError(
         code === 3 || code === 4
-          ? i18n.t('playerPage.browserCannotDecodeOriginal')
+          ? i18n.t('playerPage.cannotDecodeOriginal')
           : i18n.t('playerPage.audioDisconnected'),
       );
     } catch {
@@ -2643,7 +2660,7 @@ export function usePlayer(userId: string) {
     wantsPlayback: playing || ((loading.current || !!current?.podcast_id) && desiredPlay.current),
     position,
     duration,
-    volume,
+    ...volumeControl,
     error: error || collectionError,
     buffering,
     quality,
@@ -2927,12 +2944,6 @@ export function usePlayer(userId: string) {
     toggle,
     resume,
     pause: pauseUser,
-    setVolume,
-    stepVolume: (deltaPercent: number) => {
-      const next = Math.max(0, Math.min(100, Math.round(volumeRef.current * 100) + deltaPercent));
-      setVolume(next / 100);
-    },
-    toggleMute: () => setVolume(volumeRef.current === 0 ? beforeMute.current : 0),
     refreshTrack,
     addToQueue,
     playSearch,
@@ -3131,6 +3142,7 @@ export function useSystemMediaSession(player: Player, books: BookAudioSession) {
 
   const handle = useEffectEvent(
     (action: MediaSessionAction, details: MediaSessionActionDetails) => {
+      if (previewingCut) return;
       if (book) {
         const requested = playing || books.pendingPlay();
         if ((action === 'play' && !requested) || (action === 'pause' && requested))
@@ -3557,7 +3569,46 @@ export function PlayerArtists({
   );
 }
 
+export function PlayerSurface({
+  children,
+  book = false,
+  hidden = false,
+}: {
+  children: ReactNode;
+  book?: boolean;
+  hidden?: boolean;
+}) {
+  const { t } = useTranslation();
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = bar.current;
+    if (!element || hidden) return;
+    const observer = new ResizeObserver(([entry]) => {
+      document.documentElement.style.setProperty(
+        '--player-bar-height',
+        `${entry.borderBoxSize[0].blockSize}px`,
+      );
+    });
+    observer.observe(element, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--player-bar-height');
+    };
+  }, [hidden]);
+  return (
+    <section
+      ref={bar}
+      hidden={hidden}
+      className={hidden ? undefined : book ? 'player book-player-bar' : 'player'}
+      aria-label={t('playerPage.playerAria')}
+    >
+      {children}
+    </section>
+  );
+}
+
 export function PlayerBar({
+  hidden,
   player,
   cast,
   onQueue,
@@ -3571,6 +3622,7 @@ export function PlayerBar({
   bookAudio,
   onOpenBook,
 }: {
+  hidden?: boolean;
   player: Player;
   cast?: CastController;
   onQueue: () => void;
@@ -3590,30 +3642,11 @@ export function PlayerBar({
   const current = casting ? (cast.activeTrack ?? player.current) : player.current;
   const canOpenPlayer = !!current || !!player.current;
   const album = current?.album || t('nowPlaying.unknownAlbum');
-  const bar = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const element = bar.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => {
-      document.documentElement.style.setProperty(
-        '--player-bar-height',
-        `${entry.borderBoxSize[0].blockSize}px`,
-      );
-    });
-    observer.observe(element, { box: 'border-box' });
-    return () => {
-      observer.disconnect();
-      document.documentElement.style.removeProperty('--player-bar-height');
-    };
-  }, []);
   return (
-    <section
-      ref={bar}
-      className={bookAudio?.book ? 'player book-player-bar' : 'player'}
-      aria-label={t('playerPage.playerAria')}
-    >
+    <PlayerSurface hidden={hidden} book={!!bookAudio?.book}>
       <audio ref={player.audio} preload="metadata" {...player.audioEvents} />
-      {bookAudio?.book ? (
+      {/* Keep the paused media element and its queue intact under desktop cache playback. */}
+      {hidden ? null : bookAudio?.book ? (
         <BookPlayerBarContent
           book={bookAudio.book}
           session={bookAudio}
@@ -3740,7 +3773,7 @@ export function PlayerBar({
           <PlaybackError player={player} cast={cast} />
         </>
       )}
-    </section>
+    </PlayerSurface>
   );
 }
 
@@ -3807,12 +3840,23 @@ function PodcastSkipButton({
   );
 }
 
+// Desktop cache entries can also be podcasts or book chapters without catalog metadata.
+type TransportPlayer =
+  | Player
+  | (Pick<
+      Player,
+      'duration' | 'position' | 'seek' | 'toggle' | 'step' | 'index' | 'buffering' | 'wantsPlayback'
+    > & {
+      current: { id: string; podcast_id?: never };
+      queue: readonly unknown[];
+    });
+
 export function PlaybackControls({
   player,
   cast,
   active = true,
 }: {
-  player: Player;
+  player: TransportPlayer;
   cast?: CastController;
   active?: boolean;
 }) {
@@ -3820,7 +3864,10 @@ export function PlaybackControls({
   const { index, queue } = player;
   const casting = !!cast?.activeTargetId;
   const current = casting ? (cast.activeTrack ?? player.current) : player.current;
-  const podcast = !!current?.podcast_id;
+  const library = 'setMode' in player ? player : null;
+  const podcast = library && !!current?.podcast_id;
+  const sequential =
+    !library || (library.mode === 'sequential' && !library.fillingQueue && !library.canRetryWindow);
   const remoteState = casting ? cast.activeState : null;
 
   const effectivePlaying = casting
@@ -3829,43 +3876,43 @@ export function PlaybackControls({
   const effectiveBuffering = casting
     ? remoteState?.state === 'buffering' || !!cast?.busy
     : player.buffering;
-  const atQueueStart =
-    index <= 0 &&
-    (podcast || (player.mode === 'sequential' && !player.fillingQueue && !player.canRetryWindow));
+  const atQueueStart = index <= 0 && (podcast || sequential);
   const atQueueEnd =
     index >= queue.length - 1 &&
     (podcast
-      ? !podcastAutoContinues(player.podcastPreference) || player.podcastPreview.length === 0
-      : player.mode === 'sequential' && !player.fillingQueue && !player.canRetryWindow);
+      ? !podcastAutoContinues(library.podcastPreference) || library.podcastPreview.length === 0
+      : sequential);
   return (
     <div className="transport">
       <div className={`transport-buttons ${podcast ? 'podcast-transport' : ''}`}>
         {podcast ? (
-          <PodcastSkipButton cast={cast} player={player} seconds={15} direction="backward" />
+          <PodcastSkipButton cast={cast} player={library} seconds={15} direction="backward" />
         ) : (
-          <button
-            type="button"
-            className="icon-button playback-mode"
-            data-active={player.mode !== 'sequential' ? 'true' : undefined}
-            aria-label={t('playerPage.playbackModeAria', { mode: modeNames[player.mode] })}
-            data-help={t('playerPage.playbackModeAria', { mode: modeNames[player.mode] })}
-            onClick={() => {
-              const modes = Object.keys(modeNames) as PlaybackMode[];
-              player.setMode(modes[(modes.indexOf(player.mode) + 1) % modes.length]);
-            }}
-          >
-            <Icon
-              name={
-                player.mode === 'shuffle'
-                  ? 'shuffle'
-                  : player.mode === 'repeat_one'
-                    ? 'repeatOne'
-                    : player.mode === 'repeat_all'
-                      ? 'repeat'
-                      : 'sequential'
-              }
-            />
-          </button>
+          library && (
+            <button
+              type="button"
+              className="icon-button playback-mode"
+              data-active={library.mode !== 'sequential' ? 'true' : undefined}
+              aria-label={t('playerPage.playbackModeAria', { mode: modeNames[library.mode] })}
+              data-help={t('playerPage.playbackModeAria', { mode: modeNames[library.mode] })}
+              onClick={() => {
+                const modes = Object.keys(modeNames) as PlaybackMode[];
+                library.setMode(modes[(modes.indexOf(library.mode) + 1) % modes.length]);
+              }}
+            >
+              <Icon
+                name={
+                  library.mode === 'shuffle'
+                    ? 'shuffle'
+                    : library.mode === 'repeat_one'
+                      ? 'repeatOne'
+                      : library.mode === 'repeat_all'
+                        ? 'repeat'
+                        : 'sequential'
+                }
+              />
+            </button>
+          )
         )}
         <button
           className="icon-button transport-track-button"
@@ -3919,7 +3966,7 @@ export function PlaybackControls({
           </svg>
         </button>
         {podcast && (
-          <PodcastSkipButton cast={cast} player={player} seconds={30} direction="forward" />
+          <PodcastSkipButton cast={cast} player={library} seconds={30} direction="forward" />
         )}
         {effectiveBuffering && (
           <span className="sr-only" role="status">
@@ -3943,7 +3990,7 @@ function Timeline({
   active,
   hasTrack,
 }: {
-  player: Player;
+  player: TransportPlayer;
   cast?: CastController;
   active: boolean;
   hasTrack: boolean;
@@ -3997,7 +4044,13 @@ function Timeline({
   );
 }
 
-export function VolumeControl({ player, cast }: { player: Player; cast?: CastController }) {
+export function VolumeControl({
+  player,
+  cast,
+}: {
+  player: ReturnType<typeof usePlayerVolume>;
+  cast?: CastController;
+}) {
   const { t } = useTranslation();
   const casting = !!cast?.activeTargetId;
   const muted = casting ? !!cast.activeState?.muted : player.volume === 0;

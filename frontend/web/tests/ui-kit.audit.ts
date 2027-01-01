@@ -144,8 +144,16 @@ test('内嵌选择器、子弹窗与关闭焦点', async ({ page }, info) => {
   await body.hover();
   await page.mouse.wheel(0, 720);
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  await page.keyboard.press('Escape');
+  await page.mouse.wheel(0, 8000);
+  await expect
+    .poll(() => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThanOrEqual(1);
+  await page.mouse.wheel(0, -8000);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.mouse.move(5, 5);
+  await page.mouse.down();
   await expect(nested).toHaveCount(0);
+  await page.mouse.up();
   await expect(modal.getByRole('button', { name: '查看历史' })).toBeFocused();
   for (const zone of [
     modal.locator('.dialog-title-bar'),
@@ -394,6 +402,43 @@ test('删除保护在提前松手、焦点丢失和无空格地址下保持可�
     await page.keyboard.press('Escape');
     await expect(remove).toBeFocused();
   }
+});
+
+test('减弱动效时长按显示剩余时间，读屏只播报操作状态', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/__ui-kit/');
+  const group = page.getByRole('region', { name: '删除保护' });
+  const hold = group.getByRole('button', { name: '按住删除' });
+  const status = group.locator('[aria-live="polite"]');
+  await hold.focus();
+  const before = await hold.boundingBox();
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
+  await page.keyboard.down('Space');
+  expect(await hold.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('none');
+  await expect(status).toHaveText('松手取消');
+  await page.clock.runFor(400);
+  await expect(hold.getByText('继续按住 0.8s…')).toBeVisible();
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await group.screenshot({ path: info.outputPath('hold-countdown-' + theme + '.png') });
+  }
+  expect(await hold.boundingBox()).toEqual(before);
+  await page.clock.runFor(799);
+  await expect(hold.getByText('继续按住 0.1s…')).toBeVisible();
+  await page.keyboard.up('Space');
+  await page.clock.runFor(100);
+  await expect(status).toBeEmpty();
+  await expect(group.locator('output')).toHaveText('0');
+  await hold.press('Enter');
+  await expect(status).toHaveText('再按一次回车确认');
+  await hold.press('Escape');
+  await hold.hover();
+  await page.mouse.down();
+  await page.clock.runFor(1200);
+  await expect(group.locator('output')).toHaveText('1');
+  await page.mouse.up();
+  await expect(status).toBeEmpty();
 });
 
 test('任务反馈保留位置，未知总量不报百分比，减弱动效时静止', async ({ page }) => {

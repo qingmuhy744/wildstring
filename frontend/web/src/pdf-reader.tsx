@@ -1,6 +1,8 @@
 import { Icon } from './icons';
 import { LoadingPlaceholder } from './ui/feedback';
-import { Select } from './ui/controls';
+import { Button, Select } from './ui/controls';
+import { AnchoredMenu } from './ui/overlays';
+import { usePageZones } from './reader-page-zones';
 import {
   BookSearchForm,
   type BookSearchResult,
@@ -408,23 +410,11 @@ export function PdfReader({
     viewport.current?.scrollTo(0, 0);
   }
   const viewHeight = size ? (800 * size.height) / size.width : 800;
+  const zones = usePageZones(viewport, !!size && zoom <= 1.01 && !searchOpen, (direction) =>
+    go(page + direction),
+  );
   return (
-    <div
-      className="pdf-reader"
-      onKeyDown={(event) => {
-        if (
-          (narrow && searchOpen) ||
-          event.target instanceof HTMLInputElement ||
-          (event.target instanceof Element &&
-            event.target.closest('[role="combobox"],[role="listbox"]'))
-        )
-          return;
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          event.preventDefault();
-          go(page + (event.key === 'ArrowRight' ? 1 : -1));
-        }
-      }}
-    >
+    <div className="pdf-reader" onKeyDown={zones.keyDown}>
       <header>
         <button type="button" onClick={onClose}>
           {bookBackLabel(t)}
@@ -440,6 +430,23 @@ export function PdfReader({
           </button>
         )}
         {path && <PdfContents bookId={book.id} page={page} edition={edition} onSelect={go} />}
+        <AnchoredMenu
+          label={t('pageZones.settings')}
+          actions={[
+            {
+              label: t('pageZones.adjust'),
+              icon: 'sliders',
+              run: () => {
+                setSearchOpen(false);
+                zones.open();
+              },
+            },
+          ]}
+        >
+          <Button variant="ghost" iconOnly aria-label={t('pageZones.settings')}>
+            <Icon name="settings" />
+          </Button>
+        </AnchoredMenu>
         <div>
           <button
             type="button"
@@ -482,7 +489,14 @@ export function PdfReader({
         </div>
       )}
       <div className="pdf-workspace">
-        <div className="pdf-viewport" ref={viewport}>
+        {zones.editor}
+        <div
+          className="pdf-viewport"
+          ref={viewport}
+          tabIndex={0}
+          {...zones.pointerHandlers}
+          onClick={zones.click}
+        >
           {!size && !failure && (
             <LoadingPlaceholder as="p" role="status">
               {t('pdf.loading')}

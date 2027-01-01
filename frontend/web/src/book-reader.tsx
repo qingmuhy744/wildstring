@@ -43,6 +43,7 @@ import {
   type ReaderFontList,
 } from './reader-fonts';
 import { readPreference, writePreference } from './user-preferences';
+import { usePageZones } from './reader-page-zones';
 
 function chapterKey(title: string | null) {
   return (
@@ -633,7 +634,6 @@ export function BookReader({
   const panelTrigger = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const hadSelection = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const pending = useRef<(Anchor & { view?: ReadingView }) | null>(null);
@@ -1131,6 +1131,18 @@ export function BookReader({
     if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
   }
 
+  const popoverAnchor = selection?.anchor ?? activeMark?.anchor;
+  const zones = usePageZones(
+    stageRef,
+    mode === 'paginated' &&
+      loadedSpine === spine &&
+      !panel &&
+      !recall &&
+      !chat?.open &&
+      !popoverAnchor,
+    page,
+  );
+
   function clickStage(event: React.MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || window.getSelection()?.isCollapsed === false) return;
     const target = event.target as Element;
@@ -1152,24 +1164,10 @@ export function BookReader({
       return;
     setActiveMark(null);
     if (selection) selectText();
-    if (
-      mode !== 'paginated' ||
-      loadedSpine !== spine ||
-      panel ||
-      recall ||
-      chat?.open ||
-      popoverAnchor ||
-      hadSelection.current
-    )
-      return;
-    const stage = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - stage.left) / stage.width;
-    if (x < 0.28) page(-1);
-    else if (x > 0.72) page(1);
+    zones.click(event);
   }
 
   // A wrapped toolbar and its note editor can need opposite sides of the same selection.
-  const popoverAnchor = selection?.anchor ?? activeMark?.anchor;
   useLayoutEffect(() => {
     const stage = stageRef.current;
     const bar = popover.current;
@@ -1663,12 +1661,10 @@ export function BookReader({
         className="book-reader-stage"
         tabIndex={-1}
         style={{ '--book-width': width + 'rem' } as CSSProperties}
-        onPointerDown={() => {
-          // A tap that dismisses a selection can collapse it before click fires.
-          hadSelection.current = !!selection || window.getSelection()?.isCollapsed === false;
-        }}
+        {...zones.pointerHandlers}
         onClick={clickStage}
       >
+        {zones.editor}
         <AnimatePresence>
           {panel !== null && (
             <ReaderDrawer ref={drawerRef} label={t(`bookshelf.${panel}`)}>
@@ -2029,6 +2025,15 @@ export function BookReader({
                       </div>
                     </div>
                   ))}
+                  <Button
+                    onClick={() => {
+                      dismissPanel();
+                      zones.open();
+                    }}
+                  >
+                    <Icon name="sliders" />
+                    {t('pageZones.adjust')}
+                  </Button>
                   <button
                     type="button"
                     className="book-type-reset"
@@ -2202,6 +2207,7 @@ export function BookReader({
             syncAnchor();
           }}
           onPointerUp={selectText}
+          onKeyDown={zones.keyDown}
           onKeyUp={selectText}
           tabIndex={0}
           aria-label={book.title}

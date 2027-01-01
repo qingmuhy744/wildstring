@@ -116,6 +116,7 @@ export function NowPlaying({
     document.body.style.overflow = 'hidden';
     close.current?.focus({ preventScroll: true });
     const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (document.querySelector('dialog[open]') || dialog.current?.querySelector(':popover-open'))
         return;
       if (event.key === 'Escape') {

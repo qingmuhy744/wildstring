@@ -4,6 +4,8 @@
 
 @theme static {
   --font-serif: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, serif;
+  --qr-paper: #fff;
+  --radius-qr: 10px;
   --art-paper: #fff6e9;
   --art-ink: #181513;
   --font-display: var(--font-sans);

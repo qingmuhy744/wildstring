@@ -22,6 +22,20 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
   page,
 }, info) => {
   test.setTimeout(65000);
+  await page.addInitScript(() => {
+    const session = navigator.mediaSession;
+    const register = session.setActionHandler.bind(session);
+    session.setActionHandler = (name, handler) => {
+      if (name === 'play') Object.assign(window, { playFromSystem: handler });
+      register(name, handler);
+    };
+  });
+  const playFromSystem = () =>
+    page.evaluate(() =>
+      (window as Window & { playFromSystem?: MediaSessionActionHandler }).playFromSystem!({
+        action: 'play',
+      }),
+    );
   await login(page);
   const title = '潮汐 + 小径 + 归航';
   const source = await mkdtemp(join(tmpdir(), 'wildstring-split-'));
@@ -97,6 +111,32 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
     const analysis = await request;
     expect(analysis.postDataJSON()).toEqual({ expected_parts: 3 });
     expect(analysis.headers()['x-wildstring-library']).toBe(library);
+    const handle = dialog.getByRole('slider', { name: /第 2 段开始/ });
+    const start = dialog.getByLabel('第 2 段开始（秒）', { exact: true });
+    await expect(handle).toHaveAttribute('aria-disabled', 'false');
+    const wave = (await dialog.locator('.split-wave svg').boundingBox())!;
+    const grip = (await handle.boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    const finger = { x: grip.x + grip.width / 2, y: grip.y + grip.height - 8 };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...finger, x: finger.x + wave.width / 16 }],
+    });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.detach();
+    await expect.poll(async () => Number(await start.inputValue())).toBeCloseTo(19, 1);
+    await page.keyboard.press('Escape');
+    expect(await answerConfirmation(page, '取消')).toContain('放弃');
+    expect(Number(await start.inputValue())).toBeCloseTo(19, 1);
+    const second = await start.elementHandle();
+    await dialog.getByRole('button', { name: '平分第 1 段' }).click();
+    expect(await second!.evaluate((input) => input.getAttribute('aria-label'))).toContain(
+      '第 3 段',
+    );
+    await dialog.getByRole('button', { name: '移除第 2 段' }).click();
+    const end = dialog.getByLabel('第 1 段结束（秒）', { exact: true });
+    await end.fill('12');
     await dialog.getByRole('tab', { name: '子曲号 01.1' }).click();
     const firstTitle = dialog.getByLabel('第 1 段曲名');
     await firstTitle.fill('潮汐');
@@ -104,7 +144,6 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
     await version.fill('音'.repeat(81));
     await expect(dialog.getByRole('status')).toContainText('版本说明最多 80 字');
     await version.fill('人工纯享版');
-    const start = dialog.getByLabel('第 2 段开始（秒）', { exact: true });
     const generate = dialog.getByRole('button', { name: '生成独立分轨' });
     await start.fill('10');
     await expect(generate).toBeDisabled();
@@ -112,6 +151,45 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
     await expect(generate).toBeDisabled();
     await start.fill('16.5');
     await expect(generate).toBeEnabled();
+    await expect(handle).toHaveAttribute('aria-valuenow', '16.5');
+    const box = (await handle.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    expect(x).toBeCloseTo(wave.x + (16.5 / 48) * wave.width, 0);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // Closing a gap mid-drag must allow a reversal without releasing the pointer.
+    await page.mouse.move(wave.x, y);
+    await expect(start).toHaveValue('12');
+    await page.mouse.move(x + wave.width / 16, y, { steps: 5 });
+    await expect.poll(async () => Number(await start.inputValue())).toBeCloseTo(19.5, 1);
+    await captureThemes(page, dialog, info, 'split-drag');
+    await page.mouse.up();
+    await handle.press('ArrowRight');
+    expect(Number(await start.inputValue())).toBeCloseTo(19.6, 1);
+    await handle.press('Shift+ArrowLeft');
+    expect(Number(await start.inputValue())).toBeCloseTo(18.6, 1);
+    await handle.press('Home');
+    await expect(start).toHaveValue('12');
+    await expect(dialog.getByRole('slider', { name: /第 1 段结束/ })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(start).toHaveValue('12.1');
+    await expect(end).toHaveValue('12.1');
+    await end.fill('12');
+    // Both grips must remain reachable even when only 0.1s separates the cuts.
+    const left = dialog.getByRole('slider', { name: /第 1 段结束/ });
+    for (const [grip, y] of [
+      [left, wave.y],
+      [handle, wave.y + wave.height],
+    ] as const) {
+      expect(
+        await grip.evaluate((element, y) => {
+          const { x, width } = element.getBoundingClientRect();
+          return document.elementFromPoint(x + width / 2, y) === element;
+        }, y),
+      ).toBe(true);
+    }
+    await start.fill('16.5');
     await firstTitle.fill('  ');
     await expect(generate).toBeDisabled();
     await firstTitle.fill('潮汐');
@@ -128,6 +206,18 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
     expect(await sample.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeLessThan(16.5);
     expect(await main!.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
     const position = await main!.evaluate((a: HTMLAudioElement) => a.currentTime);
+    await playFromSystem();
+    const playhead = dialog.locator('.split-playhead');
+    const headX = (await playhead.boundingBox())!.x;
+    await expect.poll(async () => (await playhead.boundingBox())!.x).toBeGreaterThan(headX + 4);
+    expect(
+      await dialog
+        .locator('.ws-modal-body')
+        .evaluate((body) => body.scrollWidth - body.clientWidth),
+    ).toBe(0);
+    await captureThemes(page, dialog, info, 'split-preview');
+    expect(await main!.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
+    expect(await sample.evaluate((a: HTMLAudioElement) => a.paused)).toBe(false);
     const previous = await sample.elementHandle();
     await dialog.getByRole('button', { name: /试听切点.*第 1 段结束/ }).click();
     expect(
@@ -139,9 +229,12 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
       .poll(() => sample.evaluate((a: HTMLAudioElement) => a.currentTime))
       .toBeGreaterThan(9);
     await expect(sample).toHaveCount(0, { timeout: 8000 });
+    await expect(playhead).toHaveCount(0);
     expect(await audio(page)).toMatchObject({ source: sourceUrl, paused: true, time: position });
     expect(reported).not.toContain(id);
     expect(await queue()).toEqual(before);
+    await playFromSystem();
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(position);
     const submit = page.waitForResponse((r) => r.url().endsWith(path + '/split'));
     await generate.click();
     const response = await submit;
@@ -189,6 +282,17 @@ test('手动分段与分析失败重试，关窗释放试听，取消重新分�
   await dialog.getByRole('button', { name: '重新分析' }).click();
   await dialog.getByRole('button', { name: '平分第 1 段' }).click();
   await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  const cut = dialog.getByRole('slider', { name: /第 1 段结束/ });
+  const end = dialog.getByRole('spinbutton', { name: /第 1 段结束/ });
+  const start = dialog.getByRole('spinbutton', { name: /第 2 段开始/ });
+  const initial = Number(await end.inputValue());
+  await cut.press('ArrowLeft');
+  expect(Number(await end.inputValue())).toBeCloseTo(initial - 0.1, 3);
+  await expect(start).toHaveValue(await end.inputValue());
+  await page.keyboard.press('Escape');
+  expect(await answerConfirmation(page, '取消')).toContain('放弃');
+  await expect(cut).toBeFocused();
+  await expect(start).toHaveValue(await end.inputValue());
   await dialog.getByRole('button', { name: '重新分析' }).click();
   await answerConfirmation(page, '取消');
   await expect(dialog.getByRole('listitem')).toHaveCount(2);
@@ -212,6 +316,7 @@ test('手动分段与分析失败重试，关窗释放试听，取消重新分�
     .click();
   const sample = await dialog.locator('audio').elementHandle();
   await page.keyboard.press('Escape');
+  await answerConfirmation(page, '确认');
   await expect(dialog).toHaveCount(0);
   expect(
     await sample!.evaluate(
@@ -219,6 +324,60 @@ test('手动分段与分析失败重试，关窗释放试听，取消重新分�
     ),
   ).toBe(true);
   await expect(open).toBeFocused();
+});
+
+test('分析与生成失败时中英文都显示分轨的具体失败原因并保留草稿', async ({ page }) => {
+  await login(page);
+  for (const english of [false, true]) {
+    if (english) {
+      await page.route('**/api/v1/auth/status', async (route) => {
+        const response = await route.fetch();
+        const status = await response.json();
+        status.user.language = 'en';
+        await route.fulfill({ response, json: status });
+      });
+      await page.reload();
+    }
+    const name = english ? 'Split hidden tracks and medleys' : splitTitle;
+    await page
+      .getByRole('button', {
+        name: english ? 'Track actions for 晴天测试曲' : '歌曲操作 晴天测试曲',
+      })
+      .click();
+    await page.route(
+      '**/manage/tracks/*/split/analyze',
+      (route) => route.fulfill({ status: 422, json: { detail: 'invalid_expected_parts' } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name }).click();
+    const dialog = page.getByRole('dialog', { name });
+    const alert = dialog.getByRole('alert');
+    await expect(alert).toContainText(english ? '2 to 8' : '2 到 8');
+    await dialog.getByRole('button', { name: english ? 'Analyze again' : '重新分析' }).click();
+    await dialog
+      .getByRole('button', { name: english ? 'Divide segment 1 in half' : '平分第 1 段' })
+      .click();
+    for (const [detail, zh, en] of [
+      ['invalid_split', '2 到 12', '2 to 12'],
+      ['invalid_split_segment', '分段信息', 'segment details'],
+      ['invalid_split_number', '母带曲号', 'original track number'],
+      ['split_encode_failed', '编码失败', 'encode'],
+      ['split_tags_failed', '写入子轨标签失败', 'write tags'],
+      ['split_verification_failed', '校验失败', 'verification'],
+    ]) {
+      await page.route(
+        '**/manage/tracks/*/split',
+        (route) =>
+          route.fulfill({ status: detail.startsWith('invalid') ? 422 : 409, json: { detail } }),
+        { times: 1 },
+      );
+      await dialog
+        .getByRole('button', { name: english ? 'Create tracks' : '生成独立分轨' })
+        .click();
+      await expect(alert).toContainText(english ? en : zh);
+      await expect(dialog.getByRole('listitem')).toHaveCount(2);
+    }
+  }
 });
 
 test('本地编辑者与网盘管理员都不能从歌曲菜单发起分轨', async ({ page }) => {

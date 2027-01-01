@@ -417,6 +417,7 @@ test('单集多选可批量收藏和标记，取消个人保存必须确认，�
   await choose();
   await menu('取消个人保存');
   await expect(modal).toContainText('共享音频');
+  await expect(modal.getByRole('button', { name: '取消', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(rows.first().getByRole('checkbox')).toBeChecked();
   expect(actions).toEqual(['favorite', 'unfavorite', 'complete', 'uncomplete', 'save']);

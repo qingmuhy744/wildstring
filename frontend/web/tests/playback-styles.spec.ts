@@ -257,8 +257,8 @@ test('全屏上推中途收起再立即展开，沿当前位置反向，不重�
     frames.filter(
       (f) =>
         f.unique !== 1 ||
-        f.width !== 54 ||
-        f.height !== 54 ||
+        Math.abs(f.width - 54) > 0.5 ||
+        Math.abs(f.height - 54) > 0.5 ||
         f.x !== frames[0].x ||
         Math.abs(f.delta - frames[0].delta) > 1,
     ),

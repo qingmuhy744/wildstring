@@ -460,7 +460,10 @@ test('慢歌单不阻塞歌曲，提前回车只插播一次，上一首和下�
     await page.getByRole('button', { name: '上一首', exact: true }).click();
     await expect.poll(async () => (await audio(page)).source).toBe(source);
     await page.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).source).not.toBe(source);
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    // play() can clear paused before the new source has loaded its metadata.
+    await expect.poll(async () => (await audio(page)).duration).toBeGreaterThan(0);
     await page
       .locator('audio')
       .evaluate((el: HTMLAudioElement) => (el.currentTime = el.duration - 0.1));
@@ -471,6 +474,7 @@ test('慢歌单不阻塞歌曲，提前回车只插播一次，上一首和下�
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '播放模式：顺序播放' }).click();
     await page.getByRole('button', { name: '播放模式：列表循环' }).click();
+    await expect.poll(async () => (await audio(page)).duration).toBeGreaterThan(0);
     await page.locator('audio').evaluate(async (el: HTMLAudioElement) => {
       const ended = new Promise((done) => el.addEventListener('ended', done, { once: true }));
       el.currentTime = el.duration - 0.1;

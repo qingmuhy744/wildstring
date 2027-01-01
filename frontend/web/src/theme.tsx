@@ -1,3 +1,4 @@
+import { desktopEnabled, desktopRequest } from './desktop';
 import { Select } from './ui/controls';
 import { Icon } from './icons';
 import {
@@ -19,7 +20,13 @@ function savedTheme(): Theme {
     return 'system';
   }
 }
+let desktopTheme: Theme | undefined;
 function apply(theme: Theme) {
+  if (desktopEnabled && desktopTheme !== theme) {
+    desktopTheme = theme;
+    // Older desktop builds have no theme endpoint. Web appearance still applies.
+    void desktopRequest('theme', { theme }).catch(() => {});
+  }
   const dark =
     theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';

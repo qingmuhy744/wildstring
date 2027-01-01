@@ -252,6 +252,10 @@ test('插件扫码登录仅对支持的来源开放，过期可重扫，关闭�
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      await expect(code).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(code).toHaveCSS('padding', '12px');
+      await expect(code).toHaveCSS('border-radius', '10px');
+      await expect(code).toHaveCSS('image-rendering', 'pixelated');
       await page.screenshot({ path: info.outputPath(`plugin-qr-${width}-${theme}.png`) });
     }
   }
@@ -261,6 +265,26 @@ test('插件扫码登录仅对支持的来源开放，过期可重扫，关闭�
   await page.clock.fastForward(2100);
   expect(starts).toBe(2);
   expect(polls).toBe(1);
+});
+
+test('插件轮询短暂断网后可继续，连续三次失败才提示重新扫码', async ({ page }, info) => {
+  const { panel } = await pluginFixture(page, info.project.name, true);
+  await page.route('**/preview-0/qr-login/start', (route) =>
+    route.fulfill({
+      json: { login_id: 'resumable', expires_in: 60, qr_url: 'https://example.org' },
+    }),
+  );
+  let polls = 0;
+  await page.route('**/preview-0/qr-login/poll', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ login_id: 'resumable' });
+    return ++polls === 3 ? route.fulfill({ json: { status: 'scanned' } }) : route.abort();
+  });
+  await panel.getByRole('button', { name: '扫码登录' }).click();
+  const dialog = page.getByRole('dialog', { name: '扫码登录' });
+  await expect(dialog).toContainText('已扫码', { timeout: 10000 });
+  await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 10000 });
+  expect(polls).toBe(6);
+  await expect(dialog.getByRole('button', { name: '重新扫码' })).toBeVisible();
 });
 
 test('ZIP 拖放和选取校验不会自动上传，取消与重新选择可用', async ({ page }, info) => {

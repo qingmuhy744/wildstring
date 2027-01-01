@@ -409,6 +409,27 @@
     transform: scaleX(1);
     transition: transform var(--dur-hold) var(--ease-linear);
   }
+  .ws-hold-countdown {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ws-hold:not([aria-busy='true'])::after {
+      content: none;
+    }
+    .ws-hold {
+      min-inline-size: 8em;
+    }
+    .ws-hold[data-holding] .ws-button-label {
+      color: transparent;
+    }
+    .ws-hold-countdown {
+      display: grid;
+      position: absolute;
+      inset: 0;
+      place-items: center;
+      color: var(--on-danger-container);
+    }
+  }
   .ws-hold[data-armed] {
     --stroke: currentColor;
   }
