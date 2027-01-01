@@ -168,11 +168,11 @@ func applyBookAudio(item object, files []bookAudioFile, progress object) {
 }
 
 func (s *server) audioManifest(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	files, err := s.bookAudioFiles(r, id)
+	files, err := s.bookAudioFiles(r, book.ID)
 	if err != nil {
 		return err
 	}
@@ -188,11 +188,11 @@ func (s *server) audioManifest(w http.ResponseWriter, r *http.Request, u user) e
 		tracks = append(tracks, object{"file_index": f.Index, "relative_name": f.Name, "duration_ms": f.Duration, "codec": f.Codec, "file_size": f.Size, "start_book_ms": f.Start})
 	}
 	last := files[len(files)-1]
-	writeJSON(w, 200, object{"book_id": id, "total_duration_ms": last.Start + last.Duration, "chapters": chapters, "files": tracks})
+	writeJSON(w, 200, object{"book_id": book.ID, "total_duration_ms": last.Start + last.Duration, "chapters": chapters, "files": tracks})
 	return nil
 }
 func (s *server) audioStream(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func (s *server) audioStream(w http.ResponseWriter, r *http.Request, u user) err
 	if err != nil || index < 0 {
 		return failure(404, "audio_not_found")
 	}
-	files, err := s.bookAudioFiles(r, id)
+	files, err := s.bookAudioFiles(r, book.ID)
 	if err != nil {
 		return err
 	}
@@ -214,14 +214,10 @@ func (s *server) audioStream(w http.ResponseWriter, r *http.Request, u user) err
 	} else if format == "m4b" {
 		w.Header().Set("Content-Type", "audio/mp4")
 	}
-	if handled, err := s.streamDriveBook(w, r, id, "audio", index, &audio); handled {
+	if handled, err := s.streamDriveBook(w, r, book.ID, "audio", index, &audio); handled {
 		return err
 	}
-	var library string
-	if err = s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, id).Scan(&library); err != nil {
-		return err
-	}
-	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
+	storage, closeStorage, err := s.bookStorageRoot(r.Context(), book.LibraryID)
 	if err != nil {
 		return err
 	}
@@ -258,11 +254,11 @@ func (s *server) audioStream(w http.ResponseWriter, r *http.Request, u user) err
 	return nil
 }
 func (s *server) listeningProgress(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	files, err := s.bookAudioFiles(r, id)
+	files, err := s.bookAudioFiles(r, book.ID)
 	if err != nil {
 		return err
 	}
@@ -270,9 +266,9 @@ func (s *server) listeningProgress(w http.ResponseWriter, r *http.Request, u use
 		return failure(404, "audiobook_not_found")
 	}
 	var state object
-	err = s.db.QueryRow(r.Context(), `SELECT state FROM book_listening_progress WHERE book_id=$1 AND user_id=$2`, id, u.ID).Scan(&state)
+	err = s.db.QueryRow(r.Context(), `SELECT state FROM book_listening_progress WHERE book_id=$1 AND user_id=$2`, book.ID, u.ID).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
-		state = object{"book_id": id, "version": 0, "sequence": 0, "completed": false, "chapter_index": 0, "chapter_position_ms": 0, "book_position_ms": 0, "playback_rate": 1}
+		state = object{"book_id": book.ID, "version": 0, "sequence": 0, "completed": false, "chapter_index": 0, "chapter_position_ms": 0, "book_position_ms": 0, "playback_rate": 1}
 	} else if err != nil {
 		return err
 	}
@@ -280,10 +276,11 @@ func (s *server) listeningProgress(w http.ResponseWriter, r *http.Request, u use
 	return nil
 }
 func (s *server) saveListeningProgress(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
+	id := book.ID
 	files, err := s.bookAudioFiles(r, id)
 	if err != nil {
 		return err

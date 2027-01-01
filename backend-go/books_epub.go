@@ -206,11 +206,11 @@ func storeBookAssets(ctx context.Context, tx pgx.Tx, bookID string, assets map[s
 	return nil
 }
 func (s *server) bookEbookAsset(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, filename, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	if filename == "" {
+	if book.Path == "" {
 		return failure(404, "ebook_not_found")
 	}
 	key := r.PathValue("asset")
@@ -220,7 +220,7 @@ func (s *server) bookEbookAsset(w http.ResponseWriter, r *http.Request, u user) 
 		return failure(404, "book_asset_not_found")
 	}
 	var data []byte
-	err = s.db.QueryRow(r.Context(), `SELECT data FROM book_ebook_assets WHERE book_id=$1 AND asset_key=$2`, id, key).Scan(&data)
+	err = s.db.QueryRow(r.Context(), `SELECT data FROM book_ebook_assets WHERE book_id=$1 AND asset_key=$2`, book.ID, key).Scan(&data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "book_asset_not_found")
 	}

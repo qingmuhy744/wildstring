@@ -309,11 +309,29 @@ func (s *server) allowedBookLibrary(r *http.Request, u user, id string) error {
 	}
 	return nil
 }
+
+const visibleBookByID = ` FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND ` + visibleBook
+
+type bookHeader struct {
+	ID, LibraryID, Title, Path string
+	SpineCount, TotalChars     int
+}
+
+func (s *server) bookHeader(r *http.Request, u user) (bookHeader, error) {
+	var b bookHeader
+	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.library_id,b.title,b.path,b.spine_count,b.total_chars`+visibleBookByID,
+		u.ID, u.Profile, r.PathValue("book")).Scan(&b.ID, &b.LibraryID, &b.Title, &b.Path, &b.SpineCount, &b.TotalChars)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = failure(404, "book_not_found")
+	}
+	return b, err
+}
+
 func (s *server) bookRecord(r *http.Request, u user) (string, string, string, string, []bookChapter, int, error) {
 	var id, title, sha, filename string
 	var chapters []bookChapter
 	var total int
-	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.title,b.sha256,b.path,b.chapters,b.total_chars FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &title, &sha, &filename, &chapters, &total)
+	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.title,b.sha256,b.path,b.chapters,b.total_chars`+visibleBookByID, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &title, &sha, &filename, &chapters, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = failure(404, "book_not_found")
 	}
@@ -814,8 +832,7 @@ func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) er
 	var id, sha, filename, revision string
 	var chapters []bookChapter
 	var total int
-	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.sha256,b.path,b.chapters,b.total_chars,b.reader_revision
- FROM books b JOIN book_libraries l ON l.id=b.library_id WHERE b.id=$3 AND `+visibleBook, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &sha, &filename, &chapters, &total, &revision)
+	err := s.db.QueryRow(r.Context(), `SELECT b.id,b.sha256,b.path,b.chapters,b.total_chars,b.reader_revision`+visibleBookByID, u.ID, u.Profile, r.PathValue("book")).Scan(&id, &sha, &filename, &chapters, &total, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "book_not_found")
 	}
@@ -854,18 +871,29 @@ func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) er
 	return nil
 }
 func (s *server) bookChapter(w http.ResponseWriter, r *http.Request, u user) error {
-	_, _, _, filename, chapters, _, err := s.bookRecord(r, u)
+	// PostgreSQL accepts negative subscripts from the end of the array.
+	// A NULL subscript preserves book and carrier errors for invalid requests.
+	var spine *int64
+	if n, err := strconv.ParseInt(r.PathValue("spine"), 10, 32); err == nil && n >= 0 {
+		spine = &n
+	}
+	var filename string
+	var chapter *bookChapter
+	err := s.db.QueryRow(r.Context(), `SELECT b.path,b.chapters -> $4::int`+visibleBookByID,
+		u.ID, u.Profile, r.PathValue("book"), spine).Scan(&filename, &chapter)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "book_not_found")
+	}
 	if err != nil {
 		return err
 	}
 	if filename == "" {
 		return failure(404, "ebook_not_found")
 	}
-	n, err := strconv.Atoi(r.PathValue("spine"))
-	if err != nil || n < 0 || n >= len(chapters) {
+	if chapter == nil {
 		return failure(404, "book_chapter_not_found")
 	}
-	writeJSON(w, 200, object{"spine_index": n, "title": chapters[n].Title, "blocks": chapters[n].Blocks})
+	writeJSON(w, 200, object{"spine_index": spine, "title": chapter.Title, "blocks": chapter.Blocks})
 	return nil
 }
 func bookContentType(extension string) string {
@@ -879,30 +907,26 @@ func bookContentType(extension string) string {
 	}
 }
 func (s *server) bookDownload(w http.ResponseWriter, r *http.Request, u user) error {
-	_, title, _, filename, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	if filename == "" {
+	if book.Path == "" {
 		return failure(404, "ebook_not_found")
 	}
-	extension := strings.ToLower(filepath.Ext(filename))
+	extension := strings.ToLower(filepath.Ext(book.Path))
 	contentType := bookContentType(extension)
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": title + extension}))
-	if handled, err := s.streamDriveBook(w, r, r.PathValue("book"), "ebook", 0, nil); handled {
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": book.Title + extension}))
+	if handled, err := s.streamDriveBook(w, r, book.ID, "ebook", 0, nil); handled {
 		return err
 	}
-	var library string
-	if err = s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, r.PathValue("book")).Scan(&library); err != nil {
-		return err
-	}
-	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
+	storage, closeStorage, err := s.bookStorageRoot(r.Context(), book.LibraryID)
 	if err != nil {
 		return err
 	}
 	defer closeStorage()
-	f, err := storage.Open(filename)
+	f, err := storage.Open(book.Path)
 	if err != nil {
 		return failure(404, "ebook_not_found")
 	}
@@ -915,17 +939,17 @@ func (s *server) bookDownload(w http.ResponseWriter, r *http.Request, u user) er
 	return nil
 }
 func (s *server) readingProgress(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, filename, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	if filename == "" {
+	if book.Path == "" {
 		return failure(404, "ebook_not_found")
 	}
 	var state object
-	err = s.db.QueryRow(r.Context(), `SELECT state FROM book_reading_progress WHERE book_id=$1 AND user_id=$2`, id, u.ID).Scan(&state)
+	err = s.db.QueryRow(r.Context(), `SELECT state FROM book_reading_progress WHERE book_id=$1 AND user_id=$2`, book.ID, u.ID).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
-		state = object{"book_id": id, "version": 0, "sequence": 0, "completed": false, "spine_index": 0, "block_index": 0, "char_offset": 0, "reading_mode": "scroll"}
+		state = object{"book_id": book.ID, "version": 0, "sequence": 0, "completed": false, "spine_index": 0, "block_index": 0, "char_offset": 0, "reading_mode": "scroll"}
 	} else if err != nil {
 		return err
 	}
@@ -933,11 +957,11 @@ func (s *server) readingProgress(w http.ResponseWriter, r *http.Request, u user)
 	return nil
 }
 func (s *server) saveReadingProgress(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, filename, chapters, total, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	if filename == "" {
+	if book.Path == "" {
 		return failure(404, "ebook_not_found")
 	}
 	var b struct {
@@ -955,32 +979,50 @@ func (s *server) saveReadingProgress(w http.ResponseWriter, r *http.Request, u u
 	if err = readJSON(w, r, &b); err != nil {
 		return err
 	}
-	if len(b.SessionID) < 16 || len(b.SessionID) > 128 || len(b.DeviceID) < 1 || len(b.DeviceID) > 128 || b.BaseVersion < 0 || b.Sequence < 1 || (b.Intent != "" && b.Intent != "resume" && b.Intent != "restart") || (b.ReadingMode != "" && b.ReadingMode != "scroll" && b.ReadingMode != "paginated") || b.SpineIndex < 0 || b.SpineIndex >= len(chapters) || b.BlockIndex < 0 || b.CharOffset < 0 {
+	if len(b.SessionID) < 16 || len(b.SessionID) > 128 || len(b.DeviceID) < 1 || len(b.DeviceID) > 128 || b.BaseVersion < 0 || b.Sequence < 1 || (b.Intent != "" && b.Intent != "resume" && b.Intent != "restart") || (b.ReadingMode != "" && b.ReadingMode != "scroll" && b.ReadingMode != "paginated") || b.SpineIndex < 0 || b.SpineIndex >= book.SpineCount || b.BlockIndex < 0 || b.CharOffset < 0 {
 		return failure(422, "invalid_request")
 	}
 	if b.ReadingMode == "" {
 		b.ReadingMode = "scroll"
 	}
-	chapter := chapters[b.SpineIndex]
-	if (len(chapter.Blocks) == 0 && (b.BlockIndex != 0 || b.CharOffset != 0)) || (len(chapter.Blocks) > 0 && (b.BlockIndex >= len(chapter.Blocks) || b.CharOffset > chapter.Blocks[b.BlockIndex].CharLen)) {
+	id := book.ID
+	pdf := strings.EqualFold(filepath.Ext(book.Path), ".pdf")
+	var title string
+	var lengths []int
+	var before int
+	var headings []bookChapter
+	// Only completion needs the chapter structure. Ordinary updates need the
+	// current block lengths and a prefix sum, and PDF progress counts pages.
+	err = s.db.QueryRow(r.Context(), `WITH target AS MATERIALIZED (
+		SELECT chapters -> $2::int AS chapter,
+			CASE WHEN $3 THEN (SELECT coalesce(sum(n::int),0) FROM jsonb_path_query(
+				chapters,'$[0 to $last].blocks[*].char_len',jsonb_build_object('last',$2::int-1)) n)
+				ELSE 0 END AS prior_chars,
+			CASE WHEN $4 THEN (SELECT json_agg(json_build_object('level',c->'level','blocks',
+				(SELECT json_agg(json_build_object('tag',block->'tag'))
+				 FROM jsonb_array_elements(nullif(c->'blocks','null')) block)))
+				FROM jsonb_array_elements(chapters) c) END AS headings
+		FROM books WHERE id=$1)
+		SELECT coalesce(chapter->>'title',''), ARRAY(SELECT coalesce((block->>'char_len')::int,0)
+			FROM jsonb_array_elements(nullif(chapter->'blocks','null')) block), prior_chars, headings FROM target`,
+		id, b.SpineIndex, !pdf && b.SpineIndex > 0, b.Completed).Scan(&title, &lengths, &before, &headings)
+	if err != nil {
+		return err
+	}
+	if (len(lengths) == 0 && (b.BlockIndex != 0 || b.CharOffset != 0)) || (len(lengths) > 0 && (b.BlockIndex >= len(lengths) || b.CharOffset > lengths[b.BlockIndex])) {
 		return failure(422, "book_anchor_invalid")
 	}
-	before, inChapter, length := 0, b.CharOffset, 0
-	for _, c := range chapters[:b.SpineIndex] {
-		for _, block := range c.Blocks {
-			before += block.CharLen
-		}
-	}
-	for j, block := range chapter.Blocks {
-		length += block.CharLen
+	inChapter, length := b.CharOffset, 0
+	for j, chars := range lengths {
+		length += chars
 		if j < b.BlockIndex {
-			inChapter += block.CharLen
+			inChapter += chars
 		}
 	}
 	fraction := float64(inChapter) / float64(max(1, length))
-	ratio := float64(before+inChapter) / float64(max(1, total))
-	if strings.EqualFold(filepath.Ext(filename), ".pdf") {
-		ratio = float64(b.SpineIndex+1) / float64(len(chapters))
+	ratio := float64(before+inChapter) / float64(max(1, book.TotalChars))
+	if pdf {
+		ratio = float64(b.SpineIndex+1) / float64(book.SpineCount)
 	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
@@ -1009,17 +1051,17 @@ func (s *server) saveReadingProgress(w http.ResponseWriter, r *http.Request, u u
 		writeJSON(w, 409, object{"detail": object{"code": "book_progress_conflict", "current": old}})
 		return nil
 	}
-	atEnd := b.SpineIndex == lastReadableBookChapter(filename, chapters) && (len(chapter.Blocks) == 0 || b.BlockIndex == len(chapter.Blocks)-1)
-	completed := b.Completed && atEnd
+	atEnd := b.Completed && b.SpineIndex == lastReadableBookChapter(book.Path, headings) && (len(lengths) == 0 || b.BlockIndex == len(lengths)-1)
+	completed := atEnd
 	if v, ok := old["completed"].(bool); ok && v && (same || b.Intent != "restart") {
 		completed = true
 	}
-	state := object{"book_id": id, "spine_index": b.SpineIndex, "block_index": b.BlockIndex, "char_offset": b.CharOffset, "chapter_title": chapter.Title, "overall_ratio": ratio, "reading_mode": b.ReadingMode, "completed": completed, "version": version + 1, "session_id": b.SessionID, "device_id": b.DeviceID, "sequence": b.Sequence, "updated_at": float64(time.Now().UnixMilli()) / 1000}
+	state := object{"book_id": id, "spine_index": b.SpineIndex, "block_index": b.BlockIndex, "char_offset": b.CharOffset, "chapter_title": title, "overall_ratio": ratio, "reading_mode": b.ReadingMode, "completed": completed, "version": version + 1, "session_id": b.SessionID, "device_id": b.DeviceID, "sequence": b.Sequence, "updated_at": float64(time.Now().UnixMilli()) / 1000}
 	_, err = tx.Exec(r.Context(), `INSERT INTO book_reading_progress(book_id,user_id,state,version,session_id,device_id,sequence) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(book_id,user_id) DO UPDATE SET state=excluded.state,version=excluded.version,session_id=excluded.session_id,device_id=excluded.device_id,sequence=excluded.sequence`, id, u.ID, state, version+1, b.SessionID, b.DeviceID, b.Sequence)
 	if err != nil {
 		return err
 	}
-	finished := (b.Completed && atEnd) || (length > 0 && b.BlockIndex == len(chapter.Blocks)-1 && inChapter >= length)
+	finished := atEnd || (length > 0 && b.BlockIndex == len(lengths)-1 && inChapter >= length)
 	if _, err = tx.Exec(r.Context(), `INSERT INTO book_reading_history(book_id,user_id,spine_index,reader_revision,block_index,char_offset,fraction,completed)
  SELECT id,$2,$3,reader_revision,$4,$5,$6,$7 FROM books WHERE id=$1
  ON CONFLICT(book_id,user_id,spine_index) DO UPDATE SET reader_revision=excluded.reader_revision,block_index=excluded.block_index,
@@ -1035,11 +1077,11 @@ func (s *server) saveReadingProgress(w http.ResponseWriter, r *http.Request, u u
 	return nil
 }
 func (s *server) bookItems(w http.ResponseWriter, r *http.Request, u user, kind string) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT state FROM book_personal_items WHERE user_id=$1 AND book_id=$2 AND kind=$3 ORDER BY created_at,id`, u.ID, id, kind)
+	rows, err := s.db.Query(r.Context(), `SELECT state FROM book_personal_items WHERE user_id=$1 AND book_id=$2 AND kind=$3 ORDER BY created_at,id`, u.ID, book.ID, kind)
 	if err != nil {
 		return err
 	}
@@ -1158,11 +1200,11 @@ func (s *server) saveBookItem(w http.ResponseWriter, r *http.Request, u user, ki
 	return nil
 }
 func (s *server) deleteBookItem(w http.ResponseWriter, r *http.Request, u user, kind string) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	book, err := s.bookHeader(r, u)
 	if err != nil {
 		return err
 	}
-	result, err := s.db.Exec(r.Context(), `DELETE FROM book_personal_items WHERE id=$1 AND user_id=$2 AND book_id=$3 AND kind=$4`, r.PathValue("item"), u.ID, id, kind)
+	result, err := s.db.Exec(r.Context(), `DELETE FROM book_personal_items WHERE id=$1 AND user_id=$2 AND book_id=$3 AND kind=$4`, r.PathValue("item"), u.ID, book.ID, kind)
 	if err != nil {
 		return err
 	}

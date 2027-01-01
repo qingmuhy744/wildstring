@@ -651,3 +651,108 @@ func TestBookEPUBRichBlocks(t *testing.T) {
 		t.Fatalf("runs=%+v", runs)
 	}
 }
+
+func TestBookChapterProjections(t *testing.T) {
+	s, mux := readerTestServer(t)
+	s.registerMainParity(mux)
+	// The first chapter's runs cannot decode into []object. Loading the whole
+	// book would break unrelated reads, progress updates and every note hit.
+	_, err := s.db.Exec(t.Context(), `INSERT INTO book_libraries(id,name) VALUES('lib','Books');
+ INSERT INTO book_library_grants(library_id,user_id) VALUES('lib','owner');
+ INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES
+ ('dual','lib','Dual','[]','book.epub','ebook',
+ '[{"title":"Intro","blocks":[{"tag":"p","char_len":4,"runs":"opaque"}]},
+   {"title":"Story","blocks":[{"tag":"h2","char_len":2},{"tag":"p","char_len":4,"text":"Read"}]},
+   {"title":"","blocks":null},
+   {"title":"End","blocks":[{"tag":"h3","char_len":3}]}]',13),
+ ('audio','lib','Audio','[]','','','[]',0),
+ ('pdf','lib','PDF','[]','book.pdf','pdf','[{"blocks":null},{"blocks":[]}]',0);
+ INSERT INTO book_audio_files(book_id,file_index,source_key,source_size,source_mtime_ns,managed_path,relative_name,duration_ms,codec,file_size,start_book_ms,chapter_title)
+ VALUES('dual',0,'track',4,1,'a.mp3','a.mp3',6000,'mp3',4,0,'Audio');
+ INSERT INTO book_ebook_assets(book_id,asset_key,data) VALUES('dual','0.jpg','abcd');
+ INSERT INTO book_personal_items VALUES
+ ('a','owner','dual','annotations','{"note":"sample","spine_index":0}',now()),
+ ('b','owner','dual','bookmarks','{"excerpt":"sample","kind":"ebook","spine_index":1}',now()),
+ ('c','owner','dual','bookmarks','{"note":"sample","kind":"ebook","spine_index":2}',now()),
+ ('d','owner','dual','bookmarks','{"note":"sample","kind":"audio","chapter_index":0}',now())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.media.WriteFile("a.mp3", []byte("abcd"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(path, body string, status int) object {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "PUT"
+		}
+		r := httptest.NewRequest(method, "/api/v1/books/"+path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: "owner"})
+		r.Header.Set("X-Wildstring-Client", "web")
+		if status == 206 {
+			r.Header.Set("Range", "bytes=1-2")
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got %d want %d: %s", path, w.Code, status, w.Body)
+		}
+		if status == 206 {
+			if w.Body.String() != "bc" {
+				t.Fatalf("%s: wrong range: %q", path, w.Body)
+			}
+			return nil
+		}
+		var result object
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	call("dual/ebook/assets/0.jpg", "", 206)
+	call("dual/audiobook/files/0/stream", "", 206)
+	ch := call("dual/ebook/chapters/1", "", 200)
+	if ch["title"] != "Story" || ch["spine_index"] != 1.0 || len(remoteItems(ch["blocks"])) != 2 || remoteObject(remoteItems(ch["blocks"])[1])["text"] != "Read" {
+		t.Fatal(ch)
+	}
+	for path, want := range map[string]string{
+		"dual/ebook/chapters/-1":         "book_chapter_not_found",
+		"dual/ebook/chapters/4":          "book_chapter_not_found",
+		"dual/ebook/chapters/2147483648": "book_chapter_not_found",
+		"audio/ebook/chapters/bad":       "ebook_not_found",
+		"missing/ebook/chapters/bad":     "book_not_found",
+	} {
+		if got := call(path, "", 404); got["detail"] != want {
+			t.Fatal(path, got)
+		}
+	}
+
+	const progress = `{"session_id":"projection-fixture","device_id":"phone","sequence":1,`
+	call("dual/listening-progress", progress+`"chapter_position_ms":1500}`, 200)
+	if got := call("dual/listening-progress", "", 200); got["book_position_ms"] != 1500.0 {
+		t.Fatal(got)
+	}
+	call("pdf/reading-progress", progress+`"spine_index":0,"char_offset":1}`, 422)
+	if got := call("pdf/reading-progress", progress+`"spine_index":0,"completed":true}`, 200); got["overall_ratio"] != 0.5 || got["completed"] != false {
+		t.Fatal(got)
+	}
+	call("dual/reading-progress", progress+`"spine_index":4}`, 422)
+	call("dual/reading-progress", progress+`"spine_index":1,"block_index":1,"char_offset":5}`, 422)
+	call("dual/reading-progress", progress+`"spine_index":1,"block_index":1,"char_offset":2,"completed":true}`, 200)
+	if got := call("dual/reading-progress", "", 200); got["chapter_title"] != "Story" || got["overall_ratio"] != 8.0/13 || got["completed"] != true {
+		t.Fatal(got)
+	}
+	visits := call("dual/chapter-progress", "", 200)
+	if got := remoteObject(remoteObject(visits["reading"])["1"]); got["fraction"] != 4.0/6 || got["completed"] != true {
+		t.Fatal(visits)
+	}
+	for offset, title := range []any{"Intro", "Story", nil, nil} {
+		got := call(fmt.Sprintf("notes/search?q=sample&mode=keyword&limit=1&offset=%d", offset), "", 200)
+		items := remoteItems(got["items"])
+		if got["total"] != 4.0 || got["has_more"] != (offset < 3) || len(items) != 1 || remoteObject(items[0])["chapter_title"] != title {
+			t.Fatal(offset, got)
+		}
+	}
+}
