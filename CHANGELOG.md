@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+## [0.14.1] - 2027-01-02
+
+- **Android `arm64-v8a` 原生双引擎离线朗读/互译与端侧模型管理（PR #434）**：新增固定提交子模块 `third_party/zonos3`（`77a3baf`）与 `third_party/llama.cpp`（`752103e`），编译两座隐藏符号隔离 `ggml` 的 CPU-only ARM64 动态库 `libwildstring_tts.so`（`ZONOS3-Mini` + `zyphra-textnorm` + LACI 对齐 + `fit_threads`）与 `libwildstring_mt.so`（`Hy-MT3 1.8B`，修复重复句首标记），`arm64-v8a` / `universal` 仅增约 `7.38 MiB`、其余 3 个 ABI 分包原生膨胀 `0 B`；打包与 Worker `v0.1.5` 比特级一致的 8 份 896 字节声纹及完整开源许可；增加 `i8mm` 防崩守卫，恢复设备本地三档算力选择、模型下载管理（含 404 平滑回退上游清单、断点续传、SHA-256 校验与清理）以及切号取消下载和登出清理偏好/私有缓存。
+- **服务端异步核验 GGUF 模型镜像与 Web 所有者管理卡片（PR #435）**：镜像统一落盘 `cache/model-mirror/{pack_id}/{version}/`；启动后台异步核验 SHA-256 并持久化 `.verified` 侧车元数据（2.46 GB 稀疏文件核验期间清单与状态接口 P95 `< 1.05 ms`，重启侧车复用 `0.123 ms`）；预取前执行 `statfs` 剩余空间预检（剩余字节 + `512 MiB`，不足返回 `507 model_storage_error`）；准确标注两包 `Apache-2.0` 许可证并单列 `kyoro1123/baybook`（`GPL-3.0`）致谢；在 Web「管理中心 → 算力与任务 → 算力节点」新增所有者专用卡片（六状态、共享进度条、自动轮询、确认清理与中英文文案）。
+- **后端 `P1-11` 流式电子书/PDF 词框批合并缓存与 `P1-9` `pg_trgm` GIN 段落检索索引（PR #433）**：EPUB / MOBI / AZW3 / TXT / PDF / 封面及上传、扫描、修复、投稿、Drive 同步改用文件流式读取（256 MiB 合成 EPUB 堆分配约 `89 KB/op`）；PDF 连续匹配页批量执行 `pdftotext -bbox` 并新增 256 页 / `16 MiB` LRU 词框缓存（5 页首查 `5 → 2` 次、复查 `0` 次）；四类媒体（电子书/有声书/播客/歌词）接入 `pg_trgm` GIN 段落索引、事务触发器双写、有界后台回填与升级期精确兜底（12,000 段电子书关键词查询中位 `8.80 ms → 1.99 ms`）。
+- **升级说明**：完全兼容 Worker `v0.1.5`（无需升级算力节点）；PostgreSQL 初始化角色需允许创建内置 `pg_trgm` 扩展；日常备份可排除 `cache/`。详情见[发布说明](docs/releases/v0.14.1.md)。
+
 ## [0.14.0] - 2027-01-01
 
 - **无 DRM 的 MOBI / AZW3 电子书支持与拼音 `A–Z/#` 排序滑轨**：Go 服务端新增纯 Go 解析 PalmDB、MOBI6/7 与 KF8（单本与解压上限 `64 MiB`，拒绝 DRM 与 Huff/CDIC），同步纳入语义向量索引、扫描、上传确认、重扫与 Google Drive；新增 `GET /api/v1/books/index` 与 `sort=title` 汉语拼音首字母排序，Web 与 Android 书架均接入 `A–Z/#` 滑轨跳转。
