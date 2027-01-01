@@ -14,7 +14,8 @@
     <string name="login_revoked">Signed out.</string>
     <string name="qr_login">Sign in with a QR code</string>
     <string name="qr_code">Code  %1$s</string>
-    <string name="qr_instructions">On your signed-in phone, open Settings → Account &amp; security → Login devices and scan this code. Check that both numbers match.</string>
+    <string name="qr_instructions">On your signed-in phone, tap Scan on Home and scan this code. Check that both numbers match.</string>
+    <string name="home_scan">Scan</string>
     <string name="qr_denied">Sign-in declined. Request a new code to try again.</string>
     <string name="qr_expired">Code expired. Request a new code to try again.</string>
     <string name="qr_camera_prompt">Scan the WildString sign-in code</string>
@@ -370,7 +371,7 @@
     <string name="pause">Pause</string>
     <string name="no_lyrics">No lyrics available</string>
     <string name="playlist_name">Playlist name</string>
-    <string name="handoff_available">Playback is available from another device</string>
+    <string name="handoff_available">Other device · Song %1$d/%2$d %3$s</string>
     <string name="load">Load</string>
     <string name="connect_collection">Connect to your music collection</string>
     <string name="password">Password</string>
@@ -486,7 +487,7 @@
     <string name="offline_empty_hint">Choose “Save offline” from the menu for a song, album or playlist.</string>
     <string name="offline_delete_title">Delete offline copy?</string>
     <string name="handoff_mode">Resume playback</string>
-    <string name="handoff_behavior_hint">Only pauses on other devices within the last 30 minutes qualify. Playback stays paused after loading.</string>
+    <string name="handoff_behavior_hint">Only pauses on other devices within the last 30 minutes qualify. Tap Load to resume playback. Automatic loads stay paused.</string>
     <string name="handoff_ask_hint">Show one prompt for each pause</string>
     <string name="handoff_ask_option">Ask first</string>
     <string name="handoff_auto_hint">Load progress when this device is idle</string>

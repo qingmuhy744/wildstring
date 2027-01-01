@@ -171,8 +171,14 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
             if (result != null) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.section, vertical = WildStringSpacing.related)) {
                     if (!valid && segments.size > 1 && error == null) {
-                        Text(stringResource(R.string.track_split_invalid), style = MaterialTheme.typography.bodySmall,
-                            color = colors.error)
+                        val problem = if (segments.any { it.invalidFade }) R.string.track_split_invalid_fade
+                            else R.string.track_split_invalid
+                        Text(stringResource(problem), style = MaterialTheme.typography.bodySmall, color = colors.error)
+                    }
+                    if (track.needsSplitReencodeHint(segments)) {
+                        Text(stringResource(R.string.track_split_reencode), Modifier.testTag("split-reencode-hint")
+                            .padding(bottom = WildStringSpacing.inline).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                     Button(tactile(TactileKind.Confirm) {
                         if (submitting || scanning) return@tactile
@@ -236,7 +242,7 @@ private fun SplitWaveform(
     var dragging by remember { mutableStateOf<Long?>(null) }
     val playingSecond by remember(playhead) { derivedStateOf { playhead.longValue.takeIf { it >= 0 }?.div(1_000) } }
     val numbers = WildStringType.numeric(MaterialTheme.typography.bodyMedium)
-    Column(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.section),
+    Column(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.section).padding(bottom = WildStringSpacing.related),
         verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
             Text(analysis.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
@@ -392,8 +398,8 @@ private fun SplitCard(
                 TextButton(tactile {
                     val cut = segment.startMs + (segment.endMs - segment.startMs) / 2
                     edit {
-                        this[index] = segment.copy(endMs = cut)
-                        add(index + 1, segment.copy(startMs = cut))
+                        this[index] = segment.copy(endMs = cut, fadeOutMs = 0)
+                        add(index + 1, segment.copy(startMs = cut, fadeInMs = 0))
                     }
                 }, Modifier.testTag("split-add-$index"), enabled = enabled && segments.size < 12 &&
                     segment.startMs >= 0 && segment.endMs <= duration && segment.endMs - segment.startMs >= 10_000) {
@@ -419,6 +425,14 @@ private fun SplitCard(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 label = { Text(stringResource(R.string.track_split_version)) }, isError = invalidVersion,
                 supportingText = if (invalidVersion) ({ Text(stringResource(R.string.track_split_bad_version)) }) else null)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                SplitFadePicker(index, true, segment.fadeInMs, enabled) { ms ->
+                    edit { this[index] = segment.copy(fadeInMs = ms) }
+                }
+                SplitFadePicker(index, false, segment.fadeOutMs, enabled) { ms ->
+                    edit { this[index] = segment.copy(fadeOutMs = ms) }
+                }
+            }
             for (start in listOf(true, false)) {
                 val time = if (start) segment.startMs else segment.endMs
                 val neighbor = if (start) index - 1 else index + 1
@@ -434,6 +448,28 @@ private fun SplitCard(
                             if (!start && time == adjacent.startMs) this[neighbor] = adjacent.copy(startMs = value)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitFadePicker(index: Int, fadeIn: Boolean, selected: Long, enabled: Boolean, onSelect: (Long) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val tag = "split-fade-${if (fadeIn) "in" else "out"}-$index"
+    val label = if (fadeIn) R.string.track_split_fade_in else R.string.track_split_fade_out
+    val none = stringResource(R.string.track_split_fade_none)
+    fun duration(ms: Long) = if (ms == 0L) none else (ms / 1000.0).toString().removeSuffix(".0") + "s"
+    Box {
+        FilterPill(stringResource(label, duration(selected)), active = selected > 0, click = tactile { expanded = true },
+            modifier = Modifier.testTag(tag), enabled = enabled, trailing = Icons.Default.ArrowDropDown, role = Role.Button)
+        DropdownMenu(expanded, { expanded = false }) {
+            val presets = if (fadeIn) listOf(0L, 1_000L, 2_000L, 3_000L) else listOf(0L, 1_500L, 3_000L, 5_000L)
+            for (ms in presets) {
+                WildMenuItem(duration(ms), Modifier.testTag("$tag-$ms"), selected = selected == ms, enabled = enabled) {
+                    expanded = false
+                    onSelect(ms)
                 }
             }
         }

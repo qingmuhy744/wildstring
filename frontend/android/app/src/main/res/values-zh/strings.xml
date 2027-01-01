@@ -14,7 +14,8 @@
     <string name="login_revoked">已退出所选设备。</string>
     <string name="qr_login">扫码登录</string>
     <string name="qr_code">核对码  %1$s</string>
-    <string name="qr_instructions">在已登录的手机上打开「设置 → 账号与安全 → 登录设备」，扫描二维码并核对两端数字。</string>
+    <string name="qr_instructions">在已登录的手机上点主页右上角的「扫一扫」，扫描二维码并核对两端数字。</string>
+    <string name="home_scan">扫一扫</string>
     <string name="qr_denied">登录请求已被拒绝。如需重试，请重新生成二维码。</string>
     <string name="qr_expired">二维码已过期，请重新生成。</string>
     <string name="qr_camera_prompt">扫描撒野登录二维码</string>
@@ -370,7 +371,7 @@
     <string name="pause">暂停</string>
     <string name="no_lyrics">暂无歌词</string>
     <string name="playlist_name">歌单名称</string>
-    <string name="handoff_available">其他设备有接续进度</string>
+    <string name="handoff_available">其他设备 · 第 %1$d/%2$d 首 %3$s</string>
     <string name="load">载入</string>
     <string name="connect_collection">连接自己的音乐收藏</string>
     <string name="password">密码</string>
@@ -486,7 +487,7 @@
     <string name="offline_empty_hint">在歌曲、专辑或歌单的更多菜单中选择“离线保存”。</string>
     <string name="offline_delete_title">删除离线副本？</string>
     <string name="handoff_mode">接续方式</string>
-    <string name="handoff_behavior_hint">自动接续仅适用于其他设备最近 30 分钟内暂停的内容。载入后保持暂停。</string>
+    <string name="handoff_behavior_hint">仅接续其他设备最近 30 分钟内暂停的内容。点「载入」继续播放，自动载入时保持暂停。</string>
     <string name="handoff_ask_hint">每次暂停只提醒一次</string>
     <string name="handoff_ask_option">接续前询问</string>
     <string name="handoff_auto_hint">本机空闲时载入其他设备的进度</string>

@@ -4,19 +4,14 @@ import com.wildstring.app.ui.designsystem.rememberDelayedLoading
 import com.wildstring.app.ui.designsystem.SpinnerSize
 import com.wildstring.app.ui.designsystem.WildSpinner
 import com.wildstring.app.R
-import com.wildstring.app.data.Track
+import com.wildstring.app.data.formatTime
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedContent
 import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
-import com.wildstring.app.ui.designsystem.WildStringMotion.trackChange
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Cast
@@ -30,13 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,8 +47,6 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
     state: MusicState,
     onQueue: () -> Unit,
     onCast: (() -> Unit)? = null,
-    includeBottomInset: Boolean = false,
-    underRail: Boolean = false,
     expand: () -> Unit,
 ) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
@@ -95,14 +82,8 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
     }
     // Keep the shared artwork in the same slot when the covered catalog stops animating.
     val motionAllowed = LocalPlayerTransition.current != null || LocalWaveformMotion.current && playbackMotionAllowed()
-    var rawDragX by remember { mutableFloatStateOf(0f) }
-    var draggingX by remember { mutableStateOf(false) }
-    val targetDragX = if (draggingX) rawDragX * 0.35f else 0f
-    val animatedDragX = animateFloatAsState(
-        targetValue = targetDragX,
-        animationSpec = if (!motionAllowed || draggingX) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "mini-player-drag-x",
-    )
+    val swipe = rememberTrackSwipe(track?.id, motionAllowed && !casting)
+    val openPlayer = tactile(expand)
     val previousTrack = tactile {
         history.direction = -1
         vm.previous()
@@ -117,26 +98,17 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                 enabled = true,
                 onPrevious = previousTrack,
                 onNext = nextTrack,
-                onDragOffset = { offset, active ->
-                    rawDragX = offset
-                    draggingX = active
-                },
+                onDragOffset = swipe::onDragOffset,
+                onExpand = openPlayer,
             ),
-        includeBottomInset = includeBottomInset,
-        underRail = underRail,
         book = false,
         positionMs = vm.position,
         remotePositionMs = remotePosition,
         durationMs = effectiveDuration,
         metadata = { coverGap ->
             val trackModifier = Modifier.fillMaxWidth().testTag("mini-player-open")
-                .drawWithContent {
-                    withTransform({ translate(left = if (motionAllowed) animatedDragX.value else targetDragX) }) {
-                        this@drawWithContent.drawContent()
-                    }
-                }
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = tactile(expand))
-            val trackContent: @Composable (Track?) -> Unit = { currentTrack ->
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = openPlayer)
+            TrackSwipeContent(track, swipe, trackModifier, direction = slideDirection) { currentTrack ->
                 val title = currentTrack?.title ?: stringResource(R.string.cast_remote_playback)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -144,23 +116,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                     horizontalArrangement = Arrangement.spacedBy(coverGap),
                 ) {
                     val cover = Modifier.playerElement("cover").testTag("mini-player-cover")
-                    if (phone) {
-                        val position = vm.position.collectAsStateWithLifecycle()
-                        Box(cover.drawBehind {
-                            val stroke = 2.dp.toPx()
-                            val arc = if (effectiveDuration > 0L) {
-                                ((remotePosition ?: position.value).toFloat() / effectiveDuration).coerceIn(0f, 1f) * 360f
-                            } else 0f
-                            inset(stroke / 2) {
-                                drawCircle(colors.outlineVariant, style = Stroke(stroke))
-                                if (arc > 0f) drawArc(colors.primary, -90f, arc, false, style = Stroke(stroke, cap = StrokeCap.Round))
-                            }
-                        }.padding(3.dp)) {
-                            Cover(vm, currentTrack, title, Modifier.size(36.dp), shape = CircleShape)
-                        }
-                    } else {
-                        Cover(vm, currentTrack, title, cover.size(44.dp))
-                    }
+                    Cover(vm, currentTrack, title, cover.size(WildStringSizes.miniCover), shape = WildStringShapes.smallCover)
                     Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                         Text(title, Modifier.playerElement("title").testTag("mini-player-title"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val castingLabel = if (casting) {
@@ -178,17 +134,6 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                         )
                     }
                 }
-            }
-            if (!motionAllowed || casting) {
-                Box(trackModifier) { trackContent(track) }
-            } else {
-                AnimatedContent(
-                    targetState = track,
-                    modifier = trackModifier,
-                    transitionSpec = { trackChange(slideDirection) },
-                    contentKey = { it?.id },
-                    label = "mini-player-track",
-                ) { trackContent(it) }
             }
         },
         transport = { expanded ->
@@ -254,8 +199,6 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
 @Composable
 private fun MiniPlayerBar(
     modifier: Modifier,
-    includeBottomInset: Boolean,
-    underRail: Boolean,
     book: Boolean,
     positionMs: StateFlow<Long>,
     durationMs: Long,
@@ -264,54 +207,32 @@ private fun MiniPlayerBar(
     transport: @Composable (expanded: Boolean) -> Unit,
     actions: @Composable (expanded: Boolean) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-    val coverWidth = if (book) 32.dp else 44.dp
-    val start = if (underRail) (CatalogRailWidth - coverWidth) / 2 else if (pad) 16.dp else 7.dp
-    val bottomInset = if (includeBottomInset) {
-        Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-    } else Modifier
-    Surface(
-        modifier = (if (pad) modifier else modifier.then(bottomInset).padding(horizontal = 10.dp).padding(bottom = 4.dp))
-            .testTag(if (book) "book-mini-player" else "mini-player"),
-        color = if (pad) colors.surfaceContainer else colors.surface,
-        border = if (pad) null else BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
-        shape = if (pad) androidx.compose.ui.graphics.RectangleShape else WildStringShapes.pill,
-        shadowElevation = if (pad) 0.dp else 3.dp,
+    BoxWithConstraints(
+        modifier.height(WildStringSizes.miniPlayer).testTag(if (book) "book-mini-player" else "mini-player"),
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            if (pad) HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val expanded = pad && maxWidth >= 840.dp
-                Row(
-                    Modifier.fillMaxWidth().then(if (pad) bottomInset else Modifier)
-                        .padding(vertical = if (pad) 6.dp else 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Keep both insets inside the weighted sides so the play button stays centred.
-                    Box(Modifier.weight(1f).padding(start = start, end = 4.dp)) {
-                        metadata(if (underRail) start + 16.dp else if (pad) 12.dp else 8.dp)
-                    }
-                    Row(
-                        Modifier.miniPlayerActions(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { transport(expanded) }
-                    Row(
-                        Modifier.then(if (expanded) Modifier.weight(1f) else Modifier)
-                            .miniPlayerActions()
-                            .padding(start = if (pad && !expanded) 12.dp else 0.dp, end = if (pad) 16.dp else 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (pad) 8.dp else 0.dp, Alignment.End),
-                    ) { actions(expanded) }
-                }
-                if (pad || book) MiniPlayerProgress(
-                    positionMs, durationMs, remotePositionMs, includeBottomInset,
-                    Modifier.align(if (pad && includeBottomInset) Alignment.TopCenter else Alignment.BottomCenter)
-                        .padding(horizontal = if (pad) 0.dp else 24.dp),
-                )
+        val expanded = pad && maxWidth >= 720.dp
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            // Equal weights keep the play button centred on a wide stage.
+            Box(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
+                metadata(if (pad) 12.dp else 8.dp)
             }
+            Row(
+                Modifier.miniPlayerActions(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) { transport(expanded) }
+            Row(
+                Modifier.then(if (expanded) Modifier.weight(1f) else Modifier)
+                    .miniPlayerActions().padding(end = if (pad) 16.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (pad) 8.dp else 0.dp, Alignment.End),
+            ) { actions(expanded) }
         }
+        MiniPlayerProgress(
+            positionMs, durationMs, remotePositionMs,
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp),
+        )
     }
 }
 
@@ -320,24 +241,25 @@ private fun MiniPlayerProgress(
     positionMs: StateFlow<Long>,
     duration: Long,
     remotePosition: Long?,
-    includeBottomInset: Boolean,
     modifier: Modifier,
 ) {
-    val localPosition by positionMs.collectAsStateWithLifecycle()
-    val position = remotePosition ?: localPosition
-    val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val position = positionMs.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
-    if (fraction > 0f) {
-        Box(modifier.fillMaxWidth().height(WildStringSizes.miniProgress).background(colors.outlineVariant)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.primary.copy(alpha = 0.9f)))
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    Box(modifier.fillMaxWidth().height(WildStringSizes.miniProgress)
+        .testTag("mini-player-progress")
+        .semantics {
+            if (duration > 0L) stateDescription = resources.getString(
+                R.string.playback_progress_time, formatTime(remotePosition ?: position.value), formatTime(duration),
+            )
         }
-    } else if (!includeBottomInset) {
-        HorizontalDivider(
-            modifier = modifier,
-            thickness = 0.5.dp,
-            color = colors.outlineVariant,
-        )
-    }
+        .drawBehind {
+            drawRect(colors.outlineVariant)
+            if (duration > 0L) {
+                val fraction = ((remotePosition ?: position.value).toFloat() / duration).coerceIn(0f, 1f)
+                drawRect(colors.primary, size = size.copy(width = size.width * fraction))
+            }
+        })
 }
 
 @Composable
@@ -415,8 +337,6 @@ private fun MiniCastButton(casting: Boolean, onCast: () -> Unit) {
 internal fun BookMiniPlayer(
     vm: MusicViewModel,
     bookState: BookPlaybackState,
-    includeBottomInset: Boolean = false,
-    underRail: Boolean = false,
     onCast: () -> Unit,
     onChapters: () -> Unit,
     expand: () -> Unit,
@@ -437,6 +357,8 @@ internal fun BookMiniPlayer(
     val waiting = bookState.loading || (bookState.casting && castState.waitingForDirectStart)
     val canSeek = bookState.activeChapter != null && !waiting && bookState.canSeek
     val motionAllowed = LocalPlayerTransition.current != null || LocalWaveformMotion.current && playbackMotionAllowed()
+    val swipe = rememberTrackSwipe(book.id to bookState.index, motionAllowed && !bookState.casting)
+    val openPlayer = tactile(expand)
     val chapterHistory = remember(book.id) { QueueHistory(bookState.index) }
     val previousIndex = chapterHistory.index
     val chapterSlideDirection = if (bookState.index >= 0 && previousIndex >= 0 && bookState.index != previousIndex) {
@@ -453,9 +375,9 @@ internal fun BookMiniPlayer(
                 enabled = bookState.chapters.size > 1,
                 onPrevious = selectPrevious,
                 onNext = selectNext,
+                onDragOffset = swipe::onDragOffset,
+                onExpand = openPlayer,
             ),
-        includeBottomInset = includeBottomInset,
-        underRail = underRail,
         book = true,
         positionMs = vm.bookPlayback.positionMs,
         durationMs = bookState.durationMs.takeIf { it > 0L } ?: bookState.activeChapter?.resolvedDurationMs ?: 0L,
@@ -467,9 +389,9 @@ internal fun BookMiniPlayer(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = tactile(expand),
+                    onClick = openPlayer,
                 )
-            val metadataContent: @Composable (String) -> Unit = { displayTitle ->
+            TrackSwipeContent(chapterTitle, swipe, metadataModifier, direction = chapterSlideDirection) { displayTitle ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -478,7 +400,7 @@ internal fun BookMiniPlayer(
                     BookCoverThumb(
                         vm = vm,
                         book = book,
-                        modifier = Modifier.playerElement("book-cover").testTag("book-mini-player-cover").size(width = 32.dp, height = 44.dp),
+                        modifier = Modifier.playerElement("book-cover").testTag("book-mini-player-cover").size(WildStringSizes.miniCover),
                         shape = WildStringShapes.smallCover,
                     )
                     Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
@@ -499,17 +421,6 @@ internal fun BookMiniPlayer(
                         }
                     }
                 }
-            }
-            if (!motionAllowed || bookState.casting) {
-                Box(metadataModifier) { metadataContent(chapterTitle) }
-            } else {
-                AnimatedContent(
-                    targetState = bookState.index to chapterTitle,
-                    modifier = metadataModifier,
-                    transitionSpec = { trackChange(chapterSlideDirection) },
-                    contentKey = { (idx, title) -> "${book.id}:$idx:$title" },
-                    label = "book-mini-player-chapter",
-                ) { (_, displayTitle) -> metadataContent(displayTitle) }
             }
         },
         transport = { expanded ->

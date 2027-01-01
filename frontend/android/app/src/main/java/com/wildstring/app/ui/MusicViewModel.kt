@@ -1533,7 +1533,7 @@ class MusicViewModel @Inject constructor(
         check(epoch == sharedHandoffEpoch && idleForHandoff() && sharing.mode.value != "off") { AppLanguage.string(R.string.vm_local_playback_changed) }
         mutable.update { it.copy(handoff = saved) }
         if (saved.longForm?.version != offer.longForm?.version) throw IOException(AppLanguage.string(R.string.vm_other_device_updated))
-        resumeShared(saved, requirePausedHandoff = true)
+        resumeShared(saved, requirePausedHandoff = true, autoplay = true)
         mutable.update { it.copy(handoff = null) }
     }
     suspend fun sharePlayback(): SharedPlayback = withContext(Dispatchers.Main.immediate) {
@@ -1544,7 +1544,7 @@ class MusicViewModel @Inject constructor(
             })
         sharing.publish(snapshot, claim = true) ?: throw IOException(AppLanguage.string(R.string.vm_no_syncable_playback))
     }
-    private suspend fun loadLongForm(saved: SharedPlayback, offer: LongFormHandoff) {
+    private suspend fun loadLongForm(saved: SharedPlayback, offer: LongFormHandoff, autoplay: Boolean) {
         val owner = repository.session.cacheScope() ?: return
         val epoch = sharedHandoffEpoch
         suspend fun recheck() {
@@ -1563,6 +1563,7 @@ class MusicViewModel @Inject constructor(
         if (offer.kind == "audiobook") {
             bookPlayback.loadHandoff(offer, owner, ::recheck)
             mutable.update { it.copy(bookBarActive = true) }
+            if (autoplay) bookPlayback.togglePlay()
         } else {
             val fromQueue = offer.source == "queue"
             val tracks = podcastQueues.handoffTracks(offer.contentId, fromQueue)
@@ -1575,7 +1576,7 @@ class MusicViewModel @Inject constructor(
             repository.api().checkStream(repository.url("api", "v1", "podcasts", "episodes", offer.contentId, "stream"), RequestOwner(owner))
             val items = withContext(Dispatchers.IO) { tracks.mediaItems(repository) }
             recheck()
-            if (!playPrepared(tracks, index, false, progress.positionSeconds * 1000, false, items,
+            if (!playPrepared(tracks, index, autoplay, progress.positionSeconds * 1000, false, items,
                     explicitPosition = false, podcastQueueContext = fromQueue)) return
             podcastProgress.leave()
             podcastQueues.handoffLoaded(fromQueue)
@@ -1584,8 +1585,8 @@ class MusicViewModel @Inject constructor(
         sharing.pauseOffered(saved)
         mutable.update { it.copy(handoff = null) }
     }
-    suspend fun resumeShared(saved: SharedPlayback, requirePausedHandoff: Boolean = false): Unit = withContext(Dispatchers.Main.immediate) {
-        if (requirePausedHandoff && saved.longForm != null) return@withContext loadLongForm(saved, saved.longForm)
+    suspend fun resumeShared(saved: SharedPlayback, requirePausedHandoff: Boolean = false, autoplay: Boolean = false): Unit = withContext(Dispatchers.Main.immediate) {
+        if (requirePausedHandoff && saved.longForm != null) return@withContext loadLongForm(saved, saved.longForm, autoplay)
         require(saved.trackIds.none { podcastEpisodeId(it) != null }) { AppLanguage.string(R.string.vm_podcast_resume_hint) }
         val owner = repository.session.cacheScope()
         val epoch = sharedHandoffEpoch
@@ -1604,10 +1605,10 @@ class MusicViewModel @Inject constructor(
         val items = withContext(Dispatchers.IO) { tracks.mediaItems(repository) }
         requireOwner(owner)
         check(epoch == sharedHandoffEpoch && idleForHandoff() && (!requirePausedHandoff || sharing.mode.value != "off")) { AppLanguage.string(R.string.vm_local_playback_changed) }
-        if (!playPrepared(tracks, saved.index - start, false, saved.positionMs, false, items)) return@withContext
+        if (!playPrepared(tracks, saved.index - start, autoplay, saved.positionMs, false, items)) return@withContext
         mutable.update { it.copy(bookBarActive = false, handoff = null) }
         sharing.pauseOffered(saved.copy(longForm = null))
-        sharing.acceptRemote(saved.version)
+        if (autoplay) sharing.seen(saved.version) else sharing.acceptRemote(saved.version)
         controller?.shuffleModeEnabled = saved.mode == "shuffle"
         controller?.repeatMode = when(saved.mode) { "repeat_one" -> Player.REPEAT_MODE_ONE; "repeat_all", "shuffle" -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }
     }

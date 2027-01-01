@@ -189,24 +189,26 @@ private fun MusicToolbarSkeleton(modifier: Modifier = Modifier) {
 internal fun DiscoverySkeleton(cardWidth: Dp, coverWidth: Dp, columns: Boolean) {
     val headingHeight = WildStringSizes.touchTarget + WildStringSpacing.related
     val cardHeight = WildStringSizes.discoveryArt + WildStringSpacing.related * 2
-    Surface(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-skeleton"), color = MaterialTheme.colorScheme.background) {
+    Surface(Modifier.widthIn(max = WildStringSizes.discoveryMaxWidth).fillMaxSize().testTag("discovery-skeleton"), color = MaterialTheme.colorScheme.background) {
         LazyColumn(userScrollEnabled = false) {
             item {
-                Box(Modifier.padding(horizontal = 20.dp).height(headingHeight), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.padding(horizontal = WildStringSpacing.discoveryGutter).height(headingHeight), contentAlignment = Alignment.CenterStart) {
                     SkeletonLine(Modifier.width(96.dp))
                 }
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                LazyRow(contentPadding = PaddingValues(horizontal = WildStringSpacing.discoveryGutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     userScrollEnabled = false) {
-                    items(3) { SkeletonBlock(Modifier.size(cardWidth, cardHeight), WildStringShapes.panel) }
+                    items(3) { index ->
+                        SkeletonBlock(Modifier.size(cardWidth, cardHeight).testTag("discovery-skeleton-continue-$index"), WildStringShapes.panel)
+                    }
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(headingHeight),
+                Row(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.discoveryGutter).height(headingHeight),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     SkeletonLine(Modifier.width(96.dp))
                     SkeletonLine(Modifier.width(120.dp))
                 }
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), maxItemsInEachRow = if (columns) 3 else 1,
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.discoveryGutter), maxItemsInEachRow = if (columns) 3 else 1,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     repeat(3) { index ->
                         Row(Modifier.weight(1f)
@@ -221,19 +223,14 @@ internal fun DiscoverySkeleton(cardWidth: Dp, coverWidth: Dp, columns: Boolean) 
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(3) { index ->
-                        SkeletonBlock(Modifier.weight(1f).height(WildStringSizes.shortcut).testTag("discovery-skeleton-shortcut-$index"), WildStringShapes.control)
-                    }
-                }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(headingHeight),
+                Row(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.discoveryGutter).height(headingHeight),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     SkeletonLine(Modifier.width(140.dp))
                     SkeletonLine(Modifier.width(56.dp))
                 }
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                LazyRow(contentPadding = PaddingValues(horizontal = WildStringSpacing.discoveryGutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     userScrollEnabled = false) {
                     items(6) { index ->
                         Column(Modifier.width(coverWidth).testTag("discovery-skeleton-album-$index"),

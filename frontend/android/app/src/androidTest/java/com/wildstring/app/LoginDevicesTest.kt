@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.SystemClock
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -43,12 +44,16 @@ class LoginDevicesTest {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
     private fun click(id: Int) = compose.onNode(hasText(uiString(id)) and hasClickAction()).performClick()
-    private fun scan(contents: String) {
+    private fun scan(contents: String, fromHome: Boolean = false) {
         val result = Intent().putExtra(Intents.Scan.RESULT, contents)
         val monitor = instrumentation.addMonitor(CaptureActivity::class.java.name,
             Instrumentation.ActivityResult(Activity.RESULT_OK, result), true)
         try {
-            click(R.string.qr_scan)
+            if (fromHome) compose.onNodeWithTag("home-qr-scan")
+                .assertContentDescriptionEquals(uiString(R.string.home_scan))
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+                .assertIsEnabled().performTouchInput { click() }
+            else click(R.string.qr_scan)
             compose.waitUntil(5000) { monitor.hits > 0 }
         } finally { instrumentation.removeMonitor(monitor) }
     }
@@ -192,6 +197,27 @@ class LoginDevicesTest {
             assertEquals("android", poll.getHeader("X-Wildstring-Client"))
             assertTrue(JsonParser.parseString(poll.body.readUtf8()).asJsonObject["poll_token"].asString == "fixture-poll")
         }
+    }
+
+    @Test fun homeScannerOpensCameraDirectlyAndWaitsForConsent() = fixture { vm, url ->
+        compose.runOnIdle { vm.connect(url, "Mia", "fixture", true) }
+        compose.waitUntil(15_000) { vm.state.value.connected && compose.onNodeWithTag("home-qr-scan").isDisplayed() }
+        applyAuditTheme(vm)
+        scan(payload, fromHome = true)
+        waitText(uiString(R.string.qr_code, "012345"))
+        compose.onNodeWithText(uiString(R.string.qr_account, "Mia")).assertExists()
+        compose.onNodeWithText("Chrome · macOS · HTTP").assertExists()
+        compose.onNodeWithText(uiString(R.string.qr_unencrypted)).assertExists()
+        assertEquals(1, requests.count { it.path?.endsWith("/qr/inspect") == true })
+        assertTrue(requests.none { it.path?.endsWith("/qr/confirm") == true || it.path?.endsWith("/auth/devices") == true })
+        capture("home-login-confirm")
+        click(R.string.qr_approve)
+        waitText(uiString(R.string.qr_approved))
+        val confirmation = requests.single { it.path?.endsWith("/qr/confirm") == true }
+        val body = JsonParser.parseString(confirmation.body.readUtf8()).asJsonObject
+        assertEquals(requestId, body["request_id"].asString)
+        assertTrue(body["approve"].asBoolean)
+        compose.onNodeWithTag("discovery-page").assertIsDisplayed()
     }
 
     @Test fun scanRequiresExplicitConsentAndRevocationKeepsThisDevice() = fixture { vm, url ->

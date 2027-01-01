@@ -45,6 +45,7 @@ internal object WildStringMotion {
     val seekPress = tween<Float>(150, easing = FastOutSlowInEasing)
     val transport = tween<Float>(160, easing = FastOutSlowInEasing)
     val stage = tween<Float>(StageMs, easing = FastOutSlowInEasing)
+    val readerPageTurn = tween<Float>(220, easing = FastOutSlowInEasing)
     val readingPaneEnter = tween<Float>(StageMs, delayMillis = StageMs / 4, easing = FastOutSlowInEasing)
     val overlayEnter = tween<Float>(200)
     val overlayExit = tween<Float>(OverlayExitMs)
@@ -63,7 +64,12 @@ internal object WildStringMotion {
     fun AnimatedContentTransitionScope<*>.glyphChange(): ContentTransform =
         ((fadeIn(transport) + scaleIn(transport, initialScale = .88f)) togetherWith fadeOut(transport)).using(null)
 
-    fun AnimatedContentTransitionScope<*>.trackChange(direction: Int): ContentTransform =
-        ((fadeIn(stage) + slideInHorizontally(pageEnter) { direction * (it / 4) }) togetherWith
-            (fadeOut(stage) + slideOutHorizontally(pageEnter) { -direction * (it / 4) })).using(null)
+    fun AnimatedContentTransitionScope<*>.lyricsChange(): ContentTransform =
+        ((fadeIn(stage) + scaleIn(stage, initialScale = .96f)) togetherWith fadeOut(overlayExit)).using(null)
+
+    fun AnimatedContentTransitionScope<*>.trackChange(direction: Int, fullCover: Boolean): ContentTransform {
+        val enter = slideInHorizontally(pageEnter) { direction * if (fullCover) it else it / 4 }
+        val exit = slideOutHorizontally(pageEnter) { -direction * if (fullCover) it else it / 4 }
+        return ((fadeIn(stage) + enter) togetherWith (fadeOut(stage) + exit)).using(null)
+    }
 }

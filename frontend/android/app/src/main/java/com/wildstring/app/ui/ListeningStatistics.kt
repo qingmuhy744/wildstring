@@ -147,7 +147,6 @@ internal fun ProfileShortcuts(vm: MusicViewModel, open: (String) -> Unit) {
         summary = loadStatistics { vm.repository.api().listeningSummary() }.getOrNull()
     }
     MobileShortcuts(
-        horizontalPadding = 0.dp,
         totals = mapOf(
             "recent" to (summary?.playedTracks?.let { stringResource(R.string.track_count, it) } ?: "—"),
             "offline" to stringResource(R.string.track_count, downloads.count { it.state == "complete" }),

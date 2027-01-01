@@ -49,13 +49,11 @@ import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable
 internal fun MobileShortcuts(
-    modifier: Modifier = Modifier,
-    discovery: Boolean = false,
+    music: Boolean = false,
     totals: Map<String, String> = emptyMap(),
-    horizontalPadding: Dp = 20.dp,
     open: (String) -> Unit,
 ) {
-    val entries = if (discovery) listOf(
+    val entries = if (music) listOf(
         Triple("ai", stringResource(R.string.home_find_music), Icons.Default.MusicNote),
         Triple("rankings", stringResource(R.string.listening_rankings), Icons.Default.BarChart),
         Triple("external", stringResource(R.string.discover_new_music), Icons.Default.Public)
@@ -65,11 +63,10 @@ internal fun MobileShortcuts(
         Triple("statistics", stringResource(R.string.listening_statistics), Icons.Default.BarChart)
     )
     Row(
-        modifier
-            .fillMaxWidth()
+        Modifier.fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .padding(horizontal = horizontalPadding, vertical = 4.dp)
-            .testTag(if (discovery) "discovery-shortcuts" else "personal-shortcuts"),
+            .padding(vertical = WildStringSpacing.inline)
+            .testTag(if (music) "music-shortcuts" else "personal-shortcuts"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         entries.forEach { (route, title, icon) ->

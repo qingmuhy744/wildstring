@@ -338,7 +338,7 @@ fun PodcastChannelPage(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = LocalCatalogBottomPadding.current + 12.dp, start = 16.dp, end = 16.dp)
                     .widthIn(max = 360.dp)
                     .testTag("podcast-page-notice"),
                 shape = WildStringShapes.card,
@@ -1163,7 +1163,7 @@ private fun PodcastListView(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().testTag("podcast-list"),
                 state = listState,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp, top = 8.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = LocalCatalogBottomPadding.current + 16.dp, top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item { queueHeader() }
@@ -1478,7 +1478,7 @@ private fun PodcastDetailView(
         PodcastRefreshBox(loading, onRefresh, "podcast-detail-refresh", stringResource(R.string.pod_scr_refresh_episodes)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().testTag("podcast-episodes"),
-                contentPadding = PaddingValues(bottom = 96.dp),
+                contentPadding = PaddingValues(bottom = LocalCatalogBottomPadding.current + 16.dp),
             ) {
                 item {
                     PodcastHero(podcast.id) { onArtwork ->

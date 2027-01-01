@@ -1,9 +1,15 @@
 package com.wildstring.app
 
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -167,6 +173,24 @@ class RecommendationExperienceTest {
                         }
                         return@synchronized json("""{"scope":"${request.requestUrl!!.queryParameter("scope")}","period":"$period","metric":"plays","items":[{"rank":1,"track":$coveredTrack,"play_count":8,"listened_ms":120000,"reason":"汇总"}],"total":1,"limit":20,"offset":0}""")
                     }
+                    if (path.startsWith("/api/v1/books/book-") && path.endsWith("/cover")) {
+                        val index = path.substringAfter("book-").substringBefore("/").toInt() - 1
+                        val color = listOf("#E43834", "#127D99", "#F89424", "#743B98", "#19754F", "#CD325F")[index]
+                        val bitmap = Bitmap.createBitmap(240, 360, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bitmap)
+                        canvas.drawColor(Color.parseColor(color))
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                        paint.color = Color.rgb(255, 228, 165)
+                        canvas.drawCircle(62f + 22f * index, 112f, 47f, paint)
+                        paint.color = Color.argb(95, 48, 21, 66)
+                        canvas.drawCircle(260f - index * 24f, 409f, 190f, paint)
+                        paint.color = Color.argb(110, 255, 178, 97)
+                        canvas.drawCircle(12f + index * 26f, 428f, 145f, paint)
+                        val bytes = java.io.ByteArrayOutputStream()
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+                        bitmap.recycle()
+                        return@synchronized MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes.toByteArray()))
+                    }
                     if (path.endsWith("/tracks/local-a/cover") || path.endsWith("/tracks/local-b/cover")) {
                         return@synchronized MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(directoryCover))
                     }
@@ -203,11 +227,15 @@ class RecommendationExperienceTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
         InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
     ).use { it.readBytes() }
-    private fun open(name: String) {
+    private fun openDaily() {
         compose.onNodeWithTag("nav-search").assertIsDisplayed().performClick()
-        val entry = hasText(name, substring = false) and hasClickAction()
-        compose.onNodeWithTag("discovery-page").performScrollToNode(entry)
-        compose.onNode(entry).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("home-open-daily"))
+        compose.onNodeWithTag("home-open-daily").assertIsDisplayed().performClick()
+    }
+    private fun openMusicTool(label: Int) {
+        compose.onNodeWithTag("nav-profile").performClick()
+        compose.onNode(hasText(uiString(label)) and hasAnyAncestor(hasTestTag("music-shortcuts")) and hasClickAction())
+            .performScrollTo().assertIsDisplayed().performClick()
     }
     private fun cleanup(vm: MusicViewModel) { compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() } }
     private fun capture(name: String) {
@@ -222,12 +250,13 @@ class RecommendationExperienceTest {
                 networkGson().toJson(fixture.album.copy(id = "album-$index", title = "晚风里的歌 · 第${index}辑"))
             }
             val books = (1..6).joinToString(",") { index ->
-                """{"id":"book-$index","title":"沿河而行 · 第${index}卷","authors":["林川"],"library_id":"fiction","has_ebook":true}"""
+                """{"id":"book-$index","title":"沿河而行 · 第${index}卷","authors":["林川"],"library_id":"fiction","has_ebook":true,"has_cover":true}"""
             }
             val episodes = (1..4).joinToString(",") { index ->
                 """{"id":"new-$index","podcast_id":"explore-show","podcast_title":"漫游工作室","title":"穿过山谷的列车与深夜电台 · $index","cover_url":null}"""
             }
-            fixture.home = """{"resume_track":${fixture.track},"position_ms":3200,
+            val currentTrack = fixture.track.replace("\"has_cover\":false", "\"has_cover\":true")
+            fixture.home = """{"resume_track":$currentTrack,"position_ms":3200,
                 "resume_episode":{"id":"explore-episode","podcast_id":"explore-show","podcast_title":"漫游工作室","title":"探索后的第一集","position_seconds":2},
                 "resume_book":{"id":"river","title":"沿河而行","authors":["林川"],"library_id":"fiction","has_ebook":true,
                     "resume_kind":"reading","reading_progress":{"chapter_title":"第一章 旧桥"}},
@@ -248,8 +277,16 @@ class RecommendationExperienceTest {
                 compose.runOnIdle { vm.settings.appearance(theme) }
                 list.performScrollToIndex(0)
                 resume.performScrollToIndex(0)
-                compose.onNodeWithTag("home-resume-music").assertIsDisplayed()
-                compose.onNodeWithTag("home-daily-picks-0").assertIsDisplayed()
+                val resumeIndex = resume.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                assertEquals(listOf(0, 1, 2), listOf("music", "podcast", "book").map(resumeIndex))
+                val sectionIndex = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                assertEquals(listOf(0, 1, 2, 3, 4), listOf("discovery-header", "home-daily", "home-episodes",
+                    "discovery-albums", "discovery-books").map(sectionIndex))
+                val left = list.getBoundsInRoot().left.value + 20f
+                for (tag in listOf("catalog-search", "home-resume-music", "home-open-daily", "home-daily-picks-0")) {
+                    assertEquals(tag, left, compose.onNodeWithTag(tag).assertIsDisplayed().getBoundsInRoot().left.value, 1f)
+                }
+                compose.onNodeWithTag("music-shortcuts").assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.recommendation_source_discovery)).assertDoesNotExist()
                 capture("home-mixed-$theme.png")
                 list.performScrollToNode(hasTestTag("home-daily-picks-2"))
@@ -257,8 +294,10 @@ class RecommendationExperienceTest {
                 list.performScrollToNode(hasTestTag("home-episodes"))
                 compose.onNodeWithTag("home-episode-new-1").assertIsDisplayed()
                 capture("home-episodes-$theme.png")
-                list.performScrollToNode(hasTestTag("discovery-books"))
-                compose.onNodeWithTag("discovery-book-book-1").assertIsDisplayed()
+                list.performScrollToIndex(4)
+                val book = compose.onNodeWithTag("discovery-book-book-1").assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.recently_added_tracks)).assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.recently_played)).assertDoesNotExist()
                 capture("home-books-$theme.png")
                 list.performScrollToIndex(0)
                 resume.performScrollToIndex(2)
@@ -274,7 +313,24 @@ class RecommendationExperienceTest {
                 assertEquals(listOf("local-a", "local-b"), vm.state.value.queue.map { it.trackId })
                 compose.runOnIdle { vm.pausePlayback() }
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
-                compose.waitUntil(10_000) { resume.isDisplayed() }
+                val mini = compose.onNodeWithTag("mini-player")
+                compose.waitUntil(10_000) { resume.isDisplayed() && mini.isDisplayed() && !vm.state.value.playing }
+                assertTrue(vm.position.value > 0)
+                auditShot("home-paused", settle = true)
+                list.performScrollToIndex(4)
+                val player = mini.fetchSemanticsNode().boundsInRoot
+                val end = book.fetchSemanticsNode().boundsInRoot
+                assertTrue("Last book must scroll clear of playback controls", end.bottom <= player.top + 1f)
+                // Scroll back until the lower third of the coloured cover passes behind the mini player.
+                val cover = compose.onNodeWithContentDescription("沿河而行 · 第1卷", useUnmergedTree = true)
+                val artwork = cover.fetchSemanticsNode().boundsInRoot
+                val scroll = artwork.top + artwork.height * 2f / 3f - player.center.y
+                list.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, scroll)) }
+                compose.waitUntil(5_000) { cover.fetchSemanticsNode().boundsInRoot.overlaps(player) }
+                compose.waitForIdle()
+                assertTrue("Book artwork must pass behind the mini player", cover.fetchSemanticsNode().boundsInRoot.overlaps(player))
+                auditShot("home-underlay", settle = true)
+                list.performScrollToIndex(0)
                 resume.performScrollToIndex(1)
                 compose.onNodeWithTag("home-resume-podcast").performClick()
                 compose.waitUntil(15_000) { vm.state.value.current?.podcastEpisodeId == "explore-episode" &&
@@ -303,7 +359,7 @@ class RecommendationExperienceTest {
                 capture("home-loading.png")
                 compose.waitUntil(10_000) { compose.onNodeWithTag("home-episode-new").isDisplayed() }
                 compose.onNodeWithTag("home-continue").assertDoesNotExist()
-                compose.onNodeWithTag("discovery-shortcuts").assertDoesNotExist()
+                compose.onNodeWithTag("music-shortcuts").assertDoesNotExist()
                 assertFalse(fixture.requests.any { it.first.contains("/recommendations/daily") })
                 capture("home-podcast-only.png")
                 fixture.home = """{"episodes":[],"books":[],"albums":[]}"""
@@ -311,6 +367,11 @@ class RecommendationExperienceTest {
                 compose.runOnIdle { vm.load() }
                 compose.waitUntil(10_000) { compose.onNodeWithTag("open-content-display").isDisplayed() }
                 capture("home-empty.png")
+                compose.onNodeWithTag("nav-profile").performClick()
+                compose.onNodeWithTag("personal-shortcuts").assertIsDisplayed()
+                compose.onNodeWithTag("music-shortcuts").assertDoesNotExist()
+                compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithTag("open-content-display").isDisplayed() }
                 compose.onNodeWithTag("open-content-display").performClick()
                 compose.waitUntil(10_000) { compose.onNodeWithTag("settings-page").isDisplayed() }
             } finally { cleanup(vm) }
@@ -322,13 +383,13 @@ class RecommendationExperienceTest {
             val vm = connect(fixture)
             try {
                 fixture.dailyBusy = true
-                open(uiString(R.string.daily_recommendations))
+                openDaily()
                 compose.waitUntil(10_000) { vm.daily.value.batch != null && !vm.daily.value.busy }
                 compose.onNodeWithTag("daily-refresh").performClick()
                 androidx.test.espresso.Espresso.pressBack()
                 compose.waitUntil(10_000) { vm.daily.value.error != null }
                 assertEquals(uiString(R.string.daily_generating), vm.daily.value.error)
-                open(uiString(R.string.daily_recommendations))
+                openDaily()
                 compose.waitUntil(10_000) { !vm.daily.value.busy && vm.daily.value.error == null }
                 val reads = { fixture.requests.count { it.first.startsWith("GET /api/v1/recommendations/daily?") } }
                 val before = reads()
@@ -344,7 +405,7 @@ class RecommendationExperienceTest {
             val vm = connect(fixture)
             try {
                 compose.waitUntil(10_000) { vm.state.value.libraries.isNotEmpty() }
-                open(uiString(R.string.daily_recommendations))
+                openDaily()
                 compose.waitUntil(10_000) { vm.daily.value.batch?.items?.size == 1 && !vm.daily.value.busy }
                 fixture.dailyBusy = true
                 compose.onNodeWithTag("daily-refresh").performClick()
@@ -469,7 +530,7 @@ class RecommendationExperienceTest {
             try {
                 val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
                 compose.runOnIdle { vm.settings.appearance(theme) }
-                open(uiString(R.string.home_find_music))
+                openMusicTool(R.string.home_find_music)
                 val prompt = "选一首最近没听过的歌"
                 val panel = compose.onNodeWithTag("ai-discovery")
                 compose.onNodeWithTag("ai-discovery-prompt").performTextReplacement(prompt)
@@ -501,7 +562,7 @@ class RecommendationExperienceTest {
     @Test fun dailyPreferencesShareConnectionsAndRankingsOnlyExposePlayableAggregate() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
-                open(uiString(R.string.daily_recommendations))
+                openDaily()
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("daily-summary") and hasText(uiString(R.string.daily_summary, 1), substring = true)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("daily-summary").assertTextContains(uiString(R.string.recommendation_source_personal), substring = true)
                 compose.onNode(hasTestTag("daily-track-local-a") and hasText(uiString(R.string.recommendation_source_listenbrainz), substring = true)).assertDoesNotExist()
@@ -576,7 +637,7 @@ class RecommendationExperienceTest {
     @Test fun dailySelectionAndLyricsKeepTheCurrentQueueAndPauseState() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
-                open(uiString(R.string.daily_recommendations))
+                openDaily()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("daily-track-local-a").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("daily-play").performClick()
                 compose.waitUntil(10_000) { vm.state.value.current?.id == "local-a" }
@@ -958,7 +1019,7 @@ class RecommendationExperienceTest {
             }"""
             val vm = connect(fixture)
             try {
-                open(uiString(R.string.discover_new_music))
+                openMusicTool(R.string.discover_new_music)
                 compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("external-music-settings") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("external-music-settings").performClick()
                 compose.onNodeWithTag("external-source-lastfm_charts").assertDoesNotExist()
@@ -991,7 +1052,7 @@ class RecommendationExperienceTest {
     @Test fun externalMusicHasNoFakePlaybackSupportsWantAndManualRefreshFrequency() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
-                open(uiString(R.string.discover_new_music))
+                openMusicTool(R.string.discover_new_music)
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("想去寻找的新声音").fetchSemanticsNodes().isNotEmpty() }
                 compose.onAllNodes(hasText(uiString(R.string.play), substring = false) and hasAnyAncestor(hasTestTag("external-item-outside"))).assertCountEquals(0)
                 compose.onNodeWithText("库外音乐 · 需自行获取后导入").assertExists()
@@ -1046,7 +1107,9 @@ class RecommendationExperienceTest {
             fixture.summaryStatus = 503
             val vm = connect(fixture)
             try {
-                compose.onNodeWithTag("nav-profile").performClick()
+                openMusicTool(R.string.listening_rankings)
+                compose.onNodeWithTag("listening-rankings").assertIsDisplayed()
+                compose.onNodeWithContentDescription(uiString(R.string.back)).performClick()
                 val entry = hasText(uiString(R.string.listening_statistics), substring = false) and hasClickAction()
                 compose.waitUntil(10_000) { compose.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(entry).performClick()

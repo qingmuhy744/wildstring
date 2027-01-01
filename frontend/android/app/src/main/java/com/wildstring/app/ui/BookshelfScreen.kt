@@ -3,6 +3,7 @@
 package com.wildstring.app.ui
 
 import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildStringMotion
 import com.wildstring.app.ui.designsystem.rememberDelayedLoading
 import com.wildstring.app.ui.designsystem.SpinnerSize
 import com.wildstring.app.ui.designsystem.WildSpinner
@@ -830,7 +831,7 @@ internal fun BookshelfScreen(
                         }
                     } else if (!searching && failure == null && !error && noteHits.isEmpty() && localNoteHits.isEmpty()) {
                         Column(
-                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp).padding(bottom = LocalCatalogBottomPadding.current),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -842,7 +843,7 @@ internal fun BookshelfScreen(
                             Modifier.weight(1f).fillMaxWidth().testTag("books-notes-results"),
                             state = noteListState,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 16.dp),
+                            contentPadding = PaddingValues(bottom = LocalCatalogBottomPadding.current + 16.dp),
                         ) {
                             items(localNoteHits, key = { "local-${it.bookId}-${it.sha256}-${it.page}" }) { hit ->
                                 Surface(
@@ -937,7 +938,7 @@ internal fun BookshelfScreen(
                     }
                 } else if (entries?.isEmpty() == true && !error) {
                     Column(
-                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 32.dp),
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 32.dp).padding(bottom = LocalCatalogBottomPadding.current),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -967,7 +968,7 @@ internal fun BookshelfScreen(
                         LazyColumn(
                             state = if (q.isEmpty()) gridState else resultsState,
                             modifier = Modifier.fillMaxSize().testTag("books-grid"),
-                            contentPadding = PaddingValues(bottom = 16.dp),
+                            contentPadding = PaddingValues(bottom = LocalCatalogBottomPadding.current + 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(rows, key = { row ->
@@ -1756,7 +1757,7 @@ private fun BookDetailScreen(
         androidx.compose.ui.layout.Layout(
             modifier = Modifier.fillMaxWidth().then(
                 if (sideBySide) Modifier.weight(1f) else Modifier.verticalScroll(rememberScrollState())
-            ).padding(bottom = 16.dp),
+            ).padding(bottom = 16.dp + LocalCatalogBottomPadding.current),
             content = {
                 Column(if (sideBySide) Modifier.verticalScroll(rememberScrollState()) else Modifier,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) { overview() }
@@ -3362,10 +3363,17 @@ private fun BookReading(
                                             }
                                         }
                                     }
+                                    var tapTarget by remember(pager, pages, jump) { mutableStateOf<Int?>(null) }
+                                    LaunchedEffect(tapTarget) {
+                                        val target = tapTarget ?: return@LaunchedEffect
+                                        pager.animateScrollToPage(target, animationSpec = WildStringMotion.readerPageTurn)
+                                        tapTarget = null
+                                    }
                                     // A local function reference compares equal across chapters despite different neighbors.
                                     val turnPage: (Int) -> Unit = { step ->
-                                        val target = pager.currentPage + step
+                                        val target = pager.targetPage + step
                                         when {
+                                            target in pages.indices && animateReaderUi -> tapTarget = target
                                             target in pages.indices -> scope.launch { pager.scrollToPage(target) }
                                             step > 0 -> nextSpine?.let { advanceFromEnd(it) }
                                             else -> previousSpine?.let { moveTo(it) }
@@ -3381,7 +3389,8 @@ private fun BookReading(
                                                     .weight(1f)
                                                     .nestedScroll(chapterBoundaryConnection)
                                                     .testTag("book-reader-pager"),
-                                                userScrollEnabled = !hasSelection,
+                                                // During a programmatic turn Pager would consume the next down to stop the scroll.
+                                                userScrollEnabled = !hasSelection && tapTarget == null,
                                             ) { page ->
                                                 val pageBody = @Composable {
                                                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(spacing)) {

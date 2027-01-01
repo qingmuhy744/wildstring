@@ -13,8 +13,11 @@ internal object WildStringSizes {
     val toolDivider = 22.dp
     val trackRow = 64.dp
     val discoveryArt = 64.dp
+    val discoveryMaxWidth = 1040.dp
     val hairline = 1.dp
     val bookProgress = 3.5.dp
+    val miniPlayer = 52.dp
+    val miniCover = 36.dp
     val miniProgress = 2.dp
     val inlineProgress = 4.dp
     val loadingProgress = 2.dp
@@ -34,5 +37,6 @@ internal object WildStringSpacing {
     val related = 8.dp
     val group = 12.dp
     val section = 16.dp
+    val discoveryGutter = 20.dp
     val page = 24.dp
 }
