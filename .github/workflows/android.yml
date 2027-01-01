@@ -80,7 +80,7 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       # The scheduled run doubles as the weekly emulator baseline on main.
       RUN_EMULATOR: ${{ inputs.run_emulator == true || github.event_name == 'schedule' }}
