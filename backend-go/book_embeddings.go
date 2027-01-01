@@ -322,12 +322,21 @@ func (s *server) embeddingPDFPages(ctx context.Context, library, book, path, sha
 
 // Select only from this account's current, displayed shelves, including after
 // the worker round trip. A worker grant never substitutes for note consent.
-const searchableEmbeddings = `
+func searchableEmbeddings(u user, libraryID, bookID string, kinds []string, queryArg any) (string, []any) {
+	scope := `
  FROM book_embeddings d JOIN books b ON b.id=d.book_id JOIN book_libraries l ON l.id=b.library_id
- WHERE ` + displayedBook + ` AND ($3='' OR b.library_id=$3) AND ($4='' OR b.id=$4)
+ WHERE ` + displayedBook + ` AND ($4='' OR b.library_id=$4)
  AND d.kind=ANY($5) AND d.embedding_model=$6 AND d.embedding IS NOT NULL
  AND ((d.kind<>'notes' AND d.user_id IS NULL) OR (d.kind='notes' AND d.user_id=$1 AND EXISTS (
  SELECT FROM user_note_settings ns WHERE ns.user_id=$1 AND ns.allow_worker_note_processing)))`
+	args := []any{u.ID, u.Profile, queryArg, libraryID, kinds, embeddingModel}
+	if bookID != "" {
+		// Keep the leading key of the unique index usable in generic plans.
+		scope += " AND d.book_id=$7"
+		args = append(args, bookID)
+	}
+	return scope, args
+}
 
 // The same query vector can rank multiple kinds from the same model.
 func (s *server) bookQueryVector(ctx context.Context, u user, libraryID, bookID string, kinds []string, query string) (string, error) {
@@ -341,24 +350,42 @@ func (s *server) bookQueryVector(ctx context.Context, u user, libraryID, bookID 
 var encoderCapability = object{"job_types": []string{"text_embed"}, "text_embed": true, "embedding_model": embeddingModel, "embedding_dim": embeddingDim}
 
 func (s *server) bookQuerySource(ctx context.Context, u user, libraryID, bookID string, kinds []string) (string, string, error) {
-	args := []any{u.ID, u.Profile, libraryID, bookID, kinds, embeddingModel}
+	scope, args := searchableEmbeddings(u, libraryID, bookID, kinds, encoderCapability)
 	var lib, kind string
-	err := s.db.QueryRow(ctx, `SELECT b.library_id,d.kind `+searchableEmbeddings+`
+	err := s.db.QueryRow(ctx, `SELECT b.library_id,d.kind `+scope+`
  AND EXISTS(SELECT FROM worker_book_libraries g JOIN transcription_workers w ON w.id=g.worker_id
  JOIN users actor ON actor.id=w.owner_user_id WHERE g.library_id=b.library_id AND actor.enabled AND actor.profile='owner'
  AND w.revoked_at IS NULL AND w.protocol_version=1 AND w.last_seen_at>=now()-interval '120 seconds'
- AND w.capabilities_json @> $7::jsonb) LIMIT 1`, append(args, encoderCapability)...).Scan(&lib, &kind)
+ AND w.capabilities_json @> $3::jsonb) LIMIT 1`, args...).Scan(&lib, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
 	}
 	return lib, kind, err
 }
 
+// HNSW applies filters after searching the global graph. If it can't fill the
+// window, replace it with an exact top 50 from the same visible rows. The
+// function form of <=> keeps that sort off HNSW, including for a single book.
+func rankedEmbeddings(source string, exact bool) string {
+	scope := `WITH visible AS NOT MATERIALIZED (` + source + `)`
+	const scan = `SELECT *,public.cosine_distance(embedding,$3::public.vector) AS distance FROM visible`
+	if exact {
+		return scope + `, ranked AS (` + scan + ` ORDER BY distance LIMIT 50)`
+	}
+	return scope + `, nearest AS (
+ SELECT *,embedding OPERATOR(public.<=>) $3::public.vector AS distance FROM visible ORDER BY distance LIMIT 50
+ ), coverage AS (SELECT count(*)=50 AS complete FROM nearest), ranked AS (
+ SELECT * FROM nearest WHERE (SELECT complete FROM coverage)
+ UNION ALL
+ (` + scan + ` WHERE NOT (SELECT complete FROM coverage) ORDER BY distance LIMIT 50)
+ )`
+}
+
 func (s *server) semanticBookMatches(ctx context.Context, u user, libraryID, bookID string, kinds []string, query, vector string) ([]object, error) {
-	args := []any{u.ID, u.Profile, libraryID, bookID, kinds, embeddingModel, vector}
-	rows, err := s.db.Query(ctx, `SELECT d.kind,d.location,d.content,b.id,b.library_id,b.title,b.path,
- d.embedding OPERATOR(public.<=>) $7::public.vector AS distance`+searchableEmbeddings+`
- ORDER BY distance LIMIT 50`, args...)
+	scope, args := searchableEmbeddings(u, libraryID, bookID, kinds, vector)
+	source := `SELECT d.kind,d.location,d.content,b.id,b.library_id,b.title,b.path,d.embedding` + scope
+	rows, err := s.db.Query(ctx, rankedEmbeddings(source, bookID != "")+`
+ SELECT kind,location,content,id,library_id,title,path FROM ranked WHERE distance<1 ORDER BY distance`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -367,12 +394,8 @@ func (s *server) semanticBookMatches(ctx context.Context, u user, libraryID, boo
 	for rows.Next() {
 		var loc object
 		var kind, text, id, library, title, path string
-		var distance float64
-		if err = rows.Scan(&kind, &loc, &text, &id, &library, &title, &path, &distance); err != nil {
+		if err = rows.Scan(&kind, &loc, &text, &id, &library, &title, &path); err != nil {
 			return nil, err
-		}
-		if distance >= 1 {
-			continue
 		}
 		loc["match_kind"] = "semantic"
 		if bookID == "" {

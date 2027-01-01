@@ -12,7 +12,94 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// Exercise the index plan even on a small fixture. Newer pgvector versions
+// can continue the scan after filtering, so reproduce the original 40-row
+// window on a dedicated connection without requiring that option.
+func embeddingRecallServer(t *testing.T) (*server, string) {
+	t.Helper()
+	ctx, fixture := isolatedContractServer(t)
+	config := fixture.db.Config()
+	config.MaxConns = 1
+	config.ConnConfig.RuntimeParams["enable_sort"] = "off"
+	config.ConnConfig.RuntimeParams["jit"] = "off"
+	config.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_generic_plan"
+	db, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	caps, _ := json.Marshal(encoderCapability)
+	_, err = db.Exec(ctx, `CREATE FUNCTION test_vector(angle float8) RETURNS public.vector LANGUAGE sql IMMUTABLE AS $$
+ SELECT (ARRAY[cos(angle)::real,sin(angle)::real] || array_fill(0::real,ARRAY[1022]))::public.vector
+ $$;
+ SELECT test_vector(0);
+ SET hnsw.ef_search=40;
+ SELECT set_config('hnsw.iterative_scan','off',false) WHERE current_setting('hnsw.iterative_scan',true) IS NOT NULL;
+ INSERT INTO users(id,username,password_hash,profile) VALUES('reader','reader','x','user'),('owner','owner','x','owner');
+ INSERT INTO transcription_workers(id,owner_user_id,name,token_prefix,token_hash,capabilities_json,last_seen_at)
+ VALUES('node','owner','Test','mock','mock',$1,now())`, pgx.QueryExecModeSimpleProtocol, string(caps))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vector string
+	if err := db.QueryRow(ctx, "SELECT test_vector(0)::text").Scan(&vector); err != nil {
+		t.Fatal(err)
+	}
+	return &server{db: db, media: fixture.media}, vector
+}
+
+// Closer passages from other shelves must not exhaust the search window.
+func TestBookEmbeddingRecall(t *testing.T) {
+	ctx := t.Context()
+	s, vector := embeddingRecallServer(t)
+	_, err := s.db.Exec(ctx, `INSERT INTO book_libraries(id,name) VALUES('shelf','Books'),('hidden','Hidden'),('private','Private');
+ INSERT INTO book_library_grants(library_id,user_id,displayed) VALUES('shelf','reader',true),('hidden','reader',false),('private','owner',true);
+ INSERT INTO worker_book_libraries VALUES('node','shelf'),('node','hidden'),('node','private');
+ INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars)
+ SELECT id,lib,id,'[]',id||'.txt',id,'[{},{},{}]',30 FROM (VALUES
+ ('target','shelf'),('other','shelf'),('a','hidden'),('b','hidden'),('c','private'),('d','private')) AS books(id,lib);
+ INSERT INTO book_embeddings(book_id,kind,source_id,chunk,content,location,content_hash,embedding_model,embedding)
+ SELECT id,'text',n::text,0,id||n,jsonb_build_object('spine_index',n,'block_index',0,'char_offset',0),'hash',$1,test_vector(angle)
+ FROM (VALUES ('target',0,1.2),('target',1,0.8),('target',2,0.6),('other',0,0.7),('other',1,2.0)) AS parts(id,n,angle)
+ UNION ALL
+ SELECT id,'text',n::text,0,id||n,'{}','hash',$1,test_vector((n+40*b)/400.0)
+ FROM (VALUES ('a',0),('b',1),('c',2),('d',3)) AS books(id,b) CROSS JOIN generate_series(1,40) n;
+ INSERT INTO book_reading_progress VALUES('target','reader','{"spine_index":1,"completed":false}',1,'s','d',1);
+ CREATE FUNCTION reply_to_query() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+   NEW.status := 'completed';
+   NEW.result_json := jsonb_build_object('embedding',test_vector(0)::text::jsonb);
+   RETURN NEW;
+ END $$;
+ CREATE TRIGGER reply_to_query BEFORE INSERT ON compute_jobs FOR EACH ROW WHEN (NEW.job_type='text_embed') EXECUTE FUNCTION reply_to_query()`,
+		pgx.QueryExecModeSimpleProtocol, embeddingModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := user{ID: "reader", Profile: "user"}
+	hits, err := s.semanticBookMatches(ctx, u, "", "target", []string{"text"}, "query", vector)
+	if err != nil || len(hits) != 3 || hits[0]["excerpt"] != "target2" || hits[1]["excerpt"] != "target1" || hits[2]["excerpt"] != "target0" {
+		t.Errorf("single book recall: %v %v", hits, err)
+	}
+	req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+	result, err := s.agentSearchArchive(req, u, json.RawMessage(`{"q":"query","kinds":["ebook"]}`), agentSupportedScopes)
+	if err != nil || !result.SpoilerProtected || result.Boundaries["target"]["spine_index"] != 1 || len(result.Items) != 3 ||
+		result.Items[0]["snippet"] != "other0" || result.Items[1]["snippet"] != "target1" || result.Items[2]["snippet"] != "target0" {
+		t.Errorf("archive recall or spoiler boundary: %+v %v", result, err)
+	}
+
+	// Exercise a full window too: don't append a second set of candidates.
+	if _, err := s.db.Exec(ctx, `UPDATE book_library_grants SET displayed=true WHERE library_id='hidden'; SET hnsw.ef_search=120`); err != nil {
+		t.Fatal(err)
+	}
+	hits, err = s.semanticBookMatches(ctx, u, "", "", []string{"text"}, "query", vector)
+	if err != nil || len(hits) != 50 {
+		t.Errorf("full candidate window: %d %v", len(hits), err)
+	}
+}
 
 // Exercise the actual protocol, including the consent and scope checks on both
 // sides of an outstanding lease. Synthetic one-hot vectors keep ranking repeatable.
