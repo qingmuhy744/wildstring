@@ -107,7 +107,7 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 		}
 	}
 	if kinds["lyrics"] {
-		rows, err := s.db.Query(r.Context(), archiveLyrics, u.ID, u.Profile, "", q, limit+1)
+		rows, err := s.db.Query(r.Context(), archiveLyrics, u.ID, u.Profile, "", q, limit+1, catalogLikePattern(q))
 		if err != nil {
 			return result, err
 		}
@@ -139,15 +139,17 @@ func (s *server) agentSearchArchive(r *http.Request, u user, raw json.RawMessage
 }
 
 const archiveLyrics = `
- WITH visible AS (` + displayedTracks + `)
+ WITH visible AS (` + displayedTracks + `), matched AS (
+   SELECT DISTINCT ON (source_id) source_id,body,location
+   FROM archive_search_live WHERE source_kind='lyrics'
+     AND lower(body) LIKE lower($6) AND strpos(lower(body),lower($4))>0
+   ORDER BY source_id,ordinal
+ )
  SELECT jsonb_strip_nulls(jsonb_build_object('kind','lyrics','track_id',id,'title',left(coalesce(metadata->>'title',''),200),
    'artist',left(coalesce(nullif(metadata->>'artist_credit',''),metadata->'artists'->>0,''),200),
-   'album_id',coalesce(metadata->>'album_id',''),'start_ms',line->'time_ms',
-   'snippet',substr(line->>'text',greatest(1,strpos(lower(line->>'text'),lower($4))-20),240)))
- FROM visible CROSS JOIN LATERAL (
-   SELECT line FROM jsonb_array_elements(nullif(lyrics->'lines','null')) line
-   WHERE strpos(lower(line->>'text'),lower($4))>0 LIMIT 1
- ) matched
+   'album_id',coalesce(metadata->>'album_id',''),'start_ms',location->'time_ms',
+   'snippet',substr(body,greatest(1,strpos(lower(body),lower($4))-20),240)))
+ FROM visible JOIN matched ON source_id=id
  WHERE metadata->>'status'='available'
  ORDER BY sort_key COLLATE "C",id LIMIT $5`
 

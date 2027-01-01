@@ -49,12 +49,15 @@ var podcastEmbeddingSchema string
 //go:embed worker_ebook.sql
 var ebookWorkerSchema string
 
+//go:embed archive_search.sql
+var archiveSearchSchema string
+
 var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema + musicSchema +
 	agentSchema + agentMCPSchema + agentOAuthSchema + agentModelSchema + agentDraftSchema + agentRunSchema +
 	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
 	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
 	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema +
-	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema + podcastEmbeddingSchema + ebookWorkerSchema
+	mainParitySchema + readerSchema + sqliteMusicExtrasSchema + performanceSchema + bookEmbeddingSchema + podcastEmbeddingSchema + ebookWorkerSchema + archiveSearchSchema
 
 type server struct {
 	baseCtx             context.Context
@@ -327,6 +330,7 @@ func run() error {
 		return err
 	}
 	s.spawn(s.backfillMediaSizes)
+	s.spawn(s.backfillArchiveSearch)
 	s.spawn(s.runPodcastJobs)
 	s.artworkJobs = make(chan string, 64)
 	s.spawn(s.runPodcastArtwork)

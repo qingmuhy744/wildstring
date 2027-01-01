@@ -168,7 +168,7 @@ const bookChapterRows = `
 
 // Correlate to the authorized book b, including its current audio and split points.
 const bookTranscriptRows = `
- SELECT DISTINCT ON (c.chapter_index) c.chapter_index,c.chapter_title,
+ SELECT DISTINCT ON (c.chapter_index) c.chapter_index,c.chapter_title,j.id AS job_id,
    coalesce(nullif(nullif(j.result_json->'polished','null'),'[]'),j.result_json->'raw') AS segments
  FROM (` + bookChapterRows + `) c JOIN compute_jobs j ON j.book_id=b.id AND j.chapter_index=c.chapter_index
  WHERE NOT c.hidden AND j.job_type='transcribe' AND j.status='completed' AND j.extra_options_json @> c.signature
