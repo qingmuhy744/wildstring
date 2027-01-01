@@ -3282,7 +3282,7 @@ private fun BookReading(
                                 val width = with(density) {
                                     minOf(maxWidth, readingWidth).roundToPx() - 2 * margin.roundToPx()
                                 }.coerceAtLeast(1)
-                                val textColumn = Modifier.widthIn(max = readingWidth).fillMaxSize().padding(horizontal = margin)
+                                val textColumn = Modifier.widthIn(max = readingWidth).fillMaxSize().padding(horizontal = margin).testTag("book-reader-content")
                                 val height = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
                                 val spacing = with(density) { (typography.size * typography.gap / 10f).sp.toDp() }
                                 if (paged) {

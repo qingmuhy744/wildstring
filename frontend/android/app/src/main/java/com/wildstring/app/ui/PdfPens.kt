@@ -28,9 +28,9 @@ internal data class PdfGestures(
     val scratch: Boolean = false,
     val autoRecognize: Boolean = true,
 ) {
-    fun tap(fraction: Float, zones: ReaderTapZones, zoom: Float): Int? {
+    fun tap(fraction: Float, zones: ReaderTapZones, canPan: Boolean): Int? {
         val direction = zones.turn(fraction)
-        return direction.takeIf { it == 0 || (turn != PageTurn.Swipe && zoom <= 1.01f) }
+        return direction.takeIf { it == 0 || (turn != PageTurn.Swipe && !canPan) }
     }
 
     fun screenTop(direction: Int, top: Float, page: Float, viewport: Float): Float? {

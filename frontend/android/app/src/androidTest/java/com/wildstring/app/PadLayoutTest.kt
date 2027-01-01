@@ -211,13 +211,14 @@ class PadLayoutTest {
             compose.waitUntil(10_000) { first.isDisplayed() }
             compose.onNodeWithText(uiString(R.string.books_align_return)).assertDoesNotExist()
             val stage = compose.onNodeWithTag("book-reader-stage")
-            val initialWidth = stage.fetchSemanticsNode().size.width
+            val content = compose.onNodeWithTag("book-reader-content")
+            val initialWidth = content.fetchSemanticsNode().size.width
             compose.onNodeWithContentDescription(uiString(R.string.books_contents)).performClick()
             val pin = compose.onNodeWithTag("book-reader-pin")
             val panel = compose.onNodeWithTag("book-reader-panel")
             pin.assertIsOff().performClick()
             pin.assertIsOn()
-            assertEquals(initialWidth, stage.fetchSemanticsNode().size.width)
+            assertEquals(initialWidth, content.fetchSemanticsNode().size.width)
             assertTrue(stage.getBoundsInRoot().right <= panel.getBoundsInRoot().left)
             compose.onNodeWithText("渡口").performClick()
             compose.waitUntil(10_000) { compose.onNodeWithText("渡口的灯渐渐亮了。").isDisplayed() }
@@ -238,7 +239,7 @@ class PadLayoutTest {
             compose.onNodeWithText(uiString(R.string.books_close)).performClick()
             panel.assertDoesNotExist()
             first.assertIsDisplayed()
-            assertEquals(initialWidth, stage.fetchSemanticsNode().size.width)
+            assertEquals(initialWidth, content.fetchSemanticsNode().size.width)
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.orientation("auto") }
             window(390, 844)
@@ -330,8 +331,17 @@ class PadLayoutTest {
             assertTrue("Rail destinations overlap or are out of order: $destinations",
                 destinations.zipWithNext().all { (first, next) -> first.bottom <= next.top })
             val settings = destinations.last()
-            assertTrue("Settings should stay at the bottom of the rail",
-                rail.bottom - settings.bottom < settings.bottom - settings.top)
+            val navInsetBottom = compose.runOnIdle {
+                val act = activity()
+                val px = androidx.core.view.ViewCompat.getRootWindowInsets(act.window.decorView)
+                    ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                (px / act.resources.displayMetrics.density).dp
+            }
+            val safeRailBottom = rail.bottom - navInsetBottom
+            assertTrue("Settings should stay clear of system navigation bar: settings=$settings safeBottom=$safeRailBottom",
+                settings.bottom <= safeRailBottom + 0.5.dp)
+            assertTrue("Settings should stay at the bottom of the rail: rail=$rail safeBottom=$safeRailBottom settings=$settings",
+                safeRailBottom - settings.bottom < settings.bottom - settings.top)
             compose.onNodeWithTag("catalog-item-19").assertIsDisplayed()
             compose.onNodeWithTag("track-duration-19", useUnmergedTree = true).assertExists()
             capture("pad-landscape-tracks-dark")

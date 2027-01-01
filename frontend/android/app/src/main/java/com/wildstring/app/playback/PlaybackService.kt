@@ -711,6 +711,8 @@ class PlaybackService : MediaSessionService() {
             if (selection != repository.session.requestState()?.selection.orEmpty()) return@collect
             discardPlaybackOwner()
             sleep.cancel(); player.stop(); player.clearMediaItems()
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.shuffleModeEnabled = false
             saveMutex.withLock { withContext(Dispatchers.IO) { repository.database.queue().clear() }; lastSavedQueue = null }
         } }
         scope.launch { repository.connectionRoutes.changes.collectLatest {
@@ -745,6 +747,8 @@ class PlaybackService : MediaSessionService() {
             if (owner != null && queueOwner == owner) return@collect
             discardPlaybackOwner()
             sleep.cancel(); player.stop(); player.clearMediaItems()
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.shuffleModeEnabled = false
             saveMutex.withLock { withContext(Dispatchers.IO) { repository.database.queue().clear() }; lastSavedQueue = null }
         } }
         scope.launch {
