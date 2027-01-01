@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -109,7 +110,7 @@ func (s *server) musicSplit(action string) actorHandler {
 			return failure(409, "track_already_split")
 		}
 		m.format = strings.TrimPrefix(strings.ToLower(filepath.Ext(m.path)), ".")
-		if audioTagWriters[m.format] == nil {
+		if audioTagWriters[m.format] == nil && m.format != "wav" && m.format != "ogg" && m.format != "opus" {
 			return failure(409, "split_format_unsupported")
 		}
 		m.file, err = storage.Open(m.path)
@@ -124,15 +125,26 @@ func (s *server) musicSplit(action string) actorHandler {
 	}
 }
 
+// Only omission defaults to zero. Explicit null, fractions and quoted numbers are invalid.
+func splitFadeMS(raw json.RawMessage) (int64, bool) {
+	if raw == nil {
+		return 0, true
+	}
+	ms, err := strconv.ParseInt(string(raw), 10, 64)
+	return ms, err == nil && ms >= 0 && ms <= 15000
+}
+
 func (m splitMaster) split(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u user) error {
 	ctx := r.Context()
 	var input struct {
 		Numbering string `json:"numbering"`
 		Segments  []struct {
-			Title   string `json:"title"`
-			Version string `json:"version"`
-			Start   *int64 `json:"start_ms"`
-			End     int64  `json:"end_ms"`
+			Title   string          `json:"title"`
+			Version string          `json:"version"`
+			Start   *int64          `json:"start_ms"`
+			End     int64           `json:"end_ms"`
+			FadeIn  json.RawMessage `json:"fade_in_ms"`
+			FadeOut json.RawMessage `json:"fade_out_ms"`
 		} `json:"segments"`
 	}
 	if err := readJSON(w, r, &input); err != nil {
@@ -148,7 +160,15 @@ func (m splitMaster) split(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u 
 		if v.Start == nil || *v.Start < previous || v.End > m.duration || v.End < 5000 || *v.Start > v.End-5000 || validateMusicOverrides(fields) != nil {
 			return failure(422, "invalid_split_segment")
 		}
-		segments = append(segments, splitSegment{Title: stringField(fields, "title"), Version: stringField(fields, "version"), StartMS: *v.Start, EndMS: v.End})
+		in, inOK := splitFadeMS(v.FadeIn)
+		out, outOK := splitFadeMS(v.FadeOut)
+		if !inOK || !outOK || in+out > v.End-*v.Start {
+			return failure(422, "invalid_split_fade")
+		}
+		segments = append(segments, splitSegment{
+			Title: stringField(fields, "title"), Version: stringField(fields, "version"),
+			StartMS: *v.Start, EndMS: v.End, FadeInMS: in, FadeOutMS: out,
+		})
 		previous = v.End
 	}
 	if input.Numbering == "sequential" {
@@ -242,28 +262,35 @@ func (m splitMaster) render(ctx context.Context, segment splitSegment, path stri
 	}
 	defer m.storage.Remove(base)
 	defer raw.Close()
-	codec, mux := "copy", m.format
-	if m.format == "flac" {
-		codec = "flac"
-	} else if m.format == "m4a" {
-		mux = "ipod"
+	tags := writebackTags(metadata, m.format, nil)
+	output, err := segment.outputArgs(m.format, source, tags)
+	if err != nil {
+		return nil, err
 	}
 	args := []string{"-nostdin", "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file,pipe",
 		"-ss", fmt.Sprintf("%dms", segment.StartMS), "-i", "/dev/fd/3", "-t", fmt.Sprintf("%dms", segment.EndMS-segment.StartMS),
-		"-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1", "-c:a", codec, "-f", mux, "/dev/fd/4"}
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+		"-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1"}
+	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, output...)...)
 	cmd.ExtraFiles = []*os.File{m.file, raw}
 	if err = cmd.Run(); err != nil {
 		return nil, failure(409, "split_encode_failed")
 	}
-	temp, err := m.storage.OpenFile(base+".tags", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return nil, err
-	}
-	defer m.storage.Remove(base + ".tags")
-	defer temp.Close()
-	if _, err = audioTagWriters[m.format](raw, temp, writebackTags(metadata, m.format, nil), nil); err != nil {
-		return nil, failure(409, "split_tags_failed")
+	temp, name := raw, base
+	if writer := audioTagWriters[m.format]; writer != nil {
+		name = base + ".tags"
+		temp, err = m.storage.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return nil, err
+		}
+		defer m.storage.Remove(name)
+		defer temp.Close()
+		if _, err = writer(raw, temp, tags, nil); err != nil {
+			return nil, failure(409, "split_tags_failed")
+		}
+	} else if m.format == "wav" {
+		if err = tagSplitWAV(raw, tags); err != nil {
+			return nil, failure(409, "split_tags_failed")
+		}
 	}
 	if err = temp.Sync(); err != nil {
 		return nil, err
@@ -273,17 +300,29 @@ func (m splitMaster) render(ctx context.Context, segment splitSegment, path stri
 		return nil, err
 	}
 	audio, err := probeAudioNative(temp, info.Size(), m.format)
-	if err != nil || audio.SampleRate != source.SampleRate || audio.Channels != source.Channels || audio.Codec != source.Codec || (m.format == "flac" && audio.BitDepth != source.BitDepth) {
+	if err != nil || audio.SampleRate != source.SampleRate || audio.Channels != source.Channels || audio.Codec != source.Codec {
 		return nil, failure(409, "split_verification_failed")
 	}
 	// A truncated input can still make ffmpeg exit successfully.
 	duration := int64(audio.Duration*1000 + .5)
-	if m.format == "flac" && duration != segment.EndMS-segment.StartMS {
-		return nil, failure(409, "split_verification_failed")
+	want := segment.EndMS - segment.StartMS
+	if m.format == "flac" || m.format == "wav" || (source.Codec == "alac" && segment.hasFade()) {
+		if source.Codec == "alac" {
+			audio.BitDepth = splitStreamValue(ctx, temp, "bits_per_raw_sample")
+		}
+		if duration != want || audio.BitDepth != source.BitDepth {
+			return nil, failure(409, "split_verification_failed")
+		}
+	} else if segment.hasFade() {
+		// Allow for encoder delay and padding at both ends of a lossy stream.
+		padding := int64(3 * 1152 * 1000 / audio.SampleRate)
+		if duration < want-padding || duration > want+padding {
+			return nil, failure(409, "split_verification_failed")
+		}
 	}
 	metadata["duration_ms"] = duration
 	metadata["size_bytes"], metadata["bitrate_kbps"] = info.Size(), audio.BitRate/1000
-	if err = m.storage.Link(base+".tags", path); err != nil {
+	if err = m.storage.Link(name, path); err != nil {
 		return nil, err
 	}
 	return info, nil
@@ -297,8 +336,21 @@ func (m splitMaster) create(ctx context.Context, tx pgx.Tx, u user, segments []s
 		return nil, err
 	}
 	source, _, _, err := probeAudioWithFallback(ctx, m.file, stat.Size(), m.format)
-	if err != nil {
+	if err != nil || (m.format == "wav" && !strings.HasPrefix(source.Codec, "pcm_")) {
 		return nil, failure(409, "split_format_unsupported")
+	}
+	if slices.ContainsFunc(segments, splitSegment.hasFade) {
+		if source.Codec == "alac" {
+			source.BitDepth = splitStreamValue(ctx, m.file, "bits_per_raw_sample")
+			if source.BitDepth == 0 {
+				return nil, failure(409, "split_format_unsupported")
+			}
+		} else if splitLossyEncoders[source.Codec] != "" {
+			source.BitRate = splitStreamValue(ctx, m.file, "bit_rate")
+			if source.BitRate <= 0 {
+				source.BitRate = 192000
+			}
+		}
 	}
 	var published, ids []string
 	defer func() {

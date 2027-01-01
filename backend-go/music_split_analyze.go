@@ -22,6 +22,8 @@ type splitSegment struct {
 	Version     string `json:"version"`
 	StartMS     int64  `json:"start_ms"`
 	EndMS       int64  `json:"end_ms"`
+	FadeInMS    int64  `json:"fade_in_ms,omitempty"`
+	FadeOutMS   int64  `json:"fade_out_ms,omitempty"`
 	TrackNumber int    `json:"track_number"`
 	PartNumber  *int   `json:"part_number"`
 }
