@@ -3461,6 +3461,7 @@ export function Library({
           )}
         </AnimatePresence>
         <PlayerBar
+          handoff={<PlaybackSync player={player} bookAudio={bookAudio} userId={currentUser.id} />}
           hidden={!!offline}
           onOpenPodcast={openPodcastShow}
           player={player}
@@ -3551,7 +3552,6 @@ export function Library({
           }}
         />
       )}
-      <PlaybackSync player={player} bookAudio={bookAudio} userId={currentUser.id} />
       <PodcastProgressDialog player={player} />
       {playlistMenu && (
         <PlaylistMenu

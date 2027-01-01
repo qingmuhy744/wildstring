@@ -512,6 +512,16 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await fullscreen.getByRole('button', { name: '暂停', exact: true }).click();
     await expect(fullscreen.getByRole('button', { name: '播放', exact: true })).toBeVisible();
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    const output = fullscreen.getByTestId('fullscreen-cast-output');
+    await expect(output).toBeInViewport({ ratio: 1 });
+    await output.click();
+    await expect(popover).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    await expect(output).toBeFocused();
+    await page.setViewportSize({ width: 1360, height: 900 });
+
     if (SHOTS_DIR) {
       await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
       for (const [kind, width, height] of [

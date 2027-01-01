@@ -635,6 +635,9 @@ export function BookReader({
   const drawerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const pageTurn = useRef<{ transition: ViewTransition; left: number } | null>(null);
+  const swipe = useRef<{ x: number; y: number; time: number } | null>(null);
+  const wheel = useRef({ start: 0, last: 0, distance: 0, turned: false });
   const popover = useRef<HTMLDivElement>(null);
   const pending = useRef<(Anchor & { view?: ReadingView }) | null>(null);
   const visible = useRef<Anchor>({ spine_index: 0, block_index: 0, char_offset: 0 });
@@ -1102,10 +1105,34 @@ export function BookReader({
   function page(direction: number) {
     const viewport = scroll.current;
     if (mode === 'paginated' && viewport) {
-      const proposed = viewport.scrollLeft + direction * viewport.clientWidth;
+      // Another key press can precede even the first snapshot's update callback.
+      const left = pageTurn.current?.left ?? viewport.scrollLeft;
+      const proposed = left + direction * viewport.clientWidth;
+      pageTurn.current?.transition.skipTransition();
       if (proposed >= 0 && proposed < viewport.scrollWidth - 1) {
-        viewport.scrollLeft = proposed;
-        syncAnchor();
+        const move = () => {
+          viewport.scrollLeft = proposed;
+          syncAnchor();
+        };
+        if (
+          !document.startViewTransition ||
+          matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+          pageTurn.current = null;
+          delete viewport.dataset.pageTurn;
+          move();
+          return;
+        }
+        viewport.dataset.pageTurn = direction > 0 ? 'next' : 'previous';
+        const transition = document.startViewTransition(() => {
+          if (pageTurn.current?.transition === transition) move();
+        });
+        pageTurn.current = { transition, left: proposed };
+        void transition.finished.then(() => {
+          if (pageTurn.current?.transition !== transition) return;
+          pageTurn.current = null;
+          delete viewport.dataset.pageTurn;
+        });
         return;
       }
     }
@@ -1132,21 +1159,65 @@ export function BookReader({
   }
 
   const popoverAnchor = selection?.anchor ?? activeMark?.anchor;
-  const zones = usePageZones(
-    stageRef,
+  const canTurn =
     mode === 'paginated' &&
-      loadedSpine === spine &&
-      !panel &&
-      !recall &&
-      !chat?.open &&
-      !popoverAnchor,
-    page,
-  );
+    loadedSpine === spine &&
+    !panel &&
+    !recall &&
+    !chat?.open &&
+    !popoverAnchor;
+  const zones = usePageZones(stageRef, canTurn, page);
+
+  function onPageSurface(event: React.SyntheticEvent) {
+    return event.target === event.currentTarget || scroll.current?.contains(event.target as Node);
+  }
+
+  function isSwipe(dx: number, elapsed: number) {
+    const distance = Math.abs(dx);
+    return distance >= 48 || (distance >= 20 && elapsed > 0 && distance / elapsed >= 0.5);
+  }
+
+  function endSwipe(event: React.PointerEvent) {
+    const start = swipe.current;
+    swipe.current = null;
+    if (!canTurn || !start || window.getSelection()?.isCollapsed === false) return;
+    const dx = start.x - event.clientX;
+    if (
+      Math.abs(dx) > Math.abs(start.y - event.clientY) &&
+      isSwipe(dx, event.timeStamp - start.time)
+    )
+      page(Math.sign(dx));
+  }
+
+  function wheelPage(event: React.WheelEvent) {
+    if (
+      !canTurn ||
+      event.ctrlKey ||
+      !onPageSurface(event) ||
+      Math.abs(event.deltaX) <= Math.abs(event.deltaY) ||
+      window.getSelection()?.isCollapsed === false
+    )
+      return;
+    // A trackpad sends several events, including momentum after finger lift.
+    const gesture = wheel.current;
+    if (event.timeStamp - gesture.last > 180 || !gesture.last) {
+      gesture.start = event.timeStamp;
+      gesture.distance = 0;
+      gesture.turned = false;
+    }
+    gesture.last = event.timeStamp;
+    if (gesture.turned) return;
+    gesture.distance += event.deltaX;
+    if (isSwipe(gesture.distance, gesture.last - gesture.start)) {
+      gesture.turned = true;
+      page(Math.sign(gesture.distance));
+    }
+  }
 
   function clickStage(event: React.MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || window.getSelection()?.isCollapsed === false) return;
     const target = event.target as Element;
-    if (target !== event.currentTarget && !scroll.current?.contains(target)) return;
+    if (!onPageSurface(event)) return;
     const mark = target.closest<HTMLElement>('mark[data-annotation-id]');
     if (mark) {
       const found = annotations.find((item) => item.id === mark.dataset.annotationId);
@@ -1662,6 +1733,21 @@ export function BookReader({
         tabIndex={-1}
         style={{ '--book-width': width + 'rem' } as CSSProperties}
         {...zones.pointerHandlers}
+        onPointerDownCapture={(event) => {
+          swipe.current =
+            canTurn &&
+            event.pointerType === 'touch' &&
+            event.isPrimary &&
+            onPageSurface(event) &&
+            window.getSelection()?.isCollapsed !== false
+              ? { x: event.clientX, y: event.clientY, time: event.timeStamp }
+              : null;
+        }}
+        onPointerCancelCapture={() => {
+          swipe.current = null;
+        }}
+        onPointerUpCapture={endSwipe}
+        onWheel={wheelPage}
         onClick={clickStage}
       >
         {zones.editor}

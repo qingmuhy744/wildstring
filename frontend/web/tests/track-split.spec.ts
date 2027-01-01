@@ -17,6 +17,77 @@ import {
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const splitTitle = '拆分隐藏曲与串烧';
+const reencode = '开启淡入/淡出将对该段重编码，0 秒保持无损直切';
+
+test('有损母带分段独立设置淡入淡出，按毫秒提交并在失败后保留选择', async ({ page }, info) => {
+  await login(page);
+  await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+  await page.getByRole('button', { name: splitTitle }).click();
+  const dialog = page.getByRole('dialog', { name: splitTitle });
+  await dialog.getByRole('button', { name: '平分第 1 段' }).click();
+  const fadeIn = dialog.getByRole('tablist', { name: '第 1 段淡入' });
+  const fadeOut = dialog.getByRole('tablist', { name: '第 1 段淡出' });
+  const secondOut = dialog.getByRole('tablist', { name: '第 2 段淡出' });
+  await expect(fadeIn.getByRole('tab')).toHaveText(['无', '1s', '2s', '3s']);
+  await expect(fadeOut.getByRole('tab')).toHaveText(['无', '1.5s', '3s', '5s']);
+  await expect(dialog.getByRole('tab', { name: '无', selected: true })).toHaveCount(4);
+  const notice = dialog.getByText(reencode);
+  await expect(notice).toHaveCount(0);
+  await fadeIn.getByRole('tab', { name: '2s' }).click();
+  await expect(notice).toBeVisible();
+  await fadeIn.getByRole('tab', { name: '无' }).click();
+  await expect(notice).toHaveCount(0);
+  await secondOut.getByRole('tab', { name: '5s', exact: true }).click();
+  await expect(notice).toBeVisible();
+  await fadeIn.getByRole('tab', { name: '2s' }).click();
+  await fadeOut.getByRole('tab', { name: '5s', exact: true }).click();
+  const generate = dialog.getByRole('button', { name: '生成独立分轨' });
+  await expect(dialog.getByRole('status')).toContainText('第 1 段的淡入和淡出总时长不能超过段长');
+  await expect(generate).toBeDisabled();
+  await fadeOut.getByRole('tab', { name: '1.5s' }).click();
+  await expect(generate).toBeEnabled();
+  await dialog.getByRole('heading').click();
+  await waitForEntrance(fadeOut.locator('.ws-indicator'));
+  await assertLayoutInvariants(page);
+  await captureThemes(page, dialog, info, 'split-fades');
+  await page.route('**/manage/tracks/*/split', (route) =>
+    route.fulfill({ status: 422, json: { detail: 'invalid_split_fade' } }),
+  );
+  const submit = page.waitForRequest('**/manage/tracks/*/split');
+  await generate.click();
+  const { segments } = (await submit).postDataJSON();
+  expect(segments).toMatchObject([{ fade_in_ms: 2000, fade_out_ms: 1500 }, { fade_out_ms: 5000 }]);
+  expect(segments[1]).not.toHaveProperty('fade_in_ms');
+  await expect(dialog.getByRole('alert')).toContainText('淡入和淡出');
+  await expect(fadeOut.getByRole('tab', { selected: true })).toHaveText('1.5s');
+});
+
+test('M4A 根据音频编码区分有损和无损母带', async ({ page }) => {
+  await page.route('**/api/v1/tracks?*', async (route) => {
+    const response = await route.fetch();
+    const tracks = await response.json();
+    for (const track of tracks.items) track.format = 'm4a';
+    await route.fulfill({ response, json: tracks });
+  });
+  await login(page);
+  for (const lossless of [true, false]) {
+    await page.route(
+      '**/tracks/*/playback',
+      (route) => route.fulfill({ json: { source: { lossless } } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+    await page.getByRole('button', { name: splitTitle }).click();
+    const dialog = page.getByRole('dialog', { name: splitTitle });
+    await dialog.getByRole('button', { name: '平分第 1 段' }).click();
+    const fade = dialog.getByRole('tablist', { name: '第 1 段淡入' });
+    await fade.getByRole('tab', { name: '1s' }).click();
+    await expect(dialog.getByText(reencode)).toHaveCount(lossless ? 0 : 1);
+    await page.keyboard.press('Escape');
+    await answerConfirmation(page, '确认');
+    await expect(dialog).toHaveCount(0);
+  }
+});
 
 test('真实托管副本分轨，切点试听不替换队列、进度与上报，管理中心可撤销整组', async ({
   page,
@@ -193,8 +264,12 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
     await firstTitle.fill('  ');
     await expect(generate).toBeDisabled();
     await firstTitle.fill('潮汐');
+    const fade = dialog.getByRole('tablist', { name: '第 1 段淡入' });
+    await fade.getByRole('tab', { name: '1s' }).click();
+    await expect(dialog.getByText(reencode)).toHaveCount(0);
+    await fade.getByRole('tab', { name: '无' }).click();
     await dialog.getByRole('heading').click();
-    await waitForEntrance(dialog.locator('.ws-indicator'));
+    await waitForEntrance(dialog.locator('.split-numbering .ws-indicator'));
     await assertLayoutInvariants(page);
     await captureThemes(page, dialog, info, 'split-waveform');
     const preview = dialog.getByRole('button', { name: /试听切点.*第 2 段开始/ });
@@ -239,6 +314,10 @@ test('真实托管副本分轨，切点试听不替换队列、进度与上报�
     await generate.click();
     const response = await submit;
     expect(response.ok(), await response.text()).toBe(true);
+    for (const segment of response.request().postDataJSON().segments) {
+      expect(segment).not.toHaveProperty('fade_in_ms');
+      expect(segment).not.toHaveProperty('fade_out_ms');
+    }
     expect(response.request().postDataJSON()).toMatchObject({
       numbering: 'subtrack',
       segments: [{ title: '潮汐', version: '人工纯享版' }, { start_ms: 16500 }, { title: '归航' }],
@@ -309,6 +388,12 @@ test('手动分段与分析失败重试，关窗释放试听，取消重新分�
   await page.mouse.wheel(0, -650);
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
+  expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect(
+    await dialog
+      .getByRole('tablist', { name: /淡入|淡出/ })
+      .evaluateAll((groups) => groups.every((group) => group.scrollWidth <= group.clientWidth)),
+  ).toBe(true);
   await captureThemes(page, dialog, info, 'split-manual-390');
   await dialog
     .getByRole('button', { name: /试听切点/ })
@@ -360,6 +445,7 @@ test('分析与生成失败时中英文都显示分轨的具体失败原因并�
     for (const [detail, zh, en] of [
       ['invalid_split', '2 到 12', '2 to 12'],
       ['invalid_split_segment', '分段信息', 'segment details'],
+      ['invalid_split_fade', '淡入和淡出', 'fade-in and fade-out'],
       ['invalid_split_number', '母带曲号', 'original track number'],
       ['split_encode_failed', '编码失败', 'encode'],
       ['split_tags_failed', '写入子轨标签失败', 'write tags'],

@@ -116,6 +116,10 @@ async function expectEmptyPlayerControls(page: Page, isMobile: boolean, info: Te
     }
   }
 
+  if (isMobile) {
+    await expect(mode).toBeHidden();
+    return;
+  }
   await mode.click();
   await expect(mode).toHaveAttribute('data-active', 'true');
   for (const theme of ['light', 'dark'] as const) {
@@ -124,7 +128,7 @@ async function expectEmptyPlayerControls(page: Page, isMobile: boolean, info: Te
   }
   for (let step = 0; step < 3; step++) await mode.click();
   await expect(mode).not.toHaveAttribute('data-active', 'true');
-  if (!isMobile) await page.mouse.move(1, 1);
+  await page.mouse.move(1, 1);
 }
 
 test('常用工具栏在宽窄窗口中保持同行对齐，异步加载不推开书架', async ({ page }) => {
@@ -249,19 +253,33 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
       return {
         color: style.backgroundColor,
         border: style.borderTopColor,
+        widths: [
+          style.borderTopWidth,
+          style.borderRightWidth,
+          style.borderBottomWidth,
+          style.borderLeftWidth,
+        ],
+        radius: style.borderRadius,
         filter: style.backdropFilter,
         inset: [style.left, style.right, style.bottom].map(parseFloat),
       };
     });
-    expect(surface.color).toBe(await tokenColor(player, '--glass'));
-    expect(surface.border).toBe(await tokenColor(player, '--border'));
-    expect(surface.filter).toContain('blur(');
-    expect(new Set(surface.inset).size).toBe(1);
-    if (!isMobile) expect(surface.inset[0]).toBeGreaterThan(0);
-    expect(await player.evaluate((bar) => bar.getBoundingClientRect().right)).toBe(
-      await page.evaluate(() => document.documentElement.clientWidth),
-    );
-    const centers = await player.locator('.transport-buttons svg').evaluateAll((icons) =>
+    expect(surface.color).toBe(await tokenColor(player, '--player-glass'));
+    expect(surface.border).toBe(await tokenColor(player, '--player-rim'));
+    expect(surface.widths).toEqual(Array(4).fill('1px'));
+    expect(surface.radius).toBe('16px');
+    expect(surface.filter).toBe('blur(20px)');
+    expect(surface.inset).toEqual([0, 0, 0]);
+    if (isMobile) {
+      await expect(player).toHaveCSS('height', '64px');
+      await expect(player.locator('.transport-buttons button:visible')).toHaveCount(1);
+      await expect(player.locator('.timeline time').first()).toBeHidden();
+    } else {
+      await expectSidebarAligned(page);
+      await expectReadableText(player.locator('.timeline time').first(), 11);
+      await expectContrast(player.locator('.timeline time').first(), theme);
+    }
+    const centers = await player.locator('.transport-buttons svg:visible').evaluateAll((icons) =>
       icons.map((icon) => {
         const box = icon.getBoundingClientRect();
         return box.y + box.height / 2;
@@ -269,7 +287,7 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     );
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
     await expectReadableText(table.getByRole('columnheader', { name: '歌曲 / 艺人' }), 11);
-    await expectReadableText(player.locator('.timeline time').first(), 11);
+    await expectContrast(player.locator('.player-meta-link').first(), theme);
     await expectReadableText(player.getByRole('button', { name: '播放队列' }).locator('small'), 11);
     await expectContrast(title);
     await expectContrast(track.locator('time'));

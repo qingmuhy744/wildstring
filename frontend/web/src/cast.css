@@ -44,10 +44,10 @@
 
 .cast-output-popover {
   position: fixed;
-  bottom: calc(var(--player-bar-height, 112px) + 10px);
+  bottom: calc(var(--player-bar-height, var(--player-min-height)) + 10px);
   right: 16px;
   width: min(360px, calc(100vw - 24px));
-  max-height: min(460px, calc(100vh - var(--player-bar-height, 112px) - 24px));
+  max-height: min(460px, calc(100vh - var(--player-bar-height, var(--player-min-height)) - 24px));
   overflow-y: auto;
   z-index: 20;
   background: var(--surface);
@@ -487,38 +487,6 @@
 }
 
 @media (max-width: 760px) {
-  .player:has(.cast-output-wrap) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
-  }
-
-  .player:has(.cast-output-wrap) .now-playing {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
-
-  .player:has(.cast-output-wrap) .player-options {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .player:has(.cast-output-wrap) .transport {
-    grid-column: 1 / -1;
-    grid-row: 3;
-  }
-
-  :root:has(.cast-output-wrap) .app-shell {
-    padding-bottom: calc(var(--player-bar-height, 152px) + 16px);
-  }
-
-  :root:has(.cast-output-wrap) .queue-panel {
-    bottom: calc(var(--player-bar-height, 152px) + 8px);
-  }
-
   .cast-output-popover {
     right: 12px;
     left: 12px;
@@ -571,6 +539,16 @@
 @media (max-width: 1150px) {
   .fullscreen-quality:has(.cast-output-wrap) > span {
     display: none;
+  }
+}
+
+/* Phones move output selection from the compact bar to the player header. */
+@media (max-width: 760px) {
+  .fullscreen-player .fullscreen-controls .fullscreen-quality:has(.cast-output-wrap) {
+    display: flex;
+    position: fixed;
+    inset: 10px 20% auto;
+    justify-content: center;
   }
 }
 

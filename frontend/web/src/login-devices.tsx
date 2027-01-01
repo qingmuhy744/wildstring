@@ -80,7 +80,7 @@ export function LoginDevices() {
   }
 
   return (
-    <section className="login-devices" aria-label={t('settings.loginDevices')}>
+    <div className="login-devices">
       <ControlRow className="button-row">
         <button onClick={() => void load()} disabled={loading || revoking}>
           <Icon name="refresh" />
@@ -139,6 +139,6 @@ export function LoginDevices() {
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   );
 }

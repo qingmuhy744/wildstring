@@ -34,8 +34,7 @@ test('手机核对后扫码登录，浏览器获得独立会话', async ({ page,
   });
   expect(confirm.status()).toBe(204);
   await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
-  await personalSettings(page, 'account');
-  await page.getByRole('button', { name: '登录设备', exact: true }).click();
+  await personalSettings(page, 'loginDevices');
   const devices = page.getByRole('region', { name: '登录设备', exact: true });
   await expect(devices.getByText('当前设备')).toBeVisible();
   await expect(devices.getByText('Android', { exact: true }).first()).toBeVisible();
@@ -137,8 +136,11 @@ test('账号设置保留当前设备，确认后可退出指定设备或其他�
     return route.fulfill({ status: 204 });
   });
   await login(page);
-  await personalSettings(page, 'account');
-  await page.getByRole('button', { name: '登录设备', exact: true }).click();
+  const settings = await personalSettings(page, 'appearance');
+  const shortcut = settings.getByRole('button', { name: '登录设备', exact: true });
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await shortcut.click();
+  await expect(shortcut).toHaveAttribute('aria-current', 'page');
   const devices = page.getByRole('region', { name: '登录设备', exact: true });
   await expect(devices.getByRole('listitem')).toHaveCount(3);
   const current = devices.getByRole('listitem').filter({ hasText: '当前设备' });

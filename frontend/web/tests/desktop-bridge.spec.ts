@@ -290,7 +290,8 @@ test('系统按键与 Web 队列双向同步，断网重启只用缓存播放', 
   await expect(player).toContainText('离线播放');
   const center = await player.locator('.play-button').evaluate((element) => {
     const rect = element.getBoundingClientRect();
-    return Math.abs(rect.left + rect.width / 2 - innerWidth / 2);
+    const bar = element.closest('.player')!.getBoundingClientRect();
+    return Math.abs(rect.left + rect.width / 2 - (bar.left + bar.width / 2));
   });
   expect(center).toBeLessThanOrEqual(1);
   await expect(player.getByRole('button', { name: '播放队列' })).toContainText('2');
@@ -335,6 +336,7 @@ test('系统按键与 Web 队列双向同步，断网重启只用缓存播放', 
   await expect(open).toBeVisible();
   command('servers');
   await play.click();
+  await expect(player).toHaveCSS('left', '12px');
   await expect.poll(playback).toMatchObject({ title, playing: true });
   await expect(panel).toBeHidden();
   await expect(audio).toHaveAttribute('src', path);

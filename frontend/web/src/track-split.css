@@ -192,6 +192,26 @@
 .split-actions {
   min-height: var(--control-md);
 }
+.split-fades {
+  grid-column: 2 / -2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  --radius-sm: var(--radius-pill);
+  --radius-md: var(--radius-pill);
+}
+.split-fades > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.split-fades .ws-tab {
+  font-variant-numeric: tabular-nums;
+}
 .split-feedback {
   flex: 1 1 14rem;
   overflow-wrap: anywhere;
@@ -227,6 +247,9 @@
     grid-column: 2;
     flex-direction: row;
     justify-self: end;
+  }
+  .split-fades {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 520px) {

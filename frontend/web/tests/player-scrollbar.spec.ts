@@ -3,7 +3,7 @@ import { login } from './helpers';
 
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
-test('滚动条出现和消失时目录不跳动，短页播放栏贴齐右缘', async ({ page }, info) => {
+test('滚动条出现和消失时目录不跳动，浮条保持正文区边距', async ({ page }, info) => {
   await login(page);
   const measure = () =>
     page.evaluate(() => {
@@ -13,13 +13,14 @@ test('滚动条出现和消失时目录不跳动，短页播放栏贴齐右缘',
       return {
         width: table.width,
         right: bar.right,
+        left: bar.left,
         play: play.x + play.width / 2,
         gutter: innerWidth - document.documentElement.clientWidth,
       };
     });
   const short = await measure();
-  expect(short.right).toBe(page.viewportSize()!.width);
-  expect(Math.abs(short.play - short.right / 2)).toBeLessThanOrEqual(1);
+  expect(short.right).toBe(page.viewportSize()!.width - 12);
+  expect(Math.abs(short.play - (short.left + short.right) / 2)).toBeLessThanOrEqual(1);
   await page.evaluate(() => {
     document.body.style.minHeight = '200vh';
   });

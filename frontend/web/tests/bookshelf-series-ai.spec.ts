@@ -597,14 +597,14 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
     await capture(page, 'series-autoplay-player');
 
     await page.setViewportSize({ width: 390, height: 844 });
-    const mobileMore = playerBar.getByRole('button', { name: '更多听书控制', exact: true });
-    await mobileMore.click();
-    const mobileAutoplay = page
-      .locator('.book-mobile-controls-panel')
-      .getByRole('checkbox', { name: '系列连播', exact: true });
+    await expect(playerBar).toHaveCSS('height', '64px');
+    await playerBar.getByRole('button', { name: '展开有声书播放器', exact: true }).click();
+    const stage = page.getByRole('dialog', { name: '展开有声书播放器' });
+    const mobileAutoplay = stage.getByRole('checkbox', { name: '系列连播', exact: true });
     await expect(mobileAutoplay).toBeVisible();
     await expect(mobileAutoplay).toBeChecked();
-    await page.keyboard.press('Escape');
+    await stage.getByRole('button', { name: /收起/ }).click();
+    await expect(stage).toBeHidden();
     await page.setViewportSize({ width: 1360, height: 900 });
 
     const writesBeforeAdvance = progressWrites.length;

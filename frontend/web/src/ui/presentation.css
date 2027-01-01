@@ -273,8 +273,23 @@
     object-fit: var(--art-fit, cover);
   }
   .ws-art[data-ink] > img,
+  .ws-art-changing > img + img,
   .ws-art:not(.ws-art-square) > canvas {
-    visibility: hidden;
+    opacity: 0;
+  }
+  .ws-art > img[data-uncached] {
+    transition: opacity var(--dur-pop) var(--ease-out);
+  }
+  .ws-art-changing > img + img[data-reveal] {
+    animation: ws-cover-in var(--dur-reorder) var(--ease-out) both;
+  }
+  @keyframes ws-cover-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
   .ws-art > canvas {
     position: absolute;

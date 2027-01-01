@@ -671,6 +671,7 @@ export default function BookStage({
         <section className="book-stage-left">
           <div className="book-stage-art" style={{ '--cover-ratio': coverRatio } as CSSProperties}>
             <Artwork
+              crossfade
               entityId={book.id}
               kind="audiobook"
               src={

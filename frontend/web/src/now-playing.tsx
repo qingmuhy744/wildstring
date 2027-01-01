@@ -11,12 +11,14 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type Ref,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time, type Lyrics, type Track } from './api';
 import type { CastController } from './cast';
 import { CastOutputControl } from './cast-output';
 import { Icon } from './icons';
+import { GainControls } from './playback-gain';
 import { Cover, coverUrl, useArtworkBackdrop } from './cover';
 import { ActionPopover, ModalShell } from './ui/overlays';
 import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
@@ -322,7 +324,12 @@ export function NowPlaying({
             />
           ) : (
             <div className={`fullscreen-content ${panel ? '' : 'is-cover-only'}`}>
-              <div className="fullscreen-record">
+              <motion.div
+                className="fullscreen-record"
+                layout={reducedMotion ? false : 'position'}
+                layoutDependency={panel}
+                transition={surface.playerEnter}
+              >
                 <button
                   type="button"
                   className="playback-visual"
@@ -336,6 +343,7 @@ export function NowPlaying({
                     entityId={current.podcast_id}
                     size={768}
                     className="fullscreen-cover"
+                    crossfade
                     onImage={paint}
                     source={current.cover_url}
                   />
@@ -377,24 +385,30 @@ export function NowPlaying({
                     </div>
                   </>
                 </div>
-              </div>
-              {panel === 'lyrics' && (
-                <LyricsPanel
-                  key={current.id}
-                  trackId={current.id}
-                  libraryId={current.library_id}
-                  positionSource={positionSource}
-                  playing={playing}
-                  playbackTime={!casting && player.playing ? player.playbackTime : undefined}
-                  playbackRate={casting ? 1 : player.playbackRate}
-                  canSeek={canSeek}
-                  visible={active && present && !artwork}
-                  onSeek={(seconds) =>
-                    casting ? void cast.seekRemote(seconds) : player.seek(seconds)
-                  }
-                  onTogglePanel={() => setPanel(null)}
-                />
-              )}
+              </motion.div>
+              {/* Drop the exit tree in the same commit when motion is disabled. */}
+              <AnimatePresence
+                key={reducedMotion && !panel ? null : current.id}
+                initial={false}
+                mode="popLayout"
+              >
+                {panel === 'lyrics' && (
+                  <LyricsPanel
+                    trackId={current.id}
+                    libraryId={current.library_id}
+                    positionSource={positionSource}
+                    playing={playing}
+                    playbackTime={!casting && player.playing ? player.playbackTime : undefined}
+                    playbackRate={casting ? 1 : player.playbackRate}
+                    canSeek={canSeek}
+                    visible={active && present && !artwork}
+                    onSeek={(seconds) =>
+                      casting ? void cast.seekRemote(seconds) : player.seek(seconds)
+                    }
+                    onTogglePanel={() => setPanel(null)}
+                  />
+                )}
+              </AnimatePresence>
               {panel === 'queue' && (
                 <QueuePanel
                   player={player}
@@ -469,6 +483,7 @@ export function NowPlaying({
             {!casting && <SleepControl player={player} />}
             {isPodcast && current && <FavoriteButton track={current} favorites={favorites} />}
             {!isPodcast && !casting && <QualityControl player={player} />}
+            {!isPodcast && !casting && <GainControls trackId={current?.id} />}
             <div
               className="fullscreen-panel-switches"
               role="group"
@@ -674,6 +689,7 @@ const LyricRow = memo(function LyricRow({
 });
 
 function LyricsPanel({
+  ref,
   trackId,
   libraryId,
   positionSource,
@@ -695,8 +711,12 @@ function LyricsPanel({
   visible: boolean;
   onSeek: (seconds: number) => void;
   onTogglePanel: () => void;
+  ref?: Ref<HTMLDivElement>;
 }) {
   const { t } = useTranslation();
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const surface = useSurfaceMotion();
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [error, setError] = useState<'denied' | 'failed' | null>(null);
   const [revision, setRevision] = useState(0);
@@ -935,7 +955,15 @@ function LyricsPanel({
             ? t('nowPlaying.sourceNamed', { source: lyrics.source })
             : t('nowPlaying.sourceEmbedded');
   return (
-    <div className={`fullscreen-lyrics lyric-size-${lyricSize}`}>
+    <motion.div
+      ref={ref}
+      className={`fullscreen-lyrics lyric-size-${lyricSize}`}
+      inert={!present}
+      initial={reduced ? false : { opacity: 0, x: 16 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={surface.lyricsEnter}
+      exit={{ opacity: 0, transition: surface.lyricsExit }}
+    >
       <ControlRow className="lyrics-toolbar">
         {lyrics?.source_url ? (
           <a className="lyrics-source" href={lyrics.source_url} target="_blank" rel="noreferrer">
@@ -1104,6 +1132,6 @@ function LyricsPanel({
             </div>
           )}
       </div>
-    </div>
+    </motion.div>
   );
 }

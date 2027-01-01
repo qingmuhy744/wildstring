@@ -40,6 +40,8 @@
   --control-sm: 32px;
   --control-md: 38px;
   --control-lg: 44px;
+  --player-height: 56px;
+  --player-height-mobile: 64px;
   --text-micro: 11px;
   --text-xs: 12px;
   --text-sm: 13px;
@@ -127,6 +129,9 @@
     --text: #f4f1ec;
     --surface: #1e1c19;
     --surface-low: #191714;
+    --player-glass: rgb(33 31 28 / 78%);
+    --player-rim: rgb(255 246 230 / 19%);
+    --player-shadow: 0 4px 16px rgb(0 0 0 / 22%);
     --surface-high: #272420;
     --book-shadow: 0 10px 22px rgb(0 0 0 / 22%);
     --surface-subtle: var(--surface-high);
@@ -167,6 +172,9 @@
     --text: #22201d;
     --surface: #ffffff;
     --surface-low: #f1eee8;
+    --player-glass: rgb(255 255 255 / 76%);
+    --player-rim: rgb(76 57 33 / 15%);
+    --player-shadow: 0 4px 16px rgb(52 38 24 / 10%);
     --surface-high: #ebe6de;
     --book-shadow: 0 8px 18px rgb(45 28 16 / 11%);
     --surface-subtle: var(--surface-low);
@@ -203,6 +211,7 @@
     --border-subtle: var(--border);
     --track-bg: color-mix(in srgb, var(--border-strong) 35%, var(--border));
     --glass: color-mix(in srgb, var(--surface) 82%, transparent);
+    --player-muted: color-mix(in srgb, var(--text) 40%, var(--muted));
     --float-shadow:
       0 6px 28px rgb(0 0 0 / 10%), 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent);
   }

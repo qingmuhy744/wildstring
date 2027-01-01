@@ -280,7 +280,7 @@ export function PodcastStage({
   onReadingChapters: (visible: boolean) => void;
   onOpenPodcast?: (id: string) => void;
   onPreview: () => void;
-  onImage: (image: HTMLImageElement) => void;
+  onImage: (image: HTMLImageElement | null) => void;
 }) {
   const { t } = useTranslation();
   const track = cast?.activeTrack ?? player.current!;
@@ -414,6 +414,7 @@ export function PodcastStage({
           onClick={onPreview}
         >
           <Cover
+            crossfade
             trackId={track.id}
             entityId={track.podcast_id}
             source={track.cover_url}
