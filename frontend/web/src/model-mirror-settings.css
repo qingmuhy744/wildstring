@@ -1,0 +1,66 @@
+.model-mirror-loading {
+  min-block-size: 13rem;
+}
+.model-mirror-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  column-gap: 24px;
+}
+.model-mirror-list article {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  row-gap: 10px;
+  align-items: center;
+  border-block-start: var(--hairline) solid var(--border);
+  padding-block: 16px;
+  font-size: var(--text-md);
+}
+.model-mirror-source,
+.model-mirror-list header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+.model-mirror-list header {
+  margin-block-end: 4px;
+}
+.model-mirror-list [data-status='ready'] {
+  color: var(--success);
+}
+.model-mirror-list [data-status='failed'] {
+  color: var(--danger);
+}
+.model-mirror-list :is([data-status='downloading'], [data-status='verifying']) {
+  color: var(--on-accent-container);
+  background: var(--accent-container);
+}
+.model-mirror-list small {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.model-mirror-progress {
+  display: grid;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+.model-mirror-list .ws-control-row {
+  justify-content: end;
+}
+.model-mirror-list article > :is(small, .error, .ws-state) {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+}
+.model-mirror footer {
+  padding-block-start: 14px;
+  border-block-start: var(--hairline) solid var(--border);
+}
+@container management (max-width: 720px) {
+  .model-mirror-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-mirror-list .ws-control-row {
+    justify-content: start;
+  }
+}

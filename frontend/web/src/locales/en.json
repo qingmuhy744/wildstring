@@ -1839,6 +1839,13 @@
     "memory_version_conflict": "This memory changed. Refresh before editing it.",
     "album_metadata_version_conflict": "The album description changed. Reload the album and review the latest text.",
     "metadata_version_conflict": "This track's details changed. Reload before editing.",
+    "model_checksum_mismatch": "Model verification failed. Retry the download.",
+    "model_download_incomplete": "The download stopped early. Check the server’s network and proxy settings, then retry.",
+    "model_invalid_range": "The source returned a different range. Download progress was saved. Try again later.",
+    "model_prefetch_in_progress": "Wait for the model to finish downloading or verifying before clearing the cache.",
+    "model_size_mismatch": "The model file size did not match the expected size. Retry the download.",
+    "model_source_unavailable": "The model source is unavailable. Check the server’s network and proxy settings, then retry.",
+    "model_storage_error": "Couldn’t write to the model cache. Check free space and write permissions on the media volume, then retry.",
     "music_library_required": "Create a music library in Storage & Libraries first.",
     "native_search_not_supported": "Native search isn't configured for this protocol and provider. Use a separate search service.",
     "native_search_requires_deepseek_pro": "DeepSeek native web search needs a Pro model that supports it.",
@@ -6421,6 +6428,32 @@
       "upload": "Upload"
     },
     "capabilities": "Workloads"
+  },
+  "modelMirror": {
+    "heading": "On-device model mirror",
+    "narration": "ZONOS3-Mini narration",
+    "translation": "Hy-MT3 1.8B translation",
+    "source": "Source {{source}}",
+    "license": "License {{license}}",
+    "storage": "The mirror lives in cache/model-mirror/ on the media volume. You can exclude cache/ from routine backups.",
+    "credit": "Thanks to {{project}} ({{license}}) for the model choices and dual-source download design.",
+    "empty": "This server has no on-device models available.",
+    "listFailed": "Couldn’t load the model catalog",
+    "statusFailed": "Couldn’t load the model status. Try again.",
+    "failed": "Couldn’t prefetch the model. Try again.",
+    "status": {
+      "idle": "Not downloaded",
+      "partial": "Partially downloaded",
+      "downloading": "Downloading",
+      "verifying": "Verifying",
+      "ready": "Ready",
+      "failed": "Failed"
+    },
+    "prefetch": "Prefetch",
+    "resume": "Resume download",
+    "clear": "Clear cache",
+    "busy": "The cache can’t be cleared during download or verification.",
+    "confirmClear": "Clear the server cache for {{name}}? This removes all versions and partial downloads from the server. Models already downloaded to devices will stay on those devices."
   },
   "transcriptionWorkers": {
     "heading": "Compute workers",

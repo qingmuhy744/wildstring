@@ -55,6 +55,7 @@ import { PodcastIdentityAdmin } from './podcast-identity-admin';
 import { PodcastProgrammesAdmin } from './podcast-programmes-admin';
 import { PodcastSearchSettings } from './podcast-search-settings';
 import { TranscriptionWorkerSettings } from './transcription-worker-settings';
+import { ModelMirrorSettings } from './model-mirror-settings';
 import { useTranslation } from 'react-i18next';
 import { useWorkspaceResource } from './workspace-ui';
 
@@ -914,7 +915,12 @@ function ManagementContent({
       {tab === 'search' && canOwner && <PodcastSearchSettings />}
       {tab === 'identity' && canOwner && <PodcastIdentityAdmin />}
       {tab === 'resources' && canOwner && <PodcastResourceManager />}
-      {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
+      {tab === 'transcription' && canOwner && (
+        <>
+          <TranscriptionWorkerSettings />
+          <ModelMirrorSettings />
+        </>
+      )}
       {tab === 'book-libraries' && (
         <>
           <BookLibraryManager
