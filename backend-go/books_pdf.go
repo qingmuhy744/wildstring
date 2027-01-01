@@ -135,11 +135,11 @@ func (s *server) pdfCacheDir(sha string) string {
 	return filepath.Join(s.media.Name(), "cache", "pdf", sha)
 }
 
-func parseBookPDF(ctx context.Context, data []byte) ([]bookChapter, error) {
+func parseBookPDF(ctx context.Context, input io.Reader) ([]bookChapter, error) {
 	ctx, cancel := context.WithTimeout(ctx, pdfCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "pdfinfo", "-")
-	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stdin = input
 	out, err := cmd.Output()
 	count := parsePDFPageCount(out)
 	if err != nil || count < 1 || count > 5000 {

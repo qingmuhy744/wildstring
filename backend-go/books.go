@@ -1,21 +1,14 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	"cmp"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
-	"fmt"
-	"image"
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -599,170 +592,6 @@ func (s *server) bookDetail(w http.ResponseWriter, r *http.Request, u user) erro
 	return nil
 }
 
-// parseBookEPUBFull returns sanitized semantic blocks and normalized embedded images.
-func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string][]byte, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return "", nil, nil, nil, failure(422, "invalid_epub")
-	}
-	if len(zr.File) > 5000 {
-		return "", nil, nil, nil, failure(422, "invalid_epub")
-	}
-	files := map[string]*zip.File{}
-	var unpacked uint64
-	for _, f := range zr.File {
-		n := path.Clean(f.Name)
-		if strings.HasPrefix(n, "../") || strings.HasPrefix(n, "/") || (n != f.Name && !(f.FileInfo().IsDir() && n+"/" == f.Name)) {
-			return "", nil, nil, nil, failure(422, "invalid_epub")
-		}
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		unpacked += f.UncompressedSize64
-		if unpacked > 512<<20 {
-			return "", nil, nil, nil, failure(422, "invalid_epub")
-		}
-		ext := strings.ToLower(path.Ext(n))
-		switch ext {
-		case ".mp3", ".m4a", ".m4b", ".wav", ".ogg", ".opus", ".flac", ".mp4", ".webm", ".aac":
-			return "", nil, nil, nil, failure(422, "audio_upload_forbidden")
-		}
-		if _, exists := files[n]; exists {
-			return "", nil, nil, nil, failure(422, "invalid_epub")
-		}
-		files[n] = f
-	}
-	read := func(name string) ([]byte, error) {
-		f := files[name]
-		if f == nil || f.UncompressedSize64 > 16<<20 {
-			return nil, failure(422, "invalid_epub")
-		}
-		h, e := f.Open()
-		if e != nil {
-			return nil, failure(422, "invalid_epub")
-		}
-		defer h.Close()
-		b, e := io.ReadAll(io.LimitReader(h, 16<<20+1))
-		if e != nil || len(b) > 16<<20 {
-			return nil, failure(422, "invalid_epub")
-		}
-		return b, nil
-	}
-	container, err := read("META-INF/container.xml")
-	if err != nil {
-		return "", nil, nil, nil, err
-	}
-	var c struct {
-		Rootfiles []struct {
-			FullPath string `xml:"full-path,attr"`
-		} `xml:"rootfiles>rootfile"`
-	}
-	if xml.Unmarshal(container, &c) != nil || len(c.Rootfiles) == 0 {
-		return "", nil, nil, nil, failure(422, "invalid_epub")
-	}
-	opfPath := c.Rootfiles[0].FullPath
-	opf, err := read(opfPath)
-	if err != nil {
-		return "", nil, nil, nil, err
-	}
-	var p struct {
-		Metadata struct {
-			Title    string   `xml:"title"`
-			Creators []string `xml:"creator"`
-		} `xml:"metadata"`
-		Manifest []struct {
-			ID        string `xml:"id,attr"`
-			Href      string `xml:"href,attr"`
-			MediaType string `xml:"media-type,attr"`
-		} `xml:"manifest>item"`
-		Spine []struct {
-			IDRef string `xml:"idref,attr"`
-		} `xml:"spine>itemref"`
-	}
-	if xml.Unmarshal(opf, &p) != nil || len(p.Spine) == 0 || len(p.Spine) > 1000 {
-		return "", nil, nil, nil, failure(422, "invalid_epub")
-	}
-	entries := map[string]string{}
-	for _, v := range p.Manifest {
-		if strings.HasPrefix(v.MediaType, "audio/") || strings.HasPrefix(v.MediaType, "video/") {
-			return "", nil, nil, nil, failure(422, "audio_upload_forbidden")
-		}
-		if v.MediaType == "application/xhtml+xml" || v.MediaType == "text/html" {
-			reference, err := url.Parse(v.Href)
-			if err != nil || reference.IsAbs() || reference.Host != "" {
-				return "", nil, nil, nil, failure(422, "invalid_epub")
-			}
-			entries[v.ID] = path.Join(path.Dir(opfPath), reference.Path)
-		}
-	}
-	chapters := []bookChapter{}
-	assets := map[string][]byte{}
-	assetKeys := map[string]string{}
-	parsedDocs := map[string]bool{}
-	totalBlocks := 0
-	for _, ref := range p.Spine {
-		docPath := entries[ref.IDRef]
-		if docPath == "" || parsedDocs[docPath] {
-			continue
-		}
-		parsedDocs[docPath] = true
-		doc, err := read(docPath)
-		if err != nil {
-			return "", nil, nil, nil, err
-		}
-		resolver := func(raw string) (*string, error) {
-			reference, e := url.Parse(raw)
-			if e != nil || reference.IsAbs() || reference.Host != "" || reference.RawQuery != "" || strings.HasPrefix(reference.Path, "/") || strings.Contains(reference.Path, "\\") {
-				return nil, nil
-			}
-			name := path.Clean(path.Join(path.Dir(docPath), reference.Path))
-			if name == ".." || strings.HasPrefix(name, "../") {
-				return nil, nil
-			}
-			if key, ok := assetKeys[name]; ok {
-				return &key, nil
-			}
-			if files[name] == nil {
-				return nil, nil
-			}
-			imageBytes, e := read(name)
-			if e != nil || len(imageBytes) > 8<<20 {
-				return nil, failure(422, "book_image_invalid")
-			}
-			cfg, kind, e := image.DecodeConfig(bytes.NewReader(imageBytes))
-			if e != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 24_000_000 || (kind != "jpeg" && kind != "png" && kind != "webp") {
-				return nil, failure(422, "book_image_invalid")
-			}
-			normalized, e := normalizeBookImage(imageBytes, 24_000_000)
-			if e != nil {
-				return nil, failure(422, "book_image_invalid")
-			}
-			key := fmt.Sprintf("%d.jpg", len(assets))
-			assets[key] = normalized
-			assetKeys[name] = key
-			return &key, nil
-		}
-		chapter, err := parseBookXHTMLWithAssets(doc, resolver)
-		if err != nil {
-			return "", nil, nil, nil, err
-		}
-		totalBlocks += len(chapter.Blocks)
-		if totalBlocks > maxBookBlocksPerChapter {
-			return "", nil, nil, nil, failure(422, "epub_too_large")
-		}
-		if chapter.Title == "" {
-			chapter.Title = fmt.Sprintf("第 %d 段", len(chapters)+1)
-		}
-		chapters = append(chapters, chapter)
-	}
-	authors := []string{}
-	for _, a := range p.Metadata.Creators {
-		if a = strings.TrimSpace(a); a != "" {
-			authors = append(authors, a)
-		}
-	}
-	return strings.TrimSpace(p.Metadata.Title), authors, chapters, assets, nil
-}
 func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) error {
 	attachID := r.PathValue("book")
 	if attachID != "" {
@@ -770,8 +599,13 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 			return err
 		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<20)
+	// Allow multipart framing in addition to the independent file limit.
+	r.Body = http.MaxBytesReader(w, r.Body, (256+1)<<20)
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return failure(413, "ebook_too_large")
+		}
 		return failure(422, "invalid_request")
 	}
 	if r.MultipartForm != nil {
@@ -819,21 +653,18 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if !ebookExtension(extension) {
 		return failure(422, "unsupported_ebook_format")
 	}
-	limit := int64(256 << 20)
-	if extension == ".mobi" || extension == ".azw3" {
-		limit = maxMOBIBytes
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return failure(422, "invalid_request")
-	}
-	if int64(len(data)) > limit {
+	if header.Size > ebookLimit(extension) {
 		return failure(413, "ebook_too_large")
 	}
-	if bookAudioHeader(data) {
+	var prefix [12]byte
+	n, err := f.ReadAt(prefix[:], 0)
+	if err != nil && err != io.EOF {
+		return failure(422, "invalid_request")
+	}
+	if bookAudioHeader(prefix[:n]) {
 		return failure(422, "audio_upload_forbidden")
 	}
-	parsed, err := parseUploadedBook(r.Context(), extension, data)
+	parsed, err := parseEbookContent(r.Context(), extension, f, header.Size)
 	if err != nil {
 		return err
 	}
@@ -846,7 +677,7 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	}
 	sub := mediaSubmission{Kind: "book", LibraryID: lib, SubmitterID: u.ID, Title: parsed.title, Author: strings.Join(parsed.authors, ", "),
 		FileName: name, ContentType: bookContentType(extension), Data: object{"authors": parsed.authors, "metadata": parsed.extra}}
-	return s.submitBook(w, r, u, sub, parsed, data, attachID, space)
+	return s.submitBook(w, r, u, sub, parsed, f, attachID, space)
 }
 
 func (chapter bookChapter) headingOnly(ext string) bool {

@@ -39,32 +39,42 @@ type musicPortable struct {
 	Cover  []byte
 }
 
-func readPortableAsset(root *os.Root, relative string, maxSize int64) ([]byte, error) {
+func openPortableAsset(root *os.Root, relative string, maxSize int64) (*os.File, int64, error) {
 	if !filepath.IsLocal(relative) {
-		return nil, errors.New("invalid portable path")
+		return nil, 0, errors.New("invalid portable path")
 	}
 	parts := strings.Split(filepath.Clean(relative), string(filepath.Separator))
 	for i := range parts {
 		info, err := root.Lstat(filepath.Join(parts[:i+1]...))
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("portable symlink excluded")
+			return nil, 0, errors.New("portable symlink excluded")
 		}
 	}
 	file, err := root.Open(relative)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	defer file.Close()
 	stat, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, 0, err
+	}
+	if !stat.Mode().IsRegular() || stat.Size() > maxSize {
+		file.Close()
+		return nil, 0, errors.New("invalid portable file")
+	}
+	return file, stat.Size(), nil
+}
+
+func readPortableAsset(root *os.Root, relative string, maxSize int64) ([]byte, error) {
+	file, _, err := openPortableAsset(root, relative, maxSize)
 	if err != nil {
 		return nil, err
 	}
-	if !stat.Mode().IsRegular() || stat.Size() > maxSize {
-		return nil, errors.New("invalid portable file")
-	}
+	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
 	if int64(len(data)) > maxSize {
 		return nil, errors.New("portable file too large")

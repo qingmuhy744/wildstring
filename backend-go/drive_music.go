@@ -424,7 +424,7 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 		metadata["_lyric_version"] = lyricVersion
 		isText := strings.EqualFold(filepath.Ext(lyric.Name), ".txt")
 		if lyric.ID != "" && (!isText || metadata["_embedded_lyrics"] == nil) {
-			data, err := d.downloadDriveBook(r, a, lyric.ID, 512<<10)
+			data, err := d.downloadDriveLyrics(r, a, lyric.ID)
 			if err != nil {
 				failed++
 				continue
@@ -812,4 +812,24 @@ func (d *driveService) driveStorageFolder(r *http.Request, a driveAccount, folde
 		return folder, failure(422, "remote_storage_folder_invalid")
 	}
 	return folder, nil
+}
+
+func (d *driveService) downloadDriveLyrics(r *http.Request, a driveAccount, id string) ([]byte, error) {
+	const limit = 512 << 10
+	response, err := d.driveMedia(r, a, id, "")
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		return nil, driveHTTPError(response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, failure(422, "remote_storage_file_too_large")
+	}
+	return data, nil
 }

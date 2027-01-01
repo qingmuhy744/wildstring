@@ -633,20 +633,20 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 		return false, false, err
 	}
 	defer closeStorage()
+	extension := strings.ToLower(filepath.Ext(item.name))
 	var existingID string
 	var size, mtime int64
 	err = s.db.QueryRow(r.Context(), `SELECT book_id,source_size,source_mtime_ns FROM book_ebook_sources WHERE source_id=$1 AND source_path=$2`, source.ID, item.name).Scan(&existingID, &size, &mtime)
 	if err == nil {
 		if size != item.size || mtime != item.mtime {
-			if item.size > 256<<20 {
+			if item.size > ebookLimit(extension) {
 				return false, false, errors.New("ebook source changed; repair required")
 			}
 			file, e := root.Open(item.name)
 			if e != nil {
 				return false, false, e
 			}
-			h := sha256.New()
-			_, e = io.Copy(h, io.LimitReader(file, 256<<20+1))
+			_, digest, e := copyEbook(r.Context(), extension, nil, file)
 			info, statErr := file.Stat()
 			file.Close()
 			if e != nil {
@@ -659,7 +659,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 			if e = s.db.QueryRow(r.Context(), `SELECT sha256 FROM books WHERE id=$1`, existingID).Scan(&expected); e != nil {
 				return false, false, e
 			}
-			if info.Size() != item.size || info.ModTime().UnixNano() != item.mtime || hex.EncodeToString(h.Sum(nil)) != expected {
+			if info.Size() != item.size || info.ModTime().UnixNano() != item.mtime || digest != expected {
 				return false, false, errors.New("ebook source changed; repair required")
 			}
 			if _, e = s.db.Exec(r.Context(), `UPDATE book_ebook_sources SET source_size=$3,source_mtime_ns=$4 WHERE source_id=$1 AND source_path=$2`, source.ID, item.name, item.size, item.mtime); e != nil {
@@ -685,13 +685,8 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return false, false, err
 	}
-	extension := strings.ToLower(filepath.Ext(item.name))
-	maxBytes := int64(256 << 20)
-	if extension == ".mobi" || extension == ".azw3" {
-		maxBytes = maxMOBIBytes
-	}
-	if item.size > maxBytes {
-		return false, false, errors.New("ebook too large")
+	if item.size > ebookLimit(extension) {
+		return false, false, failure(413, "ebook_too_large")
 	}
 	in, err := root.Open(item.name)
 	if err != nil {
@@ -702,47 +697,49 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, library).Scan(&mode); err != nil {
 		return false, false, err
 	}
-	// Read the snapshot once so parsing, hashing and publication use the same bytes.
+	// Parse and publish the same private snapshot, including on filesystems
+	// where FICLONE falls back to a streaming copy.
 	input := in
 	var snapshot string
+	var dst io.Writer
+	var src io.Reader = in
 	if mode != "hardlink" {
 		dir := "books/" + library
 		if err = storage.MkdirAll(dir, 0700); err != nil {
 			return false, false, err
 		}
-		temp := dir + "/" + newID(".ebook-")
-		file, err := storage.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		snapshot = dir + "/" + newID(".ebook-")
+		input, err = storage.OpenFile(snapshot, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if err != nil {
 			return false, false, err
 		}
-		defer storage.Remove(temp)
-		cloned, err := cloneFile(file, in)
-		if cloned {
-			input, snapshot = file, temp
-		} else if err = errors.Join(err, file.Close()); err != nil {
+		defer storage.Remove(snapshot)
+		defer input.Close()
+		cloned, err := cloneFile(input, in)
+		if err != nil {
 			return false, false, err
 		}
+		if cloned {
+			src = input
+		} else {
+			dst = input
+		}
 	}
-	data, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
-	if snapshot != "" {
-		err = errors.Join(err, input.Close())
-	}
+	n, digest, err := copyEbook(r.Context(), extension, dst, src)
 	if err != nil {
 		return false, false, err
 	}
-	if int64(len(data)) > maxBytes {
-		return false, false, errors.New("ebook too large")
+	parsed, err := parseEbookContent(r.Context(), extension, input, n)
+	if err != nil {
+		return false, false, err
 	}
+	parsed.digest = digest
 	after, err := in.Stat()
 	if err != nil {
 		return false, false, err
 	}
-	if int64(len(data)) != item.size || after.Size() != item.size || after.ModTime().UnixNano() != item.mtime {
+	if n != item.size || after.Size() != item.size || after.ModTime().UnixNano() != item.mtime {
 		return false, false, errors.New("source changed during copy")
-	}
-	parsed, err := parseUploadedBook(r.Context(), extension, data)
-	if err != nil {
-		return false, false, err
 	}
 	title := parsed.title
 	if title == "" {
@@ -788,22 +785,8 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 		if err = linkBookFile(root, item.name, storage, managed, in); err != nil {
 			return false, false, err
 		}
-	} else if snapshot != "" {
-		// Publish the private clone without replacing an existing destination.
-		if err = storage.Link(snapshot, managed); err != nil {
-			return false, false, err
-		}
-	} else {
-		out, err := storage.OpenFile(managed, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
-		if err != nil {
-			return false, false, err
-		}
-		_, writeErr := out.Write(data)
-		closeErr := out.Close()
-		if err = errors.Join(writeErr, closeErr); err != nil {
-			_ = storage.Remove(managed)
-			return false, false, err
-		}
+	} else if err = storage.Link(snapshot, managed); err != nil {
+		return false, false, err
 	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
@@ -813,9 +796,9 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	defer tx.Rollback(r.Context())
 	if paired {
 		_, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,ebook_bytes=$6,sha256=$3,chapters=$4,total_chars=$5,
- reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1`, bookID, managed, parsed.digest, parsed.chapters, parsed.total, len(data))
+ reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1`, bookID, managed, parsed.digest, parsed.chapters, parsed.total, parsed.size)
 	} else {
-		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,ebook_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, bookID, library, title, parsed.authors, managed, parsed.digest, parsed.chapters, parsed.total, len(data))
+		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,ebook_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, bookID, library, title, parsed.authors, managed, parsed.digest, parsed.chapters, parsed.total, parsed.size)
 	}
 	if err == nil {
 		var cover string
