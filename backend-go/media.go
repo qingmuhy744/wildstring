@@ -145,11 +145,11 @@ func playbackPlan(r *http.Request, t trackRecord, f *os.File) (object, error) {
 	return object{"mode": "original", "reason": reason, "source": source, "output": source, "duration_ms": t.Duration, "start_ms": 0, "requested_bitrate_kbps": requested, "cache_state": "none", "stream_url": streamURL}, nil
 }
 
-func (s *server) openTrack(t trackRecord) (*os.File, error) {
+func (s *server) openTrack(ctx context.Context, db queryable, t trackRecord) (*os.File, error) {
 	if t.Status != "available" {
 		return nil, failure(409, "track_unavailable")
 	}
-	storage, release, _, err := s.musicStorageRoot(context.Background(), t.LibraryID)
+	storage, release, _, err := s.musicStorageRootWith(ctx, db, t.LibraryID)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (s *server) playback(w http.ResponseWriter, r *http.Request, u user) error 
 		}
 		return failure(409, "track_unavailable")
 	}
-	f, err := s.openTrack(t)
+	f, err := s.openTrack(r.Context(), s.db, t)
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, u user) error {
 		}
 		return failure(409, "track_unavailable")
 	}
-	f, err := s.openTrack(t)
+	f, err := s.openTrack(r.Context(), s.db, t)
 	if err != nil {
 		return err
 	}

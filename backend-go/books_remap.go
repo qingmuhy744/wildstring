@@ -88,8 +88,13 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 			}
 		}
 	}
+	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
+	if err != nil {
+		return false, false, err
+	}
+	defer closeStorage()
 	if exists && same && !repair {
-		cover, err := s.importBookCover(r, root, library, group)
+		cover, err := importBookCover(root, storage, library, group)
 		if err != nil {
 			return false, false, err
 		}
@@ -129,7 +134,7 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 				input.Close()
 			}
 		} else {
-			copied, err := s.copyBookAudio(r, root, library, id, file)
+			copied, err := s.copyBookAudio(r, root, storage, library, id, file)
 			if err != nil {
 				return false, false, err
 			}
@@ -209,7 +214,7 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 			return false, false, err
 		}
 	}
-	cover, err := s.importBookCover(r, root, library, group, bookTitle)
+	cover, err := importBookCover(root, storage, library, group, bookTitle)
 	if err != nil {
 		return false, false, err
 	}
@@ -232,11 +237,6 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 	if err = tx.Commit(r.Context()); err != nil {
 		return false, false, err
 	}
-	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
-	if err != nil {
-		return false, false, err
-	}
-	defer closeStorage()
 	used := map[string]bool{}
 	for _, entry := range plan {
 		used[entry.path] = true

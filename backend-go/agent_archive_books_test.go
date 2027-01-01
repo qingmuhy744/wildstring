@@ -167,8 +167,12 @@ func TestAgentArchiveBookVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	for book, lib := range map[string]string{"book": "shelf", "lost": "revoked"} {
-		if err := s.stageBookEmbeddings(ctx, tx, book, lib); err != nil {
+	for range 2 {
+		book, err := nextEmbeddingBook(ctx, tx, "node")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := book.stage(ctx, tx, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

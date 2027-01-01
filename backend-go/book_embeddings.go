@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -32,24 +31,31 @@ const documentAccess = `b.trashed_at IS NULL AND EXISTS (
  WHERE g.library_id=b.library_id AND (d.user_id IS NULL OR g.user_id=d.user_id))
  AND (d.user_id IS NULL OR EXISTS (SELECT FROM user_note_settings n WHERE n.user_id=d.user_id AND n.allow_worker_note_processing))`
 
-func (s *server) queueEmbeddingDocuments(ctx context.Context, tx pgx.Tx, node string) error {
-	var book, library string
-	err := tx.QueryRow(ctx, `SELECT b.id,b.library_id FROM books b JOIN worker_book_libraries g ON g.library_id=b.library_id
+type embeddingBook struct {
+	id, library, path, sha string
+	indexed                bool
+}
+
+func nextEmbeddingBook(ctx context.Context, tx pgx.Tx, node string) (embeddingBook, error) {
+	var b embeddingBook
+	err := tx.QueryRow(ctx, `SELECT b.id,b.library_id,b.path,b.sha256,
+ EXISTS(SELECT FROM book_embeddings WHERE book_id=b.id AND kind IN ('text','pdf'))
+ FROM books b JOIN worker_book_libraries g ON g.library_id=b.library_id
  WHERE b.embedding_dirty AND b.trashed_at IS NULL AND g.worker_id=$1
  AND EXISTS (SELECT FROM book_library_grants a WHERE a.library_id=b.library_id)
- ORDER BY b.id LIMIT 1 FOR UPDATE OF b SKIP LOCKED`, node).Scan(&book, &library)
-	if err == nil {
-		if err = s.stageBookEmbeddings(ctx, tx, book, library); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
+ ORDER BY b.id LIMIT 1 FOR UPDATE OF b SKIP LOCKED`, node).Scan(&b.id, &b.library, &b.path, &b.sha, &b.indexed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return embeddingBook{}, nil
 	}
+	return b, err
+}
 
+func queueEmbeddingDocuments(ctx context.Context, tx pgx.Tx, node string) error {
+	var book, library string
 	// Keep owners separate. Never expose a different reader's note in a batch.
 	var actor *string
 	var ids []string
-	err = tx.QueryRow(ctx, `WITH batch AS (
+	err := tx.QueryRow(ctx, `WITH batch AS (
  SELECT d.id,d.book_id,b.library_id,d.user_id FROM book_embeddings d JOIN books b ON b.id=d.book_id
  JOIN worker_book_libraries w ON w.library_id=b.library_id
  WHERE w.worker_id=$1 AND d.embedding IS NULL AND d.job_id IS NULL AND `+documentAccess+`
@@ -160,11 +166,10 @@ func (s *server) saveEmbeddings(ctx context.Context, tx pgx.Tx, job workerJob, v
 	return nil
 }
 
-func (s *server) stageBookEmbeddings(ctx context.Context, tx pgx.Tx, book, library string) error {
-	var path, sha string
+func (b embeddingBook) stage(ctx context.Context, tx pgx.Tx, pages []string) error {
+	book, library, path, sha := b.id, b.library, b.path, b.sha
 	var chapters []bookChapter
-	var indexed bool
-	err := tx.QueryRow(ctx, `SELECT path,sha256,chapters,EXISTS(SELECT FROM book_embeddings WHERE book_id=$1 AND kind IN ('text','pdf')) FROM books WHERE id=$1`, book).Scan(&path, &sha, &chapters, &indexed)
+	err := tx.QueryRow(ctx, `SELECT chapters FROM books WHERE id=$1`, book).Scan(&chapters)
 	if err != nil {
 		return err
 	}
@@ -186,7 +191,7 @@ func (s *server) stageBookEmbeddings(ctx context.Context, tx pgx.Tx, book, libra
               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, book, owner, kind, key, offset, part, position, fmt.Sprintf("%x", sha256.Sum256([]byte(part))), embeddingModel)
 		}
 	}
-	if !indexed {
+	if !b.indexed {
 		switch bookPathFormat(path) {
 		case "txt", "epub":
 			for i, ch := range chapters {
@@ -195,11 +200,6 @@ func (s *server) stageBookEmbeddings(ctx context.Context, tx pgx.Tx, book, libra
 				}
 			}
 		case "pdf":
-			pages, err := s.embeddingPDFPages(ctx, library, book, path, sha)
-			if err != nil {
-				// An unavailable edition must not block indexing other books or authorized notes.
-				log.Print("PDF text unavailable for semantic indexing")
-			}
 			for page, text := range pages {
 				add(nil, "pdf", strconv.Itoa(page), text, object{"page": page, "rects": []any{}})
 			}
