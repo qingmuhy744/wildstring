@@ -101,13 +101,31 @@ test('桌面音量支持键盘和聚焦后的滚轮微调，静音跨页面和�
     await captureThemes(page, full, info, 'music-full-' + width);
   }
   await page.getByRole('button', { name: '收起全屏播放' }).click();
-  await expect(slider).toHaveValue('0.35');
   for (const width of [390, 760, 761, 935, 1360]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
-    await expect(slider).toBeInViewport({ ratio: 1 });
     await expect(bar.locator('.now-playing strong')).toBeInViewport({ ratio: 1 });
     const play = (await bar.locator('.play-button').boundingBox())!;
-    expect(Math.abs(play.x + play.width / 2 - width / 2)).toBeLessThanOrEqual(1);
+    const bounds = (await bar.boundingBox())!;
+    expect(bounds.height).toBe(width <= 760 ? 64 : 56);
+    expect(bounds.y + bounds.height).toBe(page.viewportSize()!.height - 10);
+    if (width <= 760) {
+      await expect(slider).toBeHidden();
+      await expect(bar.getByRole('button', { name: '下一首' })).toBeHidden();
+      await expect(bar.locator('.timeline input')).toHaveCSS('background-size', '100% 2px');
+      for (const control of [
+        bar.locator('.playing-art'),
+        bar.getByRole('button', { name: '播放队列' }),
+      ]) {
+        const rect = (await control.boundingBox())!;
+        expect(rect.y + rect.height / 2).toBe(play.y + play.height / 2);
+      }
+    } else {
+      await expect(slider).toHaveValue('0.35');
+      await expect(slider).toBeInViewport({ ratio: 1 });
+      expect(Math.abs(play.x + play.width / 2 - (bounds.x + bounds.width / 2))).toBeLessThanOrEqual(
+        1,
+      );
+    }
     await captureThemes(page, bar, info, 'music-bar-' + width);
   }
   await bar.getByRole('button', { name: '响度', exact: true }).click();
@@ -250,9 +268,9 @@ test('不支持的音频明确提示并可重试', async ({ page }) => {
           document.documentElement.style.getPropertyValue('--player-bar-height'),
         );
         return (
-          warning.top >= bounds.top &&
-          warning.bottom <= bounds.bottom &&
-          Math.abs(measured - bounds.height) < 1
+          warning.top >= 0 &&
+          warning.bottom <= bounds.top &&
+          Math.abs(measured - (innerHeight - bounds.top)) < 1
         );
       }),
     )

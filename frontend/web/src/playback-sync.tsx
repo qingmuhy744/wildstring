@@ -1,5 +1,4 @@
-import { Progress } from './ui/feedback';
-import { ControlRow, Select } from './ui/controls';
+import { Button, ControlRow, Select } from './ui/controls';
 import {
   episodeId,
   episodeResumeMode,
@@ -186,8 +185,6 @@ export function SyncModeControl({ userId }: { userId: string }) {
   );
 }
 
-const COUNTDOWN_MS = 8000;
-
 export function PlaybackSync({
   player,
   bookAudio,
@@ -197,7 +194,6 @@ export function PlaybackSync({
   bookAudio: BookAudioSession;
   userId: string;
 }) {
-  const { t } = useTranslation();
   const book = useRef(bookAudio);
   book.current = bookAudio;
   const latest = useRef(player);
@@ -205,12 +201,6 @@ export function PlaybackSync({
   const [offer, setOffer] = useState<SharedPlayback | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const [isClosing, setIsClosing] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  const remainingRef = useRef(COUNTDOWN_MS);
-  const closingTimer = useRef<number | null>(null);
-  const offerKey = offer && pauseEvent(offer);
-  const prevVersionRef = useRef<string | null>(null);
   const accept = useRef<(saved: SharedPlayback) => Promise<void>>(async () => {});
   const dismiss = useRef<(version: number) => void>(() => {});
   const syncQueue = useRef(() => {});
@@ -218,46 +208,6 @@ export function PlaybackSync({
     syncQueue.current();
   }, [player.queueEntries]);
 
-  const triggerAutoDismiss = (version: number) => {
-    if (isClosing) return;
-    setIsClosing(true);
-    closingTimer.current = window.setTimeout(() => {
-      dismiss.current(version);
-      setIsClosing(false);
-    }, 220);
-  };
-
-  useEffect(() => {
-    if (offer && offerKey !== prevVersionRef.current) {
-      prevVersionRef.current = offerKey;
-      remainingRef.current = COUNTDOWN_MS;
-      setIsClosing(false);
-    } else if (!offer) {
-      prevVersionRef.current = null;
-      setIsClosing(false);
-    }
-  }, [offer]);
-
-  useEffect(() => {
-    if (!offer || isClosing || isHovered || busy) return;
-    const start = Date.now();
-    const currentRemaining = remainingRef.current;
-    const timer = window.setTimeout(() => {
-      triggerAutoDismiss(offer.long_form ? 0 : offer.version);
-    }, currentRemaining);
-    return () => {
-      window.clearTimeout(timer);
-      remainingRef.current = Math.max(0, currentRemaining - (Date.now() - start));
-    };
-  }, [offerKey, isHovered, isClosing, busy]);
-
-  useEffect(() => {
-    return () => {
-      if (closingTimer.current !== null) {
-        window.clearTimeout(closingTimer.current);
-      }
-    };
-  }, []);
   useEffect(() => {
     const controller = new AbortController();
     const deviceKey = `wildstring:device:${userId}`;
@@ -303,15 +253,10 @@ export function PlaybackSync({
       localStorage.setItem(seenKey, String(seen));
     };
     dismiss.current = (value) => {
-      if (closingTimer.current !== null) {
-        window.clearTimeout(closingTimer.current);
-        closingTimer.current = null;
-      }
       if (value) seenVersion(value);
       offeredPause = null;
       setOffer(null);
       setError('');
-      setIsClosing(false);
     };
     accept.current = async (saved) => {
       if (applying) return;
@@ -510,11 +455,6 @@ export function PlaybackSync({
         offeredPause = event;
         if (playbackSyncMode(userId) === 'auto') await accept.current(state);
         else {
-          if (closingTimer.current !== null) {
-            window.clearTimeout(closingTimer.current);
-            closingTimer.current = null;
-          }
-          setIsClosing(false);
           rememberPause(state);
           setOffer(state);
         }
@@ -582,65 +522,96 @@ export function PlaybackSync({
     };
   }, [userId]);
   return offer ? (
+    <HandoffNotice
+      key={pauseEvent(offer)}
+      offer={offer}
+      busy={busy}
+      error={error}
+      load={() => void accept.current(offer)}
+      close={() => dismiss.current(offer.long_form ? 0 : offer.version)}
+    />
+  ) : null;
+}
+
+function HandoffNotice({
+  offer,
+  busy,
+  error,
+  load,
+  close,
+}: {
+  offer: SharedPlayback;
+  busy: boolean;
+  error: string;
+  load: () => void;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const remaining = useRef(8000);
+  useEffect(() => {
+    if (busy || error || hovered || focused) return;
+    const start = Date.now();
+    const timer = window.setTimeout(close, remaining.current);
+    return () => {
+      window.clearTimeout(timer);
+      remaining.current -= Date.now() - start;
+    };
+  }, [busy, error, hovered, focused, close]);
+  const media = offer.long_form;
+  const position = time((media?.position_ms ?? offer.position_ms) / 1000).padStart(5, '0');
+  return (
     <aside
-      className={`device-resume-notice ${isClosing ? 'is-closing' : ''}`}
+      className="player-handoff"
       role="region"
       aria-label={t('playbackSync.handoffRegionAria')}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
     >
-      <div className="device-resume-header">
-        <strong>{offer.long_form?.title ?? t('playbackSync.hasProgress')}</strong>
-        <button
-          type="button"
-          className="device-resume-close"
-          aria-label={t('playbackSync.closeNotice')}
-          disabled={busy}
-          onClick={() => dismiss.current(offer.long_form ? 0 : offer.version)}
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-      <p>
-        {offer.long_form ? (
-          <>
-            {offer.long_form.subtitle} · <time>{time(offer.long_form.position_ms / 1000)}</time>
-            {offer.long_form.kind === 'audiobook' && ' · ' + offer.long_form.playback_rate + '×'}
-          </>
-        ) : (
-          t('playbackSync.queueProgress', {
-            count: offer.track_ids.length,
-            index: offer.index + 1,
-            time: time(offer.position_ms / 1000),
-          })
-        )}
-      </p>
-      <small className="muted">{t('playbackSync.pausedHint')}</small>
-      {error && (
-        <p className="error" role="alert">
+      <Icon name="system" />
+      {error ? (
+        <span role="alert" className="error">
           {error}
-        </p>
+        </span>
+      ) : (
+        <span role="status">
+          {media ? (
+            <strong title={media.title}>
+              {media.title} · {media.subtitle}
+            </strong>
+          ) : (
+            t('playbackSync.queueProgress', {
+              count: offer.track_ids.length,
+              index: offer.index + 1,
+            })
+          )}{' '}
+          <time>{position}</time>
+          {media?.kind === 'audiobook' && ' · ' + media.playback_rate + '×'}
+        </span>
       )}
-      <footer>
-        <button
-          disabled={busy}
-          onClick={() => dismiss.current(offer.long_form ? 0 : offer.version)}
-        >
-          {t('playbackSync.notNow')}
-        </button>
-        <button className="primary" disabled={busy} onClick={() => void accept.current(offer)}>
-          {busy ? t('playbackSync.loading') : t('playbackSync.loadProgress')}
-        </button>
-      </footer>
-      <Progress
-        key={offerKey}
-        aria-hidden="true"
-        value={100}
-        style={{
-          animationDuration: `${COUNTDOWN_MS}ms`,
-          animationPlayState: isHovered || busy ? 'paused' : 'running',
-        }}
-      />
+      <Button
+        size="sm"
+        variant="tonal"
+        loading={busy}
+        onClick={load}
+        aria-label={t('playbackSync.loadProgress')}
+        aria-description={t('playbackSync.pausedHint')}
+      >
+        {t('playbackSync.load')}
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        iconOnly
+        aria-label={t('playbackSync.closeNotice')}
+        disabled={busy}
+        onClick={close}
+      >
+        <Icon name="close" />
+      </Button>
     </aside>
-  ) : null;
+  );
 }

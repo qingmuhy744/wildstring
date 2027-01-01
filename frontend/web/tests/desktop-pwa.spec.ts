@@ -278,12 +278,7 @@ test('独立窗口保留系统安全区域，并隐藏重复安装入口', async
       ]) {
         await page.setViewportSize({ width, height });
         await expect(sidebar).toHaveCSS('padding-top', top + 'px');
-        const safeArea = await player.evaluate((bar) => {
-          const style = getComputedStyle(bar);
-          const inset = parseFloat(getComputedStyle(bar, '::before').bottom);
-          return parseFloat(style.paddingBottom) - parseFloat(style.paddingTop) - inset;
-        });
-        expect(safeArea).toBe(28);
+        await expect(player).toHaveCSS('bottom', '38px');
         await expectSidebarAligned(page);
         await page.screenshot({
           path: info.outputPath(`standalone-${width}.png`),

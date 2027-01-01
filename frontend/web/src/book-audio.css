@@ -148,38 +148,6 @@
   font-size: 0.75rem;
   color: var(--muted);
 }
-.book-mobile-controls {
-  display: none;
-}
-@media (max-width: 760px) {
-  .book-mobile-controls {
-    display: block;
-  }
-  .book-mobile-controls-panel {
-    position: fixed;
-    inset: auto 12px calc(var(--player-bar-height, 152px) + 8px) auto;
-    width: min(18rem, calc(100% - 24px));
-    max-height: calc(100dvh - var(--player-bar-height, 152px) - 20px);
-    overflow: auto;
-    margin: 0;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    color: var(--text);
-  }
-  .book-mobile-controls-panel:popover-open {
-    display: grid;
-    gap: 8px;
-  }
-  .book-mobile-controls-panel label {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 7rem);
-    align-items: center;
-    gap: 8px;
-    font-size: 0.75rem;
-  }
-}
 .book-series-autoplay-toggle {
   display: inline-flex;
   align-items: center;
@@ -190,23 +158,13 @@
   cursor: pointer;
   user-select: none;
 }
-.book-series-autoplay-toggle input[type='checkbox'],
-.book-mobile-autoplay-option input[type='checkbox'] {
+.book-series-autoplay-toggle input[type='checkbox'] {
   inline-size: 1rem;
   block-size: 1rem;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
 }
-.book-mobile-autoplay-option input[type='checkbox'] {
-  justify-self: end;
-}
-@media (max-width: 760px) {
-  .player-options .book-series-autoplay-toggle {
-    display: none;
-  }
-}
-
 /* Companion audiobook player inside fullscreen reader */
 .book-time {
   font-family: var(--font-mono);

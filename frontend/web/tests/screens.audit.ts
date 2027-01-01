@@ -167,6 +167,7 @@ test('手机竖屏与横屏顶栏、下拉栏和紧凑播放栏几何检查', as
     expect(['flex', 'inline-flex']).toContain(portraitMetrics.display);
     expect(portraitMetrics.height).toBeLessThanOrEqual(48);
     await expectSelectArrow(mobileSection);
+    await expect(page.locator('.player')).toHaveCSS('height', '64px');
     const playStyle = await page
       .locator('.play-button')
       .first()
@@ -189,7 +190,7 @@ test('手机竖屏与横屏顶栏、下拉栏和紧凑播放栏几何检查', as
       return { topbarHeight: topbar.height, playerHeight: player.height };
     });
     expect(landscapeMetrics.topbarHeight).toBeLessThanOrEqual(64);
-    expect(landscapeMetrics.playerHeight).toBeLessThanOrEqual(76);
+    expect(landscapeMetrics.playerHeight).toBe(64);
     expect(
       360 - landscapeMetrics.topbarHeight - landscapeMetrics.playerHeight,
     ).toBeGreaterThanOrEqual(200);

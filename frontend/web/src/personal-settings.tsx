@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { AccountSettings, LanguageControl } from './accounts';
+import { LoginDevices } from './login-devices';
 import { DesktopInstall } from './desktop-install';
 import { ThemeControl } from './theme';
 import { TrackListSizeControl } from './track-list-size';
@@ -38,6 +39,7 @@ const AssistantSettings = lazy(() =>
 
 const personalSections = [
   { id: 'account', icon: 'artist' },
+  { id: 'loginDevices', icon: 'system' },
   { id: 'appearance', icon: 'album' },
   { id: 'playback', icon: 'music' },
   { id: 'downloads', icon: 'download' },
@@ -199,6 +201,7 @@ export function PersonalSettings({
         onBack={onBack}
       >
         {section === 'account' && <AccountSettings user={user} onUserChange={onUserChange} />}
+        {section === 'loginDevices' && <LoginDevices />}
         {section === 'appearance' && (
           <>
             <p className="settings-scope">{t('settings.languageScope')}</p>

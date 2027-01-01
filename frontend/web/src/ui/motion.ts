@@ -18,6 +18,8 @@ export function useSurfaceMotion() {
         drawer: instant,
         playerEnter: instant,
         playerExit: instant,
+        lyricsEnter: instant,
+        lyricsExit: instant,
         reorder: instant,
       };
     const theme = getComputedStyle(document.documentElement);
@@ -37,6 +39,8 @@ export function useSurfaceMotion() {
       drawer: transition('drawer', 'drawer'),
       playerEnter: transition('player-enter', 'drawer'),
       playerExit: transition('player-exit', 'drawer'),
+      lyricsEnter: { ...transition('shift'), delay: 0.05 },
+      lyricsExit: transition('press'),
       reorder: transition('reorder'),
     };
   }, [reduced]);

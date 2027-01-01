@@ -78,31 +78,26 @@ test('默认询问，确认后暂停恢复，不回写；播放后暂停自动�
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const dialog = page.getByRole('region', { name: '跨设备接续', exact: true });
   await expect(dialog).toBeVisible();
-  if (info.project.name === 'desktop') {
-    const countdown = dialog.locator('.ws-progress > span');
-    await expect(countdown).toHaveCSS('animation-duration', '8s');
-    await dialog.hover();
-    await expect(countdown).toHaveCSS('animation-play-state', 'paused');
-    await page.mouse.move(0, 0);
-    await expect(countdown).toHaveCSS('animation-play-state', 'running');
-  }
-  if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 900 });
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate((value) => {
-      localStorage.setItem('wildstring-theme', value);
-      window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
-    }, theme);
-    await expect
-      .poll(async () => {
-        const notice = await dialog.boundingBox();
-        const bar = await page.locator('.player').boundingBox();
-        return !!notice && !!bar && Math.round(notice.y + notice.height) <= Math.round(bar.y);
-      })
-      .toBe(true);
-    await page.screenshot({
-      path: `../../artifacts/resume-music-${info.project.name}-${theme}.png`,
-      animations: 'disabled',
-    });
+  const bar = page.locator('.player');
+  await expect(bar.getByRole('region', { name: '跨设备接续' })).toBeVisible();
+  await expect(dialog).toContainText('其他设备 · 第 1/2 首 00:03');
+  await expect(dialog.locator('.ws-progress')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '载入进度' })).toHaveText('载入');
+  await expect(bar.locator('.transport')).toBeHidden();
+  for (const width of [390, 1360]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      const notice = (await dialog.boundingBox())!;
+      const bounds = (await bar.boundingBox())!;
+      expect(bounds.height).toBe(width === 390 ? 64 : 56);
+      expect(notice.y).toBeGreaterThanOrEqual(bounds.y);
+      expect(notice.y + notice.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+      await page.screenshot({
+        path: info.outputPath(`resume-music-${width}-${theme}.png`),
+        animations: 'disabled',
+      });
+    }
   }
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await page.getByRole('searchbox').fill('提示出现时仍能搜索');
@@ -112,6 +107,21 @@ test('默认询问，确认后暂停恢复，不回写；播放后暂停自动�
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await audio(page)).time).toBeCloseTo(3, 1);
   expect((await audio(page)).paused).toBe(true);
+  expect(writes).toHaveLength(0);
+  // Dismissing a later offer restores the paused local track without reloading its media.
+  const local = await audio(page);
+  const title = await bar.locator('.now-playing strong').innerText();
+  const original = await bar.locator('audio').elementHandle();
+  state = { ...state, version: 8, index: 1, paused_at: new Date().toISOString() };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(dialog).toContainText('其他设备 · 第 2/2 首');
+  await dialog.getByRole('button', { name: '关闭提示' }).click();
+  await expect(bar.locator('.now-playing strong')).toHaveText(title);
+  await expect(bar.locator('.play-button')).toBeVisible();
+  expect(await original!.evaluate((node) => node === document.querySelector('.player audio'))).toBe(
+    true,
+  );
+  expect(await audio(page)).toEqual(local);
   expect(writes).toHaveLength(0);
   await page.getByRole('button', { name: '播放', exact: true }).click();
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
@@ -126,7 +136,7 @@ test('默认询问，确认后暂停恢复，不回写；播放后暂停自动�
   expect(writes.at(-1)?.playback_state).toBe('paused');
 });
 
-test('接续可关闭或自动恢复，同一版本不重复弹窗', async ({ page }, info) => {
+test('接续可关闭或自动恢复，同一版本不重复提示', async ({ page }, info) => {
   let state = {
     version: 0,
     device_id: 'another',
@@ -147,11 +157,22 @@ test('接续可关闭或自动恢复，同一版本不重复弹窗', async ({ pa
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const dialog = page.getByRole('region', { name: '跨设备接续', exact: true });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '暂不', exact: true }).click();
+  await dialog.getByRole('button', { name: '关闭提示', exact: true }).click();
+  await page.clock.install();
   state = { ...state, version: 21, position_ms: 1500, paused_at: new Date().toISOString() };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '暂不', exact: true }).click();
+  // The progress line is gone, but the eight-second timer still pauses for pointer and keyboard.
+  await dialog.hover();
+  await page.clock.fastForward(8100);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '关闭提示' }).focus();
+  await page.mouse.move(0, 0);
+  await page.clock.fastForward(8100);
+  await expect(dialog).toBeVisible();
+  await page.getByRole('searchbox').focus();
+  await page.clock.fastForward(8100);
+  await expect(dialog).toBeHidden();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(dialog).toHaveCount(0);
   await section(page, '跨设备继续');

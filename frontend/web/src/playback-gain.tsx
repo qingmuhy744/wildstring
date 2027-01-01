@@ -135,7 +135,7 @@ export function GainControls({ trackId }: { trackId?: string }) {
   }
   return (
     <>
-      <button disabled={!trackId} onClick={() => setOpen(true)}>
+      <button className="gain-trigger" disabled={!trackId} onClick={() => setOpen(true)}>
         {t('playbackGain.loudness')}
       </button>
       {open && (

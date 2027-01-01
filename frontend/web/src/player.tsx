@@ -3273,54 +3273,6 @@ function BookSleepControl({ session }: { session: BookAudioSession }) {
   );
 }
 
-function BookMobileControls({ session }: { session: BookAudioSession }) {
-  const { t } = useTranslation();
-  const id = useId();
-  return (
-    <ControlRow className="book-mobile-controls">
-      <button
-        type="button"
-        className="icon-button"
-        aria-label={t('bookshelf.listeningControls')}
-        popoverTarget={id}
-      >
-        <Icon name="more" />
-      </button>
-      <div
-        id={id}
-        popover="auto"
-        role="group"
-        aria-label={t('bookshelf.listeningControls')}
-        className="book-mobile-controls-panel"
-        onToggle={(event) => {
-          const panel = event.currentTarget;
-          if (panel.matches(':popover-open'))
-            panel.querySelector<HTMLElement>('[role="combobox"]')?.focus();
-        }}
-      >
-        <label>
-          {t('playerPage.playbackRateAria')}
-          <BookPlaybackRate session={session} />
-        </label>
-        <label>
-          {t('playerPage.sleepTimer')}
-          <BookSleepTime session={session} />
-        </label>
-        {session.hasSeries && (
-          <label className="book-mobile-autoplay-option">
-            {t('bookshelf.seriesAutoplay')}
-            <input
-              type="checkbox"
-              checked={session.seriesAutoplay}
-              onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-            />
-          </label>
-        )}
-      </div>
-    </ControlRow>
-  );
-}
-
 const BookStage = lazy(() => import('./book-stage'));
 
 function BookPlayerBarContent({
@@ -3358,6 +3310,7 @@ function BookPlayerBarContent({
         >
           <span className="cover">
             <Artwork
+              crossfade
               entityId={book.id}
               kind="audiobook"
               src={book.has_cover ? `/api/v1/books/${book.id}/cover` : undefined}
@@ -3473,7 +3426,6 @@ function BookPlayerBarContent({
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />
         </label>
-        <BookMobileControls session={session} />
         <VolumeControl player={player} cast={cast} />
         <CastOutputControl cast={cast} />
         {session.chapters && (
@@ -3583,10 +3535,10 @@ export function PlayerSurface({
   useEffect(() => {
     const element = bar.current;
     if (!element || hidden) return;
-    const observer = new ResizeObserver(([entry]) => {
+    const observer = new ResizeObserver(() => {
       document.documentElement.style.setProperty(
         '--player-bar-height',
-        `${entry.borderBoxSize[0].blockSize}px`,
+        `${window.innerHeight - element.getBoundingClientRect().top}px`,
       );
     });
     observer.observe(element, { box: 'border-box' });
@@ -3608,6 +3560,7 @@ export function PlayerSurface({
 }
 
 export function PlayerBar({
+  handoff,
   hidden,
   player,
   cast,
@@ -3622,6 +3575,7 @@ export function PlayerBar({
   bookAudio,
   onOpenBook,
 }: {
+  handoff: ReactNode;
   hidden?: boolean;
   player: Player;
   cast?: CastController;
@@ -3645,6 +3599,7 @@ export function PlayerBar({
   return (
     <PlayerSurface hidden={hidden} book={!!bookAudio?.book}>
       <audio ref={player.audio} preload="metadata" {...player.audioEvents} />
+      {handoff}
       {/* Keep the paused media element and its queue intact under desktop cache playback. */}
       {hidden ? null : bookAudio?.book ? (
         <BookPlayerBarContent
@@ -3667,6 +3622,7 @@ export function PlayerBar({
             >
               {current ? (
                 <Cover
+                  crossfade
                   trackId={current.id}
                   coverId={current.cover_id}
                   entityId={current.podcast_id}
@@ -3736,13 +3692,7 @@ export function PlayerBar({
             </div>
             {current && <span className="format">{current.format.toUpperCase()}</span>}
           </div>
-          <PlaybackControls player={player} cast={cast} />
-          <ControlRow className="player-options" size="sm">
-            <SleepControl player={player} />
-            {current?.podcast_id && <PlaybackRateControl player={player} casting={casting} />}
-            {!current?.podcast_id && <QualityControl player={player} />}
-            {!current?.podcast_id && <GainControls trackId={current?.id} />}
-            {current && <FavoriteButton track={current} favorites={favorites} />}
+          <PlaybackControls player={player} cast={cast}>
             {!current?.podcast_id && (
               <button
                 className={`lyrics-toggle icon-button ${lyricsOpen ? 'active' : ''}`}
@@ -3755,6 +3705,13 @@ export function PlayerBar({
                 {t('playerPage.lyricsShort')}
               </button>
             )}
+          </PlaybackControls>
+          <ControlRow className="player-options" size="sm">
+            <SleepControl player={player} />
+            {current?.podcast_id && <PlaybackRateControl player={player} casting={casting} />}
+            {!current?.podcast_id && <QualityControl player={player} />}
+            {!current?.podcast_id && <GainControls trackId={current?.id} />}
+            {current && <FavoriteButton track={current} favorites={favorites} />}
             <ControlRow size="sm" className="output-controls">
               <VolumeControl player={player} cast={cast} />
               <CastOutputControl cast={cast} />
@@ -3852,10 +3809,12 @@ type TransportPlayer =
     });
 
 export function PlaybackControls({
+  children,
   player,
   cast,
   active = true,
 }: {
+  children?: ReactNode;
   player: TransportPlayer;
   cast?: CastController;
   active?: boolean;
@@ -3968,6 +3927,7 @@ export function PlaybackControls({
         {podcast && (
           <PodcastSkipButton cast={cast} player={library} seconds={30} direction="forward" />
         )}
+        {children}
         {effectiveBuffering && (
           <span className="sr-only" role="status">
             {t('playerPage.buffering')}

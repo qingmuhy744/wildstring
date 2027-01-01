@@ -62,7 +62,7 @@ export function ControlRow({
 
 type ButtonProps = ComponentProps<'button'> &
   ControlProps & {
-    variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+    variant?: 'primary' | 'secondary' | 'tonal' | 'ghost' | 'danger';
     loading?: boolean;
     iconOnly?: boolean;
   };

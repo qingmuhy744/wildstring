@@ -21,16 +21,18 @@ export const coverUrl = (trackId: string, size = 320, source = '', coverId?: str
 // so scrolling and playback never run a live blur or fetch a second image.
 export function useArtworkBackdrop(source?: string) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  function paint(image: HTMLImageElement) {
+  function paint(image: HTMLImageElement | null) {
     const context = canvas.current?.getContext('2d');
     if (!context) return;
+    context.clearRect(0, 0, 48, 48);
+    if (!image) return;
     context.filter = 'blur(6px)';
     context.drawImage(image, -12, -12, 72, 72);
   }
   return {
     backdrop: (
       <canvas
-        key={source}
+        key={source ? 'cover' : 'empty'}
         ref={canvas}
         width={48}
         height={48}
@@ -55,6 +57,7 @@ export function Cover({
   size = 96,
   className = '',
   source = '',
+  crossfade,
   onImage,
 }: {
   trackId: string;
@@ -64,11 +67,12 @@ export function Cover({
   size?: number;
   className?: string;
   source?: string;
-  onImage?: (image: HTMLImageElement) => void;
+  crossfade?: boolean;
+  onImage?: (image: HTMLImageElement | null) => void;
 }) {
   const placeholder = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
-  const eager = size >= 768;
+  const eager = crossfade || size >= 768;
   const near = eager || visible;
   useEffect(() => {
     if (eager) return;
@@ -116,8 +120,12 @@ export function Cover({
         kind={kind}
         src={src}
         loading="eager"
+        crossfade={crossfade}
         onImage={onImage}
-        onError={() => setFailed(url)}
+        onError={() => {
+          setFailed(url);
+          onImage?.(null);
+        }}
       />
     </span>
   );

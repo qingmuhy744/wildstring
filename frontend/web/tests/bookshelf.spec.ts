@@ -1586,17 +1586,22 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
   await page.screenshot({ scale: 'css', path: info.outputPath('bookshelf-light.png') });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.screenshot({ scale: 'css', path: info.outputPath('bookshelf-dark.png') });
+  await page.emulateMedia({ colorScheme: 'light' });
   await resume.click();
   await expect(page).toHaveURL(new RegExp(`/books/${book}/read$`));
   const reader = page.getByRole('dialog', { name: title });
   await expect(
     reader.getByRole('article').getByText('这段正文在滚动与分页中均可读。'),
   ).toBeVisible();
+  await waitForEntrance(reader);
+  await expect(reader.locator('.book-reader')).not.toHaveClass(/book-reader-dark/);
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-light.png') });
   await reader.getByRole('button', { name: '分页', exact: true }).click();
   await reader.getByRole('button', { name: '排版', exact: true }).click();
   await reader.getByRole('button', { name: '深色阅读', exact: true }).click();
   await reader.getByRole('button', { name: '排版', exact: true }).click();
+  await expect(reader.locator('.book-reader-drawer')).toHaveCount(0);
+  await expect(reader.locator('.book-reader')).toHaveClass(/book-reader-dark/);
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-dark.png') });
   await expect(
     reader.getByRole('article').getByText('这段正文在滚动与分页中均可读。'),
@@ -1736,6 +1741,95 @@ test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({
   );
 });
 
+test('翻页快照按方向滑入，连续翻页不丢页，减弱动效和不支持快照时立即落位', async ({ page }) => {
+  await login(page);
+  const { id } = await uploadReaderFixture(
+    page,
+    '长街',
+    '第一章\n' + '沿街走过一盏灯。'.repeat(430),
+  );
+  await page.goto('/books/' + id + '/read');
+  const reader = page.locator('.book-reader');
+  const viewport = reader.locator('.book-reader-viewport');
+  await expect(viewport).toContainText('沿街');
+  await waitForEntrance(reader);
+  await reader.getByRole('button', { name: '分页', exact: true }).click();
+  const width = await viewport.evaluate((el) => el.clientWidth);
+  for (const direction of [1, -1]) {
+    const turn = await viewport.evaluate(async (el, direction) => {
+      const box = () => el.getBoundingClientRect().toJSON();
+      const boxes = [box()];
+      if (direction > 0) {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+      } else {
+        document.querySelector<HTMLButtonElement>('.book-reader-pager button')!.click();
+      }
+      const transition = document.activeViewTransition;
+      if (!transition) throw new Error('翻页未生成视图快照');
+      await transition.ready;
+      const name = getComputedStyle(el).viewTransitionName;
+      const incoming = getComputedStyle(
+        document.documentElement,
+        '::view-transition-new(' + name + ')',
+      );
+      const outgoing = getComputedStyle(
+        document.documentElement,
+        '::view-transition-old(' + name + ')',
+      );
+      const duration = incoming.animationDuration;
+      const offsets = [];
+      const slide = [];
+      while (document.activeViewTransition) {
+        slide.push({
+          x: new DOMMatrix(incoming.transform).m41,
+          alpha: Number(incoming.opacity) - Number(outgoing.opacity),
+        });
+        offsets.push(el.scrollLeft);
+        boxes.push(box());
+        await new Promise(requestAnimationFrame);
+      }
+      boxes.push(box());
+      return {
+        duration,
+        slide,
+        offsets,
+        stable: boxes.every((b) => JSON.stringify(b) === JSON.stringify(boxes[0])),
+      };
+    }, direction);
+    expect(turn.stable).toBe(true);
+    expect(turn.duration).toBe('0.18s');
+    expect(turn.slide[0].x * direction).toBeGreaterThan(0);
+    expect(turn.slide[0].alpha).toBeLessThan(0);
+    expect(Math.abs(turn.slide.at(-1)!.x)).toBeLessThan(1);
+    expect(turn.slide.at(-1)!.alpha).toBeGreaterThan(0);
+    expect([...new Set(turn.offsets)]).toEqual([direction > 0 ? width : 0]);
+  }
+  const burst = await viewport.evaluate(async (el) => {
+    const next = document.querySelector<HTMLButtonElement>('.book-reader-pager button:last-child')!;
+    next.click();
+    next.click();
+    await document.activeViewTransition?.finished;
+    return el.scrollLeft;
+  });
+  expect(burst).toBe(2 * width);
+  // A paragraph spanning columns needs a character anchor, not just the block index.
+  const progress = '/api/v1/books/' + id + '/reading-progress';
+  await expect
+    .poll(async () => (await (await page.request.get(progress)).json()).char_offset)
+    .toBeGreaterThan(0);
+  await page.reload();
+  await expect.poll(() => viewport.evaluate((el) => el.scrollLeft)).toBe(2 * width);
+  for (const reducedMotion of ['reduce', 'no-preference'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    const result = await viewport.evaluate((el, unsupported) => {
+      if (unsupported) Object.defineProperty(document, 'startViewTransition', { value: undefined });
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+      return { offset: el.scrollLeft, active: !!document.activeViewTransition };
+    }, reducedMotion === 'no-preference');
+    expect(result).toEqual({ offset: reducedMotion === 'reduce' ? width : 0, active: false });
+  }
+});
+
 test('分页默认两侧各 28%，滚轮、选区、批注与抽屉保持正文和锚点', async ({ page }, info) => {
   await login(page);
   await page.setViewportSize({ width: 900, height: 720 });
@@ -1759,9 +1853,41 @@ test('分页默认两侧各 28%，滚轮、选区、批注与抽屉保持正文�
   await reader.getByRole('button', { name: '分页', exact: true }).click();
   const width = await viewport.evaluate((el) => el.clientWidth);
   await viewport.hover();
-  await page.mouse.wheel(143, 0);
+  await page.mouse.wheel(0, 143);
   await page.waitForTimeout(300);
   expect(await offset()).toBe(0);
+  for (const delta of [16, 16, 16, 143, 100]) await page.mouse.wheel(delta, 0);
+  await page.waitForTimeout(300);
+  expect(await offset()).toBe(width);
+  const touch = await page.context().newCDPSession(page);
+  const x = stage.x + stage.width / 2;
+  const y = stage.y + stage.height / 2;
+  for (const [dx, dy, duration, column] of [
+    [48, 100, 0.1, 1],
+    [47, 0, 0.2, 1],
+    [48, 0, 0.2, 0],
+    [-32, 0, 0.04, 1],
+    [130, 0, 0.2, 0],
+  ]) {
+    const end = Date.now() / 1000;
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x, y }],
+      timestamp: end - duration,
+    });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: x + dx, y: y + dy }],
+      timestamp: end - 0.01,
+    });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+      timestamp: end,
+    });
+    await expect.poll(offset, { message: `滑动 ${dx}, ${dy}` }).toBe(width * column);
+  }
+  await touch.detach();
   for (const [key, column] of [
     ['ArrowRight', 1],
     ['PageDown', 2],
@@ -1791,6 +1917,7 @@ test('分页默认两侧各 28%，滚轮、选区、批注与抽屉保持正文�
   await expect.poll(offset).toBe(0);
   await tap(0.95);
   await expect.poll(offset).toBe(width);
+  await page.evaluate(() => document.activeViewTransition?.finished);
 
   const first = await viewport.evaluate((el) => {
     const left = el.getBoundingClientRect().left;
@@ -1833,6 +1960,9 @@ test('分页默认两侧各 28%，滚轮、选区、批注与抽屉保持正文�
     await expect(tools).toBeVisible();
   }
   await selectText();
+  await page.mouse.wheel(143, 0);
+  await page.waitForTimeout(300);
+  expect(await offset()).toBe(width);
   await tap(0.22);
   await expect(tools).toBeHidden();
   expect(await offset()).toBe(width);
@@ -2691,17 +2821,16 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
     const slider = playerBar.getByRole('slider', { name: '播放进度' });
     await expect(slider).toHaveAttribute('aria-valuetext', /已播 \d+:\d+，总时长 \d+:\d+/);
     if (info.project.name === 'mobile') {
-      const more = playerBar.getByRole('button', { name: '更多听书控制' });
-      const controls = playerBar.getByRole('group', { name: '更多听书控制' });
+      const more = playerBar.getByRole('button', { name: '展开有声书播放器', exact: true });
+      const controls = page.getByRole('dialog', { name: '展开有声书播放器' });
       await more.tap();
       await expect(controls).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(controls).toBeHidden();
-      await more.focus();
-      await page.keyboard.press('Enter');
+      await more.press('Enter');
       const rate = controls.getByRole('combobox', { name: '播放倍速' });
       const timer = controls.getByRole('combobox', { name: '睡眠定时' });
-      await expect(rate).toBeFocused();
+      await rate.focus();
       await chooseOption(rate, '1.5');
       await page.keyboard.press('Tab');
       await expect(timer).toBeFocused();
@@ -2722,7 +2851,7 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       await more.tap();
       await expect(timer).toHaveAttribute('data-value', '15');
       await chooseOption(timer, '0');
-      await more.tap();
+      await controls.getByRole('button', { name: /收起/ }).click();
       await expect(controls).not.toBeVisible();
     } else {
       await chooseOption(playerBar.getByRole('combobox', { name: '播放倍速' }), '1.5');

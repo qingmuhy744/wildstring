@@ -108,17 +108,24 @@ export async function expectSelectArrow(trigger: Locator) {
 }
 
 export async function expectSidebarAligned(page: Page) {
-  // The viewport changes before ResizeObserver updates the sidebar inset.
-  // Compare both edges in one layout pass, retaining the one-pixel limit.
   await expect
     .poll(() =>
       page.evaluate(() => {
         const nav = document.querySelector('.sidebar')!.getBoundingClientRect();
         const bar = document.querySelector('.player')!.getBoundingClientRect();
-        return Math.abs(nav.bottom - bar.top);
+        return {
+          sidebar: [nav.top, innerHeight - nav.bottom],
+          insets: [bar.left - nav.right, document.documentElement.clientWidth - bar.right],
+          height: bar.height,
+          reserved: Math.round(
+            parseFloat(document.documentElement.style.getPropertyValue('--player-bar-height')) +
+              bar.top -
+              innerHeight,
+          ),
+        };
       }),
     )
-    .toBeLessThanOrEqual(1);
+    .toEqual({ sidebar: [0, 0], insets: [12, 12], height: 56, reserved: 0 });
 }
 
 export async function section(page: Page, name: string) {
@@ -242,6 +249,7 @@ export async function leaveSettings(page: Page) {
 export async function personalCategory(page: Page, category: string) {
   const names: Record<string, string> = {
     account: '账号与安全',
+    loginDevices: '登录设备',
     appearance: '外观与语言',
     playback: '播放与歌词',
     downloads: '下载与接续',
@@ -520,6 +528,15 @@ export async function expectContrast(label: Locator, theme?: 'light' | 'dark') {
     // These checks use flat backgrounds, composited from the nearest opaque surface.
     const layers: number[][] = [];
     for (const surface of surfaces) {
+      if (surface.classList.contains('player')) {
+        // Use the least favorable cover behind the blurred glass in each theme.
+        const channel = document.documentElement.dataset.theme === 'light' ? 0 : 255;
+        layers.unshift(
+          [channel, channel, channel, 1],
+          rgba(getComputedStyle(surface, '::before').backgroundColor),
+        );
+        break;
+      }
       const style = getComputedStyle(surface);
       if (style.backgroundImage !== 'none') throw new Error('Expected a flat background');
       const color = rgba(style.backgroundColor);

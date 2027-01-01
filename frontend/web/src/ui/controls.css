@@ -197,6 +197,7 @@
     color: var(--on-danger-container);
   }
 
+  .ws-button[data-variant='tonal'],
   .ws-button[aria-pressed='true'] {
     --fill: var(--accent-container);
     --stroke: transparent;
@@ -339,6 +340,10 @@
 
     .ws-button[data-variant='primary']:where(:enabled:hover):not([aria-pressed='true']) {
       --fill: var(--accent-hover);
+    }
+
+    .ws-button[data-variant='tonal']:enabled:hover {
+      --fill: color-mix(in srgb, var(--accent) 12%, var(--accent-container));
     }
 
     .ws-button[data-variant='danger']:enabled:hover {

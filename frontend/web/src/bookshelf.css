@@ -1577,6 +1577,46 @@ aside.book-recall-panel .book-recall-results {
   overflow-y: hidden;
   padding-block: 1.25rem;
 }
+.book-reader-stage:has(> .book-reader-paginated),
+.book-reader-paginated {
+  touch-action: pan-y pinch-zoom;
+}
+/* Keep the live text at its measured anchor. Only the two snapshots move. */
+.book-reader-paginated[data-page-turn] {
+  view-transition-name: reader-page;
+}
+:root:has(.book-reader-paginated[data-page-turn]) {
+  view-transition-name: none;
+}
+:root:has(.book-reader-paginated[data-page-turn])::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(reader-page) {
+  --page-shift: 2rem;
+  animation: none;
+  overflow: clip;
+}
+:root:has(.book-reader-paginated[data-page-turn='previous'])::view-transition-group(reader-page) {
+  --page-shift: -2rem;
+}
+::view-transition-old(reader-page) {
+  animation: reader-page-out var(--dur-reorder) var(--ease-out) both;
+}
+::view-transition-new(reader-page) {
+  animation: reader-page-in var(--dur-reorder) var(--ease-out) both;
+}
+@keyframes reader-page-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--page-shift)));
+  }
+}
+@keyframes reader-page-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--page-shift));
+  }
+}
 .book-reader-paginated .book-reader-document {
   width: 100%;
   height: 100%;

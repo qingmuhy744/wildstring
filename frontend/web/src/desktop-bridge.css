@@ -30,6 +30,11 @@
   padding-bottom: var(--player-bar-height);
 }
 
+/* The offline player can also appear on the connection screen without a sidebar. */
+#root:not(:has(.sidebar)) .player {
+  left: 12px;
+}
+
 /* No playback-mode selector for a sequential cache queue. */
 .desktop-cache-player + .transport .transport-track-button:first-child {
   grid-column: 2;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, artist, time, type Track } from './api';
+import { api, ApiError, artist, time, type PlaybackPlan, type Track } from './api';
 import { CutPreview } from './cut-preview';
 import i18n from './i18n';
 import { Icon } from './icons';
@@ -17,8 +17,17 @@ import './track-split.css';
 
 type Numbering = 'subtrack' | 'sequential';
 type Span = { start_ms: number; end_ms: number };
-type Segment = Span & { title: string; version: string };
+type Segment = Span & {
+  title: string;
+  version: string;
+  fade_in_ms?: number;
+  fade_out_ms?: number;
+};
 type Part = Segment & { id: number };
+const fades = [
+  ['fade_in_ms', 'trackSplit.fadeIn', [0, 1000, 2000, 3000]],
+  ['fade_out_ms', 'trackSplit.fadeOut', [0, 1500, 3000, 5000]],
+] as const;
 const boundaries = ['start_ms', 'end_ms'] as const;
 type Boundary = (typeof boundaries)[number];
 type Analysis = {
@@ -236,11 +245,15 @@ export function SplitDialog({
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [cut, setCut] = useState<number>();
+  const [losslessM4a, setLosslessM4a] = useState(false);
   const path = `/manage/tracks/${encodeURIComponent(track.id)}/split`;
   const busy = analyzing || saving;
   const duration = analysis?.duration_ms ?? track.duration_ms;
   const first = track.track_number;
   const sequential = !!first && first + segments.length - 1 <= 99999;
+  const reencode =
+    (track.format === 'mp3' || (track.format === 'm4a' && !losslessM4a)) &&
+    segments.some((part) => part.fade_in_ms || part.fade_out_ms);
   const stopPreview = useCallback(
     (failed = false) => {
       setCut(undefined);
@@ -248,6 +261,20 @@ export function SplitDialog({
     },
     [t],
   );
+
+  useEffect(() => {
+    if (track.format !== 'm4a') return;
+    // M4A may contain lossless ALAC. Keep the warning if the codec is unknown.
+    const controller = new AbortController();
+    api<PlaybackPlan>(`/tracks/${encodeURIComponent(track.id)}/playback`, {
+      libraryId: track.library_id,
+      signal: controller.signal,
+    }).then(
+      ({ source }) => setLosslessM4a(source.lossless),
+      () => setLosslessM4a(false),
+    );
+    return () => controller.abort();
+  }, [track.format, track.id, track.library_id]);
 
   useEffect(() => {
     if (!analyzing) return;
@@ -297,7 +324,8 @@ export function SplitDialog({
     if (segments.length < 2 || segments.length > 12) return t('trackSplit.manual');
     if (numbering === 'sequential' && !sequential)
       return t('trackSplit.errors.invalid_split_number');
-    for (const [i, { start_ms, end_ms, title, version }] of segments.entries()) {
+    for (const [i, part] of segments.entries()) {
+      const { start_ms, end_ms, title, version, fade_in_ms = 0, fade_out_ms = 0 } = part;
       const index = i + 1;
       if (!title.trim() || [...title.trim()].length > 1000)
         return t('trackSplit.invalidTitle', { index });
@@ -309,10 +337,15 @@ export function SplitDialog({
         end_ms - start_ms < 5000
       )
         return t('trackSplit.invalid', { index });
+      if (fade_in_ms + fade_out_ms > end_ms - start_ms)
+        return t('trackSplit.invalidFade', { index });
     }
     return '';
   }
   const issue = validationMessage();
+  const status = analyzing
+    ? t('trackSplit.analyzing')
+    : issue || (!reencode && t('trackSplit.preserve'));
   async function submit() {
     stopPreview();
     setSaving(true);
@@ -324,12 +357,16 @@ export function SplitDialog({
         timeoutMs: 0,
         body: JSON.stringify({
           numbering,
-          segments: segments.map(({ title, version, start_ms, end_ms }) => ({
-            title: title.trim(),
-            version: version.trim(),
-            start_ms,
-            end_ms,
-          })),
+          segments: segments.map(
+            ({ title, version, start_ms, end_ms, fade_in_ms, fade_out_ms }) => ({
+              title: title.trim(),
+              version: version.trim(),
+              start_ms,
+              end_ms,
+              fade_in_ms,
+              fade_out_ms,
+            }),
+          ),
         }),
       });
       onCreated(items.length);
@@ -349,15 +386,15 @@ export function SplitDialog({
       footer={
         <>
           <div className="split-feedback">
-            {error ? (
+            {error && (
               <span role="alert" className="error">
                 {error}
               </span>
-            ) : (
-              <span role="status">
-                {analyzing ? t('trackSplit.analyzing') : issue || t('trackSplit.preserve')}
-              </span>
             )}
+            <div role="status">
+              {!error && status}
+              {reencode && <div>{t('trackSplit.reencode')}</div>}
+            </div>
           </div>
           <Button disabled={saving} onClick={close}>
             {t('common.cancel')}
@@ -533,11 +570,12 @@ export function SplitDialog({
                         next.splice(
                           index,
                           1,
-                          { ...part, end_ms: mid },
+                          { ...part, end_ms: mid, fade_out_ms: undefined },
                           {
                             ...part,
                             id: ++nextId.current,
                             start_ms: mid,
+                            fade_in_ms: undefined,
                             title: `${part.title} ${index + 2}`,
                           },
                         );
@@ -557,6 +595,23 @@ export function SplitDialog({
                       <Icon name="minus" />
                     </Button>
                   </ControlRow>
+                  <div className="split-fades">
+                    {fades.map(([key, label, presets]) => (
+                      <div key={key}>
+                        {t(label)}
+                        <SegmentedControl
+                          label={t('trackSplit.fadeFor', { index: index + 1, fade: t(label) })}
+                          value={String(part[key] ?? 0)}
+                          onValueChange={(value) => update({ [key]: Number(value) || undefined })}
+                          items={presets.map((ms) => ({
+                            value: String(ms),
+                            label: ms ? `${ms / 1000}s` : t('trackSplit.none'),
+                            disabled: busy,
+                          }))}
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </li>
               );
             })}

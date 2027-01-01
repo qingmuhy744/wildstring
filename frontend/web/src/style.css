@@ -3,7 +3,9 @@ html {
 }
 :root {
   --sidebar-width: 232px;
-  --player-min-height: 92px;
+  --player-size: var(--player-height);
+  --player-bottom: calc(10px + env(safe-area-inset-bottom));
+  --player-min-height: calc(var(--player-size) + var(--player-bottom));
   --feedback-bottom: calc(
     var(--player-bar-height, var(--player-min-height)) + var(--selection-offset, 0px) + 16px
   );
@@ -605,10 +607,10 @@ dialog > .dialog-title-bar > h2 {
   border-right: 1px solid var(--border);
   padding: 24px 16px 20px;
   position: fixed;
-  inset: 0 auto var(--player-bar-height, var(--player-min-height)) 0;
+  inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--surface-low);
   z-index: 10;
 }
 .sidebar .brand {
@@ -1335,39 +1337,42 @@ dialog > .dialog-title-bar > h2 {
   font-size: var(--text-md);
 }
 .player {
-  --player-inset: calc(2 * var(--spacing));
-  background: linear-gradient(transparent 55%, var(--bg) calc(100% - var(--player-inset)));
-  --player-gutter: calc(8 * var(--spacing));
+  --muted: var(--player-muted);
   position: fixed;
-  inset: auto 0 0;
-  min-height: calc(var(--player-min-height) + env(safe-area-inset-bottom));
-  z-index: 5;
+  left: calc(var(--sidebar-width) + 12px);
+  right: 12px;
+  bottom: var(--player-bottom);
+  min-height: var(--player-size);
+  border-radius: var(--radius-lg);
+  z-index: 13;
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
   align-items: center;
-  padding: 8px var(--player-gutter) calc(8px + var(--player-inset) + env(safe-area-inset-bottom));
-  padding-right: max(
-    calc(var(--player-inset) + 8px),
-    calc(var(--player-gutter) - var(--modal-gutter, calc(100vw - 100%)))
-  );
+  padding: 0 12px;
+  /* Keep the transport centered when a classic scrollbar appears. */
+  padding-left: calc(12px + var(--modal-gutter, calc(100vw - 100%)));
 }
-/* Filtering the player itself would anchor fixed output panels to the bar. */
+/* Blur only the backing layer so fixed menus keep their viewport coordinates. */
 .player::before {
   content: '';
   position: absolute;
-  inset: 0 var(--player-inset) var(--player-inset);
+  inset: 0;
   z-index: -1;
-  border-top: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--float-shadow);
+  border: 1px solid var(--player-rim);
+  border-radius: inherit;
+  box-shadow: var(--player-shadow);
+  background: var(--surface);
 }
-.player::before,
 .track-selection {
   background: var(--surface);
 }
 @supports (backdrop-filter: blur(1px)) {
   @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
-    .player::before,
+    .player::before {
+      background: var(--player-glass);
+      backdrop-filter: blur(20px);
+    }
     .track-selection {
       background: var(--glass);
       backdrop-filter: blur(24px) saturate(190%);
@@ -1377,13 +1382,15 @@ dialog > .dialog-title-bar > h2 {
 .now-playing {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+}
+.now-playing-text:has(.cast-active-chip) > :is(.now-playing-credits, small) {
+  display: none;
 }
 .now-playing-text {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
 .now-playing strong {
@@ -1531,7 +1538,8 @@ dialog > .dialog-title-bar > h2 {
   min-width: 0;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 4px;
+  flex-wrap: nowrap;
 }
 .volume {
   display: flex;
@@ -1587,8 +1595,8 @@ dialog > .dialog-title-bar > h2 {
   color: var(--on-danger-container);
 }
 .player .player-error {
-  position: static;
-  grid-column: 1 / -1;
+  left: 0;
+  bottom: calc(100% + 8px);
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }
@@ -1699,70 +1707,23 @@ dialog > .dialog-title-bar > h2 {
     font-size: var(--text-sm);
   }
   :root {
-    --player-min-height: 144px;
+    --player-size: var(--player-height-mobile);
   }
   .player {
-    --player-inset: 0px;
-    --player-gutter: 16px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    gap: 4px 8px;
-  }
-  .player::before {
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .now-playing {
-    grid-row: 1;
-    gap: 6px;
+    left: 12px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding-inline: 10px;
+    gap: 4px;
   }
   .now-playing-credits :is(.player-artists, .player-artist) {
     gap: 2px;
   }
-  .record {
-    width: 36px;
-    height: calc(var(--spacing) * 9);
-    border-width: 4px;
-    font-size: 19px;
-  }
-  .now-playing strong {
-    font-size: var(--text-xs);
-  }
-  .now-playing-credits {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-  }
-  .now-playing-credits > [aria-hidden='true'] {
+  .now-playing-credits > [aria-hidden='true'],
+  .now-playing-credits:has(.player-artists) > :is(.now-playing-link, .now-playing-album) {
     display: none;
   }
   .now-playing-credits > .now-playing-link {
-    align-self: flex-start;
     max-width: 100%;
-  }
-  .transport {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .transport-buttons {
-    order: 2;
-    gap: 26px;
-  }
-  .transport-buttons:not(.podcast-transport) {
-    --transport-slot: 44px;
-    gap: 8px;
-  }
-  .timeline {
-    order: 1;
-    margin-top: 0;
-  }
-  .player-options {
-    grid-row: 1;
-    grid-column: 2;
-    flex-wrap: wrap;
-    gap: 4px;
   }
   .volume input[type='range'] {
     width: clamp(64px, 18vw, 120px);
@@ -1878,10 +1839,8 @@ dialog > .dialog-title-bar > h2 {
 }
 .playing-art {
   position: relative;
-  width: 48px;
-  height: calc(var(--spacing) * 12);
-  min-width: 48px;
-  min-height: 48px;
+  width: var(--control-lg);
+  height: var(--control-lg);
   border: 0;
   padding: 0;
   background: var(--surface);
@@ -1893,8 +1852,8 @@ dialog > .dialog-title-bar > h2 {
   justify-content: center;
 }
 .playing-art .cover {
-  width: 48px;
-  height: calc(var(--spacing) * 12);
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2129,10 +2088,6 @@ dialog > .dialog-title-bar > h2 {
   margin: 0 0 18px;
 }
 @media (max-width: 760px) {
-  .playing-art .cover {
-    width: 36px;
-    height: calc(var(--spacing) * 9);
-  }
   .cover {
     width: 40px;
     height: calc(var(--spacing) * 10);
@@ -2276,6 +2231,7 @@ dialog > .dialog-title-bar > h2 {
   }
 }
 .fullscreen-content {
+  position: relative;
   width: min(1180px, 100%);
   margin: 0 auto;
   padding: 24px 60px 32px;
@@ -2717,6 +2673,7 @@ dialog > .dialog-title-bar > h2 {
     padding: 18px 30px 0;
   }
   .fullscreen-record {
+    align-self: center;
     gap: 18px;
   }
   .playback-visual {
@@ -3334,9 +3291,6 @@ textarea {
 }
 
 @media (max-width: 760px) and (max-height: 520px) {
-  :root {
-    --player-min-height: 60px;
-  }
   .library {
     padding: 10px 16px 12px;
   }
@@ -3373,58 +3327,6 @@ textarea {
   }
   .collection-heading {
     padding: 10px 0;
-  }
-  .player {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    align-items: center;
-    gap: 8px 10px;
-    padding-top: 8px;
-    padding-bottom: calc(6px + env(safe-area-inset-bottom));
-  }
-  .now-playing {
-    grid-column: 1;
-    grid-row: 1;
-    gap: 8px;
-  }
-  .record {
-    width: 32px;
-    height: calc(var(--spacing) * 8);
-    border-width: 3px;
-    font-size: 16px;
-  }
-  .transport {
-    grid-column: 2;
-    grid-row: 1;
-    flex-direction: row;
-    align-items: center;
-    gap: 0;
-  }
-  .transport-buttons:not(.podcast-transport) {
-    --transport-slot: 36px;
-    gap: 4px;
-  }
-  .timeline {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    margin: 0;
-    padding: 0;
-    gap: 0;
-  }
-  .timeline time {
-    display: none;
-  }
-  .player-options {
-    grid-column: 3;
-    grid-row: 1;
-    gap: 4px;
-  }
-  .player .volume input[type='range'] {
-    width: clamp(44px, 8vw, 60px);
-  }
-  .player .volume > span {
-    display: none;
   }
 }
 
@@ -4660,7 +4562,6 @@ dialog.account-dialog {
 [data-theme='light'] textarea {
   color: inherit;
 }
-[data-theme='light'] .sidebar,
 [data-theme='light'] :is(.login-card, .management-card, .queue-panel:not(.embedded-queue)) {
   background: var(--surface);
   color: var(--text);
@@ -4920,16 +4821,7 @@ dialog.account-dialog {
   flex-wrap: wrap;
   gap: 0.7rem;
 }
-@media (max-width: 1100px) {
-  .player-options .playback-rate-control > span {
-    display: none;
-  }
-}
 @media (max-width: 760px) {
-  .player-options .quality-control,
-  .player-options .playback-rate-control {
-    display: none;
-  }
   .fullscreen-options .quality-control {
     display: flex;
   }
@@ -5273,11 +5165,6 @@ dialog.account-dialog {
 }
 .app-shell > .sidebar {
   --nav-row-gap: 3px;
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--accent-container) 28%, var(--surface)),
-    var(--surface) 210px
-  );
   overflow: hidden;
   padding: 18px 12px 14px;
 }
@@ -6526,11 +6413,18 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 }
 /* Use the stage: wider canvas, larger artwork and a tighter gutter on desktop. */
 @media (min-width: 761px) and (min-height: 541px) {
-  .fullscreen-player[data-player-kind='music'] .fullscreen-content:not(.is-cover-only) {
+  .fullscreen-player[data-player-kind='music'] .fullscreen-content {
+    --column-gap: clamp(40px, 6vw, 96px);
+    --record-width: calc((100% - var(--column-gap)) / 2.15);
     width: min(1440px, 100%);
     padding: 24px clamp(32px, 5vw, 80px) 32px;
-    gap: clamp(40px, 6vw, 96px);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: var(--column-gap);
+    grid-template-columns: var(--record-width) minmax(0, 1fr);
+  }
+  .fullscreen-player[data-player-kind='music'] .is-cover-only .fullscreen-record {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: var(--record-width);
   }
   .fullscreen-player[data-player-kind='music'] .fullscreen-record {
     gap: 18px;
@@ -6746,7 +6640,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   color: var(--accent-text);
   font-weight: 600;
 }
-.player .player-options > :is(button:not(.icon-button), .lyrics-toggle) {
+.player :is(.player-options > button:not(.icon-button), .lyrics-toggle) {
   background-color: transparent;
   border-color: transparent;
   border-radius: var(--radius-md);
@@ -6754,7 +6648,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   padding-inline: 4px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .player .player-options > :is(button:not(.icon-button), .lyrics-toggle):enabled:hover {
+  .player :is(.player-options > button:not(.icon-button), .lyrics-toggle):enabled:hover {
     background-color: var(--bg-hover);
   }
 }
@@ -6767,7 +6661,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   padding: 0 4px;
   line-height: 1;
 }
-.player .player-options > .lyrics-toggle.active {
+.player .lyrics-toggle.active {
   color: var(--accent-text);
   background: var(--accent-tint);
 }
@@ -6775,7 +6669,7 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   max-width: 100%;
   justify-content: flex-end;
 }
@@ -6786,9 +6680,6 @@ dialog.scroll-dialog > .scroll-dialog-frame {
 .player .output-controls .volume > :not(input) {
   flex: none;
 }
-.player .output-controls .volume input {
-  min-width: 44px;
-}
 .player-options .volume > span {
   width: 4ch;
 }
@@ -6798,6 +6689,131 @@ dialog.scroll-dialog > .scroll-dialog-frame {
   gap: 4px;
   font-variant-numeric: tabular-nums;
 }
+/* Keep elapsed and total time on either side of the central transport. */
+.player .transport {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.player .transport-buttons {
+  --transport-button-size: var(--control-sm);
+  --transport-slot: var(--control-sm);
+  grid-column: 2;
+  grid-row: 1;
+  gap: 6px;
+}
+/* Allow the lyrics label to set the outer slot width without moving Play. */
+.player .transport-buttons:not(.podcast-transport) {
+  grid-template-columns: 1fr var(--transport-slot) var(--control-md) var(--transport-slot) 1fr;
+}
+.player .transport-buttons:not(.podcast-transport) .lyrics-toggle {
+  width: max-content;
+  min-width: var(--control-sm);
+  padding: 0;
+}
 .player .timeline {
-  margin-top: 4px;
+  display: contents;
+}
+.player .timeline :is(time, .book-range-mode, .book-bar-remaining) {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+  margin-right: 8px;
+}
+.player .timeline :is(time:last-of-type, .book-bar-remaining) {
+  grid-column: 3;
+  justify-self: start;
+  margin: 0 0 0 8px;
+}
+.player .book-timeline time {
+  display: none;
+}
+/* The seek hit area reaches into the bar. Keep control edges clickable. */
+.player :is(.now-playing, .transport-buttons, .player-options) {
+  z-index: 1;
+}
+.player .timeline :is(.seek-track, .book-seek-track) {
+  --seek-height: var(--track-sm);
+  position: absolute;
+  inset: -12px 16px auto;
+}
+.player .timeline input[type='range'] {
+  min-height: 28px;
+}
+@media (forced-colors: none) {
+  .player .timeline input[type='range']:not(:focus-visible, :active)::-webkit-slider-thumb {
+    opacity: 0;
+  }
+  .player .timeline input[type='range']::-moz-range-track,
+  .player .timeline input[type='range']::-moz-range-progress {
+    height: var(--seek-height);
+    background: color-mix(in srgb, currentColor 22%, transparent);
+  }
+  .player .timeline input[type='range']::-moz-range-progress {
+    background: var(--accent);
+  }
+  .player .timeline input[type='range']:not(:focus-visible, :active)::-moz-range-thumb {
+    opacity: 0;
+  }
+}
+.player-options :is(.quality-control, .playback-rate-control) > span {
+  display: none;
+}
+.player .player-options > *:not(.output-controls) {
+  flex-shrink: 0;
+}
+.player .volume input[type='range'] {
+  width: clamp(44px, 5vw, 88px);
+  min-width: 44px;
+}
+@media (max-width: 1320px) {
+  .player .timeline :is(time, .book-range-mode, .book-bar-remaining),
+  .player .quality-control {
+    display: none;
+  }
+}
+@media (min-width: 1151px) {
+  .fullscreen-options .gain-trigger {
+    display: none;
+  }
+}
+@media (max-width: 1150px) {
+  .player .playback-rate-control,
+  .player .book-series-autoplay-toggle,
+  .player .sleep-setting,
+  .player .gain-trigger {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  .player .volume > span {
+    display: none;
+  }
+  .player .transport-buttons {
+    gap: 2px;
+  }
+}
+@media (max-width: 880px) {
+  .player .favorite-button {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .player .transport-buttons {
+    display: flex;
+  }
+  .player .transport-buttons > .icon-button,
+  .player .player-options > :not(.output-controls, .book-chapter-panel, button:has(small)),
+  .player .output-controls > .volume,
+  .player .output-controls .cast-output-trigger {
+    display: none;
+  }
+  .player .output-controls > .icon-button,
+  .player .player-options > button:has(small) {
+    min-width: var(--control-lg);
+    min-height: var(--control-lg);
+  }
+  .player .timeline :is(.seek-track, .book-seek-track) {
+    pointer-events: none;
+  }
 }

@@ -64,7 +64,16 @@ type ArtworkProps = {
   onImage?: (image: HTMLImageElement) => void;
   onError?: () => void;
   portrait?: boolean;
+  crossfade?: boolean;
 };
+
+// By the load event every image is complete. Only uncached list items fade in.
+function markUncached(image: HTMLImageElement | null) {
+  if (image)
+    queueMicrotask(() => {
+      if (!image.complete) image.dataset.uncached = '';
+    });
+}
 
 export function Artwork({
   kind = 'music',
@@ -74,47 +83,74 @@ export function Artwork({
   onImage,
   onError,
   portrait,
+  crossfade,
 }: ArtworkProps) {
   const [image, setImage] = useState<{ src: string; layout: 'loaded' | 'square' | 'failed' }>();
   const layout = image?.src === src ? image?.layout : undefined;
-  const placeholder = !layout || layout === 'failed';
+  const previous =
+    crossfade && src && image?.layout === 'loaded' && image.src !== src ? image.src : undefined;
+  const placeholder = !previous && (!layout || layout === 'failed');
+  const sources = src && layout !== 'failed' ? (previous ? [previous, src] : [src]) : [];
   const aura = useRef<HTMLCanvasElement>(null);
+  function fail(url: string) {
+    setImage({ src: url, layout: 'failed' });
+    onError?.();
+  }
   return (
     <span
-      className={`ws-art ws-art-${placeholder ? kind : layout}`}
+      className={`ws-art ws-art-${placeholder ? kind : previous ? 'changing' : layout}`}
       aria-hidden="true"
       data-ink={placeholder ? (kind === 'favorite' ? 'clay' : artworkTone(entityId)) : undefined}
     >
       {placeholder && <ArtworkGlyph kind={kind} />}
-      {src && layout !== 'failed' && (
-        <>
-          {portrait && kind === 'audiobook' && <canvas width="32" height="48" ref={aura} />}
-          <img
-            src={src}
-            alt=""
-            loading={loading}
-            decoding="async"
-            onLoad={({ currentTarget: image }) => {
-              const ratio = image.naturalWidth / image.naturalHeight;
-              const square = !!aura.current && ratio >= 0.9 && ratio <= 1.1;
-              if (square) {
-                // Use the already-decoded image. No additional request or full-size blur.
-                const context = aura.current?.getContext('2d');
-                if (context) {
-                  context.filter = 'blur(5px)';
-                  context.drawImage(image, -16, -8, 64, 64);
-                }
-              }
-              setImage({ src, layout: square ? 'square' : 'loaded' });
-              onImage?.(image);
-            }}
-            onError={() => {
-              setImage({ src, layout: 'failed' });
-              onError?.();
-            }}
-          />
-        </>
+      {portrait && kind === 'audiobook' && sources.length > 0 && (
+        <canvas width="32" height="48" ref={aura} />
       )}
+      {sources.map((url) => (
+        <img
+          key={url}
+          src={url}
+          ref={crossfade ? undefined : markUncached}
+          alt=""
+          loading={loading}
+          decoding="async"
+          onLoad={async ({ currentTarget: image }) => {
+            if (crossfade) {
+              try {
+                await image.decode();
+              } catch {
+                if (image.isConnected) fail(url);
+                return;
+              }
+              if (!image.isConnected) return;
+              if (previous && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                image.dataset.reveal = '';
+              } else {
+                setImage({ src: url, layout: 'loaded' });
+                onImage?.(image);
+              }
+              return;
+            }
+            const ratio = image.naturalWidth / image.naturalHeight;
+            const square = !!aura.current && ratio >= 0.9 && ratio <= 1.1;
+            if (square) {
+              // Use the already-decoded image. No additional request or full-size blur.
+              const context = aura.current?.getContext('2d');
+              if (context) {
+                context.filter = 'blur(5px)';
+                context.drawImage(image, -16, -8, 64, 64);
+              }
+            }
+            setImage({ src: url, layout: square ? 'square' : 'loaded' });
+            onImage?.(image);
+          }}
+          onAnimationEnd={({ currentTarget }) => {
+            setImage({ src: url, layout: 'loaded' });
+            onImage?.(currentTarget);
+          }}
+          onError={() => fail(url)}
+        />
+      ))}
       {layout === 'square' && (
         <span className="ws-book-badge">
           <ArtworkGlyph kind="audiobook" />

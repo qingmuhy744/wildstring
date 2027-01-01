@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { audio, captureThemes, login } from './helpers';
+import { audio, captureThemes, login, section } from './helpers';
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(`全屏进退每帧保持不透明，收起后回到原按钮（${reducedMotion}）`, async ({ page }) => {
@@ -265,4 +265,198 @@ test('全屏上推中途收起再立即展开，沿当前位置反向，不重�
   ).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(entry).toBeFocused();
+});
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`歌词开合只平移播放列，中断后回到原位（${reducedMotion}）`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await login(page);
+    await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+    await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '全屏播放', exact: true });
+    const toggle = dialog.getByRole('button', { name: '显示歌词', exact: true });
+    await toggle.focus();
+    await expect.poll(async () => (await dialog.boundingBox())?.y).toBe(0);
+    const frames = await toggle.evaluate(async (button: HTMLButtonElement, reduced) => {
+      const cover = document.querySelector('.playback-visual')!;
+      const play = document.querySelector('.fullscreen-controls .play-button')!;
+      const sample = () => {
+        const lyrics = document.querySelector('.fullscreen-lyrics');
+        const { left, top, width, height } = cover.getBoundingClientRect();
+        const { x, y } = play.getBoundingClientRect();
+        return {
+          time: performance.now(),
+          left,
+          top,
+          width,
+          height,
+          x,
+          y,
+          opacity: lyrics ? Number(getComputedStyle(lyrics).opacity) : null,
+          lyricsX: lyrics?.getBoundingClientRect().left,
+        };
+      };
+      const initial = sample();
+      async function toggle(interrupt = false) {
+        const samples = [];
+        button.click();
+        let start = performance.now();
+        while (performance.now() - start < 400 || samples.length < 3) {
+          await new Promise(requestAnimationFrame);
+          const frame = sample();
+          samples.push(frame);
+          if (interrupt && frame.left > initial.left + 10) {
+            interrupt = false;
+            button.click();
+            start = performance.now();
+          }
+        }
+        return samples;
+      }
+      const close = await toggle();
+      const open = await toggle();
+      const reverse = reduced ? [] : await toggle(true);
+      return { initial, close, open, reverse };
+    }, reducedMotion === 'reduce');
+    const { initial, close, open, reverse } = frames;
+    const all = [...close, ...open, ...reverse];
+    expect(
+      all.filter((frame) =>
+        (['top', 'width', 'height', 'x', 'y'] as const).some(
+          (key) => Math.abs(frame[key] - initial[key]) > 0.5,
+        ),
+      ),
+    ).toEqual([]);
+    const center = close.at(-1)!.left;
+    expect(center + initial.width / 2).toBeCloseTo(page.viewportSize()!.width / 2);
+    expect(close.slice(-3).every((f) => f.left === center && f.opacity === null)).toBe(true);
+    expect(open.slice(-3).every((f) => f.left === initial.left && f.opacity === 1)).toBe(true);
+    if (reducedMotion === 'reduce') {
+      expect(close.every((f) => f.left === center && f.opacity === null)).toBe(true);
+      expect(open.every((f) => f.left === initial.left && f.opacity === 1)).toBe(true);
+    } else {
+      for (const samples of [close, open]) {
+        expect(
+          samples.some((f) => f.left > initial.left && f.left < center),
+          JSON.stringify(samples),
+        ).toBe(true);
+        expect(samples.some((f) => f.opacity && f.opacity < 1)).toBe(true);
+        const direction = samples === close ? 1 : -1;
+        expect(
+          samples.filter((f, i) => i && direction * (f.left - samples[i - 1].left) < -0.5),
+        ).toEqual([]);
+      }
+      expect(open[0].lyricsX! - initial.lyricsX!).toBeCloseTo(16, 0);
+      const peak = Math.max(...reverse.map((f) => f.left));
+      expect(peak).toBeGreaterThan(initial.left);
+      expect(peak).toBeLessThan(center);
+      expect(reverse.slice(-3).every((f) => f.left === initial.left && f.opacity === 1)).toBe(true);
+    }
+    await expect(toggle).toBeFocused();
+  });
+
+  test(`切歌时两处封面等新图解码后再替换（${reducedMotion}）`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.route('**/api/v1/tracks?*', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.items[1].cover_id = 'next-cover';
+      await route.fulfill({ response, json });
+    });
+    await page.route('**/covers/next-cover?size=*', (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="blue"/></svg>',
+      }),
+    );
+    await login(page);
+    await page.getByRole('button', { name: '播放全部', exact: true }).click();
+    await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+    const slots = page.locator('.playing-art .ws-art, .fullscreen-cover .ws-art');
+    const backdrop = page.locator('canvas.artwork-backdrop');
+    const pixel = () =>
+      backdrop.evaluate((canvas: HTMLCanvasElement) => [
+        ...canvas.getContext('2d')!.getImageData(24, 24, 1, 1).data,
+      ]);
+    await expect(slots.locator('img')).toHaveCount(2);
+    await expect(slots).toHaveClass([/ws-art-loaded/, /ws-art-loaded/]);
+    const initialPixel = await pixel();
+    expect(initialPixel[3]).toBe(255);
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = async function () {
+        await decode.call(this);
+        this.dataset.decoded = '';
+        await new Promise((resolve) =>
+          window.addEventListener('release-decode', resolve, { once: true }),
+        );
+      };
+    });
+    await page.getByRole('dialog').getByRole('button', { name: '下一首', exact: true }).click();
+    await expect(slots.locator('img[data-decoded]')).toHaveCount(2, { timeout: 3000 });
+    expect(await pixel()).toEqual(initialPixel);
+    const frames = await slots.evaluateAll(async (slots) => {
+      const sample = () =>
+        slots.map((slot) =>
+          [...slot.querySelectorAll('img')].map((image) => Number(getComputedStyle(image).opacity)),
+        );
+      const frames = [sample()];
+      window.dispatchEvent(new Event('release-decode'));
+      const start = performance.now();
+      while (performance.now() - start < 300) {
+        await new Promise(requestAnimationFrame);
+        frames.push(sample());
+      }
+      return frames;
+    });
+    expect(frames[0]).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
+    expect(frames.at(-1)).toEqual([[1], [1]]);
+    for (const i of [0, 1]) {
+      const layers = frames.map((frame) => frame[i]);
+      expect(layers.every(([base]) => base === 1)).toBe(true);
+      expect(layers.some(([, top]) => top > 0 && top < 1)).toBe(reducedMotion !== 'reduce');
+    }
+    await expect(slots.locator('img[src*="next-cover"]')).toHaveCount(2);
+
+    // Interrupt a pending decode. Its late completion must not replace the active image.
+    const player = page.getByRole('dialog', { name: '全屏播放', exact: true });
+    await player.getByRole('button', { name: '上一首', exact: true }).click();
+    await expect(slots.locator('img[data-decoded]')).toHaveCount(4);
+    await player.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect(slots.locator('img')).toHaveCount(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('release-decode')));
+    await expect(slots.locator('img[src*="next-cover"]')).toHaveCount(2);
+    expect(await pixel()).toEqual([0, 0, 255, 255]);
+  });
+}
+
+test('专辑封面首次加载淡入，已有图片直接显示', async ({ page }) => {
+  await login(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/covers/*?size=320', async (route) => {
+    await pending;
+    await route.continue();
+  });
+  await section(page, '专辑');
+  const image = page.locator('.album-card .ws-art img').first();
+  await expect(image).toHaveCSS('opacity', '0');
+  await expect(image).toHaveCSS('transition-duration', '0.16s');
+  release();
+  await expect(image).toHaveCSS('opacity', '1');
+  await page.unroute('**/covers/*?size=320');
+  await image.evaluate((node) => {
+    // Keep the decoded resource alive across navigation.
+    const copy = node.cloneNode() as HTMLImageElement;
+    copy.hidden = true;
+    document.body.append(copy);
+    return copy.decode();
+  });
+  await section(page, '歌曲');
+  await section(page, '专辑');
+  await expect(image).toHaveCSS('opacity', '1');
+  await expect(image).toHaveCSS('transition-duration', '0s');
 });
