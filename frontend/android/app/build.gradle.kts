@@ -49,11 +49,30 @@ val robolectricSdk = configurations.create("robolectricSdk") {
 val enableAbiSplits = providers.gradleProperty("wildstring.abiSplits")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
+val buildNativeReader = !providers.gradleProperty("wildstring.skipNativeBuild").orNull.toBoolean()
 android {
     namespace = "com.wildstring.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "36.1.0"
+    if (buildNativeReader) {
+        ndkVersion = "30.0.16248370"
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "4.1.2"
+            }
+        }
+    }
     defaultConfig {
+        if (buildNativeReader) {
+            externalNativeBuild {
+                cmake {
+                    // Keep the other APKs' existing JNI dependencies and ABI filters intact.
+                    abiFilters("arm64-v8a")
+                    arguments("-DANDROID_STL=c++_static", "-DCMAKE_C_VISIBILITY_PRESET=hidden", "-DCMAKE_CXX_VISIBILITY_PRESET=hidden")
+                }
+            }
+        }
         applicationId = "com.wildstring.app"
         manifestPlaceholders["appName"] = "撒野"
         minSdk = 26

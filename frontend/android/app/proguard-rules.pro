@@ -20,3 +20,6 @@
 # Local JSON persistence models serialized via Gson outside com.wildstring.app.data.**
 -keep class com.wildstring.app.ui.StoredPageNote { *; }
 -keep class com.wildstring.app.ui.PdfBrush { *; }
+
+# Both reader libraries resolve Kotlin entry points by their exact JNI names and descriptors.
+-keep,includedescriptorclasses class com.wildstring.app.data.OnDeviceReaderJni { *; }
