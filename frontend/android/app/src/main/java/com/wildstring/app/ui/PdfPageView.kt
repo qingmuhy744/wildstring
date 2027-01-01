@@ -222,7 +222,7 @@ internal class PdfPageView(
     /** Only a center tap that hasn't dismissed a selection or pen settings is a page click. */
     private fun handleSingleTap(): Boolean {
         pending = false
-        val turn = pens.gestures.tap(tapX / width)
+        val turn = pens.gestures.tap(tapX / width, pens.tapZones, zoom)
         when {
             selection != null -> ink.selection = null
             pens.settings && (turn == null || turn == 0) -> pens.settings = false
@@ -945,7 +945,9 @@ internal class PdfPageView(
             if (target == null && browsing && !cancelled && action == MotionEvent.ACTION_UP) {
                 val densityScale = resources.displayMetrics.density
                 if (moved) {
-                    pens.gestures.swipe(dx / densityScale, dy / densityScale, paper.width() > width + 1f)?.let(navigate)
+                    if (selection == null && zoom <= 1.01f) {
+                        pens.gestures.swipe(dx / densityScale, dy / densityScale, paper.width() > width + 1f)?.let(navigate)
+                    }
                 } else if (event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
                     if (tap(event)) performClick()
                 } else cancelTap()

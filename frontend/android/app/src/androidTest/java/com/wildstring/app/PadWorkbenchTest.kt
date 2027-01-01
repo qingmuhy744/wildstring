@@ -1,5 +1,6 @@
 package com.wildstring.app
 
+import android.app.UiAutomation
 import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -9,10 +10,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.LibraryLayer
 import com.wildstring.app.ui.MusicViewModel
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -33,10 +36,59 @@ class PadWorkbenchTest {
         node.performTouchInput { click() }
     }
 
-    @Test fun reviewAndIdentifySpeakersWithoutReplacingTheMainQueue() {
+    @Test fun reviewAndIdentifySpeakersWithoutReplacingTheMainQueue() = runWorkbench(rotate = false)
+
+    @Test fun rotateWithSpeakerDraft() {
+        val config = compose.activity.resources.configuration
+        assumeTrue(config.screenWidthDp >= 840 && config.screenHeightDp < 840)
+        runWorkbench(rotate = true)
+    }
+
+    private fun checkRotation(vm: MusicViewModel, theme: String) {
+        tap("workbench-speakers")
+        tap("workbench-speaker-v")
+        await("workbench-speaker-v").assertIsSelected()
+        val name = await("workbench-name").assertIsEnabled()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        name.performClick().assertIsFocused()
+        automation.waitForIdle(350, 5_000)
+        name.performTextReplacement("Robin")
+        name.assertTextContains("Robin")
+        await("workbench-save").assertIsEnabled()
+        // Change appearance with an existing draft, then resize the same Activity.
+        compose.runOnIdle { vm.settings.appearance(theme) }
+        await("appearance-$theme")
+        name.assertTextContains("Robin")
+        automation.waitForIdle(350, 5_000)
+        val original = compose.activity.window.decorView.display.rotation
+        try {
+            assertTrue(automation.setRotation((original + 1) % 4))
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.screenWidthDp < 840 }
+            await("workbench-back-to-list")
+            compose.runOnIdle { assertEquals(LibraryLayer.Workbench, vm.navigation.layers.last()) }
+            compose.onNodeWithTag("nav-workbench").assertDoesNotExist()
+            compose.onNodeWithTag("workbench-list").assertDoesNotExist()
+            name.assertTextContains("Robin").assertIsDisplayed()
+            await("workbench-save").assertIsEnabled()
+            auditShot("wave9f-workbench", settle = true)
+            tap("workbench-back-to-list")
+            await("workbench-speaker-v").assertIsSelected()
+            name.assertDoesNotExist()
+            tap("workbench-speaker-v")
+            name.assertTextContains("Robin")
+        } finally {
+            automation.setRotation(original)
+            automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
+        await("workbench-speaker-v").assertIsSelected()
+        name.assertTextContains("Robin")
+        compose.onNodeWithTag("workbench-back-to-list").assertDoesNotExist()
+    }
+
+    private fun runWorkbench(rotate: Boolean) {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val settings = vm.settings.state.value
-        val args = InstrumentationRegistry.getArguments()
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
         val wide = compose.activity.resources.displayMetrics.run { widthPixels / density >= 840 }
         val writes = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<String>()
@@ -50,8 +102,9 @@ class PadWorkbenchTest {
         var version = 4
         var name = "Speaker 1"
         var person: String? = null
+        val host = if (rotate) """{"speaker_id":"host","name":"主持人","segments":[]},""" else ""
         fun speakers() = """{"transcript_version":$version,"people":[{"id":"p","name":"Lin"}],
-            "speakers":[{"speaker_id":"v","name":"$name","person_id":${Gson().toJson(person)},"clip":{"start":2.125,"end":10},
+            "speakers":[$host{"speaker_id":"v","name":"$name","person_id":${Gson().toJson(person)},"clip":{"start":2.125,"end":10},
             "segments":[{"start":1.0,"text":"开场"},{"start":2.125,"end":10,"text":"欢迎来到山野录音室。今天，我们一起沿着海岸线出发。"}]}]}"""
         PodcastCastFixture().use { fixture ->
             val show = fixture.show.copy(canEdit = true)
@@ -101,12 +154,12 @@ class PadWorkbenchTest {
                 }
             }
             try {
+                val initialTheme = if (!rotate) theme else if (theme == "dark") "light" else "dark"
+                compose.runOnIdle { vm.settings.appearance(initialTheme) }
+                await("appearance-$initialTheme")
+                compose.runOnIdle { vm.settings.interfaceAnimations(false) }
                 val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null } }
-                compose.runOnIdle {
-                    vm.settings.appearance(args.getString("auditTheme") ?: "light")
-                    vm.settings.interfaceAnimations(false)
-                }
                 if (!wide) {
                     compose.onNodeWithTag("nav-workbench").assertDoesNotExist()
                     assertFalse(requests.any { it.endsWith("/agent/drafts") || it.endsWith("/speakers") })
@@ -117,6 +170,13 @@ class PadWorkbenchTest {
                 val left = await("workbench-list").fetchSemanticsNode().boundsInRoot
                 val right = await("workbench-detail").fetchSemanticsNode().boundsInRoot
                 assertTrue(left.right <= right.left && left.width > 0 && right.width > left.width)
+                if (rotate) {
+                    checkRotation(vm, theme)
+                    assertTrue(writes.isEmpty())
+                    compose.runOnIdle { vm.back() }
+                    compose.waitUntil(5_000) { !compose.onNodeWithTag("workbench").isDisplayed() }
+                    return
+                }
                 compose.onNodeWithText("海边来信（现场）").assertIsDisplayed()
                 auditShot("workbench-drafts", settle = true)
                 tap("workbench-apply")
@@ -186,9 +246,9 @@ class PadWorkbenchTest {
             } finally {
                 compose.runOnIdle {
                     vm.controller?.clearMediaItems()
-                    vm.settings.interfaceAnimations(settings.interfaceAnimations)
                     vm.settings.appearance(settings.appearance)
                 }
+                compose.runOnIdle { vm.settings.interfaceAnimations(settings.interfaceAnimations) }
             }
         }
     }

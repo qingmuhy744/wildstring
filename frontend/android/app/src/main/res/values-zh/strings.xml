@@ -672,6 +672,14 @@
     <string name="agent_plat_err_native_search_requires_deepseek_pro">DeepSeek 原生联网需要支持该功能的 Pro 模型。</string>
     <string name="agent_plat_err_notifications_incomplete">通知读取不完整，请刷新重试。</string>
     <string name="agent_plat_err_notifications_too_many">通知较多，请稍后重试或在网页中处理。</string>
+    <string name="push_error_verification_not_required">此渠道无需验证。</string>
+    <string name="push_error_disabled">此渠道已停用，请先启用。</string>
+    <string name="push_error_not_found">找不到此渠道，请刷新列表。</string>
+    <string name="push_error_timeout">推送请求超时，请先检查接收端是否收到通知。</string>
+    <string name="push_error_unknown">无法确认是否送达，请先核对接收端，以免重复发送。</string>
+    <string name="push_error_rate_limited">推送过于频繁，请稍后重试。</string>
+    <string name="push_error_rejected">接收端拒绝了推送，请检查渠道地址和凭据。</string>
+    <string name="push_error_delivery">无法完成推送，请检查渠道设置和接收端状态。</string>
     <string name="agent_plat_err_podcast_feed_failed">无法读取这个节目的 RSS，请稍后重试。</string>
     <string name="agent_plat_err_podcast_search_failed">播客目录暂时不可用，请稍后重试。</string>
     <string name="agent_plat_err_podcast_search_rate_limited">探索或搜索较频繁，请稍后重试。</string>
@@ -1755,6 +1763,7 @@
     <string name="books_no_annotations">暂无批注</string>
     <string name="books_delete">删除</string>
     <string name="books_upload_failed">上传失败，请检查文件格式与大小后重试。</string>
+    <string name="books_upload_unsupported_format">不支持此电子书格式，请选择 EPUB、TXT 或 PDF 文件。</string>
     <string name="books_sync_conflict">该书已在其他设备更新进度，请重新打开后再继续同步。</string>
     <string name="books_audio_sync_conflict">该有声书已在其他设备更新进度，已暂停同步。</string>
     <string name="books_resume_from_server">按服务端续听</string>

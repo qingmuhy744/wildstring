@@ -1,9 +1,31 @@
 package com.wildstring.app.data
 
 import com.google.gson.JsonObject
+import com.wildstring.app.R
 
 internal const val NOTIFICATION_TARGETS = "notification-targets"
 internal const val NOTIFICATION_PREFERENCES = "notification-preferences"
+
+internal enum class ChannelAction { Verify, Test, Disabled }
+
+internal fun JsonObject.channelAction(): ChannelAction = when {
+    text("kind") == "telegram" && !flag("verified") -> ChannelAction.Verify
+    flag("verified") && flag("enabled") -> ChannelAction.Test
+    else -> ChannelAction.Disabled
+}
+
+internal fun notificationErrorResource(code: String): Int? = when (code) {
+    "notification_verification_not_required" -> R.string.push_error_verification_not_required
+    "notification_target_disabled" -> R.string.push_error_disabled
+    "notification_target_not_found" -> R.string.push_error_not_found
+    "notification_target_not_verified", "telegram_verification_failed" -> R.string.agent_plat_err_verification_failed
+    "notification_target_version_conflict" -> R.string.repo_content_changed
+    "channel_timeout", "zhi_timeout", "webhook_timeout", "telegram_timeout" -> R.string.push_error_timeout
+    "zhi_outcome_unknown", "webhook_outcome_unknown", "telegram_outcome_unknown" -> R.string.push_error_unknown
+    "zhi_rate_limited", "webhook_rate_limited", "telegram_rate_limited" -> R.string.push_error_rate_limited
+    "zhi_rejected", "webhook_rejected", "telegram_rejected" -> R.string.push_error_rejected
+    else -> null
+}
 
 internal fun notificationTarget(kind: String, name: String, direct: Boolean, fields: Map<String, String>): JsonObject {
     val body = jsonBody("kind" to kind, "name" to name.trim(), "enabled" to (kind != "telegram"),

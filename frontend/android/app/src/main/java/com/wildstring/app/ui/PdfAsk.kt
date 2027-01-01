@@ -53,10 +53,10 @@ internal fun RowScope.PdfAskTools(ask: PdfAsk, cancel: () -> Unit) {
 }
 
 @Composable
-internal fun PdfAskPanel(
+internal fun rememberPdfAskPanel(
     vm: MusicViewModel, book: String, edition: BookManifest, page: Int,
     path: String, owner: RequestOwner, ask: PdfAsk, area: Rect,
-) {
+): @Composable () -> Unit {
     var preview by remember(area) { mutableStateOf<PdfExcerpt?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -84,17 +84,17 @@ internal fun PdfAskPanel(
         }
     }
     val excerpt = preview
-    when {
-        error != null -> Column {
+    if (error != null) return {
+        Column {
             Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             if (!denied) TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
         }
-        excerpt == null -> WildProgressBar()
-        else -> ReadingCompanion(
-            vm, ReadingQuestion(book, edition, page, 0, 0, null, excerpt), true,
-            restart = { ask.area = null }, jump = { _, _, _ -> },
-        )
     }
+    if (excerpt == null) return { WildProgressBar() }
+    return rememberReadingCompanion(
+        vm, ReadingQuestion(book, edition, page, 0, 0, null, excerpt), true,
+        restart = { ask.area = null }, jump = { _, _, _ -> },
+    )
 }
 
 @Composable

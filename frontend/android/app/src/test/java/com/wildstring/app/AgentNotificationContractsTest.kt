@@ -11,6 +11,35 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 
 class AgentNotificationContractsTest {
+    @Test fun onlyVerifiedEnabledTargetsCanBeTestedButTelegramCanStillRequestItsCode() {
+        for (kind in listOf("telegram", "webhook", "zhi")) {
+            val target = jsonBody("kind" to kind, "verified" to true, "enabled" to true)
+            assertEquals(ChannelAction.Test, target.channelAction())
+            target.addProperty("enabled", false)
+            assertEquals(ChannelAction.Disabled, target.channelAction())
+            target.addProperty("verified", false)
+            assertEquals(if (kind == "telegram") ChannelAction.Verify else ChannelAction.Disabled, target.channelAction())
+        }
+    }
+
+    @Test fun channelAndDeliveryFailuresUseLocalizedMessagesBeforeGenericStatusErrors() {
+        for ((code, expected) in mapOf(
+            "notification_verification_not_required" to "此渠道无需验证。",
+            "notification_target_disabled" to "此渠道已停用，请先启用。",
+            "notification_target_not_found" to "找不到此渠道，请刷新列表。",
+            "webhook_rejected" to "接收端拒绝了推送，请检查渠道地址和凭据。",
+            "channel_timeout" to "推送请求超时，请先检查接收端是否收到通知。",
+            "telegram_rate_limited" to "推送过于频繁，请稍后重试。",
+        )) {
+            assertEquals(expected, friendlyError(AgentApiException(409, code, null)))
+        }
+        for (kind in listOf("telegram", "webhook", "zhi")) {
+            assertEquals(R.string.push_error_unknown, notificationErrorResource("${kind}_outcome_unknown"))
+        }
+        assertNull(notificationErrorResource("private_service_detail"))
+        assertFalse(agentError(422, "private_service_detail").contains("private_service_detail"))
+    }
+
     @Test fun creationOnlySendsCredentialsOfTheSelectedChannel() = runBlocking {
         val fields = mapOf(
             "server_url" to "https://push.example.test", "target_key" to "device", "aes_key" to "synthetic-aes",

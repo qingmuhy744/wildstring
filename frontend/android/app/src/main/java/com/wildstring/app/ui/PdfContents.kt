@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Article
@@ -51,7 +52,7 @@ internal fun PdfContents(
     var entries by remember(directory) { mutableStateOf(directory.outline) }
     var failed by remember(directory) { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
-    var query by remember(directory) { mutableStateOf("") }
+    var query by rememberSaveable(bookId) { mutableStateOf("") }
     LaunchedEffect(directory, retry) {
         failed = false
         try {
@@ -95,9 +96,8 @@ internal fun PdfContents(
                     trailingIcon = if (query.isEmpty()) null else {
                         { IconButton({ query = "" }) { Icon(Icons.Default.Close, stringResource(R.string.clear_search)) } }
                     }, singleLine = true)
-                val scroll = rememberLazyListState()
-                LaunchedEffect(query) {
-                    scroll.scrollToItem(if (query.isBlank()) all.indexOfFirst { it.index == current }.coerceAtLeast(0) else 0)
+                val scroll = key(query) {
+                    rememberLazyListState(if (query.isBlank()) all.indexOfFirst { it.index == current }.coerceAtLeast(0) else 0)
                 }
                 LazyColumn(
                     Modifier.weight(1f, fill = all.size > 6),

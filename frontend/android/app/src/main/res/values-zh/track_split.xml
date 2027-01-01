@@ -14,7 +14,7 @@
     <string name="track_split_manual">未找到可靠切点。可先平分一段，或手动调整起止时间。</string>
     <string name="track_split_single">至少需要两段，可用「平分此段」增加切点。</string>
     <string name="track_split_too_short">音频不足 10 秒，无法拆成两段。</string>
-    <string name="track_split_preview_hint">可试听切点前后各 3 秒。微调时相接的两段一起移动，输入毫秒只改当前端点。</string>
+    <string name="track_split_preview_hint">可试听切点前后各 3 秒。拖动波形手柄或点按微调时，相接的两段一起移动。输入毫秒只改当前端点。</string>
     <string name="track_split_segment">第 %1$d 段</string>
     <string name="track_split_name">标题</string>
     <string name="track_split_version">版本说明（选填）</string>

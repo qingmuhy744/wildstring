@@ -672,6 +672,14 @@
     <string name="agent_plat_err_native_search_requires_deepseek_pro">DeepSeek native web search requires a Pro model that supports this feature.</string>
     <string name="agent_plat_err_notifications_incomplete">Incomplete notifications. Please refresh and retry.</string>
     <string name="agent_plat_err_notifications_too_many">Too many notifications. Please try again later or manage on the web.</string>
+    <string name="push_error_verification_not_required">This channel needs no verification.</string>
+    <string name="push_error_disabled">This channel is disabled. Enable it first.</string>
+    <string name="push_error_not_found">Channel not found. Refresh the list.</string>
+    <string name="push_error_timeout">The push request timed out. Check whether the notification arrived.</string>
+    <string name="push_error_unknown">Delivery is unconfirmed. Check the destination first to avoid sending a duplicate.</string>
+    <string name="push_error_rate_limited">Too many push requests. Try again later.</string>
+    <string name="push_error_rejected">The destination rejected the request. Check the channel URL and credentials.</string>
+    <string name="push_error_delivery">Could not send the notification. Check the channel settings and destination.</string>
     <string name="agent_plat_err_podcast_feed_failed">Unable to read this podcast\'s RSS feed. Please try again later.</string>
     <string name="agent_plat_err_podcast_search_failed">Podcast directory is temporarily unavailable. Please try again later.</string>
     <string name="agent_plat_err_podcast_search_rate_limited">Discovery or search requests are too frequent. Please try again later.</string>
@@ -1755,6 +1763,7 @@
     <string name="books_no_annotations">No annotations</string>
     <string name="books_delete">Delete</string>
     <string name="books_upload_failed">Upload failed. Check the file format and size.</string>
+    <string name="books_upload_unsupported_format">Unsupported ebook format. Choose an EPUB, TXT or PDF file.</string>
     <string name="books_sync_conflict">Reading position updated on another device. Reload before syncing.</string>
     <string name="books_audio_sync_conflict">Listening position updated on another device. Sync is paused.</string>
     <string name="books_resume_from_server">Resume from server</string>

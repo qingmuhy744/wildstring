@@ -16,6 +16,7 @@ import com.wildstring.app.data.networkGson
 import com.wildstring.app.data.rebaseDraft
 import com.wildstring.app.data.saveBookMetadata
 import com.wildstring.app.data.withBookMetadataVersion
+import com.wildstring.app.ui.ebookUploadMimeType
 import com.wildstring.app.ui.readerMessage
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -23,6 +24,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
@@ -38,6 +40,16 @@ class BookshelfSafetyTest {
         }
         for (cause in listOf(IOException(), httpError(503, "unavailable"))) {
             assertEquals(R.string.books_search_failed, cause.readerMessage(R.string.books_search_failed))
+        }
+    }
+
+    @Test fun unsupportedEbookNamesExplainAcceptedFormatsWithoutShowingTheFileName() {
+        assertEquals("application/epub+zip", ebookUploadMimeType("Book.EPUB"))
+        assertEquals("text/plain", ebookUploadMimeType("Book.txt"))
+        assertEquals("application/pdf", ebookUploadMimeType("Book.Pdf"))
+        for (name in listOf("personal.mobi", "no-extension")) {
+            val error = assertThrows(IllegalArgumentException::class.java) { ebookUploadMimeType(name) }
+            assertEquals("不支持此电子书格式，请选择 EPUB、TXT 或 PDF 文件。", friendlyError(error))
         }
     }
 

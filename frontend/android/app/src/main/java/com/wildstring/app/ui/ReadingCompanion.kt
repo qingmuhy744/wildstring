@@ -120,19 +120,21 @@ private data class CompanionTurn(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReadingCompanion(
+// Keep requests, input and both kinds of conversation in the reader composition.
+// Only the returned controls move between a side panel and a separate sheet window.
+internal fun rememberReadingCompanion(
     vm: MusicViewModel,
     question: ReadingQuestion,
     available: Boolean,
     restart: () -> Unit,
     jump: (Int, Int, Int) -> Unit,
-) {
+): @Composable () -> Unit {
     val scope = rememberCoroutineScope()
     val locale = companionLocale()
     val models = LocalAssistantModels.current
     val exhausted = LocalAiAccess.current?.remaining == 0L
     val refreshAccess = LocalRefreshAiAccess.current
-    if (models.isEmpty()) return
+    if (models.isEmpty()) return {}
     var model by remember(models.map { it.text("id") }) { mutableStateOf<String?>(null) }
     var full by remember(question.book) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -312,8 +314,7 @@ internal fun ReadingCompanion(
     }
 
     if (!available) {
-        TextButton(restart) { Text(stringResource(R.string.book_new_position)) }
-        return
+        return { TextButton(restart) { Text(stringResource(R.string.book_new_position)) } }
     }
     val scroll = rememberScrollState()
     val chapter = if (pdf != null) stringResource(R.string.pdf_page_number_label, question.spine + 1)
@@ -324,255 +325,257 @@ internal fun ReadingCompanion(
         if (full || turn.scope == null) true
         else !scopeAfter(turn.scope, question.spine, currentEnd, currentOffset)
     }
-    Column(Modifier.fillMaxSize().imePadding().testTag("reading-companion"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextButton(
-                onClick = {
-                    val opening = !historyOpen
-                    historyOpen = opening
-                    if (opening && !historyLoading) {
-                        scope.launch {
-                            historyLoading = true
-                            refreshHistory()
-                            historyLoading = false
-                        }
-                    }
-                },
-                enabled = !busy,
-                modifier = Modifier.testTag("reading-history-toggle"),
+    return {
+        Column(Modifier.fillMaxSize().imePadding().testTag("reading-companion"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    if (history.isNotEmpty()) "${stringResource(R.string.book_chat_history)} (${history.size})"
-                    else stringResource(R.string.book_chat_history),
-                    maxLines = 1,
-                    softWrap = false,
+                TextButton(
+                    onClick = {
+                        val opening = !historyOpen
+                        historyOpen = opening
+                        if (opening && !historyLoading) {
+                            scope.launch {
+                                historyLoading = true
+                                refreshHistory()
+                                historyLoading = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.testTag("reading-history-toggle"),
+                ) {
+                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (history.isNotEmpty()) "${stringResource(R.string.book_chat_history)} (${history.size})"
+                        else stringResource(R.string.book_chat_history),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        ephemeral = false
+                        ephemeralReplies.clear()
+                        historyOpen = false
+                        reset()
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.testTag("reading-new-chat"),
+                ) {
+                    Icon(Icons.Default.AddComment, stringResource(R.string.book_chat_new))
+                }
+                Spacer(Modifier.weight(1f))
+                FilterPill(
+                    label = stringResource(R.string.book_ephemeral_mode),
+                    active = ephemeral,
+                    click = {
+                        val next = !ephemeral
+                        ephemeral = next
+                        ephemeralReplies.clear()
+                        if (next) historyOpen = false
+                        error = null
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.testTag("reading-ephemeral-toggle"),
                 )
             }
-            IconButton(
-                onClick = {
-                    ephemeral = false
-                    ephemeralReplies.clear()
-                    historyOpen = false
-                    reset()
-                },
-                enabled = !busy,
-                modifier = Modifier.testTag("reading-new-chat"),
-            ) {
-                Icon(Icons.Default.AddComment, stringResource(R.string.book_chat_new))
-            }
-            Spacer(Modifier.weight(1f))
-            FilterPill(
-                label = stringResource(R.string.book_ephemeral_mode),
-                active = ephemeral,
-                click = {
-                    val next = !ephemeral
-                    ephemeral = next
-                    ephemeralReplies.clear()
-                    if (next) historyOpen = false
-                    error = null
-                },
-                enabled = !busy,
-                modifier = Modifier.testTag("reading-ephemeral-toggle"),
-            )
-        }
-        if (historyOpen) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).testTag("reading-history-list"),
-            ) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-                    if (historyLoading && history.isEmpty()) {
-                        WildProgressBar()
-                    } else if (history.isEmpty() && historyError != null) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                historyError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        historyLoading = true
-                                        refreshHistory()
-                                        historyLoading = false
-                                    }
-                                },
-                                enabled = !busy,
-                            ) { Text(stringResource(R.string.books_retry)) }
-                        }
-                    } else if (history.isEmpty()) {
-                        Text(
-                            stringResource(R.string.book_chat_history_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    } else {
-                        history.forEach { item ->
-                            val itemId = item.text("id")
-                            val title = item.text("title").ifBlank { stringResource(R.string.book_chat_new) }
-                            val selectedItem = !ephemeral && session == itemId
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !busy) {
-                                        ephemeral = false
-                                        ephemeralReplies.clear()
-                                        historyOpen = false
-                                        scope.launch { loadBookConversation(itemId) }
-                                    }
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+            if (historyOpen) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).testTag("reading-history-list"),
+                ) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                        if (historyLoading && history.isEmpty()) {
+                            WildProgressBar()
+                        } else if (history.isEmpty() && historyError != null) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    title,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (selectedItem) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    historyError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
                                 )
-                                IconButton(
-                                    onClick = { deleteHistory(itemId) },
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            historyLoading = true
+                                            refreshHistory()
+                                            historyLoading = false
+                                        }
+                                    },
                                     enabled = !busy,
+                                ) { Text(stringResource(R.string.books_retry)) }
+                            }
+                        } else if (history.isEmpty()) {
+                            Text(
+                                stringResource(R.string.book_chat_history_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        } else {
+                            history.forEach { item ->
+                                val itemId = item.text("id")
+                                val title = item.text("title").ifBlank { stringResource(R.string.book_chat_new) }
+                                val selectedItem = !ephemeral && session == itemId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !busy) {
+                                            ephemeral = false
+                                            ephemeralReplies.clear()
+                                            historyOpen = false
+                                            scope.launch { loadBookConversation(itemId) }
+                                        }
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(Icons.Default.Delete, stringResource(R.string.book_chat_delete), modifier = Modifier.size(18.dp))
+                                    Text(
+                                        title,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (selectedItem) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    IconButton(
+                                        onClick = { deleteHistory(itemId) },
+                                        enabled = !busy,
+                                    ) {
+                                        Icon(Icons.Default.Delete, stringResource(R.string.book_chat_delete), modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompanionModel(model, !busy, R.string.book_model_notice.takeIf { pdf == null }) {
-                model = it
-                if (ephemeral) ephemeralReplies.clear()
-                else {
-                    full = false
-                    reset()
-                }
-            }
-            TextButton({ if (full) { full = false; if (ephemeral) ephemeralReplies.clear() else reset() } else confirm = true }, enabled = !busy) {
-                Text(if (full) stringResource(R.string.book_full) else stringResource(R.string.book_scope, chapter))
-                Icon(Icons.Default.ArrowDropDown, null)
-            }
-            if (pdf != null) PdfExcerptPreview(pdf, !busy, restart)
-            question.range?.let {
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Text(it.text, Modifier.padding(10.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (ephemeral && activeTurns.isEmpty()) {
-                Text(
-                    stringResource(R.string.book_ephemeral_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-            }
-            if (pdf != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (label in listOfNotNull(R.string.pdf_appreciate, R.string.pdf_plain_language,
-                        R.string.pdf_describe.takeIf { pdf.bitmap != null })) {
-                        val title = stringResource(label)
-                        SuggestionChip({ ask(title) }, { Text(title) }, enabled = !busy && !exhausted)
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompanionModel(model, !busy, R.string.book_model_notice.takeIf { pdf == null }) {
+                    model = it
+                    if (ephemeral) ephemeralReplies.clear()
+                    else {
+                        full = false
+                        reset()
                     }
                 }
-            } else if (activeTurns.isEmpty()) {
-                FlowRow {
-                    TextButton({ ask(recap) }, enabled = !busy && !exhausted, modifier = Modifier.testTag("reading-recap")) {
-                        Text(recap)
+                TextButton({ if (full) { full = false; if (ephemeral) ephemeralReplies.clear() else reset() } else confirm = true }, enabled = !busy) {
+                    Text(if (full) stringResource(R.string.book_full) else stringResource(R.string.book_scope, chapter))
+                    Icon(Icons.Default.ArrowDropDown, null)
+                }
+                if (pdf != null) PdfExcerptPreview(pdf, !busy, restart)
+                question.range?.let {
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Text(it.text, Modifier.padding(10.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (question.name.isNotEmpty()) {
-                        for (label in listOf(R.string.book_who, R.string.book_relations, R.string.book_events)) {
+                }
+                if (ephemeral && activeTurns.isEmpty()) {
+                    Text(
+                        stringResource(R.string.book_ephemeral_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+                if (pdf != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (label in listOfNotNull(R.string.pdf_appreciate, R.string.pdf_plain_language,
+                            R.string.pdf_describe.takeIf { pdf.bitmap != null })) {
                             val title = stringResource(label)
-                            TextButton({ ask(title, true) }, enabled = !busy && !exhausted) { Text(title) }
+                            SuggestionChip({ ask(title) }, { Text(title) }, enabled = !busy && !exhausted)
+                        }
+                    }
+                } else if (activeTurns.isEmpty()) {
+                    FlowRow {
+                        TextButton({ ask(recap) }, enabled = !busy && !exhausted, modifier = Modifier.testTag("reading-recap")) {
+                            Text(recap)
+                        }
+                        if (question.name.isNotEmpty()) {
+                            for (label in listOf(R.string.book_who, R.string.book_relations, R.string.book_events)) {
+                                val title = stringResource(label)
+                                TextButton({ ask(title, true) }, enabled = !busy && !exhausted) { Text(title) }
+                            }
+                        }
+                    }
+                }
+                activeTurns.forEach { turn ->
+                    val sourcePage = turn.scope?.objectOrNull("end")?.number("spine_index")?.toInt()
+                    val prompt = if (pdf != null && sourcePage != null) {
+                        stringResource(R.string.pdf_page_number_label, sourcePage + 1) + " · " + turn.prompt
+                    } else turn.prompt
+                    val message = turn.message
+                    val anchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                    Surface(Modifier.align(Alignment.End).bringIntoViewRequester(anchor),
+                        color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
+                        Text(prompt, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                    }
+                    val sameSelection = sourcePage == question.spine && turn.scope.objectOrNull("pdf") == pdf?.selection
+                    if (pdf == null || sameSelection) LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        scroll.scrollTo(scroll.maxValue)
+                        anchor.bringIntoView()
+                    }
+                    val passages = message.objects("passages")
+                    val card = message.objectOrNull("card")
+                    fun go(p: JsonObject) = jump(p.number("spine_index").toInt(), p.number("block_index").toInt(), p.number("char_offset").toInt())
+                    @Composable fun location(point: JsonObject): String {
+                        val title = question.edition.chapters.getOrNull(point.number("spine_index").toInt())?.title.orEmpty()
+                        return stringResource(R.string.book_location, title, point.number("block_index").toInt() + 1)
+                    }
+                    if (card != null) {
+                        for ((key, label) in listOf("identity" to R.string.book_identity, "relationships" to R.string.book_relations, "events" to R.string.book_events)) {
+                            val facts = card.objects(key)
+                            if (facts.isNotEmpty()) Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+                            for (fact in facts) {
+                                val point = passages[fact.number("source").toInt() - 1]
+                                Text(fact.text("text"))
+                                TextButton({ go(point) }) { Text(location(point)) }
+                            }
+                        }
+                    } else {
+                        val body = message.text("content")
+                        val clean = if (passages.isEmpty()) body else citation.replace(body) {
+                            if (it.groupValues[1].toIntOrNull() in 1..passages.size) "" else it.value
+                        }.trim()
+                        Text(clean, Modifier.testTag("reading-answer"))
+                        if (passages.isNotEmpty()) {
+                            var expanded by remember { mutableStateOf(false) }
+                            TextButton({ expanded = !expanded }, Modifier.testTag("reading-sources")) {
+                                Text(stringResource(if (expanded) R.string.book_hide_sources else R.string.book_show_sources))
+                            }
+                            if (expanded) passages.forEach { point ->
+                                TextButton({ go(point) }) { Text(location(point)) }
+                            }
                         }
                     }
                 }
             }
-            activeTurns.forEach { turn ->
-                val sourcePage = turn.scope?.objectOrNull("end")?.number("spine_index")?.toInt()
-                val prompt = if (pdf != null && sourcePage != null) {
-                    stringResource(R.string.pdf_page_number_label, sourcePage + 1) + " · " + turn.prompt
-                } else turn.prompt
-                val message = turn.message
-                val anchor = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                Surface(Modifier.align(Alignment.End).bringIntoViewRequester(anchor),
-                    color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
-                    Text(prompt, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                }
-                val sameSelection = sourcePage == question.spine && turn.scope.objectOrNull("pdf") == pdf?.selection
-                if (pdf == null || sameSelection) LaunchedEffect(Unit) {
-                    withFrameNanos { }
-                    scroll.scrollTo(scroll.maxValue)
-                    anchor.bringIntoView()
-                }
-                val passages = message.objects("passages")
-                val card = message.objectOrNull("card")
-                fun go(p: JsonObject) = jump(p.number("spine_index").toInt(), p.number("block_index").toInt(), p.number("char_offset").toInt())
-                @Composable fun location(point: JsonObject): String {
-                    val title = question.edition.chapters.getOrNull(point.number("spine_index").toInt())?.title.orEmpty()
-                    return stringResource(R.string.book_location, title, point.number("block_index").toInt() + 1)
-                }
-                if (card != null) {
-                    for ((key, label) in listOf("identity" to R.string.book_identity, "relationships" to R.string.book_relations, "events" to R.string.book_events)) {
-                        val facts = card.objects(key)
-                        if (facts.isNotEmpty()) Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
-                        for (fact in facts) {
-                            val point = passages[fact.number("source").toInt() - 1]
-                            Text(fact.text("text"))
-                            TextButton({ go(point) }) { Text(location(point)) }
-                        }
+            if (busy) WildProgressBar()
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().testTag("reading-input"), maxLines = 3,
+                placeholder = { Text(stringResource(R.string.book_question_hint)) }, enabled = !busy,
+                trailingIcon = {
+                    IconButton({ ask(input.trim()) }, enabled = !busy && !exhausted && input.isNotBlank(), modifier = Modifier.testTag("reading-send")) {
+                        Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.agent_ws_chat_send))
                     }
-                } else {
-                    val body = message.text("content")
-                    val clean = if (passages.isEmpty()) body else citation.replace(body) {
-                        if (it.groupValues[1].toIntOrNull() in 1..passages.size) "" else it.value
-                    }.trim()
-                    Text(clean, Modifier.testTag("reading-answer"))
-                    if (passages.isNotEmpty()) {
-                        var expanded by remember { mutableStateOf(false) }
-                        TextButton({ expanded = !expanded }, Modifier.testTag("reading-sources")) {
-                            Text(stringResource(if (expanded) R.string.book_hide_sources else R.string.book_show_sources))
-                        }
-                        if (expanded) passages.forEach { point ->
-                            TextButton({ go(point) }) { Text(location(point)) }
-                        }
-                    }
-                }
-            }
+                })
         }
-        if (busy) WildProgressBar()
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().testTag("reading-input"), maxLines = 3,
-            placeholder = { Text(stringResource(R.string.book_question_hint)) }, enabled = !busy,
-            trailingIcon = {
-                IconButton({ ask(input.trim()) }, enabled = !busy && !exhausted && input.isNotBlank(), modifier = Modifier.testTag("reading-send")) {
-                    Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.agent_ws_chat_send))
-                }
-            })
+        if (confirm) AlertDialog(
+            onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.book_full)) },
+            text = { Text(stringResource(R.string.book_spoiler_warning)) },
+            confirmButton = {
+                TextButton({
+                    confirm = false
+                    full = true
+                    if (ephemeral) ephemeralReplies.clear() else reset()
+                }) { Text(stringResource(R.string.book_full)) }
+            },
+            dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.book_full)) },
-        text = { Text(stringResource(R.string.book_spoiler_warning)) },
-        confirmButton = {
-            TextButton({
-                confirm = false
-                full = true
-                if (ephemeral) ephemeralReplies.clear() else reset()
-            }) { Text(stringResource(R.string.book_full)) }
-        },
-        dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cancel)) } },
-    )
 }

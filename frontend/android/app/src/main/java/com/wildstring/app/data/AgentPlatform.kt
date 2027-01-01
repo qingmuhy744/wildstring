@@ -66,6 +66,7 @@ internal fun parseAgentErrorCode(raw: String?): String = raw?.takeIf { it.isNotB
     }.getOrDefault("")
 }.orEmpty()
 internal fun agentError(status: Int, code: String): String {
+    notificationErrorResource(code)?.let { return AppLanguage.string(it) }
     return when {
         code == "album_metadata_version_conflict" -> AppLanguage.string(R.string.album_conflict)
         code == "podcast_not_found" -> AppLanguage.string(R.string.agent_plat_err_podcast_not_found)

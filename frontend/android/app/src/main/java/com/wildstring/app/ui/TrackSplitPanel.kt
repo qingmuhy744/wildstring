@@ -2,6 +2,10 @@ package com.wildstring.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,7 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -33,6 +39,9 @@ import com.wildstring.app.data.SplitSegment
 import com.wildstring.app.data.Track
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.ui.designsystem.*
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -51,6 +60,14 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
     var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<Long?>(null) }
+
+    val playhead = remember(preview) { mutableLongStateOf(-1L) }
+
+    fun edit(parts: List<SplitSegment>) {
+        preview = null
+        error = null
+        segments = parts
+    }
 
     fun scan(parts: Int?) {
         if (scanning || submitting) return
@@ -99,6 +116,10 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
                     style = MaterialTheme.typography.bodyMedium)
             }
             if (result != null) {
+                val focus = LocalFocusManager.current
+                val waveform: @Composable () -> Unit = {
+                    SplitWaveform(result, segments, enabled, playhead, ::edit)
+                }
                 val overview: @Composable () -> Unit = {
                     SplitOverview(result, segments, sourceNumber, expected, numbering, ::scan) {
                         if (enabled) {
@@ -108,8 +129,13 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
                         }
                     }
                 }
+                // Keep the playhead visible while scrolling to a cut's preview button.
+                if (!wide && WindowInsets.ime.getBottom(LocalDensity.current) == 0) waveform()
                 TwoPaneSplitShell(if (wide) 360.dp else null, Modifier.weight(1f).fillMaxWidth(), sidebar = {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(WildStringSpacing.section)) { overview() }
+                    Column {
+                        waveform()
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(WildStringSpacing.section)) { overview() }
+                    }
                 }) {
                     LazyColumn(Modifier.fillMaxSize().testTag("split-list"), state = list,
                         contentPadding = PaddingValues(WildStringSpacing.section),
@@ -122,16 +148,15 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
                                 else -> sourceNumber.toString().padStart(2, '0') + "." + (index + 1)
                             }
                             SplitCard(index, number, segments, result.durationMs, enabled, preview,
-                                onPreview = { preview = if (preview == it) null else it },
-                                onEdit = {
-                                    preview = null
-                                    error = null
-                                    segments = it
-                                })
+                                onPreview = {
+                                    focus.clearFocus()
+                                    preview = if (preview == it) null else it
+                                },
+                                onEdit = ::edit)
                         }
                     }
                 }
-                SplitPreview(vm, track, result.durationMs, preview) { preview = null }
+                SplitPreview(vm, track, result.durationMs, preview, playhead) { preview = null }
             }
             error?.let {
                 Row(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.section),
@@ -198,6 +223,114 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
 private fun splitTime(ms: Long) = formatTime(ms) + "." + (ms % 1000).toString().padStart(3, '0')
 
 @Composable
+private fun SplitWaveform(
+    analysis: SplitAnalysis, segments: List<SplitSegment>, enabled: Boolean, playhead: LongState,
+    onEdit: (List<SplitSegment>) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val duration = analysis.durationMs
+    val waveform = analysis.waveform
+    val cuts = remember(segments, duration) { splitCuts(segments, duration) }
+    val latestSegments by rememberUpdatedState(segments)
+    val latestCuts by rememberUpdatedState(cuts)
+    var dragging by remember { mutableStateOf<Long?>(null) }
+    val playingSecond by remember(playhead) { derivedStateOf { playhead.longValue.takeIf { it >= 0 }?.div(1_000) } }
+    val numbers = WildStringType.numeric(MaterialTheme.typography.bodyMedium)
+    Column(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.section),
+        verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            Text(analysis.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            dragging?.let { Text(splitTime(it), Modifier.testTag("split-drag-time"), style = numbers, color = colors.primary) }
+            playingSecond?.let { Text(formatTime(it * 1_000), style = numbers, color = colors.primary) }
+            Text(splitTime(duration), style = numbers, color = colors.onSurfaceVariant)
+        }
+        if (waveform.isEmpty() || duration <= 0) {
+            Text(stringResource(R.string.track_split_no_waveform), color = colors.onSurfaceVariant)
+            return@Column
+        }
+        val description = stringResource(R.string.track_split_waveform, splitTime(duration))
+        val cutTimes = remember(cuts) { cuts.joinToString { splitTime(it.timeMs) } }
+        val status = playingSecond?.let {
+            stringResource(R.string.playback_progress_time, formatTime(it * 1_000), formatTime(duration))
+        } ?: cutTimes
+        val inset = WildStringSizes.touchTarget / 2
+        Box(Modifier.fillMaxWidth().height(WildStringSizes.phoneToolbar)
+            .background(colors.surfaceContainer, WildStringShapes.compact)
+            .pointerInput(enabled, duration) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val radius = inset.toPx()
+                    val scale = (size.width - 2 * radius) / duration
+                    val x = down.position.x - radius
+                    // Pins at opposite ends let a short silence be edited even at nearly identical x.
+                    val cut = latestCuts.filter { abs(it.timeMs * scale - x) <= radius }.minByOrNull {
+                        val y = if (it.left != null) down.position.y else size.height - down.position.y
+                        hypot(it.timeMs * scale - x, y)
+                    } ?: return@awaitEachGesture
+                    val original = latestSegments
+                    val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                        ?: return@awaitEachGesture
+                    // Keep the same edge and grab offset even when a gap closes mid-drag.
+                    fun move(position: Float) {
+                        val time = cut.timeMs + ((position - down.position.x) / scale).roundToLong()
+                        dragging = time.coerceIn(cut.range)
+                        onEdit(cut.move(original, time))
+                    }
+                    try {
+                        move(first.position.x)
+                        if (!horizontalDrag(first.id) { change ->
+                            change.consume()
+                            move(change.position.x)
+                        }) onEdit(original)
+                    } finally {
+                        dragging = null
+                    }
+                }
+            }.padding(horizontal = inset).testTag("split-waveform").semantics {
+                contentDescription = description
+                stateDescription = status
+                if (playhead.longValue >= 0L) {
+                    progressBarRangeInfo = ProgressBarRangeInfo(playhead.longValue.toFloat(), 0f..duration.toFloat())
+                }
+            }) {
+            Canvas(Modifier.matchParentSize()) {
+                val step = size.width / 120
+                val px = size.width / duration
+                val radius = WildStringSizes.sliderThumb.toPx() / 2
+                analysis.trimmedSilences.forEach {
+                    drawRect(colors.tertiaryContainer, Offset(it.startMs * px, 0f),
+                        Size((it.durationMs * px).coerceAtLeast(step), size.height))
+                }
+                repeat(120) { i ->
+                    val amplitude = waveform[i * waveform.size / 120].coerceIn(.04f, 1f) * (center.y - radius)
+                    val x = (i + .5f) * step
+                    val time = duration * (i * 2L + 1L) / 240L
+                    val kept = segments.any { time in it.startMs until it.endMs }
+                    drawLine(if (kept) colors.onSurfaceVariant else colors.outline, Offset(x, center.y - amplitude),
+                        Offset(x, center.y + amplitude), strokeWidth = step * .68f)
+                }
+                for (cut in cuts) {
+                    val x = cut.timeMs * px
+                    drawLine(colors.primary, Offset(x, radius), Offset(x, size.height - radius), WildStringSizes.miniProgress.toPx())
+                    val pin = Offset(x, if (cut.left != null) radius else size.height - radius)
+                    drawCircle(colors.primary, radius, pin)
+                    drawCircle(colors.onPrimary, radius / 3, pin)
+                }
+            }
+            Canvas(Modifier.matchParentSize()) {
+                val position = playhead.longValue
+                if (position < 0L) return@Canvas
+                val x = position * size.width / duration
+                drawLine(colors.surface, Offset(x, 0f), Offset(x, size.height), WildStringSizes.inlineProgress.toPx())
+                drawLine(colors.onSurface, Offset(x, 0f), Offset(x, size.height), WildStringSizes.miniProgress.toPx())
+            }
+        }
+    }
+}
+
+@Composable
 private fun SplitOverview(
     analysis: SplitAnalysis, segments: List<SplitSegment>, sourceNumber: Int?, expected: Int?, numbering: String,
     onScan: (Int?) -> Unit, onNumbering: (String) -> Unit,
@@ -207,38 +340,6 @@ private fun SplitOverview(
     val type = MaterialTheme.typography
     val duration = analysis.durationMs
     Column(Modifier.fillMaxWidth().testTag("split-overview"), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
-            Text(analysis.title, Modifier.weight(1f), style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(splitTime(duration), style = WildStringType.numeric(type.bodyMedium), color = muted)
-        }
-        val waveform = analysis.waveform
-        if (waveform.isNotEmpty() && duration > 0) {
-            val description = stringResource(R.string.track_split_waveform, splitTime(duration))
-            Canvas(Modifier.fillMaxWidth().height(WildStringSizes.phoneToolbar)
-                .background(colors.surfaceContainer, WildStringShapes.compact).padding(WildStringSpacing.related)
-                .testTag("split-waveform").semantics { contentDescription = description }) {
-                val step = size.width / 120
-                val px = size.width / duration
-                analysis.trimmedSilences.forEach {
-                    drawRect(colors.tertiaryContainer, Offset(it.startMs * px, 0f),
-                        Size((it.durationMs * px).coerceAtLeast(step), size.height))
-                }
-                repeat(120) { i ->
-                    val amplitude = waveform[i * waveform.size / 120].coerceIn(.04f, 1f) * center.y
-                    val x = (i + .5f) * step
-                    val time = duration * (i * 2L + 1L) / 240L
-                    val kept = segments.any { time in it.startMs until it.endMs }
-                    drawLine(if (kept) colors.primary else colors.outline, Offset(x, center.y - amplitude),
-                        Offset(x, center.y + amplitude), strokeWidth = step * .68f)
-                }
-                segments.forEach { segment ->
-                    for (ms in listOf(segment.startMs, segment.endMs)) {
-                        if (ms in 1 until duration) drawLine(colors.onSurface, Offset(ms * px, 0f),
-                            Offset(ms * px, size.height), WildStringSizes.hairline.toPx())
-                    }
-                }
-            }
-        } else Text(stringResource(R.string.track_split_no_waveform), style = type.bodyMedium, color = muted)
         val silences = analysis.trimmedSilences
         if (silences.isNotEmpty()) {
             Text(stringResource(R.string.track_split_silence, silences.size, splitTime(silences.sumOf { it.durationMs })),
@@ -358,7 +459,7 @@ private fun SplitTimeField(
         }, Modifier.weight(1f).testTag("split-$side-$index"), enabled = enabled, singleLine = true,
             textStyle = numbers, label = { Text(label) }, isError = invalid || !inRange,
             supportingText = if (largeText) ({ Text(position, style = numbers) }) else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done))
         if (!largeText) Text(position, style = numbers, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilledTonalIconButton(tactile(onPreview), Modifier.testTag("split-preview-$side-$index"),
             enabled = enabled && inRange) {

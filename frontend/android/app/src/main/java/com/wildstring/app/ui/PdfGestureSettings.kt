@@ -11,8 +11,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -142,8 +140,7 @@ internal fun BookNotePreferences(
 }
 
 @Composable
-private fun PageTurns(pens: PdfPens) {
-    val tapZonePreviewHeight = 60.dp
+private fun PageTurns(pens: PdfPens, editTapZones: () -> Unit) {
     val prefs = pens.gestures
     val colors = MaterialTheme.colorScheme
     val modes = listOf(PageTurn.Tap to R.string.pdf_tap, PageTurn.Swipe to R.string.pdf_swipe,
@@ -164,35 +161,7 @@ private fun PageTurns(pens: PdfPens) {
         }
     }
     if (prefs.turn != PageTurn.Swipe) {
-        val edge = prefs.edgePercent / 100f
-        Row(Modifier.padding(top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.pdf_centre_tap), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(R.string.pdf_edge) + " " + prefs.edgePercent + "%",
-                style = WildStringType.numeric(MaterialTheme.typography.bodyMedium), color = colors.onSurfaceVariant)
-        }
-        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).height(tapZonePreviewHeight)) {
-            for (side in -1..1) {
-                val label = stringResource(when (side) {
-                    -1 -> R.string.pdf_tap_previous
-                    1 -> R.string.pdf_tap_next
-                    else -> R.string.pdf_center
-                })
-                BoxWithConstraints(Modifier.weight(if (side == 0) 1f - 2f * edge else edge)
-                    .background(if (side == 0) colors.surfaceContainerHighest else colors.primaryContainer)
-                    .fillMaxHeight().padding(horizontal = 2.dp),
-                    contentAlignment = Alignment.Center) {
-                    if (side != 0 && maxWidth < 56.dp) {
-                        Icon(if (side < 0) Icons.AutoMirrored.Filled.ArrowBack else Icons.AutoMirrored.Filled.ArrowForward,
-                            label, Modifier.size(18.dp), tint = colors.onPrimaryContainer)
-                    } else Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,
-                        color = if (side == 0) colors.onSurfaceVariant else colors.onPrimaryContainer)
-                }
-            }
-        }
-        val area = stringResource(R.string.pdf_edge)
-        WildSlider(prefs.edgePercent.toFloat(), { pens.update(prefs.copy(edgePercent = it.roundToInt())) },
-            modifier = Modifier.testTag("pdf-tap-range").semantics { contentDescription = area },
-            valueRange = 10f..36f, steps = 12)
+        EditTapZonesItem(editTapZones)
         PreferenceSwitch(R.string.pdf_screens, prefs.screens,
             if (prefs.screens) R.string.pdf_screens_hint else R.string.pdf_screens_off) {
             pens.update(prefs.copy(screens = it))
@@ -220,6 +189,7 @@ internal fun PdfGestureSettings(
     vm: MusicViewModel? = null,
     pens: PdfPens,
     openModels: ((String) -> Unit)? = null,
+    editTapZones: () -> Unit,
     clear: suspend () -> Unit,
     close: () -> Unit,
 ) {
@@ -251,7 +221,7 @@ internal fun PdfGestureSettings(
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 16.dp)) {
                         when (tab) {
-                            ReaderTab.Turn -> PageTurns(pens)
+                            ReaderTab.Turn -> PageTurns(pens, editTapZones)
                             ReaderTab.Zoom -> {
                                 PreferenceSwitch(R.string.pdf_double_tap, prefs.doubleTap, R.string.pdf_zoom_hint) {
                                     pens.update(prefs.copy(doubleTap = it))

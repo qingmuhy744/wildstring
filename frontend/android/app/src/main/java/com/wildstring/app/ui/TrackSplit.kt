@@ -23,6 +23,34 @@ internal fun MusicState.canSplit(track: Track): Boolean =
 
 internal val Track.isSplit: Boolean get() = splitSourceId != null || splitChildren.isNotEmpty()
 
+// A shared boundary has two owners. The two ends of a silent gap move independently.
+internal data class SplitCut(val timeMs: Long, val left: Int?, val right: Int?, val range: LongRange) {
+    fun move(parts: List<SplitSegment>, target: Long): List<SplitSegment> {
+        val time = target.coerceIn(range)
+        return parts.toMutableList().apply {
+            if (left != null) this[left] = this[left].copy(endMs = time)
+            if (right != null) this[right] = this[right].copy(startMs = time)
+        }
+    }
+}
+
+internal fun splitCuts(parts: List<SplitSegment>, duration: Long): List<SplitCut> = buildList {
+    for ((index, part) in parts.withIndex()) {
+        val previous = parts.getOrNull(index - 1)
+        val next = parts.getOrNull(index + 1)
+        if (part.startMs in 1 until duration && previous?.endMs != part.startMs) {
+            val range = (previous?.endMs ?: 0L)..(part.endMs - 5_000)
+            if (!range.isEmpty()) add(SplitCut(part.startMs, null, index, range))
+        }
+        if (part.endMs in 1 until duration) {
+            val shared = next != null && next.startMs == part.endMs
+            val limit = if (shared) next.endMs - 5_000 else next?.startMs ?: duration
+            val range = (part.startMs + 5_000)..limit
+            if (!range.isEmpty()) add(SplitCut(part.endMs, index, if (shared) index + 1 else null, range))
+        }
+    }
+}
+
 internal fun validSplit(segments: List<SplitSegment>, durationMs: Long): Boolean {
     if (segments.size !in 2..12) return false
     var previousEnd = 0L
