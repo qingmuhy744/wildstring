@@ -506,32 +506,39 @@ func (s *server) runLyricScans(ctx context.Context) {
 	}
 }
 func (s *server) processLyricScan(ctx context.Context) error {
-	var work lyricScanWork
-	err := s.db.QueryRow(ctx, `WITH picked AS (
-	 SELECT i.id,b.id batch_id,b.user_id,b.options FROM go_lyric_items i JOIN go_lyric_batches b ON b.id=i.batch_id
-	 WHERE i.status='queued' AND b.status='running' AND b.next_at<=now() ORDER BY b.created_at,i.position
-	 LIMIT 1 FOR UPDATE OF i,b SKIP LOCKED), pacing AS (
-	 UPDATE go_lyric_batches b SET next_at=now()+((p.options->>'interval_seconds')::int)*interval '1 second'
-	 FROM picked p WHERE b.id=p.batch_id RETURNING p.*)
-	 UPDATE go_lyric_items i SET status='running',updated_at=now() FROM pacing p WHERE i.id=p.id
-	 RETURNING i.id,i.batch_id,i.track_id,p.user_id,p.options`).Scan(&work.ID, &work.Batch, &work.Track, &work.Actor, &work.Options)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	// Claim one item at a time so pause and cancel take effect between skips.
+	for range 50 {
+		var work lyricScanWork
+		err := s.db.QueryRow(ctx, `WITH picked AS (
+		 SELECT i.id,b.user_id,b.options FROM go_lyric_batches b CROSS JOIN LATERAL (
+		  SELECT id,position FROM go_lyric_items WHERE batch_id=b.id AND status='queued'
+		  ORDER BY position LIMIT 1 FOR UPDATE SKIP LOCKED) i
+		 WHERE b.status='running' AND b.next_at<=now() ORDER BY b.created_at,i.position
+		 LIMIT 1 FOR UPDATE OF b SKIP LOCKED)
+		 UPDATE go_lyric_items i SET status='running',updated_at=now() FROM picked p WHERE i.id=p.id
+		 RETURNING i.id,i.batch_id,i.track_id,p.user_id,p.options`).Scan(&work.ID, &work.Batch, &work.Track, &work.Actor, &work.Options)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		skipped, err := s.lookupLyricScanItem(ctx, work)
+		if err != nil && ctx.Err() == nil {
+			_, markErr := s.db.Exec(ctx, `UPDATE go_lyric_items SET status='failed',error='lyric_scan_worker_failed',updated_at=now()
+			 WHERE id=$1 AND status='running'`, work.ID)
+			err = errors.Join(err, markErr)
+		}
+		_, finishErr := s.db.Exec(ctx, `UPDATE go_lyric_batches b SET status='completed',updated_at=now() WHERE b.id=$1 AND b.status='running'
+		 AND NOT EXISTS(SELECT 1 FROM go_lyric_items i WHERE i.batch_id=b.id AND i.status='queued')
+		 AND NOT EXISTS(SELECT 1 FROM go_lyric_items i WHERE i.batch_id=b.id AND i.status='running')`, work.Batch)
+		if !skipped || err != nil || finishErr != nil {
+			return errors.Join(err, finishErr)
+		}
 	}
-	if err != nil {
-		return err
-	}
-	err = s.lookupLyricScanItem(ctx, work)
-	if err != nil && ctx.Err() == nil {
-		_, markErr := s.db.Exec(ctx, `UPDATE go_lyric_items SET status='failed',error='lyric_scan_worker_failed',updated_at=now()
-		 WHERE id=$1 AND status='running'`, work.ID)
-		err = errors.Join(err, markErr)
-	}
-	_, finishErr := s.db.Exec(ctx, `UPDATE go_lyric_batches b SET status='completed',updated_at=now() WHERE b.id=$1 AND b.status='running'
-	 AND NOT EXISTS(SELECT 1 FROM go_lyric_items i WHERE i.batch_id=b.id AND i.status IN ('queued','running'))`, work.Batch)
-	return errors.Join(err, finishErr)
+	return nil
 }
-func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error {
+func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) (bool, error) {
 	actor, err := s.agentRunActor(ctx, w.Actor)
 	var track trackRecord
 	if err == nil {
@@ -558,12 +565,15 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	}
 	if err != nil || track.Status != "available" {
 		status, reason = "stale", "track_unavailable"
-		return finish()
+		return false, finish()
 	}
 	var version int
 	var locked bool
-	if err = s.db.QueryRow(ctx, `SELECT t.lyrics_version,coalesce(l.locked,false) FROM tracks t LEFT JOIN go_lyric_locks l ON l.track_id=t.id WHERE t.id=$1`, w.Track).Scan(&version, &locked); err != nil {
-		return err
+	var seenFingerprint, seenOptions string
+	if err = s.db.QueryRow(ctx, `SELECT t.lyrics_version,coalesce(l.locked,false),coalesce(h.fingerprint,''),coalesce(h.options_hash,'')
+	 FROM tracks t LEFT JOIN go_lyric_locks l ON l.track_id=t.id LEFT JOIN go_lyric_scan_seen h ON h.track_id=t.id
+	 WHERE t.id=$1`, w.Track).Scan(&version, &locked, &seenFingerprint, &seenOptions); err != nil {
+		return false, err
 	}
 	var previous normalizedPluginLyrics
 	_ = json.Unmarshal(track.Lyrics, &previous)
@@ -571,21 +581,16 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	q.Version, q.FileVersion = version, pluginTrackVersion(w.Track, track)
 	baseline = &q
 	fingerprint = importID(agentLookupFingerprint(providerMetadata(track.Metadata)), q.FileVersion, strconv.Itoa(version))
-	var seen bool
-	if !w.Options.Force && s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM go_lyric_scan_seen WHERE track_id=$1 AND fingerprint=$2 AND options_hash=$3)`,
-		w.Track, fingerprint, hash).Scan(&seen) != nil {
-		return errors.New("read lyric scan history")
-	}
 	switch {
 	case locked:
 		status = "locked"
-		return finish()
+		return true, finish()
 	case !w.Options.Force && (q.reaches(w.Options.Goal) || (w.Options.Mode == "missing" && q.Level > 0)):
 		status = "skipped_goal"
-		return finish()
-	case seen:
+		return true, finish()
+	case !w.Options.Force && seenFingerprint == fingerprint && seenOptions == hash:
 		status = "skipped_scanned"
-		return finish()
+		return true, finish()
 	}
 	ids := []string{}
 	for _, p := range w.Options.Providers {
@@ -599,26 +604,26 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	}
 	if len(ids) == 0 {
 		status, reason = "failed", "source_plugins_disabled"
-		return finish()
+		return false, finish()
 	}
 	job, err = agentID()
 	if err != nil {
-		return err
+		return false, err
 	}
 	tag, err := s.db.Exec(ctx, `INSERT INTO plugin_lyric_jobs(id,track_id,user_id,plugin_ids,status) VALUES($1,$2,$3,$4,'running') ON CONFLICT DO NOTHING`,
 		job, w.Track, w.Actor, ids)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if tag.RowsAffected() == 0 {
 		status, job = "queued", ""
-		return finish()
+		return false, finish()
 	}
 	pluginCtx := pluginLookupContext(ctx, w.Batch, time.Duration(w.Options.Interval)*time.Second, false)
 	if blocked, err = s.lookupPluginLyrics(pluginCtx, job, w.Track, w.Actor, ids); err != nil {
 		_, _ = s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status='failed' WHERE id=$1", job)
 		status, reason = "failed", "source_plugin_worker_failed"
-		return finish()
+		return false, finish()
 	}
 	for _, problem := range blocked {
 		result[problem.source] = object{"status": "failed", "error": problem.code}
@@ -626,7 +631,7 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 	rows, err := s.db.Query(ctx, `SELECT id,data->>'plugin_id',coalesce((data->'match'->>'score')::numeric,0)::float8,coalesce((data#>>'{match,version_mismatch}')::boolean,false),normalized
 	 FROM plugin_lyric_candidates WHERE job_id=$1 ORDER BY id`, job)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	bestRank, bestScore := -1, 0.0
@@ -636,7 +641,7 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		var mismatch bool
 		var value normalizedPluginLyrics
 		if err = rows.Scan(&id, &source, &match, &mismatch, &value); err != nil {
-			return err
+			return false, err
 		}
 		if current, _ := result[source].(object); current["status"] != "ready" {
 			result[source] = object{"status": "review"}
@@ -666,13 +671,13 @@ func (s *server) lookupLyricScanItem(ctx context.Context, w lyricScanWork) error
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return err
+		return false, err
 	}
 	rows.Close()
 	if len(blocked) > 0 && status == "no_match" {
 		status, reason = "failed", blocked[0].code
 	}
-	return finish()
+	return false, finish()
 }
 
 func providerMetadata(raw json.RawMessage) object {

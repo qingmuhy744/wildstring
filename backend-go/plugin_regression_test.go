@@ -113,7 +113,7 @@ func TestPluginRateLimitAndRelease(t *testing.T) {
 	scan := func(want string, seen bool) {
 		t.Helper()
 		exec("UPDATE go_lyric_items SET status='running'")
-		err := s.lookupLyricScanItem(ctx, lyricScanWork{ID: "item", Batch: "batch", Track: "song", Actor: "owner", Options: lyricScanOptions{Goal: 2, Mode: "missing", Providers: []lyricScanPlugin{{ID: "fixture", Version: 1}}}})
+		_, err := s.lookupLyricScanItem(ctx, lyricScanWork{ID: "item", Batch: "batch", Track: "song", Actor: "owner", Options: lyricScanOptions{Goal: 2, Mode: "missing", Providers: []lyricScanPlugin{{ID: "fixture", Version: 1}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
