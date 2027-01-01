@@ -23,6 +23,16 @@ internal fun MusicState.canSplit(track: Track): Boolean =
 
 internal val Track.isSplit: Boolean get() = splitSourceId != null || splitChildren.isNotEmpty()
 
+internal fun Track.needsSplitReencodeHint(segments: List<SplitSegment>): Boolean =
+    segments.any { it.fadeInMs > 0 || it.fadeOutMs > 0 } && when (codec.orEmpty().ifBlank { format }.lowercase()) {
+        "mp3", "m4a", "mp4", "aac", "ogg", "vorbis", "opus" -> true
+        else -> false
+    }
+
+internal val SplitSegment.invalidFade: Boolean
+    get() = fadeInMs !in 0L..15_000L || fadeOutMs !in 0L..15_000L ||
+        fadeInMs + fadeOutMs > (endMs - startMs).coerceAtLeast(0)
+
 // A shared boundary has two owners. The two ends of a silent gap move independently.
 internal data class SplitCut(val timeMs: Long, val left: Int?, val right: Int?, val range: LongRange) {
     fun move(parts: List<SplitSegment>, target: Long): List<SplitSegment> {
@@ -57,7 +67,7 @@ internal fun validSplit(segments: List<SplitSegment>, durationMs: Long): Boolean
     for (part in segments) {
         val title = part.title.trim()
         val version = part.version.orEmpty().trim()
-        if (part.startMs < previousEnd || part.endMs > durationMs || part.endMs - part.startMs < 5_000 ||
+        if (part.startMs < previousEnd || part.endMs > durationMs || part.endMs - part.startMs < 5_000 || part.invalidFade ||
             title.isBlank() || title.codePointCount(0, title.length) > 1_000 || version.codePointCount(0, version.length) > 80
         ) return false
         previousEnd = part.endMs
@@ -76,6 +86,7 @@ internal fun splitError(error: Exception): String {
         "split_analysis_failed" -> R.string.split_analysis_failed
         "track_not_split", "split_group_changed" -> R.string.split_changed
         "split_format_unsupported" -> R.string.split_format
+        "invalid_split_fade" -> R.string.track_split_invalid_fade
         "split_encode_failed", "split_tags_failed", "split_verification_failed" -> R.string.split_failed
         "invalid_split", "invalid_split_segment", "invalid_split_number" -> R.string.track_split_invalid
         else -> if (error.code() in listOf(403, 404)) R.string.split_denied else return friendlyError(error)

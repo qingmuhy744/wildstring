@@ -52,6 +52,9 @@ internal object WildStringColors {
     }
 
     fun artworkEdge(dark: Boolean) = if (dark) Color(0xFFFFF8F0).copy(alpha = .10f) else dayText.copy(alpha = .09f)
+    fun playerGlass(dark: Boolean) = if (dark) nightSubtle.copy(alpha = .95f) else Color(0xFFFFFCF7).copy(alpha = .95f)
+    fun playerRim(dark: Boolean) = if (dark) nightText.copy(alpha = .24f) else dayText.copy(alpha = .12f)
+
     val audioBadge = nightBackground.copy(alpha = .68f)
 
     fun success(dark: Boolean) = if (dark) Color(0xFFB2C69A) else Color(0xFF496332)

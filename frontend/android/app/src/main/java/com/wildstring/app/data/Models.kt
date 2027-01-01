@@ -106,6 +106,7 @@ data class Track(
     @JsonAdapter(EmptyIfNull::class, nullSafe = false)
     val alternates: List<Track> = emptyList(),
     @SerializedName("split_group") val splitGroup: TrackSplitGroup? = null,
+    val codec: String? = null,
 ) {
     // Gson uses this constructor for cached and network tracks with absent fields.
     @androidx.annotation.Keep

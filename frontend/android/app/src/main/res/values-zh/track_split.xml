@@ -18,6 +18,11 @@
     <string name="track_split_segment">第 %1$d 段</string>
     <string name="track_split_name">标题</string>
     <string name="track_split_version">版本说明（选填）</string>
+    <string name="track_split_fade_in">淡入：%1$s</string>
+    <string name="track_split_fade_out">淡出：%1$s</string>
+    <string name="track_split_fade_none">无</string>
+    <string name="track_split_reencode">开启淡入/淡出将对该段重编码，0 秒保持无损直切</string>
+    <string name="track_split_invalid_fade">淡入和淡出各限 0 至 15 秒，合计不能超过该段时长。</string>
     <string name="track_split_bad_name">标题需为 1 至 1000 个字符。</string>
     <string name="track_split_bad_version">版本说明最多 80 个字符。</string>
     <string name="track_split_bisect">平分此段</string>

@@ -757,6 +757,41 @@ class BookReaderSelectionTest {
         preset(28)
     }
 
+    @Test fun rapidPageTapsAdvanceFromTheTargetAndSnapWithReducedMotion() = withPagedReader { vm, _ ->
+        val pages = indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text.substringAfter(" / ").toInt()
+        assertTrue("Expected a multi-page chapter", pages >= 2)
+        val initial = body.fetchSemanticsNode().positionInRoot.x
+        val animations = vm.settings.state.value.interfaceAnimations
+        val clock = compose.mainClock
+        fun tap(x: Float) = pager.performTouchInput { click(Offset(width * x, centerY)) }
+        try {
+            compose.runOnIdle { vm.settings.interfaceAnimations(true) }
+            compose.waitForIdle()
+            clock.autoAdvance = false
+            tap(.97f)
+            repeat(5) { clock.advanceTimeByFrame() }
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                indicator.assertTextEquals("1 / $pages")
+                assertTrue("First page must already be moving", body.fetchSemanticsNode().positionInRoot.x < initial)
+            }
+            // Even a large tablet with only two pages must be able to reverse mid-turn.
+            val thirdPage = pages > 2
+            tap(if (thirdPage) .97f else .03f)
+            clock.advanceTimeBy(320)
+            indicator.assertTextEquals("${if (thirdPage) 3 else 1} / $pages")
+            clock.autoAdvance = true
+            compose.runOnIdle { vm.settings.interfaceAnimations(false) }
+            compose.waitForIdle()
+            clock.autoAdvance = false
+            tap(if (thirdPage) .03f else .97f)
+            clock.advanceTimeByFrame()
+            indicator.assertTextEquals("2 / $pages")
+        } finally {
+            clock.autoAdvance = true
+            compose.runOnIdle { vm.settings.interfaceAnimations(animations) }
+        }
+    }
+
     @Test fun pagedTapsKeepTextStableWithAndWithoutAudio() = withPagedReader { vm, theme ->
         val pages = indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text.substringAfter(" / ").toInt()
         assertTrue("Expected a multi-page chapter", pages > 1)

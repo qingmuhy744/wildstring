@@ -2,6 +2,7 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringColors
 import com.wildstring.app.ui.designsystem.WildStringType
 import com.wildstring.app.ui.designsystem.WildMenuItem
 import com.wildstring.app.ui.designsystem.rememberDelayedLoading
@@ -41,7 +42,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -76,6 +78,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -140,35 +143,52 @@ private val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Background: Color @Composable get() = MaterialTheme.colorScheme.background
 private val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
-/** Horizontal track navigation is limited to the artwork stage so lyric scrolling and system back gestures stay untouched. */
+internal fun committedPlayerSwipe(distanceDp: Float, speedDp: Float, thresholdDp: Float): Boolean =
+    distanceDp >= thresholdDp || (distanceDp >= 16f && speedDp >= PlayerFlingVelocity.value)
+
+/** Lock one axis after touch slop. Count the whole stroke, including the start of a short flick. */
 internal fun Modifier.trackSwipeGestures(
     enabled: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onDragOffset: (Float, Boolean) -> Unit = { _, _ -> },
-): Modifier = if (!enabled) this else pointerInput(enabled) {
-    var distance = 0f
-    detectHorizontalDragGestures(
-        onDragStart = {
-            distance = 0f
-            onDragOffset(0f, false)
-        },
-        onHorizontalDrag = { change, amount ->
-            distance += amount
-            onDragOffset(distance, true)
-            change.consume()
-        },
-        onDragEnd = {
-            onDragOffset(0f, false)
-            if (abs(distance) >= 72.dp.toPx()) {
-                if (distance < 0) onNext() else onPrevious()
+    onDragOffset: (Float, Boolean) -> Unit,
+    onExpand: (() -> Unit)? = null,
+): Modifier = if (!enabled && onExpand == null) this else pointerInput(enabled, onDragOffset, onExpand) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val velocity = VelocityTracker().apply { addPointerInputChange(down) }
+        var horizontal: Boolean? = null
+        while (true) {
+            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+            if (change.id != down.id || change.isConsumed) break
+            val travel = change.position - down.position
+            velocity.addPointerInputChange(change)
+            if (horizontal == null) {
+                if (!change.pressed) break
+                if (travel.getDistance() < viewConfiguration.touchSlop) continue
+                horizontal = abs(travel.x) > abs(travel.y)
+                if ((horizontal && !enabled) || (!horizontal && onExpand == null)) return@awaitEachGesture
             }
-        },
-        onDragCancel = {
-            distance = 0f
-            onDragOffset(0f, false)
-        },
-    )
+            change.consume()
+            if (change.pressed) {
+                if (horizontal) onDragOffset(travel.x, true)
+                continue
+            }
+            val speed = velocity.calculateVelocity()
+            if (horizontal) {
+                val forwardSpeed = if (travel.x < 0) -speed.x else speed.x
+                val commit = committedPlayerSwipe(abs(travel.x) / density, forwardSpeed / density, 72f)
+                onDragOffset(if (commit) travel.x else 0f, false)
+                if (commit) {
+                    if (travel.x < 0) onNext() else onPrevious()
+                }
+            } else if (committedPlayerSwipe(-travel.y / density, -speed.y / density, 52f)) {
+                onExpand?.invoke()
+            }
+            return@awaitEachGesture
+        }
+        if (horizontal == true) onDragOffset(0f, false)
+    }
 }
 
 internal val PlayerFlingVelocity = 1100.dp
@@ -310,83 +330,111 @@ fun WildStringApp(model: MusicViewModel, updater: AppUpdater = AppUpdater.get(Lo
     }
 }
 
+// Only scrolling content extends behind the dock. Fixed controls reserve the same measured inset.
+internal val LocalCatalogBottomPadding = compositionLocalOf { 0.dp }
+
 @Composable
-private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, motionAllowed: Boolean, barHeightPx: Int, inAssistant: Boolean) {
-    AnimatedVisibility(
-        visible = state.handoff != null && !state.playing && !state.readingBook,
-        enter = if (motionAllowed) {
-            fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
-                scaleIn(
-                    initialScale = 0.95f,
-                    transformOrigin = TransformOrigin(0.5f, 1f),
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                ) +
-                slideInVertically(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                ) { it / 2 }
-        } else EnterTransition.None,
-        exit = if (motionAllowed) {
-            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-                scaleOut(
-                    targetScale = 0.95f,
-                    transformOrigin = TransformOrigin(0.5f, 1f),
-                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                ) +
-                slideOutVertically(
-                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                ) { it / 2 }
-        } else ExitTransition.None,
+private fun PlaybackHandoffNotice(model: MusicViewModel, saved: SharedPlayback) {
+    val action = remember(saved.pauseEvent()) { FeatureAction() }
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxSize().testTag("playback-handoff-notice").padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        state.handoff?.let { saved ->
-            val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
-            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
-            val assistantComposer = if (inAssistant) 72.dp else 0.dp
-            val bottomPad = maxOf(navBarBottom, barHeight) + assistantComposer + 12.dp
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp).padding(bottom = bottomPad), contentAlignment = Alignment.BottomCenter) {
-                Surface(
-                    Modifier.widthIn(max = 380.dp).fillMaxWidth().testTag("playback-handoff-notice"),
-                    shape = WildStringShapes.card,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Row(
-                        Modifier.padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Default.Devices, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                        Column(Modifier.weight(1f)) {
-                            val longForm = saved.longForm
-                            Text(longForm?.title ?: stringResource(R.string.handoff_available),
-                                style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (longForm != null) {
-                                Text(longForm.subtitle, style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            Text(
-                                if (longForm != null) stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
-                                else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
-                                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            ActionStatus(action)
-                        }
-                        Button(
-                            onClick = { scope.launch { action.run { model.acceptHandoff() } } },
-                            enabled = !action.busy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                        ) {
-                            Text(stringResource(R.string.load), style = MaterialTheme.typography.labelMedium)
-                        }
-                        IconButton(onClick = model::dismissHandoff, enabled = !action.busy) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close),
-                                modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+        Icon(Icons.Default.Devices, null, Modifier.size(20.dp), tint = colors.primary)
+        val longForm = saved.longForm
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            if (longForm == null) {
+                Text(
+                    stringResource(R.string.handoff_available, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs).padStart(5, '0')),
+                    style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                val positionLabel = stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
+                Text(longForm.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(longForm.subtitle, Modifier.weight(1f, fill = false).padding(end = 6.dp),
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(formatTime(longForm.positionMs), style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = positionLabel })
                 }
             }
         }
+        FilledTonalButton(
+            onClick = { scope.launch { action.run { model.acceptHandoff() } } },
+            enabled = !action.busy,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+        ) {
+            if (action.busy) WildSpinner(SpinnerSize.Md20)
+            else Text(stringResource(R.string.load), style = MaterialTheme.typography.labelLarge)
+        }
+        IconButton(onClick = model::dismissHandoff, enabled = !action.busy,
+            modifier = Modifier.testTag("handoff-dismiss")) {
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close),
+                modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+        }
+    }
+    if (!action.busy && action.message != null && action.message != DONE_STATUS) {
+        AlertDialog(
+            onDismissRequest = { action.message = null },
+            text = { Column { ActionStatus(action) } },
+            confirmButton = { TextButton({ action.message = null }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+}
+
+@Composable
+private fun PlaybackDock(
+    vm: MusicViewModel,
+    offer: SharedPlayback?,
+    hasPlayer: Boolean,
+    modifier: Modifier,
+    navigation: (@Composable () -> Unit)? = null,
+    player: @Composable () -> Unit,
+) {
+    val dark = LocalDarkAppearance.current
+    val paper = MaterialTheme.colorScheme.background
+    val showSlot = hasPlayer || offer != null
+    Column(
+        modifier.fillMaxWidth().drawWithCache {
+            // Feather above the first control without increasing the measured dock height.
+            val feather = 24.dp.toPx()
+            val fade = Brush.verticalGradient(
+                0f to paper.copy(alpha = 0f),
+                .55f to paper.copy(alpha = .76f),
+                .82f to paper.copy(alpha = .96f),
+                1f to paper,
+                startY = -feather,
+            )
+            onDrawBehind {
+                if (navigation != null) drawRect(fade, Offset(0f, -feather), size.copy(height = size.height + feather))
+            }
+        }.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (showSlot) {
+            Surface(
+                Modifier.padding(horizontal = 10.dp).widthIn(max = 1060.dp).fillMaxWidth()
+                    .height(WildStringSizes.miniPlayer).testTag("playback-slot"),
+                shape = WildStringShapes.pill,
+                color = WildStringColors.playerGlass(dark),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(WildStringSizes.hairline, WildStringColors.playerRim(dark)),
+                shadowElevation = 2.dp,
+            ) {
+                Crossfade(offer, animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(), label = "handoff") { saved ->
+                    if (saved == null) player() else PlaybackHandoffNotice(vm, saved)
+                }
+            }
+            Spacer(Modifier.height(if (navigation != null) 2.dp else 8.dp))
+        }
+        navigation?.invoke()
     }
 }
 
@@ -585,7 +633,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
     val bookPlayer = destination as? LibraryLayer.BookPlayer
     val settings = destination is LibraryLayer.Settings
     val assistantOpen = navigation.screen == LibraryLayer.Assistant
-    val baseIsSettings = navigation.screen is LibraryLayer.Settings
     val expanded = player != null
     val bookExpanded = bookPlayer != null
     var queue by page.queue
@@ -898,29 +945,34 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
         BackHandler(enabled = expanded && lyrics && !wide && state.current?.isPodcast != true) { lyrics = false }
         BackHandler(enabled = bookPlayer?.chapters == true) { bookPlayer?.chapters = false }
         BackHandler(enabled = queue) { queue = false }
+        val offer = state.handoff?.takeUnless {
+            state.readingBook || state.playing || state.buffering || bookState.playing || bookState.buffering || castState.isCasting
+        }
+        val bookActive = bookState.playing || bookState.buffering
+        val showBookMini = bookState.book != null && showBookMiniPlayer(state, bookActive)
+        val playerBar: @Composable () -> Unit = {
+            if (showBookMini) {
+                BookMiniPlayer(
+                    vm, bookState,
+                    onCast = { outputPicker = OutputPicker.Book },
+                    onChapters = { openBookPlayer(true) },
+                    expand = { openBookPlayer() },
+                )
+            } else {
+                MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }) {
+                    navigation.openPlayer()
+                }
+            }
+        }
         val settingsScreen: @Composable (LibraryLayer.Settings) -> Unit = { route ->
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                 SettingsScreen(vm, updater,
                     wide = rail && safeWidth >= 840.dp, foreground = settings,
                     initialSection = route.section, bottomBar = {
-                    val showBookInSettings = bookState.book != null &&
-                        showBookMiniPlayer(state, bookState.playing || bookState.buffering)
-                    Box(Modifier.onSizeChanged { settingsBottomPx = it.height }) {
-                        if (showBookInSettings) {
-                            BookMiniPlayer(
-                                vm = vm,
-                                bookState = bookState,
-                                underRail = rail, includeBottomInset = true,
-                                onCast = { outputPicker = OutputPicker.Book },
-                                onChapters = { openBookPlayer(true) },
-                                expand = { openBookPlayer() },
-                            )
-                        } else {
-                            MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, underRail = rail, includeBottomInset = true) { navigation.openPlayer() }
-                        }
-                    }
-                }, back = vm::back)
+                        PlaybackDock(vm, offer, showBookMini || hasPlayback,
+                            Modifier.onSizeChanged { settingsBottomPx = it.height }, player = playerBar)
+                    }, back = vm::back)
             }
         }
         val searchEditor: @Composable (MusicState, Modifier) -> Unit = { current, modifier ->
@@ -932,7 +984,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                 }
             }
             CatalogSearch(current.query, modifier = modifier.focusRequester(requester),
-                horizontalPadding = if (rail) 0.dp else 16.dp, search = vm::search)
+                horizontalPadding = if (rail) 0.dp else WildStringSpacing.discoveryGutter, search = vm::search)
         }
         val contentScreen: @Composable (LibraryLayer.Screen) -> Unit = { screen ->
             val assistant = screen == LibraryLayer.Assistant
@@ -944,57 +996,25 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                     else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                 ),
             ) {
-                val showBookMini = bookState.book != null &&
-                    showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
-                    (!assistant || bookState.playing || bookState.buffering)
-                val showMiniPlayer = showBookMini || remoteTrackId != null ||
-                    (state.current != null && (!assistant || state.playing || state.buffering))
+                val showLocal = if (showBookMini) !assistant || bookActive
+                    else remoteTrackId != null || (state.current != null && (!assistant || state.playing || state.buffering))
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
-                        if (!readingBook) {
-                            val showBottomNav = !rail && !assistant
-                            Surface(
-                                modifier = Modifier.onSizeChanged {
-                                    if (assistant) assistantBottomPx = it.height else catalogBottomPx = it.height
-                                },
-                                color = if (showBookMini || showMiniPlayer || showBottomNav) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
-                                tonalElevation = 0.dp,
-                            ) {
-                                Column(
-                                    Modifier.fillMaxWidth().then(
-                                        if (!rail || !showMiniPlayer) {
-                                            Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                ) {
-                                    if (showBookMini) {
-                                        BookMiniPlayer(
-                                            vm = vm,
-                                            bookState = bookState,
-                                            underRail = rail, includeBottomInset = rail,
-                                            onCast = { outputPicker = OutputPicker.Book },
-                                            onChapters = { openBookPlayer(true) },
-                                            expand = { openBookPlayer() },
-                                        )
-                                    } else if (showMiniPlayer) {
-                                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, underRail = rail, includeBottomInset = rail) {
-                                            navigation.openPlayer()
-                                        }
-                                    }
-                                    if (showBottomNav) BottomItems(state.tab, ::selectTab)
-                                }
-                            }
-                        }
+                        if (!readingBook) PlaybackDock(
+                            vm, offer, showLocal,
+                            Modifier.padding(start = if (rail) CatalogRailWidth else 0.dp).onSizeChanged {
+                                if (assistant) assistantBottomPx = it.height else catalogBottomPx = it.height
+                            },
+                            navigation = if (rail || assistant) null else ({ BottomItems(state.tab, ::selectTab) }),
+                            player = playerBar,
+                        )
                     },
                 ) { padding ->
-                    // The keyboard covers the mini-player. Only subtract the remaining inset from the workbench.
-                    val inputInsets = if (workbench) Modifier.consumeWindowInsets(padding).imePadding() else Modifier
-                    Row(Modifier.fillMaxSize().padding(padding).then(inputInsets)) {
+                    Row(Modifier.fillMaxSize()) {
                         if (rail && !readingBook) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
-                            Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                                .verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(top = 20.dp, bottom = 16.dp).size(36.dp), tint = Color.Unspecified)
                                 RailItems(if (assistant || workbench) "" else state.tab, ::selectTab)
                                 Spacer(Modifier.height(WildStringSpacing.group))
@@ -1031,7 +1051,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                        val fixedInsets = when {
+                            workbench -> Modifier.padding(padding).consumeWindowInsets(padding).imePadding()
+                            assistant -> Modifier.padding(padding)
+                            else -> Modifier
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight().then(fixedInsets)) {
                             if (workbench) {
                                 if (canUseWorkbench) PadWorkbench(vm)
                             } else if (assistant) {
@@ -1041,7 +1066,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                     onBack = if (rail) null else vm::back) {
                                     navigation.openPlayer()
                                 }
-                            } else {
+                            } else CompositionLocalProvider(LocalCatalogBottomPadding provides padding.calculateBottomPadding()) {
                                 val catalogHeader: @Composable (MusicState) -> Unit = { state ->
                                     if (!assistant && !readingBook && (!rail || state.canGoBack || state.tab in setOf("search", "library", "podcast")) &&
                                         (state.tab != "podcast" || vm.navigation.podcastPage.panes.size == 1)
@@ -1055,7 +1080,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                             notifications = if (rail) null else ({ feature = "notifications" }),
                                             openSearch = findMusic.takeIf { state.isMusicRoot },
                                             homeSearch = if (rail && state.tab == "search" && state.collection == null && state.kind != "recent") {
-                                                { searchEditor(state, Modifier.weight(2f)) }
+                                                { searchEditor(state, Modifier.weight(1f)) }
                                             } else null,
                                             assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
                                             personal = if (!rail && state.tab != "profile") vm::openPersonalPage else null,
@@ -1151,7 +1176,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                         if (!replaceTabs && state.isMusicRoot) LibraryTabs(state.kind, vm::kind)
                                     }) {
                                         if (state.kind == "profile") {
-                                            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                                            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = LocalCatalogBottomPadding.current),
                                                 contentAlignment = Alignment.TopCenter) {
                                                 Box(Modifier.widthIn(max = 720.dp)) {
                                                     ProfileFootprintCard(
@@ -1161,6 +1186,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                         shortcuts = {
                                                             ProfileShortcuts(vm) { route ->
                                                                 if (route == "recent") vm.recent() else feature = route
+                                                            }
+                                                            if (!state.librariesSupported || state.libraries.any { it.displayed }) {
+                                                                MobileShortcuts(music = true) { feature = it }
                                                             }
                                                         },
                                                     )
@@ -1279,7 +1307,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                             if (splitAlbum) {
                                                                 Surface(Modifier.width(((safeWidth - CatalogRailWidth) * .3f).coerceIn(240.dp, 300.dp))
                                                                     .fillMaxHeight().testTag("album-side"), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                                                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                                                                    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalCatalogBottomPadding.current)) {
                                                                         AlbumDetailHeader(vm, albumDetail, state, rail, side = true, play = playCatalog, onAsk = if (hasAI) ::askAssistant else null) { showAlbumInfo = true }
                                                                     }
                                                                 }
@@ -1340,13 +1368,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                     )
                 }
                 BackHandler(enabled = destination == LibraryLayer.Browser && selectedTracks != null, onBack = ::exitTrackSelection)
-                // An offer belongs to the underlying page. Keep it available when the player collapses.
-                val barHeight = when {
-                    baseIsSettings -> settingsBottomPx
-                    assistantOpen -> assistantBottomPx
-                    else -> catalogBottomPx
-                }
-                PlaybackHandoffNotice(vm, state, motionAllowed, barHeight, assistantOpen)
             }
             PlayerOverlay(bookVisibleState, motionAllowed) {
                 DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
@@ -2339,6 +2360,18 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     val showArtwork = remember { { artworkPreview = true } }
     val dismissArtwork = remember { { artworkPreview = false } }
     val thresholdTick = { feedback(TactileKind.Tap) }
+    val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
+    val swipe = rememberTrackSwipe(track.id, motionAllowed)
+    val canSwipeArtwork = !queue && (wide || !lyrics)
+    val openQueueOnSwipeUp = { if (!queue) onQueue() }
+    val swipeGestures = Modifier
+        .dismissPlayerSwipe(canSwipeArtwork, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)
+        .trackSwipeGestures(
+            enabled = canSwipeArtwork,
+            onPrevious = tactile(vm::previous),
+            onNext = tactile(vm::next),
+            onDragOffset = swipe::onDragOffset,
+        )
     Box(playerModifier) {
         ArtworkBackdrop(vm, track, lyrics = lyrics || wide)
         Column(Modifier.testTag(if (wide) "player-tablet" else if (landscape) "player-landscape" else "player-phone")
@@ -2370,7 +2403,6 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                 }
             }
             header()
-            val openQueueOnSwipeUp = { if (!queue) onQueue() }
             if (landscape) Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag("player-visual-stage")
                     .pointerInput(onLyrics, showArtwork, queue) {
@@ -2379,13 +2411,11 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                             onTap = { onLyrics() },
                         )
                     }
-                    .dismissPlayerSwipe(!queue && !lyrics, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)
-                    .trackSwipeGestures(!queue && !lyrics,
-                        onPrevious = { feedback(TactileKind.Tap); vm.previous() },
-                        onNext = { feedback(TactileKind.Tap); vm.next() }), contentAlignment = Alignment.Center) {
-                    when {
-                        lyrics -> LyricsPanel(vm, state, Modifier.fillMaxSize(), onLyrics, showArtwork)
-                        else -> PlaybackVisual(vm, track, Modifier.size(minOf(maxWidth, maxHeight)), showArtwork, onLyrics)
+                    .then(swipeGestures), contentAlignment = Alignment.Center) {
+                    val visualSize = minOf(maxWidth, maxHeight)
+                    LyricsStage(lyrics, motionAllowed) { showingLyrics ->
+                        if (showingLyrics) LyricsPanel(vm, state, Modifier.fillMaxSize(), onLyrics, showArtwork)
+                        else PlaybackVisual(vm, track, Modifier.size(visualSize), swipe, showArtwork, onLyrics)
                     }
                 }
                 Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
@@ -2408,16 +2438,11 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         ) {
                             BoxWithConstraints(
                                 Modifier.weight(1f, fill = false).fillMaxWidth().testTag("player-visual-stage-tablet")
-                                    .dismissPlayerSwipe(!lyrics && !queue, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)
-                                    .trackSwipeGestures(
-                                        !lyrics && !queue,
-                                        onPrevious = { feedback(TactileKind.Tap); vm.previous() },
-                                        onNext = { feedback(TactileKind.Tap); vm.next() },
-                                    ),
+                                    .then(swipeGestures),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 val visualSize = minOf(maxWidth, maxHeight)
-                                PlaybackVisual(vm, track, Modifier.size(visualSize), showArtwork,
+                                PlaybackVisual(vm, track, Modifier.size(visualSize), swipe, showArtwork,
                                     clickLabel = stringResource(if (queue) R.string.close else R.string.pb_vis_view_artwork),
                                     onClick = if (queue) onQueue else showArtwork)
                             }
@@ -2429,9 +2454,8 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                             )
                         }
                     }
-                    val rightLyricsMotion = preferences.interfaceAnimations && playbackMotionAllowed()
                     val lyricsTarget = if (queue) 0f else 1f
-                    val rightLyricsAlpha = if (rightLyricsMotion) animateFloatAsState(
+                    val rightLyricsAlpha = if (motionAllowed) animateFloatAsState(
                         targetValue = lyricsTarget, animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                         label = "player-split-lyrics-alpha",
                     ) else null
@@ -2452,14 +2476,11 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                             onTap = { onLyrics() },
                         )
                     }
-                    .dismissPlayerSwipe(!lyrics, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)
-                    .trackSwipeGestures(!lyrics,
-                        onPrevious = { feedback(TactileKind.Tap); vm.previous() },
-                        onNext = { feedback(TactileKind.Tap); vm.next() }), contentAlignment = Alignment.Center) {
+                    .then(swipeGestures), contentAlignment = Alignment.Center) {
                     val visualSize = minOf(if (tabletWindow) 480.dp else 370.dp, maxWidth, maxHeight)
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (lyrics) LyricsPanel(vm, state, Modifier.fillMaxSize().padding(top = 8.dp, bottom = 32.dp), onLyrics, showArtwork)
-                        else PlaybackVisual(vm, track, Modifier.size(visualSize), showArtwork, onLyrics)
+                    LyricsStage(lyrics, motionAllowed) { showingLyrics ->
+                        if (showingLyrics) LyricsPanel(vm, state, Modifier.fillMaxSize().padding(top = 8.dp, bottom = 32.dp), onLyrics, showArtwork)
+                        else PlaybackVisual(vm, track, Modifier.size(visualSize), swipe, showArtwork, onLyrics)
                     }
                 }
                 PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue, onInfo = onInfo, phone = !tabletWindow,

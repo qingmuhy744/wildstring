@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.media3.common.Player
@@ -1154,7 +1155,6 @@ class MobileCompletionTest {
             compose.waitUntil(5_000) {
                 vm.state.value.handoff?.version == version &&
                     compose.onNodeWithTag("playback-handoff-notice").isDisplayed() &&
-                    compose.onNodeWithText(uiString(R.string.handoff_available)).isDisplayed() &&
                     compose.onNodeWithText(uiString(R.string.load)).isDisplayed()
             }
         } catch (error: Throwable) {
@@ -1167,11 +1167,15 @@ class MobileCompletionTest {
                 error,
             )
         }
-        compose.onNodeWithTag("playback-handoff-notice").assertIsDisplayed()
+        val offer = requireNotNull(vm.state.value.handoff)
+        compose.onNodeWithText(uiString(R.string.handoff_available, offer.index + 1, offer.trackIds.size,
+            formatTime(offer.positionMs).padStart(5, '0'))).assertIsDisplayed()
+        compose.onNodeWithTag("playback-handoff-notice").assertIsDisplayed().assertHeightIsEqualTo(52.dp)
+        compose.onNodeWithTag("mini-player-open").assertDoesNotExist()
         compose.onNodeWithText(uiString(R.string.load)).assertIsEnabled()
     }
 
-    @Test fun podcastHandoffKeepsQueueAndShowDistinctUntilExplicitPlay() {
+    @Test fun podcastHandoffPlaysOnLoadAndKeepsAutomaticRestorePaused() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
             val pause = LongFormHandoff("podcast", "ep", "web", recentAt(), 2, "合成节目", "待播单集", 3000, source = "queue")
@@ -1200,13 +1204,11 @@ class MobileCompletionTest {
                     assertTrue(vm.followsPodcastQueue)
                     assertFalse(vm.controller!!.shuffleModeEnabled)
                     assertEquals(Player.REPEAT_MODE_OFF, vm.controller!!.repeatMode)
-                    assertFalse(vm.controller!!.playWhenReady)
-                    assertEquals(3000L, vm.controller!!.currentPosition)
+                    assertTrue(vm.controller!!.playWhenReady)
+                    assertTrue(vm.controller!!.currentPosition >= 3000L)
                 }
                 poll(pause.copy(positionMs = 2000, version = 3))
                 assertNull(vm.state.value.handoff)
-                assertTrue(fixture.handoffEvents.isEmpty())
-                compose.runOnIdle { vm.toggle() }
                 compose.waitUntil(10_000) { vm.state.value.playing && "queue:play" in fixture.handoffEvents }
                 compose.runOnIdle { vm.toggle() }
                 compose.waitUntil(10_000) { "queue:pause" in fixture.handoffEvents }
@@ -1262,13 +1264,10 @@ class MobileCompletionTest {
                     val state = vm.bookPlayback.state.value
                     assertEquals("book", state.book?.id)
                     assertEquals(1, state.index)
-                    assertEquals(2000L, vm.bookPlayback.positionMs.value)
+                    assertTrue(vm.bookPlayback.positionMs.value >= 2000L)
                     assertEquals(1.5f, state.speed)
-                    assertFalse(state.playing)
                     assertTrue(vm.state.value.queue.isEmpty())
                 }
-                assertTrue(fixture.handoffEvents.isEmpty())
-                compose.runOnIdle { vm.bookPlayback.togglePlay() }
                 compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && "playing:" in fixture.handoffEvents }
                 fixture.snapshot = remotePause(50)
                 runBlocking { vm.checkSharedPlayback() }
@@ -1336,7 +1335,7 @@ class MobileCompletionTest {
         }
     }
 
-    @Test fun crossDevicePromptRestoresPausedAndPausePublishesWithoutManualClaim() {
+    @Test fun crossDevicePromptPlaysOnLoadAndAutoRestoreStaysPaused() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
                 compose.runOnIdle { vm.observeProgress(false); vm.sharing.mode("ask") }
@@ -1354,11 +1353,9 @@ class MobileCompletionTest {
                     val tree = runCatching { val roots = compose.onAllNodes(isRoot(), useUnmergedTree = true); (0 until roots.fetchSemanticsNodes().size).joinToString("\n") { roots[it].printToString() } }.getOrDefault("UI unavailable")
                     throw AssertionError("handoff=${vm.state.value.handoff != null}, queue=${vm.state.value.queue.size}, error=${vm.state.value.error}\n$tree", e)
                 }
-                compose.waitUntil(10_000) { compose.runOnIdle { vm.controller!!.currentMediaItemIndex == 1 && vm.controller!!.currentPosition == 3000L } }
-                compose.runOnIdle { assertFalse(vm.controller!!.playWhenReady) }
-                assertFalse(fixture.mutations.any { it.first.endsWith("/playback/state") })
-                compose.runOnIdle { vm.toggle() }
-                compose.waitUntil(10_000) { vm.state.value.playing }
+                compose.waitUntil(10_000) { compose.runOnIdle {
+                    vm.controller!!.currentMediaItemIndex == 1 && vm.controller!!.currentPosition >= 3000L && vm.state.value.playing
+                } }
                 compose.runOnIdle { vm.seek(5000); vm.toggle() }
                 compose.waitUntil(10_000) { compose.runOnIdle { !vm.controller!!.playWhenReady && !vm.controller!!.isPlaying } }
                 compose.waitUntil(10_000) {
@@ -1397,6 +1394,8 @@ class MobileCompletionTest {
                     vm.play(listOf(track), 0, autoplay = false)
                 }
                 compose.waitUntil(10_000) { vm.state.value.current?.id == track.id }
+                val slot = compose.onNodeWithTag("playback-slot")
+                val localBounds = slot.assertHeightIsEqualTo(52.dp).getBoundsInRoot()
                 compose.onNodeWithTag("mini-player-open").performClick()
                 compose.onNodeWithTag("player-artists").assertIsDisplayed()
                 fixture.snapshot = remotePause(120, ids = listOf("completion-1"))
@@ -1406,8 +1405,15 @@ class MobileCompletionTest {
                 capture("handoff-behind-player.png")
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
                 awaitHandoffNotice(vm, 120)
+                assertEquals(localBounds, slot.getBoundsInRoot())
                 capture("handoff-after-collapse.png")
+                compose.onNodeWithTag("handoff-dismiss").performClick()
+                compose.onNodeWithTag("playback-handoff-notice").assertDoesNotExist()
+                compose.onNodeWithTag("mini-player-open").assertIsDisplayed()
+                assertEquals(localBounds, slot.getBoundsInRoot())
                 assertEquals(track.id, vm.state.value.current?.id)
+                assertFalse(vm.state.value.playing)
+                capture("handoff-dismissed.png")
             } finally { vm.sharing.mode("off"); cleanup(vm) }
         }
     }

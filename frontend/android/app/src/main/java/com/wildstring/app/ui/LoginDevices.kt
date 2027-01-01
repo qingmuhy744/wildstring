@@ -29,6 +29,7 @@ import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -97,19 +98,27 @@ private data class PendingLogin(val requestId: String, val target: QrTarget)
 private data class RevokeLogin(val device: LoginDevice?)
 
 @Composable
-internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
-    val scope = rememberCoroutineScope()
+internal fun HomeQrLoginButton(vm: MusicViewModel, state: MusicState) {
     val action = remember { FeatureAction() }
-    var devices by remember { mutableStateOf<List<LoginDevice>?>(null) }
+    val scan = rememberQrLoginScanner(vm.repository::api, state.server, state.account?.username.orEmpty(), action)
+    LaunchedEffect(action.busy, action.message) {
+        if (!action.busy) action.message?.let {
+            vm.notify(it)
+            action.message = null
+        }
+    }
+    IconButton({ scan?.invoke() }, enabled = scan != null,
+        modifier = Modifier.size(WildStringSizes.touchTarget).testTag("home-qr-scan")) {
+        Icon(Icons.Default.QrCodeScanner, stringResource(R.string.home_scan))
+    }
+}
+
+@Composable
+private fun rememberQrLoginScanner(api: () -> Api, server: String, username: String, action: FeatureAction): (() -> Unit)? {
+    val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<PendingLogin?>(null) }
-    var revoke by remember { mutableStateOf<RevokeLogin?>(null) }
     var scanning by remember { mutableStateOf(false) }
     val prompt = stringResource(R.string.qr_camera_prompt)
-    suspend fun refresh() = action.run {
-        devices = api.loginDevices().items
-        action.message = null
-    }
-    LaunchedEffect(server) { refresh() }
     fun qrAction(block: suspend () -> Unit) {
         scope.launch {
             action.run {
@@ -130,12 +139,65 @@ internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
             contents == null -> action.message = null
             requestId == null -> action.message = AppLanguage.string(R.string.qr_invalid)
             else -> qrAction {
-                pending = PendingLogin(requestId, api.inspectQrLogin(QrInspection(requestId)))
+                pending = PendingLogin(requestId, api().inspectQrLogin(QrInspection(requestId)))
                 action.message = null
             }
         }
     }
-    val enabled = !action.busy && !scanning
+    pending?.let { request ->
+        val target = request.target
+        LaunchedEffect(request) {
+            delay(target.expires_in * 1000)
+            pending = null
+            action.message = AppLanguage.string(R.string.qr_scan_expired)
+        }
+        fun decide(approve: Boolean) {
+            pending = null
+            qrAction {
+                api().confirmQrLogin(QrDecision(request.requestId, approve))
+                action.message = AppLanguage.string(if (approve) R.string.qr_approved else R.string.qr_rejected)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(stringResource(R.string.qr_confirm_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(target.device + " · " + target.transport.uppercase(), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.qr_account, username))
+                    Text(server)
+                    VerificationCode(target.code)
+                    if (target.transport == "http") Text(stringResource(R.string.qr_unencrypted),
+                        color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.qr_confirm_hint))
+                }
+            },
+            confirmButton = { Button({ decide(true) }) { Text(stringResource(R.string.qr_approve)) } },
+            dismissButton = { TextButton({ decide(false) }) { Text(stringResource(R.string.qr_deny)) } },
+        )
+    }
+    if (action.busy || scanning) return null
+    return {
+        scanning = true
+        scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setOrientationLocked(false).setPrompt(prompt).setBeepEnabled(false)
+            .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false))
+    }
+}
+
+@Composable
+internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
+    val scope = rememberCoroutineScope()
+    val action = remember { FeatureAction() }
+    var devices by remember { mutableStateOf<List<LoginDevice>?>(null) }
+    var revoke by remember { mutableStateOf<RevokeLogin?>(null) }
+    suspend fun refresh() = action.run {
+        devices = api.loginDevices().items
+        action.message = null
+    }
+    LaunchedEffect(server) { refresh() }
+    val scan = rememberQrLoginScanner({ api }, server, username, action)
+    val enabled = scan != null
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -143,12 +205,7 @@ internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween) {
-                        Button({
-                            scanning = true
-                            scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                .setOrientationLocked(false).setPrompt(prompt).setBeepEnabled(false)
-                                .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false))
-                        }, enabled = enabled, shape = WildStringShapes.control) {
+                        Button({ scan?.invoke() }, enabled = enabled, shape = WildStringShapes.control) {
                             Icon(Icons.Default.QrCodeScanner, null, Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.qr_scan))
@@ -200,38 +257,6 @@ internal fun LoginDevicesPanel(api: Api, server: String, username: String) {
                 }) { Text(stringResource(R.string.logout), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton({ revoke = null }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
-    pending?.let { request ->
-        val target = request.target
-        LaunchedEffect(request) {
-            delay(target.expires_in * 1000)
-            pending = null
-            action.message = AppLanguage.string(R.string.qr_scan_expired)
-        }
-        fun decide(approve: Boolean) {
-            pending = null
-            qrAction {
-                api.confirmQrLogin(QrDecision(request.requestId, approve))
-                action.message = AppLanguage.string(if (approve) R.string.qr_approved else R.string.qr_rejected)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            title = { Text(stringResource(R.string.qr_confirm_title)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(target.device + " · " + target.transport.uppercase(), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.qr_account, username))
-                    Text(server)
-                    VerificationCode(target.code)
-                    if (target.transport == "http") Text(stringResource(R.string.qr_unencrypted),
-                        color = MaterialTheme.colorScheme.error)
-                    Text(stringResource(R.string.qr_confirm_hint))
-                }
-            },
-            confirmButton = { Button({ decide(true) }) { Text(stringResource(R.string.qr_approve)) } },
-            dismissButton = { TextButton({ decide(false) }) { Text(stringResource(R.string.qr_deny)) } },
         )
     }
 }

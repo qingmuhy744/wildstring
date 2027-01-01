@@ -4,6 +4,7 @@ import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.canSplit
 import com.wildstring.app.ui.isSplit
+import com.wildstring.app.ui.needsSplitReencodeHint
 import com.wildstring.app.ui.splitCuts
 import com.wildstring.app.ui.validSplit
 import org.junit.Assert.*
@@ -57,7 +58,37 @@ class AudioSplitTest {
         }
         val body = splitBody("sequential", listOf(a.copy(trackNumber = 9, partNumber = 1), b.copy(version = " Live ")))
         assertEquals("sequential", body.text("numbering"))
-        assertEquals(setOf("title", "start_ms", "end_ms"), body.objects("segments").first().keySet())
+        val first = body.objects("segments").first()
+        assertEquals(setOf("title", "start_ms", "end_ms", "fade_in_ms", "fade_out_ms"), first.keySet())
+        assertEquals(0L, first.get("fade_in_ms").asLong)
+        assertEquals(0L, first.get("fade_out_ms").asLong)
         assertEquals("Live", body.objects("segments").last().text("version"))
+    }
+
+    @Test fun eachFadeFitsItsOwnSegmentAfterEditingACut() {
+        val a = SplitSegment("one", startMs = 0, endMs = 6_000, fadeInMs = 1_000, fadeOutMs = 5_000)
+        val b = SplitSegment("two", startMs = 6_000, endMs = 36_000, fadeInMs = 15_000, fadeOutMs = 15_000)
+        val parts = listOf(a, b)
+        assertTrue(validSplit(parts, 36_000))
+        assertFalse(validSplit(splitCuts(parts, 36_000).single().move(parts, 5_999), 36_000))
+        for (bad in listOf(-1L, 15_001L)) {
+            assertFalse(validSplit(listOf(a, b.copy(fadeInMs = bad, fadeOutMs = 0)), 36_000))
+            assertFalse(validSplit(listOf(a, b.copy(fadeOutMs = bad, fadeInMs = 0)), 36_000))
+        }
+    }
+
+    @Test fun reencodeHintChecksTheCodecAndAllSegments() {
+        val track = Track("t", "Medley", listOf("Duo"), "Live", 12_000, format = "m4a")
+        val a = SplitSegment("one", startMs = 0, endMs = 6_000)
+        val b = SplitSegment("two", startMs = 6_000, endMs = 12_000)
+        assertFalse(track.needsSplitReencodeHint(listOf(a, b)))
+        val faded = listOf(a, b.copy(fadeOutMs = 1_500))
+        assertTrue(track.needsSplitReencodeHint(faded))
+        assertTrue(track.copy(codec = "aac").needsSplitReencodeHint(listOf(a.copy(fadeInMs = 1_000), b)))
+        assertFalse(track.copy(codec = "alac").needsSplitReencodeHint(faded))
+        for (format in listOf("MP3", "mp4", "ogg", "opus")) {
+            assertTrue(track.copy(format = format).needsSplitReencodeHint(faded))
+        }
+        assertFalse(track.copy(format = "flac").needsSplitReencodeHint(faded))
     }
 }

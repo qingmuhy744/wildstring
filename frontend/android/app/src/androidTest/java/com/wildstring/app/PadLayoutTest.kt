@@ -560,9 +560,12 @@ class PadLayoutTest {
                 fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
                 val rail = bounds("navigation-rail")
                 val bar = bounds("mini-player")
-                assertEquals(rail.left, bar.left)
-                assertEquals(rail.bottom, bar.top)
-                assertTrue(kotlin.math.abs(bounds("mini-player-cover").center.x - rail.center.x) < 1f)
+                assertTrue(rail.right < bar.left)
+                assertTrue(rail.bottom > bar.bottom)
+                assertEquals((rail.right + width) / 2, bar.center.x, 1f)
+                assertEquals(52f, bar.height, 1f)
+                assertEquals(36f, bounds("mini-player-cover").width, 1f)
+                assertEquals(bar.bottom, bounds("mini-player-progress").bottom, 1f)
                 assertTrue(bounds("mini-player-title").left > rail.right)
                 if (width >= 840) {
                     assertEquals(bar.center.x, bounds("mini-player-toggle").center.x, 1f)
@@ -767,12 +770,14 @@ class PadLayoutTest {
 
             val padAlbum0 = compose.onNodeWithTag("discovery-skeleton-album-0").getBoundsInRoot()
             val padAlbum4 = compose.onNodeWithTag("discovery-skeleton-album-4").getBoundsInRoot()
-            val padShortcut0 = compose.onNodeWithTag("discovery-skeleton-shortcut-0").getBoundsInRoot()
+            val padContinue0 = compose.onNodeWithTag("discovery-skeleton-continue-0").getBoundsInRoot()
             val padTrack0 = compose.onNodeWithTag("discovery-skeleton-track-0").getBoundsInRoot()
             val padAlbum5 = compose.onNodeWithTag("discovery-skeleton-album-5").getBoundsInRoot()
             val padTrack2 = compose.onNodeWithTag("discovery-skeleton-track-2").getBoundsInRoot()
             assertEquals("Pad discovery skeleton albums must sit on one horizontal strip", padAlbum0.top.value, padAlbum4.top.value, 1f)
-            assertEquals(padShortcut0.left.value, padAlbum0.left.value, 1f)
+            assertEquals(padContinue0.left.value, padTrack0.left.value, 1f)
+            assertEquals(padTrack0.left.value, padAlbum0.left.value, 1f)
+            assertEquals(compose.onNodeWithTag("catalog-search").getBoundsInRoot().left.value, padAlbum0.left.value, 1f)
             assertEquals(padTrack0.top.value, padTrack2.top.value, 1f)
             assertEquals(padTrack2.right.value, padAlbum5.right.value, 2f)
 

@@ -71,7 +71,7 @@ class NativeNavigationTest {
                         path.endsWith("/auth/logout") -> MockResponse().setResponseCode(204)
                         path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"discovery-v1\"")
                         path.endsWith("/recommendations/home") -> json("""{"albums":[$albums]}""")
-                        path.endsWith("/recommendations/daily") -> json("""{"items":[]}""")
+                        path.endsWith("/recommendations/daily") -> json("""{"items":[{"track":$track,"reason":"从本地曲库中选取","source_ids":["discovery"]}]}""")
                         path.endsWith("/albums") -> json("""{"items":[$albums],"total":20,"limit":50,"offset":0}""")
                         path.endsWith("/artists") -> json("""{"items":[{"id":"artist-1","name":"测试艺人","track_count":1},{"id":"artist-2","name":"合作艺人","track_count":1}],"total":2,"limit":50,"offset":0}""")
                         path.endsWith("/tracks") -> json("""{"items":[$track],"total":1,"limit":50,"offset":0}""")
@@ -91,13 +91,16 @@ class NativeNavigationTest {
                     if (fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] != androidx.compose.ui.state.ToggleableState.On) performClick()
                 }
                 compose.onNodeWithText(uiString(R.string.connect_sign_in)).performScrollTo().performClick()
-                compose.waitUntil(15_000) { vm.state.value.home?.albums?.size == 20 && vm.state.value.addedTracks.isNotEmpty() && !vm.state.value.loading }
+                compose.waitUntil(15_000) { vm.state.value.home?.albums?.size == 20 && vm.daily.value.batch?.items?.size == 1 && !vm.state.value.loading }
                 shell("wm density 160")
                 for ((name, size) in listOf("phone" to "390x844", "tablet-portrait" to "800x1200", "tablet-landscape" to "1200x800")) {
                     shell("wm size $size")
                     val width = size.substringBefore('x').toInt()
                     compose.waitUntil(15_000) { compose.onNodeWithTag("catalog-refresh-area").fetchSemanticsNode().size.width.let { if (name == "phone") it == width else it < width && it > 600 } }
-                    if (name == "phone") compose.onNodeWithTag("discovery-added-artist-discovery-track", useUnmergedTree = true).assertDoesNotExist()
+                    val left = compose.onNodeWithTag("discovery-page").getBoundsInRoot().left.value + 20f
+                    for (tag in listOf("catalog-search", "home-open-daily", "home-daily-discovery-track", "home-album-album-1")) {
+                        assertEquals("$name $tag", left, compose.onNodeWithTag(tag).getBoundsInRoot().left.value, 1f)
+                    }
                     for (theme in listOf("light", "dark")) {
                         compose.runOnIdle { vm.settings.appearance(theme) }
                         compose.onNodeWithTag("discovery-page").performScrollToIndex(0)
@@ -130,26 +133,34 @@ class NativeNavigationTest {
                 compose.onNodeWithText("布局测试专辑 1", substring = false).assertIsNotDisplayed()
                 carousel.performScrollToIndex(19)
                 compose.onNodeWithText("布局测试专辑 20").assertIsDisplayed()
-                for (section in listOf("added", "recent")) {
-                    val row = "discovery-$section-discovery-track"
-                    compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag(row))
-                    compose.onNodeWithTag("discovery-$section-artist-discovery-track", useUnmergedTree = true).performClick()
-                    compose.onNodeWithTag("discovery-$section-artist-choice-discovery-track-1").performClick()
+                // Wide metadata links now live in Songs and the listening history.
+                for (kind in listOf("tracks", "recent")) {
+                    if (kind == "tracks") {
+                        compose.onNodeWithTag("nav-library").performClick()
+                        compose.onNodeWithTag("catalog-tracks").performClick()
+                        compose.onNodeWithTag("catalog-sort").performClick()
+                        compose.onNodeWithText(uiString(R.string.sort_added)).performClick()
+                    } else {
+                        compose.onNodeWithTag("nav-profile").performClick()
+                        compose.onNodeWithText(uiString(R.string.recently_played)).performClick()
+                    }
+                    compose.waitUntil(15_000) { vm.state.value.kind == kind && !vm.state.value.loading }
+                    compose.onNodeWithTag("track-artist-0", useUnmergedTree = true).performClick()
+                    compose.onNodeWithTag("track-artist-choice-0-1").performClick()
                     compose.waitUntil(15_000) { vm.state.value.collection == "artists" && vm.state.value.collectionId == "artist-2" && !vm.state.value.loading }
                     compose.runOnIdle { vm.back() }
-                    compose.waitUntil(15_000) { vm.state.value.kind == "discover" && !vm.state.value.loading }
-                    compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag(row))
-                    compose.onNodeWithTag("discovery-$section-album-discovery-track", useUnmergedTree = true).performClick()
+                    compose.waitUntil(15_000) { vm.state.value.kind == kind && !vm.state.value.loading }
+                    compose.onNodeWithTag("track-album-0", useUnmergedTree = true).performClick()
                     compose.waitUntil(15_000) { vm.state.value.collection == "albums" && vm.state.value.collectionId == "album-1" && !vm.state.value.loading }
                     compose.runOnIdle { vm.back() }
-                    compose.waitUntil(15_000) { vm.state.value.kind == "discover" && !vm.state.value.loading }
+                    compose.waitUntil(15_000) { vm.state.value.kind == kind && !vm.state.value.loading }
                 }
-                compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-discovery-track"))
-                val addedRow = compose.onNodeWithTag("discovery-added-discovery-track", useUnmergedTree = true)
+                compose.onNodeWithTag("nav-search").performClick()
+                val dailyRow = compose.onNodeWithTag("home-daily-discovery-track")
+                compose.waitUntil(15_000) { dailyRow.isDisplayed() }
                 assertEquals(uiString(R.string.play_named, "布局测试歌曲"),
-                    addedRow.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label)
-                compose.onNode(hasText("布局测试歌曲") and hasAnyAncestor(hasTestTag("discovery-added-discovery-track")), useUnmergedTree = true)
-                    .performTouchInput { click() }
+                    dailyRow.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label)
+                dailyRow.performTouchInput { click() }
                 compose.waitUntil(15_000) { vm.state.value.current?.id == "discovery-track" && vm.state.value.playing }
             } finally {
                 phoneWindow()
@@ -208,7 +219,7 @@ class NativeNavigationTest {
                             if (slowRefresh.get() && !refreshGate.await(15, TimeUnit.SECONDS)) MockResponse().setResponseCode(504)
                             else json("""{"albums":[$albums]}""")
                         }
-                        path.endsWith("/recommendations/daily") -> json("""{"items":[]}""")
+                        path.endsWith("/recommendations/daily") -> json("""{"items":[{"track":$track,"reason":"从本地曲库中选取","source_ids":["discovery"]}]}""")
                         path.endsWith("/albums") -> json("""{"items":[$albums],"total":20,"limit":50,"offset":0}""")
                         path.endsWith("/artists") -> json("""{"items":[{"id":"artist","name":"测试艺人","track_count":1}],"total":1,"limit":50,"offset":0}""")
                         path.endsWith("/agent/access") -> json("""{"enabled":true}""")
@@ -242,9 +253,9 @@ class NativeNavigationTest {
                 compose.onNodeWithTag("bottom-navigation").assertIsDisplayed()
                 compose.onNodeWithTag("nav-search").assertIsSelected()
                 compose.onNodeWithTag("discovery-albums").assertIsDisplayed()
-                compose.onNodeWithTag("discovery-page").performScrollToNode(hasText(uiString(R.string.recently_played)))
-                compose.onNodeWithText(uiString(R.string.recently_played)).assertIsDisplayed()
-                compose.onNodeWithTag("discovery-page").performScrollToIndex(0)
+                compose.onNodeWithText(uiString(R.string.recently_played)).assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.recently_added_tracks)).assertDoesNotExist()
+                compose.onNodeWithTag("music-shortcuts").assertDoesNotExist()
                 capture("reference-phone-discovery.png")
                 compose.onNodeWithTag("catalog-global-more").assertDoesNotExist()
                 compose.onNodeWithTag("open-notifications").assertIsDisplayed()
@@ -253,9 +264,8 @@ class NativeNavigationTest {
                 capture("discovery-actions.png")
                 val beforePull = connectionRequests.count { it == "/api/v1/recommendations/home" }
                 slowRefresh.set(true)
-                // The shortcut tiles are now inside the vertical list, so a pull
-                // beginning over a tile also reaches the refresh gesture.
-                compose.onNodeWithTag("discovery-shortcuts").performTouchInput { swipeDown(startY = 20f, endY = 650f, durationMillis = 600) }
+                // A pull starting on a playable daily pick should still refresh the feed.
+                compose.onNodeWithTag("home-daily-navigation-track").performTouchInput { swipeDown(startY = 20f, endY = 650f, durationMillis = 600) }
                 compose.waitUntil(10_000) { connectionRequests.count { it == "/api/v1/recommendations/home" } > beforePull }
                 compose.onNodeWithTag("wildstring-refresh").assertIsDisplayed()
                 capture("discovery-pull-refresh.png")
@@ -401,8 +411,7 @@ class NativeNavigationTest {
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 // The floating capsule works in the catalog and settings without resetting audio.
                 compose.waitUntil(15_000) { vm.state.value.kind == "discover" && !vm.state.value.loading }
-                compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-navigation-track"))
-                compose.onNodeWithTag("discovery-added-navigation-track").performClick()
+                compose.onNodeWithTag("home-daily-navigation-track").performClick()
                 compose.waitUntil(15_000) { compose.runOnIdle { vm.controller!!.playbackState == Player.STATE_READY && vm.controller!!.currentPosition > 250 } }
                 compose.waitUntil(15_000) { vm.audioCache.bytes() >= audio.size }
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -483,7 +492,7 @@ class NativeNavigationTest {
                 history.set(false)
                 compose.runOnIdle { vm.load() }
                 compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.tracks.isEmpty() }
-                compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-navigation-track"))
+                compose.onNodeWithTag("home-daily-navigation-track").assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.recently_played)).assertDoesNotExist()
                 assertTrue(!vm.state.value.home?.albums.isNullOrEmpty())
             } catch (failure: Throwable) {

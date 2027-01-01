@@ -19,6 +19,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.searchFieldColors
 import com.wildstring.app.ui.designsystem.SearchButton
 import com.wildstring.app.ui.designsystem.PageHeader
@@ -45,6 +47,7 @@ import com.wildstring.app.ui.designsystem.ControlStrip
     showSettings: Boolean = true,
     homeSearch: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val home = state.tab == "search" && !state.canGoBack
     val title: @Composable () -> Unit = {
         val albumDetail = state.collection == "albums" || state.albumFilter != null
         if (!albumDetail || LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad) Text(
@@ -55,10 +58,10 @@ import com.wildstring.app.ui.designsystem.ControlStrip
         )
     }
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-    val search: @Composable RowScope.() -> Unit = homeSearch ?: {
+    val search: @Composable RowScope.() -> Unit = {
         openSearch?.let { open ->
             if (pad) Surface(
-                onClick = open, modifier = Modifier.weight(2f).height(com.wildstring.app.ui.designsystem.WildStringSizes.formControl).testTag("music-open-search"),
+                onClick = open, modifier = Modifier.weight(2f).height(WildStringSizes.formControl).testTag("music-open-search"),
                 shape = WildStringShapes.control, color = MaterialTheme.colorScheme.surface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
@@ -83,6 +86,7 @@ import com.wildstring.app.ui.designsystem.ControlStrip
         val scan = state.musicScanTarget()
         if (scan != null) LibraryMoreMenu(vm, scan, onSettings = settings.takeIf { showSettings })
         else if (showSettings) IconButton(settings) { Icon(Icons.Default.Settings, stringResource(R.string.settings_title)) }
+        if (home && state.account != null) HomeQrLoginButton(vm, state)
     }
     val barColors = TopAppBarDefaults.topAppBarColors(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -93,9 +97,17 @@ import com.wildstring.app.ui.designsystem.ControlStrip
         IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_previous)) }
     }, actions = actions, colors = barColors, windowInsets = WindowInsets(0, 0, 0, 0))
     else Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-        val header = if (homeSearch != null) Modifier.widthIn(max = 1040.dp).padding(horizontal = 20.dp)
-            else Modifier.padding(start = 16.dp, end = 8.dp)
-        PageHeader(catalogTitle(state), header, search) { Row(content = actions) }
+        if (homeSearch != null) {
+            Row(Modifier.widthIn(max = WildStringSizes.discoveryMaxWidth).fillMaxWidth().padding(horizontal = WildStringSpacing.discoveryGutter),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+                homeSearch()
+                actions()
+            }
+        } else {
+            val header = Modifier.padding(start = if (home) WildStringSpacing.discoveryGutter else WildStringSpacing.section, end = WildStringSpacing.related)
+            PageHeader(catalogTitle(state), header, search) { Row(content = actions) }
+        }
     }
 }
 

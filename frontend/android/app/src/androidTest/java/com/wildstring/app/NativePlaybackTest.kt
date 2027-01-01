@@ -454,7 +454,12 @@ class NativePlaybackTest {
         compose.waitUntil(10_000) { nav.isDisplayed() && mini.isDisplayed() }
         nav.assertHeightIsEqualTo(48.dp)
         mini.assertHeightIsEqualTo(52.dp)
-        assertEquals(4f, (nav.getBoundsInRoot().top - mini.getBoundsInRoot().bottom).value, .5f)
+        val thumb = compose.onNodeWithTag("mini-player-cover", useUnmergedTree = true)
+        thumb.assertWidthIsEqualTo(36.dp).assertHeightIsEqualTo(36.dp)
+        assertEquals(20f, thumb.getBoundsInRoot().left.value, .5f)
+        val progress = compose.onNodeWithTag("mini-player-progress").assertHeightIsEqualTo(2.dp)
+        assertEquals(mini.getBoundsInRoot().bottom, progress.getBoundsInRoot().bottom)
+        assertEquals(2f, (nav.getBoundsInRoot().top - mini.getBoundsInRoot().bottom).value, .5f)
         val actions = listOf("mini-player-open", "mini-player-toggle", "mini-player-cast", "mini-player-queue")
         val bounds = actions.map { compose.onNodeWithTag(it).assertIsDisplayed().getBoundsInRoot() }
         assertTrue(bounds.zipWithNext().all { (left, right) -> left.right <= right.left })

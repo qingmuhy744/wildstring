@@ -82,7 +82,7 @@ class BookPlayerLayoutTest {
                 val miniTop = compose.onNodeWithTag("book-mini-player-cover", true).fetchSemanticsNode().positionInRoot.y
                 clock.autoAdvance = false
                 try {
-                    mini.performClick()
+                    mini.performTouchInput { swipe(center, center - Offset(0f, 64.dp.toPx()), 280) }
                     val opening = listOf(miniTop) + List(26) {
                         clock.advanceTimeByFrame()
                         cover.fetchSemanticsNode().positionInRoot.y

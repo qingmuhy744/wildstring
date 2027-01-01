@@ -101,7 +101,7 @@ internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublishe
             TextButton({ reload++ }) { Text(stringResource(R.string.pod_pub_retry)) }
         }
         if (!loading && error == null && shows.isEmpty()) Text(stringResource(R.string.pod_pub_no_shows), Modifier.padding(20.dp))
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalCatalogBottomPadding.current + 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(shows, key = { it.id }) { podcast ->
                 Surface(Modifier.fillMaxWidth().clickable { onSelect(podcast) }, shape = WildStringShapes.card, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     ListItem(headlineContent = { Text(podcast.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },

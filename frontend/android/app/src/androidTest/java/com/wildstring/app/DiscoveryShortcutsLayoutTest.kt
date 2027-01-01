@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,6 +30,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.LocalDarkAppearance
 import com.wildstring.app.ui.MobileShortcuts
 import com.wildstring.app.ui.darkColors
+import com.wildstring.app.ui.designsystem.ProfileFootprintCard
 import com.wildstring.app.ui.lightColors
 import java.io.File
 import java.util.Locale
@@ -38,7 +40,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** The discovery shortcuts share one row; every label must fit its own button on phones and tablets. */
+/** Check the music tools and listening history at the actual widths available inside the profile card. */
 class DiscoveryShortcutsLayoutTest {
     @get:Rule val compose = createComposeRule()
 
@@ -66,75 +68,38 @@ class DiscoveryShortcutsLayoutTest {
                     LocalDarkAppearance provides dark.value,
                 ) {
                     MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
-                        Surface(Modifier.width(width.value.dp).testTag("shortcuts-preview")) {
-                            MobileShortcuts(discovery = true) {}
+                        Surface(Modifier.width(width.value.dp).testTag("shortcuts-preview").padding(16.dp)) {
+                            ProfileFootprintCard("林川", avatar = {}) {
+                                MobileShortcuts(totals = mapOf("recent" to "136", "offline" to "27", "statistics" to "20 h 26 min")) {}
+                                MobileShortcuts(music = true) {}
+                            }
                         }
                     }
                 }
             }
         }
         val failures = mutableListOf<String>()
-        for (viewport in listOf(390, 720)) for (code in listOf("zh", "en")) for (theme in listOf(false, true)) {
+        for (viewport in listOf(390, 540, 720)) for (code in listOf("zh", "en")) for (theme in listOf(false, true)) {
             compose.runOnIdle { width.value = viewport; language.value = code; dark.value = theme }
             compose.waitForIdle()
-            val name = "discovery-shortcuts-$viewport-$code-${if (theme) "dark" else "light"}"
+            val name = "profile-shortcuts-$viewport-$code-${if (theme) "dark" else "light"}"
             assertEquals("$name: preview must not be clipped", expectedPixels, compose.onNodeWithTag("shortcuts-preview").fetchSemanticsNode().size.width)
-            failures += overflowingLabels().map { "$name: $it" }
+            for (tag in listOf("personal-shortcuts", "music-shortcuts")) {
+                failures += overflowingLabels(tag).map { "$name: $it" }
+            }
             save(name)
         }
         assertTrue("Shortcut labels overflow:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
-    @Test fun personalShortcutLabelsFitInBothLanguagesThemesAndWidths() {
-        val language = mutableStateOf("zh")
-        val dark = mutableStateOf(false)
-        val width = mutableStateOf(390)
-        var expectedPixels = 0
-        compose.setContent {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val density = minOf(LocalDensity.current.density, (constraints.maxWidth - 2).coerceAtLeast(1).toFloat() / width.value)
-                SideEffect { expectedPixels = (width.value * density).roundToInt() }
-                val base = LocalContext.current
-                val system = LocalConfiguration.current
-                val configuration = remember(system, language.value) {
-                    Configuration(system).apply { setLocale(Locale.forLanguageTag(language.value)) }
-                }
-                val localized = remember(configuration) { base.createConfigurationContext(configuration) }
-                CompositionLocalProvider(
-                    LocalContext provides localized,
-                    LocalConfiguration provides configuration,
-                    LocalResources provides localized.resources,
-                    LocalDensity provides Density(density, 1f),
-                    LocalDarkAppearance provides dark.value,
-                ) {
-                    MaterialTheme(colorScheme = if (dark.value) darkColors else lightColors) {
-                        Surface(Modifier.width(width.value.dp).testTag("shortcuts-preview")) {
-                            MobileShortcuts(
-                                totals = mapOf("recent" to "136", "offline" to "27", "statistics" to "20 h 26 min"),
-                                horizontalPadding = 16.dp,
-                            ) {}
-                        }
-                    }
-                }
-            }
-        }
-        val failures = mutableListOf<String>()
-        for (viewport in listOf(390, 540)) for (code in listOf("zh", "en")) for (theme in listOf(false, true)) {
-            compose.runOnIdle { width.value = viewport; language.value = code; dark.value = theme }
-            compose.waitForIdle()
-            val name = "personal-shortcuts-$viewport-$code-${if (theme) "dark" else "light"}"
-            assertEquals("$name: preview must not be clipped", expectedPixels, compose.onNodeWithTag("shortcuts-preview").fetchSemanticsNode().size.width)
-            failures += overflowingLabels("personal-shortcuts").map { "$name: $it" }
-            save(name)
-        }
-        assertTrue("Personal shortcut labels overflow:\n" + failures.joinToString("\n"), failures.isEmpty())
-    }
-
     /** Labels whose full single-line text is wider than the space they were given, or that leave the row. */
-    private fun overflowingLabels(tag: String = "discovery-shortcuts"): List<String> {
+    private fun overflowingLabels(tag: String): List<String> {
         val row = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
-        val labels = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
-        return (0 until labels.fetchSemanticsNodes().size).mapNotNull { index ->
+        val labels = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) and hasAnyAncestor(hasTestTag(tag)),
+            useUnmergedTree = true)
+        val count = labels.fetchSemanticsNodes().size
+        assertEquals(tag, if (tag == "music-shortcuts") 3 else 6, count)
+        return (0 until count).mapNotNull { index ->
             val label = labels[index]
             val text = label.fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("")
             val layouts = mutableListOf<TextLayoutResult>()

@@ -153,6 +153,7 @@ internal data class TrackSelection(
         val density = LocalDensity.current
         var songHeaderHeight by remember { mutableStateOf(CATALOG_TOOLBAR_HEIGHT) }
         // One grid and one absolute item index in every mode retain the viewport on resize.
+        val bottom = LocalCatalogBottomPadding.current
         LazyVerticalGrid(
             columns = when { mediaGrid -> if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2); cardGrid -> GridCells.Adaptive(260.dp); else -> GridCells.Fixed(1) },
             state = grid,
@@ -161,8 +162,8 @@ internal data class TrackSelection(
             horizontalArrangement = Arrangement.spacedBy(if (mediaGrid || cardGrid) 16.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (mediaGrid) 16.dp else if (cardGrid) 8.dp else 0.dp),
             contentPadding = when {
-                mediaGrid -> PaddingValues(start = 16.dp, end = if (indexed) 0.dp else 16.dp, bottom = 16.dp)
-                else -> PaddingValues(bottom = 12.dp)
+                mediaGrid -> PaddingValues(start = 16.dp, end = if (indexed) 0.dp else 16.dp, bottom = bottom + 16.dp)
+                else -> PaddingValues(bottom = bottom + 12.dp)
             },
         ) {
             item(key = "catalog-header", span = { GridItemSpan(maxLineSpan) }) {
@@ -248,7 +249,7 @@ internal data class TrackSelection(
                 phoneSongs -> songHeaderHeight
                 else -> CATALOG_TOOLBAR_HEIGHT
             }
-            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = railTop, bottom = if (state.current != null) 12.dp else 0.dp).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
+            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = railTop, bottom = bottom + 12.dp).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
                 jump = { offset ->
                     vm.ensureRange(offset, retry = true)
                     jumpJob?.cancel()

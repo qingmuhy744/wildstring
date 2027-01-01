@@ -155,7 +155,10 @@ class BookshelfRealBackendTest {
             val mini = compose.onNodeWithTag("mini-player")
             compose.waitUntil(10_000) { mini.isDisplayed() }
             assertEquals(header.bottom, grid.getBoundsInRoot().top)
-            assertTrue(grid.getBoundsInRoot().bottom <= mini.getBoundsInRoot().top)
+            assertTrue(grid.getBoundsInRoot().bottom > mini.getBoundsInRoot().bottom)
+            grid.performScrollToNode(book)
+            compose.onNode(book).performScrollTo()
+            assertTrue(compose.onNode(book).getBoundsInRoot().bottom <= mini.getBoundsInRoot().top)
             val miniBounds = mini.getBoundsInRoot()
             compose.onNodeWithTag("books-open-search").performClick()
             compose.onNodeWithTag("books-close-search").performClick()

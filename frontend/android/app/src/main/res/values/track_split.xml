@@ -18,6 +18,11 @@
     <string name="track_split_segment">Segment %1$d</string>
     <string name="track_split_name">Title</string>
     <string name="track_split_version">Version (optional)</string>
+    <string name="track_split_fade_in">Fade in: %1$s</string>
+    <string name="track_split_fade_out">Fade out: %1$s</string>
+    <string name="track_split_fade_none">None</string>
+    <string name="track_split_reencode">Fades re-encode that segment. Set both to 0s for a lossless cut.</string>
+    <string name="track_split_invalid_fade">Use 0 to 15 seconds per fade. Their total must fit within the segment.</string>
     <string name="track_split_bad_name">Enter a title of 1 to 1,000 characters.</string>
     <string name="track_split_bad_version">Use up to 80 characters for the version.</string>
     <string name="track_split_bisect">Split in half</string>

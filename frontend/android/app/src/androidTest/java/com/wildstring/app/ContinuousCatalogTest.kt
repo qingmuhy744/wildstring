@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.getOrNull
 import com.google.gson.Gson
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -86,10 +87,7 @@ class ContinuousCatalogTest {
                     }
                     path == "/api/v1/tracks" && url.queryParameter("played_only") == "true" -> {
                         if (failDiscovery.get()) MockResponse().setResponseCode(503)
-                        else {
-                            val recent = networkGson().toJson(Page(songs.take(6), songs.size, 6, 0))
-                            MockResponse().setHeader("Content-Type", "application/json").setBody(recent)
-                        }
+                        else page(songs)
                     }
                     path == "/api/v1/tracks" || path.matches(Regex("/api/v1/artists/[^/]+/tracks")) -> {
                         if (failRange.get() && url.queryParameter("offset") == "150") MockResponse().setResponseCode(503) else page(if (url.queryParameter("sort") == "added_at") songs.reversed() else songs)
@@ -391,18 +389,26 @@ class ContinuousCatalogTest {
             fixture(server); val vm = connect(server)
             try {
                 assertEquals("album-256", vm.state.value.home?.albums?.first()?.id)
-                assertEquals("song-256", vm.state.value.addedTracks.first().id)
-                assertEquals("song-0", vm.state.value.tracks.first().id)
                 assertTrue(requests.any { it.startsWith("/api/v1/recommendations/home") })
-                assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("sort=added_at") && it.contains("order=desc") })
-                assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("played_only=true") && it.contains("sort=last_played_at") })
-                compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-song-256"))
-                compose.waitUntil(10_000) { vm.controller != null }
-                // On Pad the row centre is a separate artist link. Tap the song title.
-                compose.onNodeWithTag("discovery-added-song-256").performTouchInput { click(Offset(width * .25f, center.y)) }
-                compose.waitUntil(10_000) { vm.state.value.current?.id == "song-256" }
-                assertEquals((251..256).reversed().map { "song-$it" }, vm.state.value.queue.map { it.trackId })
-                capture("discovery-recently-added.png")
+                compose.onNodeWithText(uiString(R.string.recently_added_tracks)).assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.recently_played)).assertDoesNotExist()
+                compose.onNodeWithTag("nav-profile").performClick()
+                compose.onNodeWithText(uiString(R.string.recently_played)).performClick()
+                compose.waitUntil(10_000) { vm.state.value.kind == "recent" && !vm.state.value.loading }
+                assertEquals("song-0", vm.state.value.tracks.first().id)
+                assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("played_only=true") && it.contains("sort=last_played_at") && it.contains("limit=50") })
+                compose.onNodeWithTag("nav-library").performClick()
+                compose.onNodeWithTag("catalog-tracks").performClick()
+                compose.onNodeWithTag("catalog-sort").performClick()
+                compose.onNodeWithText(uiString(R.string.sort_added)).performClick()
+                compose.waitUntil(10_000) { vm.state.value.sort == "added_at" && !vm.state.value.loading && vm.controller != null }
+                assertEquals("desc", vm.state.value.order)
+                assertEquals("song-256", vm.state.value.tracks.first().id)
+                assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("sort=added_at") && it.contains("order=desc") && it.contains("limit=50") })
+                compose.onNodeWithTag("track-title-0", useUnmergedTree = true).performTouchInput { click() }
+                compose.waitUntil(10_000) { vm.state.value.current?.id == "song-256" && vm.state.value.queue.size == MUSIC_QUEUE_LIMIT }
+                assertEquals(songs.asReversed().take(MUSIC_QUEUE_LIMIT).map { it.id }, vm.state.value.queue.map { it.trackId })
+                capture("music-recently-added.png")
             } finally { compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() } }
         }
     }

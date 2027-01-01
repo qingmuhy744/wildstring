@@ -31,16 +31,89 @@ class TrackSplitTest {
         return node(tag).performScrollTo().assertIsDisplayed()
     }
 
+    private fun medley(source: Track) = SplitAnalysis(source.id, source.title, 12_000, "subtrack",
+        List(120) { i -> (.14 + .78 * abs(sin(i * .13) * sin(i * 13.0))).toFloat() }, "medley",
+        listOf(SplitSegment("海边散步", startMs = 0, endMs = 6_000),
+            SplitSegment("山谷回声", startMs = 6_000, endMs = 12_000)), emptyList())
+
+    @Test fun fadePresetsAreIndependent() {
+        AlbumFixture().use { f ->
+            val source = f.tracks.single().copy(title = "海边散步 / 山谷回声")
+            f.tracks = listOf(source)
+            val requests = CopyOnWriteArrayList<JsonObject>()
+            val split = "/api/v1/manage/tracks/${source.id}/split"
+            f.handler = { request ->
+                when (request.requestUrl!!.encodedPath) {
+                    "$split/analyze" -> f.json(medley(source))
+                    split -> {
+                        requests += JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                        f.json(mapOf("detail" to "invalid_split_fade")).setResponseCode(422)
+                    }
+                    else -> null
+                }
+            }
+            val vm = f.open(compose)
+            try {
+                node("track-action-0").performClick()
+                node("song-action-${uiString(R.string.track_split_title)}").performScrollTo().performClick()
+                val waveform = await("split-waveform")
+                val wide = exists("split-dialog")
+                val below = node(if (wide) "split-overview" else "split-list")
+                val gap = below.fetchSemanticsNode().boundsInRoot.top - waveform.fetchSemanticsNode().boundsInRoot.bottom
+                val expected = if (wide) 24.dp else 8.dp
+                assertTrue("Gap below waveform was ${gap}px", gap >= with(compose.density) { expected.toPx() } - 1f)
+                node("split-reencode-hint").assertDoesNotExist()
+                fun pick(tag: String, ms: Int) {
+                    val pill = control(tag)
+                    val touch = pill.fetchSemanticsNode().touchBoundsInRoot
+                    val minimum = with(compose.density) { 48.dp.roundToPx() }
+                    assertTrue("$tag touch bounds $touch", touch.width >= minimum && touch.height >= minimum)
+                    pill.performClick()
+                    await("$tag-$ms").performClick()
+                }
+                pick("split-fade-in-0", 3000)
+                node("split-reencode-hint").assertIsDisplayed()
+                pick("split-fade-out-0", 5000)
+                node("split-submit").assertIsNotEnabled()
+                compose.onNodeWithText(uiString(R.string.track_split_invalid_fade)).assertIsDisplayed()
+                pick("split-fade-out-0", 1500)
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    node("split-list").performScrollToIndex(if (wide) 0 else 1)
+                    control("split-fade-in-0").assertTextEquals(uiString(R.string.track_split_fade_in, "3s"))
+                    control("split-fade-out-0").assertTextEquals(uiString(R.string.track_split_fade_out, "1.5s"))
+                    node("split-reencode-hint").assertTextEquals(uiString(R.string.track_split_reencode))
+                    auditShot("wave9g-split-$theme", settle = true)
+                }
+                control("split-fade-in-1").assertIsNotSelected()
+                pick("split-fade-in-1", 1000)
+                node("split-submit").assertIsEnabled().performClick()
+                await("split-error").assertTextEquals(uiString(R.string.track_split_invalid_fade))
+                val parts = requests.single().objects("segments")
+                assertEquals(listOf(3000L, 1000L), parts.map { it.get("fade_in_ms").asLong })
+                assertEquals(listOf(1500L, 0L), parts.map { it.get("fade_out_ms").asLong })
+                pick("split-fade-in-1", 0)
+                node("split-error").assertDoesNotExist()
+                pick("split-fade-in-0", 0)
+                node("split-reencode-hint").assertIsDisplayed()
+                pick("split-fade-out-0", 0)
+                node("split-reencode-hint").assertDoesNotExist()
+                node("split-close").performClick()
+                compose.waitUntil(5_000) { !exists("split-waveform") }
+            } finally {
+                compose.runOnIdle {
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
     @Test fun dragCutAndPreview() {
         AlbumFixture().use { f ->
             val source = f.tracks.single()
-            val wave = List(120) { i -> (.14 + .78 * abs(sin(i * .13) * sin(i * 13.0))).toFloat() }
             f.handler = { request ->
-                if (request.requestUrl!!.encodedPath.endsWith("/split/analyze")) {
-                    f.json(SplitAnalysis(source.id, source.title, 12_000, "subtrack", wave, "medley",
-                        listOf(SplitSegment("海边散步", startMs = 0, endMs = 6_000),
-                            SplitSegment("山谷回声", startMs = 6_000, endMs = 12_000)), emptyList()))
-                } else null
+                if (request.requestUrl!!.encodedPath.endsWith("/split/analyze")) f.json(medley(source)) else null
             }
             val vm = f.open(compose)
             try {

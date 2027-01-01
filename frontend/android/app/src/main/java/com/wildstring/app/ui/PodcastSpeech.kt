@@ -119,7 +119,7 @@ internal fun PodcastSpeechLayout(
                 }
             }
             if (!canSeek) Text(stringResource(R.string.pod_speech_no_seek), style = MaterialTheme.typography.bodyMedium)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("speech-results"), contentPadding = PaddingValues(bottom = 20.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("speech-results"), contentPadding = PaddingValues(bottom = 20.dp + if (side) LocalCatalogBottomPadding.current else 0.dp)) {
                 items(hits.orEmpty()) { hit ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

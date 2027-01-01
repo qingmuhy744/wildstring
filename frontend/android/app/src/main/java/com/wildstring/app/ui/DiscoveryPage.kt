@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -102,19 +101,19 @@ internal fun DiscoveryPage(
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
         val columns = pad && maxWidth >= 760.dp
-        val available = minOf(maxWidth, 1040.dp) - 40.dp
+        val available = minOf(maxWidth, WildStringSizes.discoveryMaxWidth) - WildStringSpacing.discoveryGutter * 2
         val cardWidth = when {
             columns -> (available - 24.dp) / 3
             pad -> (available - 12.dp) / 2
             else -> available * .86f
         }
         val coverWidth = if (pad) (available - 60.dp) / 6 else (available - 24.dp) / 2.4f
-        LazyColumn(Modifier.widthIn(max = 1040.dp).fillMaxSize().testTag("discovery-page"), state = list,
-            contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(Modifier.widthIn(max = WildStringSizes.discoveryMaxWidth).fillMaxSize().testTag("discovery-page"), state = list,
+            contentPadding = PaddingValues(bottom = WildStringSpacing.section + LocalCatalogBottomPadding.current)) {
             // Keep a stable first key when a slower response inserts a section above the current one.
             item("discovery-header") {
                 if (empty && !state.loading && state.homeError == null && musicError == null) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(WildStringSpacing.discoveryGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(when {
                             hidden -> R.string.no_display
                             spaces != null && spaces.isEmpty() -> R.string.no_memberships
@@ -126,7 +125,7 @@ internal fun DiscoveryPage(
                 if (resumeCount > 0) {
                     SectionHeading(stringResource(R.string.home_continue))
                     val width = if (!pad && resumeCount == 1) available else cardWidth
-                    LazyRow(Modifier.testTag("home-continue"), contentPadding = PaddingValues(horizontal = 20.dp),
+                    LazyRow(Modifier.testTag("home-continue"), contentPadding = PaddingValues(horizontal = WildStringSpacing.discoveryGutter),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (track != null) item("music") {
                             val local = track.id == state.current?.id
@@ -160,7 +159,7 @@ internal fun DiscoveryPage(
             }
             state.homeError?.let { error ->
                 item("home-error") {
-                    Box(Modifier.padding(horizontal = 20.dp).testTag("home-error")) {
+                    Box(Modifier.padding(horizontal = WildStringSpacing.discoveryGutter).testTag("home-error")) {
                         ErrorMessage(stringResource(R.string.home_error, error)) { vm.load() }
                     }
                 }
@@ -168,7 +167,7 @@ internal fun DiscoveryPage(
             if (music) {
                 item("home-daily") {
                     DailyPreviewHeader(vm, daily, action, scope) { openFeature("daily") }
-                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), maxItemsInEachRow = if (columns) 3 else 1,
+                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.discoveryGutter), maxItemsInEachRow = if (columns) 3 else 1,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         entries.take(3).forEachIndexed { index, item ->
                             val song = item.track
@@ -195,11 +194,10 @@ internal fun DiscoveryPage(
                         if (columns && entries.size in 1..2) repeat(3 - entries.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                item("home-music-tools") { MobileShortcuts(discovery = true, open = openFeature) }
             }
             if (!home?.episodes.isNullOrEmpty()) item("home-episodes") {
                 SectionHeading(stringResource(R.string.home_episodes)) { vm.navigate("podcast") }
-                LazyRow(Modifier.testTag("home-episodes"), contentPadding = PaddingValues(horizontal = 20.dp),
+                LazyRow(Modifier.testTag("home-episodes"), contentPadding = PaddingValues(horizontal = WildStringSpacing.discoveryGutter),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(home.episodes, key = { it.id }) { item ->
                         val width = if (!pad && home.episodes.size == 1) available else cardWidth
@@ -210,7 +208,7 @@ internal fun DiscoveryPage(
             }
             if (music && !home?.albums.isNullOrEmpty()) item("discovery-albums") {
                 SectionHeading(stringResource(R.string.recently_added_albums)) { vm.recentlyAdded("albums") }
-                LazyRow(Modifier.testTag("discovery-albums"), contentPadding = PaddingValues(horizontal = 20.dp),
+                LazyRow(Modifier.testTag("discovery-albums"), contentPadding = PaddingValues(horizontal = WildStringSpacing.discoveryGutter),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(home.albums, key = { it.id }) { album ->
                         CoverCard(Modifier.width(coverWidth).testTag("home-album-${album.id}")
@@ -226,7 +224,7 @@ internal fun DiscoveryPage(
             }
             if (!home?.books.isNullOrEmpty()) item("discovery-books") {
                 SectionHeading(stringResource(R.string.home_books)) { vm.navigate("books") }
-                LazyRow(Modifier.testTag("discovery-books"), contentPadding = PaddingValues(horizontal = 20.dp),
+                LazyRow(Modifier.testTag("discovery-books"), contentPadding = PaddingValues(horizontal = WildStringSpacing.discoveryGutter),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(home.books, key = { it.id }) { item ->
                         CoverCard(Modifier.width(coverWidth).testTag("discovery-book-${item.id}").clickable { openBook(item, false) },
@@ -237,20 +235,7 @@ internal fun DiscoveryPage(
                 }
             }
             if (musicError != null && state.homeError == null) item {
-                Box(Modifier.padding(horizontal = 20.dp)) { ErrorMessage(musicError) { vm.load() } }
-            }
-            if (!music) return@LazyColumn
-            if (state.addedTracks.isNotEmpty()) item {
-                SectionHeading(stringResource(R.string.recently_added_tracks)) { vm.recentlyAdded("tracks") }
-            }
-            itemsIndexed(state.addedTracks, key = { _, song -> "added-${song.id}" }) { index, song ->
-                val play = tactile { vm.play(state.addedTracks, index); openPlayer() }
-                DiscoveryTrackRow(vm, song, "added", columns, play) { trackActions(song) }
-            }
-            if (state.tracks.isNotEmpty()) item { SectionHeading(stringResource(R.string.recently_played), vm::recent) }
-            itemsIndexed(state.tracks.take(6), key = { _, song -> "recent-${song.id}" }) { index, song ->
-                val play = tactile { vm.play(state.tracks, index); openPlayer() }
-                DiscoveryTrackRow(vm, song, "recent", columns, play) { trackActions(song) }
+                Box(Modifier.padding(horizontal = WildStringSpacing.discoveryGutter)) { ErrorMessage(musicError) { vm.load() } }
             }
         }
         if (delayedSkeleton(empty && state.loading && home == null && state.homeError == null)) DiscoverySkeleton(cardWidth, coverWidth, columns)
@@ -266,7 +251,7 @@ private fun DailyPreviewHeader(
     val entries = batch?.items.orEmpty()
     val name = stringResource(R.string.daily_playlist_name, batch?.date.orEmpty())
     val saved = stringResource(R.string.daily_saved)
-    Column(Modifier.padding(start = 20.dp, end = 12.dp, top = WildStringSpacing.related)) {
+    Column(Modifier.padding(start = WildStringSpacing.discoveryGutter, end = 12.dp, top = WildStringSpacing.related)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = WildStringSizes.touchTarget).testTag("home-open-daily").clickable(onClick = expand),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -332,30 +317,9 @@ private fun CoverCard(modifier: Modifier, title: String, names: List<String>, ar
 
 @Composable
 private fun SectionHeading(title: String, viewAll: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = WildStringSpacing.related).heightIn(min = WildStringSizes.touchTarget),
+    Row(Modifier.fillMaxWidth().padding(start = WildStringSpacing.discoveryGutter, end = 8.dp, top = WildStringSpacing.related).heightIn(min = WildStringSizes.touchTarget),
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (viewAll != null) TextButton(viewAll) { Text(stringResource(R.string.view_all)) }
-    }
-}
-
-@Composable
-private fun DiscoveryTrackRow(vm: MusicViewModel, track: Track, section: String, columns: Boolean, play: () -> Unit, actions: () -> Unit) {
-    if (columns) {
-        Row(Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}")
-            .catalogInput(actions, Modifier.clickable(onClickLabel = stringResource(R.string.play_named, track.title), onClick = play))
-            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Cover(vm, track, track.title, Modifier.size(48.dp))
-            Text(track.title, Modifier.weight(2.4f).padding(start = 16.dp, end = 8.dp),
-                style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            TrackMetadataColumns(vm, track, "discovery-$section", track.id)
-        }
-    } else {
-        ListItem(headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text(listOfNotNull(track.artist, track.album).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingContent = { Cover(vm, track, track.title, Modifier.size(48.dp)) },
-            trailingContent = { IconButton(play) { Icon(Icons.Default.PlayCircleOutline, stringResource(R.string.play_named, track.title)) } },
-            modifier = Modifier.fillMaxWidth().testTag("discovery-$section-${track.id}").catalogInput(actions, Modifier.clickable(onClick = play)).padding(horizontal = 4.dp))
     }
 }
