@@ -1,5 +1,6 @@
 -- Eligible documents are materialized only when an authorized encoder claims work.
 ALTER TABLE books ADD COLUMN IF NOT EXISTS embedding_dirty boolean NOT NULL DEFAULT true;
+ALTER TABLE books ADD COLUMN IF NOT EXISTS content_indexed boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS book_embeddings (
  id text PRIMARY KEY DEFAULT gen_random_uuid()::text,
  book_id text NOT NULL REFERENCES books ON DELETE CASCADE,
@@ -13,6 +14,8 @@ CREATE TABLE IF NOT EXISTS book_embeddings (
 CREATE INDEX IF NOT EXISTS book_embeddings_cosine ON book_embeddings USING hnsw (embedding public.vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS book_embeddings_pending ON book_embeddings(book_id) WHERE embedding IS NULL AND job_id IS NULL;
 CREATE INDEX IF NOT EXISTS book_embeddings_job ON book_embeddings(job_id) WHERE job_id IS NOT NULL;
+UPDATE books b SET content_indexed=true WHERE NOT b.embedding_dirty AND NOT b.content_indexed
+ AND EXISTS(SELECT FROM book_embeddings d WHERE d.book_id=b.id AND d.kind IN ('text','pdf'));
 
 -- An incomplete batch cannot be committed after any input disappeared.
 -- The FK frees its other documents for a fresh claim.
@@ -32,6 +35,7 @@ BEGIN
  IF TG_TABLE_NAME='books' THEN
    DELETE FROM book_embeddings WHERE book_id=OLD.id;
    NEW.embedding_dirty=true;
+   NEW.content_indexed=false;
    RETURN NEW;
  END IF;
  book=coalesce(NEW.book_id,OLD.book_id);
@@ -100,7 +104,7 @@ BEGIN
  AND extra_options_json->>'kind' IS DISTINCT FROM 'podcast' AND extra_options_json->>'library_id'=OLD.library_id;
  IF NOT EXISTS (SELECT FROM worker_book_libraries w JOIN transcription_workers t ON t.id=w.worker_id
                 WHERE w.library_id=OLD.library_id AND t.revoked_at IS NULL) THEN
-   UPDATE books SET embedding_dirty=true WHERE library_id=OLD.library_id;
+   UPDATE books SET embedding_dirty=true, content_indexed=false WHERE library_id=OLD.library_id;
    DELETE FROM book_embeddings d USING books b WHERE d.book_id=b.id AND b.library_id=OLD.library_id;
  END IF;
  RETURN NULL;

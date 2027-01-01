@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -31,26 +32,42 @@ const documentAccess = `b.trashed_at IS NULL AND EXISTS (
  WHERE g.library_id=b.library_id AND (d.user_id IS NULL OR g.user_id=d.user_id))
  AND (d.user_id IS NULL OR EXISTS (SELECT FROM user_note_settings n WHERE n.user_id=d.user_id AND n.allow_worker_note_processing))`
 
+const embeddingStageBatchSize = 256
+
+func bookTextFormat(path string) bool {
+	f := bookPathFormat(path)
+	return f == "txt" || f == "epub"
+}
+
+type bookEmbeddingRow struct {
+	owner   *string
+	kind    string
+	key     string
+	offset  int
+	content string
+	loc     object
+	hash    string
+}
+
 type embeddingBook struct {
 	id, library, path, sha string
 	indexed                bool
 }
 
-func nextEmbeddingBook(ctx context.Context, tx pgx.Tx, node string) (embeddingBook, error) {
+func nextEmbeddingBook(ctx context.Context, db queryable, node string) (embeddingBook, error) {
 	var b embeddingBook
-	err := tx.QueryRow(ctx, `SELECT b.id,b.library_id,b.path,b.sha256,
- EXISTS(SELECT FROM book_embeddings WHERE book_id=b.id AND kind IN ('text','pdf'))
+	err := db.QueryRow(ctx, `SELECT b.id,b.library_id,b.path,b.sha256,b.content_indexed
  FROM books b JOIN worker_book_libraries g ON g.library_id=b.library_id
  WHERE b.embedding_dirty AND b.trashed_at IS NULL AND g.worker_id=$1
  AND EXISTS (SELECT FROM book_library_grants a WHERE a.library_id=b.library_id)
- ORDER BY b.id LIMIT 1 FOR UPDATE OF b SKIP LOCKED`, node).Scan(&b.id, &b.library, &b.path, &b.sha, &b.indexed)
+ ORDER BY b.id LIMIT 1`, node).Scan(&b.id, &b.library, &b.path, &b.sha, &b.indexed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return embeddingBook{}, nil
 	}
 	return b, err
 }
 
-func queueEmbeddingDocuments(ctx context.Context, tx pgx.Tx, node string) error {
+func queuePendingEmbeddingDocuments(ctx context.Context, tx pgx.Tx, node string) (bool, error) {
 	var book, library string
 	// Keep owners separate. Never expose a different reader's note in a batch.
 	var actor *string
@@ -62,19 +79,21 @@ func queueEmbeddingDocuments(ctx context.Context, tx pgx.Tx, node string) error 
  ORDER BY d.book_id,d.user_id,d.id LIMIT 16 FOR UPDATE OF d SKIP LOCKED)
  SELECT book_id,library_id,user_id,array_agg(id) FROM batch GROUP BY book_id,library_id,user_id ORDER BY book_id,user_id LIMIT 1`, node).Scan(&book, &library, &actor, &ids)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return queuePodcastDocuments(ctx, tx, node)
+		return queuePendingPodcastDocuments(ctx, tx, node)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	id := newID("cj_")
 	opts := embeddingRequest{Library: library, Purpose: "document", Count: len(ids)}
 	if _, err = tx.Exec(ctx, `INSERT INTO compute_jobs(id,job_type,book_id,requested_by_user_id,extract_voiceprints,extra_options_json)
  VALUES($1,'text_embed',$2,$3,false,$4)`, id, book, actor, opts); err != nil {
-		return err
+		return false, err
 	}
-	_, err = tx.Exec(ctx, "UPDATE book_embeddings SET job_id=$1 WHERE id=ANY($2)", id, ids)
-	return err
+	if _, err = tx.Exec(ctx, "UPDATE book_embeddings SET job_id=$1 WHERE id=ANY($2)", id, ids); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *server) embeddingItems(ctx context.Context, tx pgx.Tx, job workerJob, node string) ([]embedItem, error) {
@@ -166,103 +185,157 @@ func (s *server) saveEmbeddings(ctx context.Context, tx pgx.Tx, job workerJob, v
 	return nil
 }
 
-func (b embeddingBook) stage(ctx context.Context, tx pgx.Tx, pages []string) error {
-	book, library, path, sha := b.id, b.library, b.path, b.sha
-	var chapters []bookChapter
-	err := tx.QueryRow(ctx, `SELECT chapters FROM books WHERE id=$1`, book).Scan(&chapters)
-	if err != nil {
-		return err
-	}
-	batch := &pgx.Batch{}
+func appendBookEmbeddingRows(dst []bookEmbeddingRow, owner *string, kind, key, text string, loc object) []bookEmbeddingRow {
 	// Keep each passage bounded, even for a single long page or ink note.
 	// Locations stay in reader coordinates, independent of the embedding model.
-	add := func(owner *string, kind, key string, text string, loc object) {
-		chars := []rune(text)
-		for offset := 0; offset < len(chars); offset += 768 {
-			part := strings.TrimSpace(string(chars[offset:min(len(chars), offset+768)]))
-			if part == "" {
-				continue
-			}
-			position := loc
-			if kind == "text" {
-				position = object{"spine_index": loc["spine_index"], "block_index": loc["block_index"], "char_offset": offset}
-			}
+	chars := []rune(text)
+	for offset := 0; offset < len(chars); offset += 768 {
+		part := strings.TrimSpace(string(chars[offset:min(len(chars), offset+768)]))
+		if part == "" {
+			continue
+		}
+		position := loc
+		if kind == "text" {
+			position = object{"spine_index": loc["spine_index"], "block_index": loc["block_index"], "char_offset": offset}
+		}
+		dst = append(dst, bookEmbeddingRow{
+			owner: owner, kind: kind, key: key, offset: offset,
+			content: part, loc: position, hash: fmt.Sprintf("%x", sha256.Sum256([]byte(part))),
+		})
+	}
+	return dst
+}
+
+func insertBookEmbeddingRows(ctx context.Context, tx pgx.Tx, book string, rows []bookEmbeddingRow) error {
+	for start := 0; start < len(rows); start += embeddingStageBatchSize {
+		batch := &pgx.Batch{}
+		end := min(len(rows), start+embeddingStageBatchSize)
+		for _, r := range rows[start:end] {
 			batch.Queue(`INSERT INTO book_embeddings(book_id,user_id,kind,source_id,chunk,content,location,content_hash,embedding_model)
-              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, book, owner, kind, key, offset, part, position, fmt.Sprintf("%x", sha256.Sum256([]byte(part))), embeddingModel)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+				book, r.owner, r.kind, r.key, r.offset, r.content, r.loc, r.hash, embeddingModel)
+		}
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return err
 		}
 	}
-	if !b.indexed {
-		switch bookPathFormat(path) {
-		case "txt", "epub":
-			for i, ch := range chapters {
-				for _, block := range ch.Blocks {
-					add(nil, "text", fmt.Sprintf("%d:%d", i, block.BlockIndex), block.Text, object{"spine_index": i, "block_index": block.BlockIndex})
-				}
-			}
-		case "pdf":
-			for page, text := range pages {
-				add(nil, "pdf", strconv.Itoa(page), text, object{"page": page, "rects": []any{}})
+	return nil
+}
+
+func titleFromSlice(titles []string, spine *int) any {
+	if spine == nil || *spine < 0 || *spine >= len(titles) || titles[*spine] == "" {
+		return nil
+	}
+	return titles[*spine]
+}
+
+func chapterTitlesFromChapters(chapters []bookChapter) []string {
+	titles := make([]string, len(chapters))
+	for i, ch := range chapters {
+		titles[i] = ch.Title
+	}
+	return titles
+}
+
+func chapterTitlesOnly(ctx context.Context, db queryable, book string) ([]string, error) {
+	var titles []string
+	err := db.QueryRow(ctx, `SELECT coalesce((SELECT array_agg(coalesce(ch->>'title','')) FROM jsonb_array_elements(chapters) ch),'{}') FROM books WHERE id=$1`, book).Scan(&titles)
+	return titles, err
+}
+
+func buildBookContentRows(path string, chapters []bookChapter, pages []string) []bookEmbeddingRow {
+	var rows []bookEmbeddingRow
+	if bookTextFormat(path) {
+		for i, ch := range chapters {
+			for _, block := range ch.Blocks {
+				rows = appendBookEmbeddingRows(rows, nil, "text", fmt.Sprintf("%d:%d", i, block.BlockIndex), block.Text, object{"spine_index": i, "block_index": block.BlockIndex})
 			}
 		}
+	} else if bookPathFormat(path) == "pdf" {
+		for page, text := range pages {
+			rows = appendBookEmbeddingRows(rows, nil, "pdf", strconv.Itoa(page), text, object{"page": page, "rects": []any{}})
+		}
 	}
-	audio, err := currentBookTranscripts(ctx, tx, book)
+	return rows
+}
+
+func loadBookDynamicRows(ctx context.Context, tx pgx.Tx, b embeddingBook, titles []string) ([]bookEmbeddingRow, error) {
+	var out []bookEmbeddingRow
+	audio, err := currentBookTranscripts(ctx, tx, b.id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, seg := range audio {
 		text := stringField(seg, "text")
 		delete(seg, "text")
 		key := fmt.Sprintf("%v:%v", seg["chapter_index"], seg["start"])
-		add(nil, "audio", key, text, seg)
+		out = appendBookEmbeddingRows(out, nil, "audio", key, text, seg)
+	}
+	type personalItem struct {
+		owner, id, kind string
+		state           object
 	}
 	rows, err := tx.Query(ctx, `SELECT p.user_id,p.id,p.kind,p.state FROM book_personal_items p
  JOIN user_note_settings n ON n.user_id=p.user_id AND n.allow_worker_note_processing
  JOIN book_library_grants g ON g.user_id=p.user_id AND g.library_id=$2
- WHERE p.book_id=$1 AND p.kind IN ('annotations','bookmarks')`, book, library)
+ WHERE p.book_id=$1 AND p.kind IN ('annotations','bookmarks')`, b.id, b.library)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer rows.Close()
+	var items []personalItem
 	for rows.Next() {
-		var owner, id, kind string
-		var state object
-		if err = rows.Scan(&owner, &id, &kind, &state); err != nil {
-			return err
+		var it personalItem
+		if err = rows.Scan(&it.owner, &it.id, &it.kind, &it.state); err != nil {
+			rows.Close()
+			return nil, err
 		}
-		spine := jsonIntPtr(state, "spine_index")
-		loc := object{"page": nil, "sha256": nil, "ink_version": nil, "bboxes": nil, "spine_index": spine, "chapter_title": chapterTitleAt(chapters, spine), "updated_at": state["updated_at"], "color": state["color"], "edited": false}
-		text := stringField(state, "note")
-		if kind == "annotations" {
+		items = append(items, it)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > 0 && titles == nil {
+		titles, err = chapterTitlesOnly(ctx, tx, b.id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, it := range items {
+		owner := it.owner
+		id := it.id
+		spine := jsonIntPtr(it.state, "spine_index")
+		loc := object{"page": nil, "sha256": nil, "ink_version": nil, "bboxes": nil, "spine_index": spine, "chapter_title": titleFromSlice(titles, spine), "updated_at": it.state["updated_at"], "color": it.state["color"], "edited": false}
+		text := stringField(it.state, "note")
+		if it.kind == "annotations" {
 			id = "ann:" + id
 			loc["kind"] = "annotation_note"
-			loc["block_index"], loc["char_offset"] = state["start_block_index"], state["start_char_offset"]
+			loc["block_index"], loc["char_offset"] = it.state["start_block_index"], it.state["start_char_offset"]
 			if text == "" {
 				loc["kind"] = "highlight"
 			}
-			text += "\n" + stringField(state, "selected_text")
+			text += "\n" + stringField(it.state, "selected_text")
 		} else {
 			id = "mark:" + id
 			loc["kind"] = "bookmark"
-			loc["block_index"], loc["char_offset"] = state["block_index"], state["char_offset"]
-			if bookPathFormat(path) == "pdf" {
+			loc["block_index"], loc["char_offset"] = it.state["block_index"], it.state["char_offset"]
+			if bookPathFormat(b.path) == "pdf" {
 				loc["page"] = spine
 			}
-			text += "\n" + stringField(state, "excerpt")
+			text += "\n" + stringField(it.state, "excerpt")
 		}
 		loc["id"] = id
-		add(&owner, "notes", id, text, loc)
+		out = appendBookEmbeddingRows(out, &owner, "notes", id, text, loc)
 	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if bookPathFormat(path) == "pdf" {
+	if bookPathFormat(b.path) == "pdf" {
 		rows, err = tx.Query(ctx, `SELECT n.user_id,n.page,n.ink_version,coalesce(n.manual_text,n.recognized_text),n.manual_text IS NOT NULL,n.bboxes_json,n.updated_at
    FROM book_pdf_ink_notes n JOIN book_pdf_ink i USING(book_id,user_id,sha256,page)
    JOIN user_note_settings ns ON ns.user_id=n.user_id AND ns.allow_worker_note_processing
    JOIN book_library_grants g ON g.user_id=n.user_id AND g.library_id=$2
-   WHERE n.book_id=$1 AND n.sha256=$3 AND i.strokes_json!='[]' AND i.version=n.ink_version`, book, library, sha)
+   WHERE n.book_id=$1 AND n.sha256=$3 AND i.strokes_json!='[]' AND i.version=n.ink_version`, b.id, b.library, b.sha)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
@@ -272,20 +345,158 @@ func (b embeddingBook) stage(ctx context.Context, tx pgx.Tx, pages []string) err
 			var boxes json.RawMessage
 			var updated float64
 			if err = rows.Scan(&owner, &page, &v, &text, &edited, &boxes, &updated); err != nil {
-				return err
+				return nil, err
 			}
-			id := "ink:" + book + ":" + sha + ":" + strconv.Itoa(page)
-			add(&owner, "notes", id, text, object{"id": id, "kind": "pdf_ink", "page": page, "spine_index": page, "block_index": 0, "char_offset": 0, "sha256": sha, "ink_version": v, "edited": edited, "bboxes": boxes, "updated_at": updated})
+			id := "ink:" + b.id + ":" + b.sha + ":" + strconv.Itoa(page)
+			out = appendBookEmbeddingRows(out, &owner, "notes", id, text, object{"id": id, "kind": "pdf_ink", "page": page, "spine_index": page, "block_index": 0, "char_offset": 0, "sha256": b.sha, "ink_version": v, "edited": edited, "bboxes": boxes, "updated_at": updated})
 		}
 		if err = rows.Err(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err = tx.SendBatch(ctx, batch).Close(); err != nil {
+	return out, nil
+}
+
+func (b embeddingBook) stage(ctx context.Context, tx pgx.Tx, pages []string) error {
+	var chapters []bookChapter
+	var titles []string
+	var contentRows []bookEmbeddingRow
+	if !b.indexed {
+		if bookTextFormat(b.path) {
+			if err := tx.QueryRow(ctx, `SELECT chapters FROM books WHERE id=$1`, b.id).Scan(&chapters); err != nil {
+				return err
+			}
+			titles = chapterTitlesFromChapters(chapters)
+		}
+		contentRows = buildBookContentRows(b.path, chapters, pages)
+	}
+	if err := insertBookEmbeddingRows(ctx, tx, b.id, contentRows); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "UPDATE books SET embedding_dirty=false WHERE id=$1", book)
+	dynamicRows, err := loadBookDynamicRows(ctx, tx, b, titles)
+	if err != nil {
+		return err
+	}
+	if err := insertBookEmbeddingRows(ctx, tx, b.id, dynamicRows); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE books SET embedding_dirty=false, content_indexed=true WHERE id=$1", b.id)
 	return err
+}
+
+func verifyEmbeddingBook(ctx context.Context, tx pgx.Tx, b embeddingBook, node string) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+ SELECT FROM books b JOIN worker_book_libraries g ON g.library_id=b.library_id
+ JOIN transcription_workers w ON w.id=g.worker_id AND w.revoked_at IS NULL
+ WHERE b.id=$1 AND b.library_id=$2 AND b.path=$3 AND b.sha256=$4
+ AND b.trashed_at IS NULL AND b.content_indexed=$5 AND g.worker_id=$6
+ AND EXISTS (SELECT FROM book_library_grants a WHERE a.library_id=b.library_id))`,
+		b.id, b.library, b.path, b.sha, b.indexed, node).Scan(&ok)
+	return ok, err
+}
+
+func (s *server) stageNextEmbeddingBook(ctx context.Context, node string) (bool, error) {
+	b, err := nextEmbeddingBook(ctx, s.db, node)
+	if err != nil || b.id == "" {
+		return false, err
+	}
+	var pages []string
+	var chapters []bookChapter
+	var titles []string
+	var contentRows []bookEmbeddingRow
+	pdfFailed := false
+	if !b.indexed {
+		switch {
+		case bookPathFormat(b.path) == "pdf":
+			pages, err = s.embeddingPDFPages(ctx, b.library, b.id, b.path, b.sha)
+			if err != nil {
+				// An unavailable PDF must not block authorized notes or other books.
+				log.Print("PDF text unavailable for semantic indexing")
+				pdfFailed = true
+			}
+		case bookTextFormat(b.path):
+			err = s.db.QueryRow(ctx, `SELECT chapters FROM books WHERE id=$1`, b.id).Scan(&chapters)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return true, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			titles = chapterTitlesFromChapters(chapters)
+		}
+		if !pdfFailed {
+			contentRows = buildBookContentRows(b.path, chapters, pages)
+		}
+	}
+
+	// Write all content chunks except the final batch in independent short transactions.
+	tailStart := 0
+	if len(contentRows) > embeddingStageBatchSize {
+		rem := len(contentRows) % embeddingStageBatchSize
+		if rem == 0 {
+			rem = embeddingStageBatchSize
+		}
+		tailStart = len(contentRows) - rem
+		for start := 0; start < tailStart; start += embeddingStageBatchSize {
+			tx, err := s.db.Begin(ctx)
+			if err != nil {
+				return false, err
+			}
+			ok, err := verifyEmbeddingBook(ctx, tx, b, node)
+			if err != nil {
+				tx.Rollback(ctx)
+				return false, err
+			}
+			if !ok {
+				tx.Rollback(ctx)
+				return true, nil
+			}
+			if err = insertBookEmbeddingRows(ctx, tx, b.id, contentRows[start:start+embeddingStageBatchSize]); err != nil {
+				tx.Rollback(ctx)
+				return false, err
+			}
+			if err = tx.Commit(ctx); err != nil {
+				return false, err
+			}
+		}
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var locked string
+	err = tx.QueryRow(ctx, `SELECT id FROM books WHERE id=$1 AND embedding_dirty FOR UPDATE SKIP LOCKED`, b.id).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ok, err := verifyEmbeddingBook(ctx, tx, b, node)
+	if err != nil || !ok {
+		return ok || err == nil, err
+	}
+	if err = insertBookEmbeddingRows(ctx, tx, b.id, contentRows[tailStart:]); err != nil {
+		return false, err
+	}
+	dynamicRows, err := loadBookDynamicRows(ctx, tx, b, titles)
+	if err != nil {
+		return false, err
+	}
+	if err = insertBookEmbeddingRows(ctx, tx, b.id, dynamicRows); err != nil {
+		return false, err
+	}
+	nextIndexed := b.indexed || !pdfFailed
+	if _, err = tx.Exec(ctx, "UPDATE books SET embedding_dirty=false, content_indexed=$2 WHERE id=$1", b.id, nextIndexed); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *server) embeddingPDFPages(ctx context.Context, library, book, path, sha string) ([]string, error) {
