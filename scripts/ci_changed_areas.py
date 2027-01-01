@@ -17,7 +17,9 @@ import sys
 from run_codeql_local import BUILD_MODES
 
 # Changes that can never affect backend or Web behaviour.
+ANDROID_DEPENDENCIES = (".gitmodules", "third_party/")
 INERT = (
+    *ANDROID_DEPENDENCIES,
     "paseo.json",
     ".github/dependabot.yml",
     ".gitignore",
@@ -74,6 +76,7 @@ WEB = (
 # What the Android job builds and tests: the Gradle project, the audio fixtures packed into
 # instrumented tests, the packaging script, and what the emulator and release runs reuse.
 ANDROID = (
+    *ANDROID_DEPENDENCIES,
     "frontend/android/",
     "tests/fixtures/audio/",
     "backend-go/",
@@ -90,6 +93,8 @@ ANDROID = (
 
 ANDROID_RELEASE_INPUTS = {
     "proguard-rules.pro",
+    "CMakeLists.txt",
+    "rust-toolchain.toml",
     "build.gradle.kts",
     "libs.versions.toml",
     "gradle.properties",
@@ -121,9 +126,12 @@ def select_areas(files: list[str]) -> set[str]:
         # Android sources and workflows are inert for the other areas.
         if name.startswith(ANDROID):
             selected.add("android")
-            if (
+            if name.startswith(ANDROID_DEPENDENCIES) or (
                 name.startswith("frontend/android/")
-                and name.rsplit("/", 1)[-1] in ANDROID_RELEASE_INPUTS
+                and (
+                    name.rsplit("/", 1)[-1] in ANDROID_RELEASE_INPUTS
+                    or name.endswith((".cpp", ".h", ".patch"))
+                )
             ):
                 selected.add("android_full")
         if name.startswith(INERT):

@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "frontend/android/**"
+      - ".gitmodules"
+      - "third_party/**"
       - "backend-go/**"
       - "!backend-go/**/*_test.go"
       - "!backend-go/**/*.md"
@@ -87,6 +89,7 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
+          submodules: true
       # `apk` is a required check, so a pull request that does not touch Android inputs keeps
       # the workflow and reports the decision here alongside the required check.
       # Every other trigger (push, schedule, release reuse, manual runs) builds.
@@ -119,8 +122,18 @@ jobs:
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           cmdline-tools-version: "15859902"
-          packages: "platform-tools platforms;android-37.2 build-tools;36.1.0"
+          packages: "platform-tools platforms;android-37.2 build-tools;36.1.0 ndk;30.0.16248370 cmake;4.1.2"
           log-accepted-android-sdk-licenses: false
+      - name: Prepare native reader dependencies
+        if: steps.areas.outputs.android == 'true'
+        run: |
+          git -C third_party/zonos3 submodule update --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android --no-self-update
       - name: Prepare fixed Dev signing key
         id: dev-signing
         if: >-

@@ -12,3 +12,4 @@ paths-ignore:
   - "**/.venv/**"
   - "**/build/**"
   - frontend/web/dist
+  - "third_party/**"
