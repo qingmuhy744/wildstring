@@ -299,7 +299,9 @@ func (s *server) keywordBookNotes(ctx context.Context, u user, libraryID, term s
 
 	// 1 & 2. Text annotations and bookmarks from book_personal_items.
 	rows, err := s.db.Query(ctx, `SELECT p.id, p.book_id, p.kind, p.state,
-			b.title, b.library_id, b.path, CASE WHEN $5=0 THEN b.chapters END
+			b.title, b.library_id, b.path,
+			CASE WHEN $5=0 AND (p.state->>'spine_index')::int >= 0
+				THEN nullif(b.chapters -> (p.state->>'spine_index')::int ->> 'title','') END
 		FROM book_personal_items p
 		JOIN books b ON b.id=p.book_id
 		JOIN book_libraries l ON l.id=b.library_id
@@ -324,8 +326,8 @@ func (s *server) keywordBookNotes(ctx context.Context, u user, libraryID, term s
 	for rows.Next() {
 		var itemID, bookID, kind, bookTitle, libID, bookPath string
 		var state map[string]any
-		var chapters []bookChapter
-		if err := rows.Scan(&itemID, &bookID, &kind, &state, &bookTitle, &libID, &bookPath, &chapters); err != nil {
+		var chTitle any
+		if err := rows.Scan(&itemID, &bookID, &kind, &state, &bookTitle, &libID, &bookPath, &chTitle); err != nil {
 			return nil, err
 		}
 		if state == nil {
@@ -339,7 +341,6 @@ func (s *server) keywordBookNotes(ctx context.Context, u user, libraryID, term s
 		noteText := jsonString(state, "note")
 		updatedAt := jsonFloat(state, "updated_at")
 		spine := jsonIntPtr(state, "spine_index")
-		chTitle := chapterTitleAt(chapters, spine)
 
 		if kind == "annotations" {
 			selected := jsonString(state, "selected_text")
