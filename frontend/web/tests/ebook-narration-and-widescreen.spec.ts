@@ -304,7 +304,7 @@ test('阅读器朗读四态、无 speechSynthesis、无 engine_mode、D10A 热�
 test('D5A 朗读起播会暂停音乐播放器并复用同一 audio 元素', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: '主页', exact: true }).click();
-  await page.getByRole('button', { name: '播放 晴天测试曲' }).click();
+  await page.getByRole('button', { name: '播放 晴天测试曲' }).first().click();
   await expect(page.locator('.player .play-button')).toHaveAttribute('aria-pressed', 'true');
 
   const { id, reader } = await setupBookAndOpenReader(page, 'focus');
