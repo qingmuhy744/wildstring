@@ -252,17 +252,20 @@ func podcastPassages(notes string, segments []object, aliases map[string]string)
 
 // One match per episode, preferring the first precise timestamp over show notes.
 const archivePodcasts = `
+ WITH matched AS (
+   SELECT DISTINCT ON (source_id) source_id,body AS speech,location AS seg
+   FROM archive_search_live WHERE source_kind='podcast'
+     AND lower(body) LIKE lower($4) AND strpos(lower(body),lower($2))>0
+   ORDER BY source_id,ordinal
+ )
  SELECT jsonb_strip_nulls(jsonb_build_object('kind','podcast','match_kind','exact','podcast_id',p.id,'podcast_title',left(p.title,200),
    'episode_id',e.id,'episode_title',left(coalesce(e.metadata->>'title',''),200),'start_sec',seg->'start',
    'snippet',substr(body,greatest(1,strpos(lower(body),lower($2))-20),240))),seg,t.speaker_map_json
  FROM podcast_displayed_access a JOIN podcast_shows p ON p.id=a.show_id JOIN podcast_episodes e ON e.show_id=p.id
  LEFT JOIN podcast_episode_transcripts t ON t.episode_id=e.id AND t.status='ready'
- LEFT JOIN LATERAL (
-   SELECT seg FROM jsonb_array_elements(coalesce(nullif(nullif(t.polished_segments_json,'null'),'[]'),t.raw_segments_json)) seg
-   WHERE strpos(lower(seg->>'text'),lower($2))>0 LIMIT 1
- ) matched ON true
+ LEFT JOIN matched ON matched.source_id=t.episode_id
  CROSS JOIN LATERAL (SELECT regexp_replace(e.metadata->>'description','<[^>]+>','','g') AS notes) plain
- CROSS JOIN LATERAL (SELECT coalesce(seg->>'text',
+ CROSS JOIN LATERAL (SELECT coalesce(speech,
    CASE WHEN strpos(lower(notes),lower($2))>0 THEN notes
         WHEN strpos(lower(e.metadata->>'title'),lower($2))>0 THEN e.metadata->>'title' END) AS body) excerpt
  WHERE a.user_id=$1 AND body IS NOT NULL
@@ -287,7 +290,7 @@ func (s *server) podcastContentMatches(ctx context.Context, userID, query, vecto
 	if vector != "" {
 		candidates = 50
 	}
-	rows, err := s.db.Query(ctx, archivePodcasts, userID, query, candidates)
+	rows, err := s.db.Query(ctx, archivePodcasts, userID, query, candidates, catalogLikePattern(query))
 	if err != nil {
 		return nil, err
 	}

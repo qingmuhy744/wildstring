@@ -148,17 +148,17 @@ func (s *server) agentArchiveBooks(r *http.Request, u user, q string, kinds map[
 	return result, nil
 }
 
+// LIKE exposes the trigram access path. strpos gives the exact Unicode
+// position, including for queries too short to have any trigrams.
+const archiveEbookText = `SELECT b.id,b.title,s.spine_index,s.block_index,pos-1,
+    substr(s.body,greatest(1,pos-35),240)
+ FROM archive_search_live s JOIN books b ON b.id=s.source_id JOIN book_libraries l ON l.id=b.library_id
+ CROSS JOIN LATERAL (SELECT strpos(lower(s.body),$3) pos) found
+ WHERE s.source_kind='ebook' AND ` + displayedBook + ` AND lower(s.body) LIKE $5 AND pos>0
+ ORDER BY b.title,b.id,s.spine_index,s.ordinal LIMIT $4`
+
 func (s *server) archiveBookText(ctx context.Context, u user, needle string, limit int) ([]object, error) {
-	// Keep complete chapter trees in PostgreSQL. Positions count Unicode
-	// characters, as in the reader, and each block contributes its first match.
-	rows, err := s.db.Query(ctx, `SELECT b.id,b.title,ch.n-1,coalesce((block->>'block_index')::int,blk.n-1),pos-1,
-    substr(block->>'text',greatest(1,pos-35),240)
- FROM books b JOIN book_libraries l ON l.id=b.library_id
- CROSS JOIN LATERAL jsonb_array_elements(nullif(b.chapters,'null')) WITH ORDINALITY ch(doc,n)
- CROSS JOIN LATERAL jsonb_array_elements(nullif(ch.doc->'blocks','null')) WITH ORDINALITY blk(block,n)
- CROSS JOIN LATERAL (SELECT strpos(lower(block->>'text'),$3) pos) found
- WHERE `+displayedBook+` AND lower(b.path) ~ '[.](epub|txt|mobi|azw3)$' AND pos>0
- ORDER BY b.title,b.id,ch.n,blk.n LIMIT $4`, u.ID, u.Profile, needle, limit)
+	rows, err := s.db.Query(ctx, archiveEbookText, u.ID, u.Profile, needle, limit, catalogLikePattern(needle))
 	if err != nil {
 		return nil, err
 	}
@@ -233,20 +233,27 @@ func (s *server) archiveBookTranscripts(ctx context.Context, u user, needle stri
    SELECT doc->>'book_id' book_id,(doc->>'chapter_index')::int chapter_index,
           (doc->>'start')::float8 at_sec,doc->>'text' body,ord
    FROM jsonb_array_elements(nullif($4::jsonb,'null')) WITH ORDINALITY v(doc,ord)
+ ), hits AS (
+   SELECT j.book_id,j.id AS job_id,s.ordinal,s.body,(s.location->>'start')::float8 AS at_sec,0 AS ord
+   FROM archive_search_live s JOIN compute_jobs j ON j.id=s.source_id
+   WHERE s.source_kind='audiobook' AND lower(s.body) LIKE $6 AND strpos(lower(s.body),$3)>0
+   UNION ALL
+   SELECT j.book_id,j.id,s.ordinal,s.body,v.at_sec,v.ord
+   FROM candidates v JOIN compute_jobs j ON j.book_id=v.book_id AND j.chapter_index=v.chapter_index
+   JOIN archive_search_live s ON s.source_id=j.id AND s.source_kind='audiobook'
+     AND (s.location->>'start')::float8=v.at_sec AND strpos(s.body,v.body)>0
  ), matches AS (
-   SELECT b.id,b.title,t.chapter_index,t.chapter_title,seg->>'text' body,
-          (seg->>'start')::float8 at_sec,s.n,v.ord,strpos(lower(seg->>'text'),$3)>0 exact
-   FROM books b JOIN book_libraries l ON l.id=b.library_id
+   SELECT b.id,b.title,t.chapter_index,t.chapter_title,h.body,h.at_sec,h.ordinal,h.ord
+   FROM (SELECT DISTINCT book_id FROM hits) ids JOIN books b ON b.id=ids.book_id
+   JOIN book_libraries l ON l.id=b.library_id
    CROSS JOIN LATERAL (`+bookTranscriptRows+`) t
-   CROSS JOIN LATERAL jsonb_array_elements(t.segments) WITH ORDINALITY AS s(seg,n)
-   LEFT JOIN candidates v ON v.book_id=b.id AND v.chapter_index=t.chapter_index
-     AND v.at_sec=(seg->>'start')::float8 AND strpos(seg->>'text',v.body)>0
-   WHERE `+displayedBook+` AND (v.ord IS NOT NULL OR strpos(lower(seg->>'text'),$3)>0)
+   JOIN hits h ON h.job_id=t.job_id
+   WHERE `+displayedBook+`
  )
- (SELECT id,title,chapter_index,chapter_title,body,at_sec,0 AS ord FROM matches WHERE exact
-    ORDER BY title,id,chapter_index,n LIMIT $5)
+ (SELECT id,title,chapter_index,chapter_title,body,at_sec,ord FROM matches WHERE ord=0
+    ORDER BY title,id,chapter_index,ordinal LIMIT $5)
  UNION ALL
- SELECT id,title,chapter_index,chapter_title,body,at_sec,ord FROM matches WHERE ord IS NOT NULL`, u.ID, u.Profile, needle, semantic, limit)
+ SELECT id,title,chapter_index,chapter_title,body,at_sec,ord FROM matches WHERE ord>0`, u.ID, u.Profile, needle, semantic, limit, catalogLikePattern(needle))
 	if err != nil {
 		return nil, err
 	}
