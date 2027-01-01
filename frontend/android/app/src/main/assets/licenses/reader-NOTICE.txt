@@ -19,6 +19,9 @@ and regex-syntax are used under Apache-2.0 (nemo-Apache-2.0.txt).
 The runtime also includes LMDB, nlohmann/json and pocketfft. See their
 accompanying licenses.
 
+The ggml CPU kernels include llamafile SGEMM by the Mozilla Foundation.
+See llamafile-MIT.txt.
+
 ggml and llama.cpp (MIT, see llama.cpp-and-ggml-MIT.txt)
 https://github.com/ggml-org/ggml/tree/a05c9922613c6a2230dbb1d0de679519ecafb4f0
 https://github.com/ggml-org/llama.cpp/tree/752103e9522e2b61f4b71d76f96d0487a1cadb87
