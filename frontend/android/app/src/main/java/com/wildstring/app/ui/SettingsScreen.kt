@@ -69,6 +69,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     Podcast(R.string.settings_category_podcast, R.string.settings_podcast_summary, Icons.Default.Podcasts),
     Appearance(R.string.settings_category_appearance, R.string.settings_appearance_summary, Icons.Default.Palette),
     Storage(R.string.settings_category_storage, R.string.settings_storage_summary, Icons.Default.Storage),
+    ReaderModels(R.string.reader_models_title, R.string.reader_models_summary, Icons.Default.RecordVoiceOver),
     Assistant(R.string.settings_group_assistant, R.string.settings_assistant_summary, Icons.Default.AutoAwesome),
     About(R.string.settings_group_about, R.string.settings_about_summary, Icons.Default.Info),
 }
@@ -165,7 +166,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             tag = "category-content") { section = SettingsSection.Content }
                     }
                     SettingsGroup(stringResource(R.string.settings_listening_section)) {
-                        for (item in listOf(SettingsSection.Playback, SettingsSection.Podcast, SettingsSection.Storage)) {
+                        for (item in listOf(SettingsSection.Playback, SettingsSection.Podcast, SettingsSection.Storage, SettingsSection.ReaderModels)) {
                             SettingsAction(stringResource(item.title), item.icon, tag = "category-${item.name.lowercase()}") { section = item }
                         }
                     }
@@ -517,6 +518,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         }
                     }
                 }
+                SettingsSection.ReaderModels -> ReaderModelSettings(vm.readerModels)
                 SettingsSection.Assistant -> {
                     SettingsGroup() {
                         val unread = if (inbox.owner == vm.repository.session.cacheScope() && inbox.unread > 0)

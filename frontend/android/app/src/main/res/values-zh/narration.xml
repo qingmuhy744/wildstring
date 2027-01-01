@@ -3,6 +3,15 @@
     <string name="narration_switch">切到 AI 朗读</string>
     <string name="narration_human">切回真人伴读</string>
     <string name="narration_settings">朗读与翻译</string>
+    <string name="narration_auto">自动</string>
+    <string name="narration_auto_hint">有网优先 Worker，断网使用本机模型。</string>
+    <string name="narration_local">仅走本机</string>
+    <string name="narration_worker">仅走算力节点</string>
+    <string name="narration_no_model">本机尚未下载所需模型</string>
+    <string name="narration_abi">本机朗读和翻译需要支持 i8mm 的 ARM64 处理器。此设备不支持，请使用算力节点。</string>
+    <string name="narration_no_engine">本机推理引擎不可用，请切换到算力节点。</string>
+    <string name="narration_alignment">语音与原文未对齐，请重试或切换到算力节点。</string>
+    <string name="narration_models">管理模型</string>
     <string name="narration_voice">音色</string>
     <string name="narration_speed">语速</string>
     <string name="narration_target">翻译目标</string>

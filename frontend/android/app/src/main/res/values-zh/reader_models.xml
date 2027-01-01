@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_models_title">端侧朗读与翻译模型</string>
+    <string name="reader_models_summary">选择算力，管理本机模型包</string>
+    <string name="reader_models_engine">默认算力</string>
+    <string name="reader_models_book_engine">本书算力</string>
+    <string name="reader_models_speech">朗读 · ZONOS3-Mini</string>
+    <string name="reader_models_translation">翻译 · Hy-MT3-1.8B Q4_K_M</string>
+    <string name="reader_models_amount">%1$s · %2$d%%</string>
+    <string name="reader_models_checking">正在校验文件…</string>
+    <string name="reader_models_starting">正在准备下载…</string>
+    <string name="reader_models_server">正在从本服下载</string>
+    <string name="reader_models_upstream">正在从 %1$s 下载</string>
+    <string name="reader_models_paused">已暂停</string>
+    <string name="reader_models_missing">未下载</string>
+    <string name="reader_models_ready">已下载并校验</string>
+    <string name="reader_models_removing">正在移除文件…</string>
+    <string name="reader_models_error_manifest">无法获取模型清单，请检查服务器后重试。</string>
+    <string name="reader_models_error_network">下载中断，请检查网络后重试。</string>
+    <string name="reader_models_error_integrity">文件校验失败，请重新下载。</string>
+    <string name="reader_models_error_storage">无法保存或移除文件，请检查剩余空间后重试。</string>
+    <string name="reader_models_remove">移除文件</string>
+    <string name="reader_models_cancel">取消下载</string>
+    <string name="reader_models_sources">优先从本服缓存下载，未命中时依次尝试 ModelScope 和 Hugging Face。端侧生成的音频和译文只保存在本机。</string>
+    <string name="reader_models_credit">感谢 kyoro1123/baybook（GPL-3.0）提供模型选型和下载设计参考。</string>
+</resources>

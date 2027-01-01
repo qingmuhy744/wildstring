@@ -25,7 +25,7 @@ internal fun clearBookVoicePrefs(context: Context, serverId: String?, userId: St
     val prefs = AccountPreferences.forAccount(context, "reader", serverId, userId, emptySet())
     prefs.edit {
         prefs.all.keys
-            .filter { it.startsWith("voice:") || it.startsWith("voice-pending:") }
+            .filter { it.startsWith("voice:") || it.startsWith("voice-pending:") || it.startsWith("engine:") }
             .forEach { remove(it) }
     }
 }
@@ -33,7 +33,7 @@ internal fun clearBookVoicePrefs(context: Context, serverId: String?, userId: St
 @Singleton
 class ClientCache @Inject constructor(@ApplicationContext context: Context, private val session: SessionStore, private val settings: AppSettings) {
     private val pdfRoot = File(context.cacheDir, "pdf")
-    private val readerRoot = File(context.cacheDir, "reader-v1")
+    private val readerRoot = context.readerCacheRoot
     private val metadataRoot = File(context.cacheDir, "private-metadata-v2")
     private val artworkRoot = File(context.cacheDir, "private-artwork-v2")
     private var metadata = BoundedFileStore(File(metadataRoot, "unselected"))

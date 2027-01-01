@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_models_title">On-device speech and translation models</string>
+    <string name="reader_models_summary">Choose where to process text and manage downloads</string>
+    <string name="reader_models_engine">Default processing</string>
+    <string name="reader_models_book_engine">Processing for this book</string>
+    <string name="reader_models_speech">Read aloud · ZONOS3-Mini</string>
+    <string name="reader_models_translation">Translation · Hy-MT3-1.8B Q4_K_M</string>
+    <string name="reader_models_amount">%1$s · %2$d%%</string>
+    <string name="reader_models_checking">Verifying files…</string>
+    <string name="reader_models_starting">Preparing download…</string>
+    <string name="reader_models_server">Downloading from your server</string>
+    <string name="reader_models_upstream">Downloading from %1$s</string>
+    <string name="reader_models_paused">Paused</string>
+    <string name="reader_models_missing">Not downloaded</string>
+    <string name="reader_models_ready">Downloaded and verified</string>
+    <string name="reader_models_removing">Removing files…</string>
+    <string name="reader_models_error_manifest">Model list unavailable. Check your server and try again.</string>
+    <string name="reader_models_error_network">Download interrupted. Check your connection and retry.</string>
+    <string name="reader_models_error_integrity">File verification failed. Download again.</string>
+    <string name="reader_models_error_storage">Cannot save or remove files. Check free space and retry.</string>
+    <string name="reader_models_remove">Remove files</string>
+    <string name="reader_models_cancel">Cancel download</string>
+    <string name="reader_models_sources">Downloads use your server when cached, then ModelScope and Hugging Face. On-device audio and translations stay on this device.</string>
+    <string name="reader_models_credit">Thanks to kyoro1123/baybook (GPL-3.0) for the model selection and download design.</string>
+</resources>
