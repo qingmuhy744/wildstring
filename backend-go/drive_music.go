@@ -465,6 +465,9 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 	if failed > 0 {
 		status = "completed_with_errors"
 	}
+	if added > 0 {
+		d.s.providerWake.notify()
+	}
 	writeJSON(w, 200, object{"id": importID("drive-sync", b.LibraryID, time.Now().UTC().Format(time.RFC3339Nano)), "status": status, "visited": len(files), "added": added, "updated": updated, "skipped": skipped, "errors": failed})
 	return nil
 }

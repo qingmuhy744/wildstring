@@ -95,6 +95,7 @@ func (d *driveService) uploadDriveMusic(w http.ResponseWriter, r *http.Request, 
 	if lyrics {
 		result["kind"] = "sidecar"
 	} else {
+		d.s.providerWake.notify()
 		for _, field := range []string{"title", "album", "duration_ms", "track_number", "disc_number"} {
 			result[field] = tags[field]
 		}

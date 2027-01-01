@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSQLiteMusicExtras(t *testing.T) {
@@ -118,7 +119,7 @@ func TestSQLiteMusicExtras(t *testing.T) {
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.enqueueNewProviderTracks(ctx); err != nil {
+	if err := s.enqueueNewProviderTracks(ctx, time.Now(), &providerAutoScan{}); err != nil {
 		t.Fatal(err)
 	}
 	var queued string

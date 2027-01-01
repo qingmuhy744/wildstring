@@ -633,6 +633,8 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	status := "imported"
 	if before == imported {
 		status = "duplicate"
+	} else {
+		s.providerWake.notify()
 	}
 	writeJSON(w, 200, object{"id": id, "status": status, "target_path": imported})
 	return nil

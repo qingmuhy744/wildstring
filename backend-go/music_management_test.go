@@ -262,8 +262,14 @@ func TestMusicSourcesAndGainHTTP(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &job); err != nil {
 		t.Fatal(err)
 	}
+	wake := s.providerWake.subscribe()
 	if err := s.workMusicJob(ctx); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-wake:
+	default:
+		t.Fatal("import completed without waking automatic metadata lookup")
 	}
 	w = call("GET", "/api/v1/manage/jobs/"+job.ID, "", "owner", lib.ID)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status": "completed"`) && !strings.Contains(w.Body.String(), `"status":"completed"`) {

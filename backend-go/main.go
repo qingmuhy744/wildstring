@@ -70,6 +70,7 @@ type server struct {
 	podcastRoutes     podcastTransport
 	artworkJobs       chan string
 	artworkDownloads  singleflight.Group
+	providerWake      workerQueueSignal
 	providerTransport http.RoundTripper
 	providerPreviews  providerPreviewCache
 	agentTransport    http.RoundTripper

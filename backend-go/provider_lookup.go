@@ -33,6 +33,11 @@ func remoteText(value any) string {
 	return text
 }
 
+type providerAutoScan struct {
+	next  time.Time
+	empty int
+}
+
 func (s *server) runProviders(ctx context.Context) {
 	_, err := s.db.Exec(ctx, `UPDATE music_provider_jobs SET status='queued' WHERE status='running';
 	 UPDATE go_lastfm_outbox SET status=CASE WHEN kind='scrobble' THEN 'queued' ELSE 'cancelled' END WHERE status='sending'`)
@@ -43,6 +48,8 @@ func (s *server) runProviders(ctx context.Context) {
 	hour := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	defer hour.Stop()
+	var scan providerAutoScan
+	wake := s.providerWake.subscribe()
 	for {
 		select {
 		case <-ctx.Done():
@@ -52,13 +59,18 @@ func (s *server) runProviders(ctx context.Context) {
 			 DELETE FROM go_lastfm_state WHERE expires_at<now();
 			 DELETE FROM go_lastfm_outbox WHERE status NOT IN ('queued','sending') AND updated_at<now()-interval '30 days'`)
 			_, _ = s.db.Exec(ctx, clearProviderHistory, nil, nil)
-		case <-tick.C:
+		case <-wake:
+			// Keep the one-second cadence for Last.fm and queued jobs, even
+			// when many uploads finish together. Only AutoNew backs off.
+			wake = s.providerWake.subscribe()
+			scan = providerAutoScan{}
+		case now := <-tick.C:
 			cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
 			if err != nil || !cfg.Enabled {
 				continue
 			}
 			if cfg.AutoNew {
-				err = s.enqueueNewProviderTracks(ctx)
+				err = s.enqueueNewProviderTracks(ctx, now, &scan)
 			}
 			if err == nil {
 				_, err = s.deliverLastfm(ctx, cfg, creds)
@@ -73,7 +85,10 @@ func (s *server) runProviders(ctx context.Context) {
 	}
 }
 
-func (s *server) enqueueNewProviderTracks(ctx context.Context) error {
+func (s *server) enqueueNewProviderTracks(ctx context.Context, now time.Time, scan *providerAutoScan) error {
+	if now.Before(scan.next) {
+		return nil
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -97,7 +112,17 @@ func (s *server) enqueueNewProviderTracks(ctx context.Context) error {
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(tracks) > 0 {
+		*scan = providerAutoScan{}
+	} else {
+		delays := [...]time.Duration{5 * time.Second, 15 * time.Second, time.Minute}
+		scan.next = now.Add(delays[scan.empty])
+		scan.empty = min(scan.empty+1, len(delays)-1)
+	}
+	return nil
 }
 
 func (s *server) processProviderJob(ctx context.Context, cfg providerSettings, creds providerCredentials) error {

@@ -243,6 +243,7 @@ func (s *server) saveProviderConfig(w http.ResponseWriter, r *http.Request, u us
 	}
 	saved = true
 	s.outbound.configure(body.ProxyMode, creds.ProxyURL)
+	s.providerWake.notify()
 	if previous != creds && oldRef != nil {
 		_ = s.media.Remove(*oldRef)
 	}

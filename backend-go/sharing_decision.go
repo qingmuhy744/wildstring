@@ -107,6 +107,8 @@ func (s *server) submissionDecision(w http.ResponseWriter, r *http.Request, u us
 	if v.Status == "published" {
 		if v.Kind == "podcast" {
 			s.schedulePodcastArtwork(published)
+		} else if v.Kind == "music" {
+			s.providerWake.notify()
 		}
 		s.invalidateCatalogCache()
 	}
