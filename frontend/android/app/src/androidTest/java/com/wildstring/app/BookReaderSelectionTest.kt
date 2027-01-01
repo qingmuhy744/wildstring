@@ -20,6 +20,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.data.AccountPreferences
+import com.wildstring.app.data.readerCacheRoot
+import com.wildstring.app.data.readerNativeSupported
 import com.wildstring.app.ui.ArchiveAnchor
 import com.wildstring.app.ui.openArchiveHit
 import com.wildstring.app.ui.ModelPackState
@@ -647,10 +650,9 @@ class BookReaderSelectionTest {
                 translated.assertDoesNotExist()
                 compose.onNodeWithTag("narration-options").performClick()
                 compose.onNodeWithTag("reader-sleep-0").performScrollTo().performClick()
-                // D1A′: local engine picker and model manager stay hidden in v0.14.0.
-                compose.onNodeWithTag("reader-engine-local").assertDoesNotExist()
-                compose.onNode(hasText(uiString(R.string.books_close)) and
-                    hasAnySibling(hasText(uiString(R.string.narration_settings)))).performClick()
+                val closeOptions = compose.onNode(hasText(uiString(R.string.books_close)) and
+                    hasAnySibling(hasText(uiString(R.string.narration_settings))))
+                closeOptions.performClick()
                 compose.onNodeWithText(uiString(R.string.narration_end)).assertIsDisplayed()
                 compose.waitUntil(12_000) {
                     compose.onNode(hasTestTag("narration-play") and hasContentDescription(uiString(R.string.play))).isDisplayed()
@@ -659,6 +661,51 @@ class BookReaderSelectionTest {
                 compose.onNodeWithTag("narration-play").performClick()
                 compose.waitUntil(5_000) { played.isNotEmpty() }
                 assertEquals(3, played.poll())
+                val play = compose.onNodeWithTag("narration-play")
+                compose.waitUntil(5_000) {
+                    compose.onNode(hasTestTag("narration-play") and hasContentDescription(uiString(R.string.pause))).isDisplayed()
+                }
+                play.performClick()
+                compose.onNodeWithTag("narration-options").performClick()
+                val local = compose.onNodeWithTag("reader-engine-local")
+                val worker = compose.onNodeWithTag("reader-engine-worker")
+                local.performScrollTo().performClick().assertIsSelected()
+                auditShot("reader-options", settle = true)
+                compose.onNodeWithTag("reader-manage-models").assertIsDisplayed().performClick()
+                local.assertIsSelected()
+                compose.onNodeWithTag("reader-model-speech").assertExists()
+                auditShot("reader-models", settle = true)
+                worker.performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithTag("settings-back").performClick()
+                worker.assertIsSelected()
+                local.performScrollTo().performClick()
+                closeOptions.performClick()
+
+                // Local mode on an unsupported CPU or without downloads must not request worker audio.
+                play.performClick()
+                val reason = if (readerNativeSupported()) R.string.narration_no_model else R.string.narration_abi
+                compose.waitUntil(5_000) { compose.onNodeWithText(uiString(reason)).isDisplayed() }
+                assertTrue("Device-only mode requested worker audio", played.isEmpty())
+                auditShot("reader-local-error", settle = true)
+                compose.onNodeWithTag("narration-options").performClick()
+                worker.performScrollTo().performClick()
+                closeOptions.performClick()
+                play.performClick()
+                compose.waitUntil(5_000) { played.isNotEmpty() }
+                assertEquals(3, played.poll())
+
+                val session = vm.repository.session
+                val context = compose.activity.applicationContext
+                val prefs = AccountPreferences.forAccount(context, "reader", session.activeServerId, session.account?.id, emptySet())
+                assertTrue(prefs.contains("voice:river"))
+                assertEquals("worker", prefs.getString("engine:river", null))
+                val cache = context.readerCacheRoot.resolve(checkNotNull(session.storageScope()))
+                cache.mkdirs()
+                cache.resolve("synthetic").writeText("private")
+                compose.runOnIdle { vm.settings.appearance("system") }
+                runBlocking { vm.logout().join() }
+                assertTrue(!prefs.contains("voice:river") && !prefs.contains("engine:river"))
+                assertTrue(!cache.exists())
             } finally {
                 compose.runOnIdle {
                     vm.bookPlayback.stopAndClose()

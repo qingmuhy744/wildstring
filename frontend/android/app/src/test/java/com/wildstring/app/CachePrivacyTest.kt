@@ -92,6 +92,8 @@ class CachePrivacyTest {
             }
             cache.clear(first)
             assertFalse(reader.exists())
+            cache.put("catalog", "private".toByteArray(), first)
+            cache.put("cover", byteArrayOf(1), first, true)
             reader.mkdirs()
             File(reader, "logout").writeText("sensitive")
             session.invalidate()

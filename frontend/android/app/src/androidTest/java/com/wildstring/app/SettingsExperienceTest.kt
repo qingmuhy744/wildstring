@@ -247,6 +247,45 @@ class SettingsExperienceTest {
         }
     }
 
+    @Test fun readerModelsOpenFromSettingsAndKeepTheDeviceDefault() {
+        Fixture().use { fixture ->
+            fixture.language = "zh"
+            val vm = connect(fixture)
+            val original = vm.readerModels.defaultEngine.value
+            try {
+                val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
+                settings()
+                val entry = compose.onNodeWithTag("setting-category-readermodels")
+                entry.performScrollTo().assertIsDisplayed()
+                auditShot("settings-models-entry", settle = true)
+                entry.performClick()
+                val auto = compose.onNodeWithTag("reader-engine-auto")
+                auto.performClick().assertIsSelected()
+                compose.onNodeWithTag("reader-model-speech").assertExists()
+                compose.onNodeWithTag("reader-model-translation").assertExists()
+                auditShot("settings-models", settle = true)
+                val local = compose.onNodeWithTag("reader-engine-local")
+                local.performClick().assertIsSelected()
+                if (compose.onNodeWithTag("settings-two-pane").isDisplayed()) {
+                    entry.assertIsSelected()
+                    category("account")
+                } else {
+                    androidx.test.espresso.Espresso.pressBack()
+                }
+                category("readermodels")
+                local.assertIsSelected()
+            } finally {
+                compose.runOnIdle {
+                    vm.readerModels.setDefaultEngine(original)
+                    vm.settings.appearance("system")
+                }
+                runBlocking { vm.logout().join() }
+            }
+        }
+    }
+
     @Test fun developerLogRequiresOptInAndDiscardsWhenDisabled() {
         Fixture().use { fixture ->
             fixture.language = "zh"
