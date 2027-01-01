@@ -77,6 +77,7 @@ type server struct {
 	diagnostics       *diagnosticState
 	transcoding       *transcodeCache
 	catalogCache      *catalogCache
+	split             splitLimiter
 }
 
 type object map[string]any

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type splitTestAPI func(who, path string, input object, status int) object
@@ -544,4 +545,90 @@ func TestMusicSplitStreamCopyPostgres(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMusicSplitOutsideTransactionAndLimiter(t *testing.T) {
+	ctx, fixture := isolatedContractServer(t)
+	config := fixture.db.Config()
+	config.MaxConns = 1
+	db, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &server{db: db, media: fixture.media, split: splitLimiter{limit: 1, wait: 80 * time.Millisecond}}
+	splitFFmpeg(t, "-f", "lavfi", "-i", "sine=d=14", filepath.Join(s.media.Name(), "tone.flac"))
+	info, err := s.media.Stat("tone.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','x','owner');
+		INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,'owner',now()+interval '1 hour');
+		INSERT INTO libraries(id,name) VALUES('lib','Music');
+		INSERT INTO user_library_access(user_id,library_id,role) VALUES('owner','lib','manager');
+		INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+		VALUES('tone','lib','tone.flac',$2,$3,'','','{"title":"Tone","status":"available","format":"flac","duration_ms":14000,"track_number":1}')`,
+		pgx.QueryExecModeSimpleProtocol, tokenHash("owner"), info.Size(), info.ModTime().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	call := newSplitTestAPI(t, s)
+	reqBody := object{
+		"numbering": "sequential",
+		"segments": []object{
+			{"title": "One", "start_ms": 0, "end_ms": 7000},
+			{"title": "Two", "start_ms": 7000, "end_ms": 14000},
+		},
+	}
+
+	// While Phase 2 holds the split slot, the single-connection pool must stay free,
+	// a concurrent analyze must return 429 split_busy, and trashing the master must
+	// abort Phase 3 cleanly with zero leftover files.
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.split.beforeRender = func() {
+		entered <- struct{}{}
+		<-release
+	}
+	done := make(chan object, 1)
+	go func() {
+		done <- call("owner", "manage/tracks/tone/split", reqBody, 409)
+	}()
+	<-entered
+	if st := db.Stat(); st.AcquiredConns() != 0 {
+		close(release)
+		t.Fatalf("expected zero acquired DB conns during FFmpeg encode, got %d", st.AcquiredConns())
+	}
+	var one int
+	if err := db.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
+		close(release)
+		t.Fatalf("single-connection pool blocked during FFmpeg encode: %v", err)
+	}
+	if busy := call("owner", "manage/tracks/tone/split/analyze", object{}, 429); busy["detail"] != "split_busy" {
+		close(release)
+		t.Fatalf("expected split_busy, got %v", busy)
+	}
+	if _, err := db.Exec(ctx, "UPDATE tracks SET trashed=true WHERE id='tone'"); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	if res := <-done; res["detail"] != "managed_copy_unavailable" {
+		t.Fatalf("expected managed_copy_unavailable after mid-encode trash, got %v", res)
+	}
+	entries, err := fs.ReadDir(s.media.FS(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "tone.flac" {
+			t.Fatalf("unexpected leftover file after aborted split: %s", entry.Name())
+		}
+	}
+
+	// Verify limiter slot was released cleanly.
+	if _, err := db.Exec(ctx, "UPDATE tracks SET trashed=false WHERE id='tone'"); err != nil {
+		t.Fatal(err)
+	}
+	s.split.beforeRender = nil
+	call("owner", "manage/tracks/tone/split/analyze", object{}, 200)
 }
