@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,6 +49,92 @@ func newSplitTestAPI(t *testing.T, s *server) splitTestAPI {
 	}
 }
 
+func splitFFmpeg(t *testing.T, args ...string) []byte {
+	t.Helper()
+	output, err := exec.Command("ffmpeg", append([]string{"-v", "error", "-xerror"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(output))
+	}
+	return output
+}
+
+func assertSplitFile(t *testing.T, path, format, codec string, segment object, track int, part string) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio, err := probeAudioNative(f, info.Size(), format)
+	rate := 44100
+	if codec == "opus" {
+		rate = 48000
+	}
+	if err != nil || filepath.Ext(path) != "."+format || audio.Codec != codec || audio.SampleRate != rate ||
+		format == "flac" && (audio.Channels != 2 || audio.BitDepth != 24) {
+		t.Fatalf("%s: unexpected audio %+v, err=%v", path, audio, err)
+	}
+	if codec == "mp3" && splitStreamValue(t.Context(), f, "bit_rate") != 160000 {
+		t.Fatalf("%s: expected the source MP3 bitrate of 160 kb/s", path)
+	}
+	tags := readMusicAudioTags(f, format, nil)
+	if format == "flac" && (tags.first("album") == "" || tags.first("artist") != "合成艺人" || tags.first("genre") != "Jazz" || tags.first("date") != "2012") {
+		t.Fatalf("%s: missing inherited tags %v", path, tags.native)
+	}
+	if format == "wav" {
+		data, err := exec.Command("ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", path).Output()
+		var probe probeResult
+		if err != nil || json.Unmarshal(data, &probe) != nil {
+			t.Fatalf("WAV tags: %v %s", err, data)
+		}
+		tags = readMusicAudioTags(nil, "", probe.Format.Tags)
+	}
+	if tags.first("title") != segment["title"] || tags.first("subtitle", "tit3") != stringField(segment, "version") ||
+		musicTagNumber(tags.first("track", "tracknumber")) != track || tags.first("partnumber") != part {
+		t.Fatalf("%s: unexpected tags %v", path, tags)
+	}
+}
+
+// The fixtures use steady tones. Compare the gain in 50 ms windows to a
+// quarter sine, so a linear ramp or an abrupt mute cannot pass as a fade.
+func checkSplitFade(t *testing.T, path string, durationMS, fadeInMS, fadeOutMS int) {
+	t.Helper()
+	pcm := splitFFmpeg(t, "-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-")
+	const bytesPerMS = 16
+	const window = 50
+	if math.Abs(float64(len(pcm))/bytesPerMS-float64(durationMS)) > window {
+		t.Fatalf("%s: decoded %d ms, want %d", path, len(pcm)/bytesPerMS, durationMS)
+	}
+	rms := func(start int) float64 {
+		var sum float64
+		for i := start; i < start+window*bytesPerMS; i += 2 {
+			sample := float64(int16(binary.LittleEndian.Uint16(pcm[i:])))
+			sum += sample * sample
+		}
+		return math.Sqrt(sum / (window * bytesPerMS / 2))
+	}
+	level := rms(durationMS / 2 * bytesPerMS)
+	if level < 100 {
+		t.Fatalf("%s: silent reference window", path)
+	}
+	for edge, fadeMS := range []int{fadeInMS, fadeOutMS} {
+		for offset := 0; offset < fadeMS; offset += window {
+			start := offset * bytesPerMS
+			if edge == 1 {
+				start = min(len(pcm), durationMS*bytesPerMS) - (offset+window)*bytesPerMS
+			}
+			want := math.Sin(math.Pi / 2 * float64(offset+window/2) / float64(fadeMS))
+			if got := rms(start) / level; math.Abs(got-want) > 0.05 {
+				t.Fatalf("%s: gain %d ms from edge = %.3f, want qsin %.3f", path, offset, got, want)
+			}
+		}
+	}
+}
+
 func TestMusicSplitPostgres(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
 	sql := func(q string, args ...any) {
@@ -79,14 +167,6 @@ func TestMusicSplitPostgres(t *testing.T) {
 			}
 		}
 	}
-	ffmpeg := func(args ...string) []byte {
-		t.Helper()
-		output, err := exec.Command("ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatal(err, string(output))
-		}
-		return output
-	}
 	dir := t.TempDir()
 	const medley = "她+我们不能失去信仰+1990年的春天 (2012 Live)"
 	for _, fixture := range []struct{ name, title, album, number, audio string }{
@@ -94,7 +174,7 @@ func TestMusicSplitPostgres(t *testing.T) {
 		{"live.flac", medley, "现场", "1", "aevalsrc='sin(2*PI*360*t)*(0.3-0.27*between(t,44,48)-0.27*between(t,94,98))':s=44100:d=145"},
 		{"next.flac", "下一首", "现场", "2", "sine=frequency=660:duration=6"},
 	} {
-		ffmpeg("-f", "lavfi", "-i", fixture.audio, "-ac", "2", "-sample_fmt", "s32", "-metadata", "title="+fixture.title, "-metadata", "track="+fixture.number,
+		splitFFmpeg(t, "-f", "lavfi", "-i", fixture.audio, "-ac", "2", "-sample_fmt", "s32", "-metadata", "title="+fixture.title, "-metadata", "track="+fixture.number,
 			"-metadata", "album="+fixture.album, "-metadata", "artist=合成艺人", "-metadata", "genre=Jazz", "-metadata", "date=2012", filepath.Join(dir, fixture.name))
 	}
 	if err := importMusic(ctx, s.db, s.media.Name(), "lib", dir); err != nil {
@@ -180,6 +260,15 @@ func TestMusicSplitPostgres(t *testing.T) {
 			if res := post(id, "split", object{"numbering": "sequential", "segments": input}, 409); res["detail"] != "split_track_number_occupied" {
 				t.Fatal(res)
 			}
+			// Both 15 s fades may meet exactly, relative to a nonzero cut.
+			dual := object{"title": "双向", "start_ms": 8000, "end_ms": 38000, "fade_in_ms": 15000, "fade_out_ms": 15000}
+			post(id, "split", object{"numbering": "subtrack", "segments": []object{dual, input[1]}}, 200)
+			var rel string
+			if err := s.db.QueryRow(ctx, `SELECT relative_path FROM tracks WHERE metadata->>'split_source_id'=$1 AND metadata->>'part_number'='1'`, id).Scan(&rel); err != nil {
+				t.Fatal(err)
+			}
+			checkSplitFade(t, filepath.Join(s.media.Name(), rel), 30000, 15000, 15000)
+			post(id, "unsplit", object{}, 200)
 		} else {
 			for _, invalid := range []object{
 				{"numbering": "other", "segments": input},
@@ -195,6 +284,19 @@ func TestMusicSplitPostgres(t *testing.T) {
 				}
 				post(id, "split", object{"numbering": "subtrack", "segments": []object{input[0], part}}, 422)
 			}
+			for _, bad := range [][2]any{
+				{-1, 0}, {0, -1}, {15001, 0}, {0, 15001}, {10000, 10001},
+				{0.5, 0}, {0, "1000"}, {true, 0}, {0, nil},
+			} {
+				part := object{"title": "第二段", "start_ms": 24000, "end_ms": 44000, "fade_in_ms": bad[0], "fade_out_ms": bad[1]}
+				res := post(id, "split", object{"numbering": "subtrack", "segments": []object{input[0], part}}, 422)
+				if res["detail"] != "invalid_split_fade" {
+					t.Fatalf("fade %v: %v", bad, res)
+				}
+			}
+			input[0]["fade_out_ms"] = 2000
+			input[1]["fade_in_ms"], input[1]["fade_out_ms"] = 0, 0
+			input[2]["fade_in_ms"] = 1000
 		}
 		req := object{"numbering": a["numbering_default"], "segments": input}
 		if hidden {
@@ -239,10 +341,24 @@ func TestMusicSplitPostgres(t *testing.T) {
 			files = append(files, rel)
 			dest := filepath.Join(s.media.Name(), rel)
 			seg := remoteObject(segments[i])
+			track, part := 1, fmt.Sprint(i+1)
+			if hidden {
+				track, part = 9+i, ""
+			}
+			assertSplitFile(t, dest, "flac", "flac", input[i], track, part)
+			duration := int(seg["end_ms"].(float64) - seg["start_ms"].(float64))
+			if hidden && i == 0 {
+				checkSplitFade(t, dest, duration, 0, 2000)
+				continue
+			}
+			if hidden && i == 2 {
+				checkSplitFade(t, dest, duration, 1000, 0)
+				continue
+			}
 			startSample := int64(seg["start_ms"].(float64)) * 44100 / 1000
 			endSample := int64(seg["end_ms"].(float64)) * 44100 / 1000
-			ref := ffmpeg("-i", source, "-af", fmt.Sprintf("atrim=start_sample=%d:end_sample=%d", startSample, endSample), "-c:a", "pcm_s32le", "-f", "md5", "-")
-			if got := ffmpeg("-i", dest, "-c:a", "pcm_s32le", "-f", "md5", "-"); !bytes.Equal(got, ref) {
+			ref := splitFFmpeg(t, "-i", source, "-af", fmt.Sprintf("atrim=start_sample=%d:end_sample=%d", startSample, endSample), "-c:a", "pcm_s32le", "-f", "md5", "-")
+			if got := splitFFmpeg(t, "-i", dest, "-c:a", "pcm_s32le", "-f", "md5", "-"); !bytes.Equal(got, ref) {
 				t.Fatalf("segment %d PCM: %s want %s", i, got, ref)
 			}
 		}
@@ -360,53 +476,72 @@ func TestMusicSplitStreamCopyPostgres(t *testing.T) {
 		INSERT INTO user_library_access(user_id,library_id,role) VALUES ('owner','lib','manager')`, pgx.QueryExecModeSimpleProtocol, tokenHash("owner")); err != nil {
 		t.Fatal(err)
 	}
-	call := newSplitTestAPI(t, s)
 	packets := func(path string) []byte {
 		t.Helper()
-		data, err := exec.Command("ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-c:a", "copy", "-f", "data", "-").Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
+		return splitFFmpeg(t, "-i", path, "-map", "0:a:0", "-c:a", "copy", "-f", "data", "-")
 	}
-	for _, format := range []string{"m4a", "mp3"} {
-		dir := t.TempDir()
-		source := filepath.Join(dir, "stream."+format)
-		if data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=480:d=14", "-metadata", "track=1", "-metadata", "album="+format, source).CombinedOutput(); err != nil {
-			t.Fatal(err, string(data))
-		}
-		if err := importMusic(ctx, s.db, s.media.Name(), "lib", dir); err != nil {
-			t.Fatal(err)
-		}
-		var id string
-		if err := s.db.QueryRow(ctx, `SELECT id FROM tracks WHERE metadata->>'format'=$1`, format).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		base := "manage/tracks/" + id
-		analysis := call("owner", base+"/split/analyze", object{"expected_parts": 2}, 200)
-		result := call("owner", base+"/split", object{"numbering": "subtrack", "segments": []object{
-			{"title": "甲", "start_ms": 0, "end_ms": 6789}, {"title": "乙", "version": "剪辑版", "start_ms": 6789, "end_ms": analysis["duration_ms"]},
-		}}, 200)
-		original := packets(source)
-		for i, child := range remoteItems(result["items"]) {
-			var path string
-			if err := s.db.QueryRow(ctx, `SELECT relative_path FROM tracks WHERE id=$1`, remoteObject(child)["id"]).Scan(&path); err != nil {
+	for _, tc := range []struct {
+		format, encoder, codec string
+	}{
+		{"m4a", "aac", "aac"}, {"mp3", "libmp3lame", "mp3"},
+		{"ogg", "libvorbis", "vorbis"}, {"opus", "libopus", "opus"},
+		{"m4a", "alac", "alac"}, {"wav", "pcm_s24le", "pcm_s24le"},
+	} {
+		t.Run(tc.codec, func(t *testing.T) {
+			call := newSplitTestAPI(t, s)
+			dir := t.TempDir()
+			source := filepath.Join(dir, "01-1.stream."+tc.format)
+			args := []string{"-f", "lavfi", "-i", "sine=f=480:d=14", "-c:a", tc.encoder, "-metadata", "track=1", "-metadata", "album=" + tc.codec}
+			if tc.codec == "mp3" {
+				args = append(args, "-b:a", "160k")
+			}
+			splitFFmpeg(t, append(args, source)...)
+			if err := importMusic(ctx, s.db, s.media.Name(), "lib", dir); err != nil {
 				t.Fatal(err)
 			}
-			data := packets(filepath.Join(s.media.Name(), path))
-			if len(data) < len(original)/3 || len(data) > 2*len(original)/3 || !bytes.Contains(original, data) {
-				t.Fatalf("%s track %d: stream packets changed", format, i)
+			id := importID("lib", dir, filepath.Base(source))
+			base := "manage/tracks/" + id
+			analysis := call("owner", base+"/split/analyze", object{"expected_parts": 2}, 200)
+			segments := []object{
+				{"title": "甲", "start_ms": 0, "end_ms": 6789},
+				{"title": "乙", "version": "剪辑版", "start_ms": 6789, "end_ms": analysis["duration_ms"]},
 			}
-			file, err := s.media.Open(path)
-			if err != nil {
-				t.Fatal(err)
+			original := packets(source)
+			req := object{"numbering": "subtrack", "segments": segments}
+			fades := []int{1500}
+			if tc.codec == "mp3" || tc.codec == "aac" {
+				segments[0]["fade_out_ms"] = 6790
+				if res := call("owner", base+"/split", req, 422); res["detail"] != "invalid_split_fade" {
+					t.Fatal(res)
+				}
+				fades = []int{0, 1500}
 			}
-			tags := readMusicAudioTags(file, format, nil)
-			file.Close()
-			if tags.first("partnumber") != fmt.Sprint(i+1) || i == 1 && tags.first("subtitle") != "剪辑版" {
-				t.Fatal(tags.native)
+			for _, fade := range fades {
+				segments[0]["fade_out_ms"] = fade
+				result := call("owner", base+"/split", req, 200)
+				items := remoteItems(result["items"])
+				if len(items) != 2 {
+					t.Fatal(result)
+				}
+				for i, child := range items {
+					var path string
+					if err := s.db.QueryRow(ctx, `SELECT relative_path FROM tracks WHERE id=$1`, remoteObject(child)["id"]).Scan(&path); err != nil {
+						t.Fatal(err)
+					}
+					dest := filepath.Join(s.media.Name(), path)
+					assertSplitFile(t, dest, tc.format, tc.codec, segments[i], 1, fmt.Sprint(i+1))
+					if i == 0 && fade > 0 {
+						checkSplitFade(t, dest, 6789, 0, fade)
+						continue
+					}
+					splitFFmpeg(t, "-i", dest, "-f", "null", "-")
+					data := packets(dest)
+					if len(data) < len(original)/3 || len(data) > 2*len(original)/3 || !bytes.Contains(original, data) {
+						t.Fatalf("%s track %d: stream packets changed", tc.format, i)
+					}
+				}
+				call("owner", base+"/unsplit", object{}, 200)
 			}
-		}
-		call("owner", base+"/unsplit", object{}, 200)
+		})
 	}
 }
