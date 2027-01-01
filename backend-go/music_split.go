@@ -13,19 +13,72 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
+const (
+	maxSplitConcurrency = 2
+	splitWaitTimeout    = 5 * time.Second
+)
+
+type splitLimiter struct {
+	mu           sync.Mutex
+	slots        chan struct{}
+	limit        int
+	wait         time.Duration
+	beforeRender func()
+}
+
+func (l *splitLimiter) acquire(ctx context.Context) (func(), error) {
+	l.mu.Lock()
+	limit := l.limit
+	if limit <= 0 {
+		limit = maxSplitConcurrency
+	}
+	if l.slots == nil {
+		l.slots = make(chan struct{}, limit)
+	}
+	slots := l.slots
+	wait := l.wait
+	if wait <= 0 {
+		wait = splitWaitTimeout
+	}
+	l.mu.Unlock()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, failure(429, "split_busy")
+	}
+}
+
+func (l *splitLimiter) hook() func() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.beforeRender
+}
+
 type splitMaster struct {
 	id, library, path, format string
 	number                    int
-	duration                  int64
+	size, mtime, duration     int64
 	metadata                  object
 	storage                   *os.Root
 	file                      *os.File
+}
+
+type stagedSplitSegment struct {
+	id, finalPath, stagedPath string
+	info                      os.FileInfo
+	meta                      object
 }
 
 func checkSplitFile(storage *os.Root, path string, size, mtime int64) error {
@@ -43,64 +96,67 @@ func checkSplitFile(storage *os.Root, path string, size, mtime int64) error {
 	return nil
 }
 
+func (s *server) loadSplitMaster(ctx context.Context, db queryable, r *http.Request, u user, requested string, undo, lock bool) (splitMaster, error) {
+	var m splitMaster
+	var manager, remote, trashed bool
+	// Resolve the group before locking so undo always locks the master first.
+	query := `SELECT t.id,t.library_id,t.relative_path,t.size_bytes,t.mtime_ns,t.metadata,
+		coalesce((t.metadata->>'track_number')::int,0),coalesce((t.metadata->>'duration_ms')::bigint,0),
+		t.trashed,` + canManageMusic + `,EXISTS(SELECT FROM drive_music_libraries d WHERE d.library_id=l.id)
+		FROM tracks target JOIN tracks t ON t.library_id=target.library_id
+		AND t.id=CASE WHEN $5 THEN coalesce(target.metadata->>'split_source_id',target.id) ELSE target.id END
+		JOIN libraries l ON l.id=t.library_id WHERE ` + allowedLibrary + `
+		AND ($3='' OR l.id=$3) AND target.id=$4`
+	if lock {
+		query += " FOR UPDATE OF t"
+	}
+	err := db.QueryRow(ctx, query, append(catalogArgs(r, u), requested, undo)...).Scan(
+		&m.id, &m.library, &m.path, &m.size, &m.mtime, &m.metadata, &m.number, &m.duration, &trashed, &manager, &remote)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return m, failure(404, "track_not_found")
+	}
+	if err != nil {
+		return m, err
+	}
+	if !manager {
+		return m, failure(403, "library_access_required")
+	}
+	if remote {
+		return m, failure(409, "remote_storage_read_only")
+	}
+	if trashed || m.metadata["status"] != "available" {
+		return m, failure(409, "managed_copy_unavailable")
+	}
+	return m, nil
+}
+
 func (s *server) musicSplit(action string) actorHandler {
 	return func(w http.ResponseWriter, r *http.Request, u user) error {
 		ctx := r.Context()
 		requested := r.PathValue("track")
-		var m splitMaster
-		var manager, remote, trashed bool
-		var size, mtime int64
-		// Resolve the group before locking so undo always locks the master first.
-		query := `SELECT t.id,t.library_id,t.relative_path,t.size_bytes,t.mtime_ns,t.metadata,
-			coalesce((t.metadata->>'track_number')::int,0),coalesce((t.metadata->>'duration_ms')::bigint,0),
-			t.trashed,` + canManageMusic + `,EXISTS(SELECT FROM drive_music_libraries d WHERE d.library_id=l.id)
-			FROM tracks target JOIN tracks t ON t.library_id=target.library_id
-			AND t.id=CASE WHEN $5 THEN coalesce(target.metadata->>'split_source_id',target.id) ELSE target.id END
-			JOIN libraries l ON l.id=t.library_id WHERE ` + allowedLibrary + `
-			AND ($3='' OR l.id=$3) AND target.id=$4`
-		var db queryable = s.db
-		var tx pgx.Tx
-		var err error
-		if action != "split/analyze" {
-			tx, err = s.db.Begin(ctx)
+		if action == "unsplit" {
+			tx, err := s.db.Begin(ctx)
 			if err != nil {
 				return err
 			}
 			defer tx.Rollback(ctx)
-			db = tx
-			query += " FOR UPDATE OF t"
-		}
-		err = db.QueryRow(ctx, query, append(catalogArgs(r, u), requested, action == "unsplit")...).Scan(
-			&m.id, &m.library, &m.path, &size, &mtime, &m.metadata, &m.number, &m.duration, &trashed, &manager, &remote)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return failure(404, "track_not_found")
-		}
-		if err != nil {
-			return err
-		}
-		if !manager {
-			return failure(403, "library_access_required")
-		}
-		if remote {
-			return failure(409, "remote_storage_read_only")
-		}
-		if trashed || m.metadata["status"] != "available" {
-			return failure(409, "managed_copy_unavailable")
-		}
-		storage, release, mode, err := s.musicStorageRootWith(ctx, db, m.library)
-		if err != nil {
-			return err
-		}
-		defer release()
-		if mode != "copy" {
-			return failure(409, "managed_copy_required")
-		}
-		m.storage = storage
-		if err = checkSplitFile(storage, m.path, size, mtime); err != nil {
-			return err
-		}
-		children := stringList(m.metadata["split_children"])
-		if action == "unsplit" {
+			m, err := s.loadSplitMaster(ctx, tx, r, u, requested, true, true)
+			if err != nil {
+				return err
+			}
+			storage, release, mode, err := s.musicStorageRootWith(ctx, tx, m.library)
+			if err != nil {
+				return err
+			}
+			defer release()
+			if mode != "copy" {
+				return failure(409, "managed_copy_required")
+			}
+			m.storage = storage
+			if err = checkSplitFile(storage, m.path, m.size, m.mtime); err != nil {
+				return err
+			}
+			children := stringList(m.metadata["split_children"])
 			if len(children) == 0 || (requested != m.id && !slices.Contains(children, requested)) {
 				return failure(409, "track_not_split")
 			}
@@ -110,6 +166,25 @@ func (s *server) musicSplit(action string) actorHandler {
 			writeJSON(w, 200, object{"mother_track_id": m.id, "removed": len(children)})
 			return nil
 		}
+
+		// Phase 1: pre-check without holding a transaction or row lock.
+		m, err := s.loadSplitMaster(ctx, s.db, r, u, requested, false, false)
+		if err != nil {
+			return err
+		}
+		storage, release, mode, err := s.musicStorageRootWith(ctx, s.db, m.library)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if mode != "copy" {
+			return failure(409, "managed_copy_required")
+		}
+		m.storage = storage
+		if err = checkSplitFile(storage, m.path, m.size, m.mtime); err != nil {
+			return err
+		}
+		children := stringList(m.metadata["split_children"])
 		if action == "split" && (len(children) > 0 || stringField(m.metadata, "split_source_id") != "") {
 			return failure(409, "track_already_split")
 		}
@@ -117,15 +192,92 @@ func (s *server) musicSplit(action string) actorHandler {
 		if audioTagWriters[m.format] == nil && m.format != "wav" && m.format != "ogg" && m.format != "opus" {
 			return failure(409, "split_format_unsupported")
 		}
-		m.file, err = storage.Open(m.path)
+		if action == "split/analyze" {
+			m.file, err = storage.Open(m.path)
+			if err != nil {
+				return failure(409, "managed_copy_unavailable")
+			}
+			defer m.file.Close()
+			return m.analyze(w, r, s.db, &s.split)
+		}
+		numbering, segments, err := m.parseSplitRequest(w, r, s.db)
 		if err != nil {
+			return err
+		}
+
+		// Phase 2: decode and encode outside any DB transaction, bounded by the limiter.
+		var staged []stagedSplitSegment
+		cleanupStaged := func() {
+			for _, seg := range staged {
+				_ = m.storage.Remove(seg.stagedPath)
+			}
+		}
+		defer cleanupStaged()
+		err = func() error {
+			encodeCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+			m.file, err = storage.Open(m.path)
+			if err != nil {
+				return failure(409, "managed_copy_unavailable")
+			}
+			defer m.file.Close()
+			releaseSlot, err := s.split.acquire(encodeCtx)
+			if err != nil {
+				return err
+			}
+			defer releaseSlot()
+			if hook := s.split.hook(); hook != nil {
+				hook()
+			}
+			staged, err = m.stageSegments(encodeCtx, segments)
+			return err
+		}()
+		if err != nil {
+			return err
+		}
+
+		// Phase 3: short commit transaction that re-verifies state, hard-links staged files, and inserts rows.
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		current, err := s.loadSplitMaster(ctx, tx, r, u, requested, false, true)
+		if err != nil {
+			return err
+		}
+		txStorage, txRelease, txMode, err := s.musicStorageRootWith(ctx, tx, current.library)
+		if err != nil {
+			return err
+		}
+		defer txRelease()
+		if txMode != "copy" {
+			return failure(409, "managed_copy_required")
+		}
+		if current.library != m.library || current.path != m.path || current.size != m.size || current.mtime != m.mtime || current.number != m.number {
 			return failure(409, "managed_copy_unavailable")
 		}
-		defer m.file.Close()
-		if action == "split/analyze" {
-			return m.analyze(w, r, db)
+		if err = checkSplitFile(txStorage, current.path, current.size, current.mtime); err != nil {
+			return err
 		}
-		return m.split(w, r, tx, u)
+		if len(stringList(current.metadata["split_children"])) > 0 || stringField(current.metadata, "split_source_id") != "" {
+			return failure(409, "track_already_split")
+		}
+		if numbering == "sequential" {
+			taken, err := current.occupied(ctx, tx, len(segments)-1)
+			if err != nil {
+				return err
+			}
+			if taken {
+				return failure(409, "split_track_number_occupied")
+			}
+		}
+		items, err := current.commitStaged(ctx, tx, txStorage, u, staged)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, object{"mother_track_id": current.id, "items": items})
+		return nil
 	}
 }
 
@@ -138,7 +290,7 @@ func splitFadeMS(raw json.RawMessage) (int64, bool) {
 	return ms, err == nil && ms >= 0 && ms <= 15000
 }
 
-func (m splitMaster) split(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u user) error {
+func (m splitMaster) parseSplitRequest(w http.ResponseWriter, r *http.Request, db queryable) (string, []splitSegment, error) {
 	ctx := r.Context()
 	var input struct {
 		Numbering string `json:"numbering"`
@@ -152,22 +304,22 @@ func (m splitMaster) split(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u 
 		} `json:"segments"`
 	}
 	if err := readJSON(w, r, &input); err != nil {
-		return err
+		return "", nil, err
 	}
 	if (input.Numbering != "sequential" && input.Numbering != "subtrack") || len(input.Segments) < 2 || len(input.Segments) > 12 {
-		return failure(422, "invalid_split")
+		return "", nil, failure(422, "invalid_split")
 	}
 	var segments []splitSegment
 	var previous int64
 	for _, v := range input.Segments {
 		fields := object{"title": v.Title, "version": v.Version}
 		if v.Start == nil || *v.Start < previous || v.End > m.duration || v.End < 5000 || *v.Start > v.End-5000 || validateMusicOverrides(fields) != nil {
-			return failure(422, "invalid_split_segment")
+			return "", nil, failure(422, "invalid_split_segment")
 		}
 		in, inOK := splitFadeMS(v.FadeIn)
 		out, outOK := splitFadeMS(v.FadeOut)
 		if !inOK || !outOK || in+out > v.End-*v.Start {
-			return failure(422, "invalid_split_fade")
+			return "", nil, failure(422, "invalid_split_fade")
 		}
 		segments = append(segments, splitSegment{
 			Title: stringField(fields, "title"), Version: stringField(fields, "version"),
@@ -177,23 +329,18 @@ func (m splitMaster) split(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u 
 	}
 	if input.Numbering == "sequential" {
 		if m.number < 1 || m.number+len(segments)-1 > 99999 {
-			return failure(422, "invalid_split_number")
+			return "", nil, failure(422, "invalid_split_number")
 		}
-		taken, err := m.occupied(ctx, tx, len(segments)-1)
+		taken, err := m.occupied(ctx, db, len(segments)-1)
 		if err != nil {
-			return err
+			return "", nil, err
 		}
 		if taken {
-			return failure(409, "split_track_number_occupied")
+			return "", nil, failure(409, "split_track_number_occupied")
 		}
 	}
 	m.numberSegments(segments, input.Numbering)
-	items, err := m.create(ctx, tx, u, segments)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, object{"mother_track_id": m.id, "items": items})
-	return nil
+	return input.Numbering, segments, nil
 }
 
 func (m splitMaster) occupied(ctx context.Context, db queryable, following int) (bool, error) {
@@ -216,7 +363,7 @@ func (m splitMaster) numberSegments(segments []splitSegment, numbering string) {
 	}
 }
 
-func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, db queryable) error {
+func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, db queryable, limiter *splitLimiter) error {
 	var input struct {
 		Expected *int `json:"expected_parts"`
 	}
@@ -233,6 +380,11 @@ func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, db queryabl
 		}
 	}
 	ctx := r.Context()
+	releaseSlot, err := limiter.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseSlot()
 	title := stringField(m.metadata, "title")
 	out, err := analyzeSplit(ctx, m.file, title, stringField(m.metadata, "version"), expected)
 	if err != nil {
@@ -257,19 +409,24 @@ func (m splitMaster) analyze(w http.ResponseWriter, r *http.Request, db queryabl
 	return nil
 }
 
-// Publish only a completely tagged file, without overwriting an existing path.
-func (m splitMaster) render(ctx context.Context, segment splitSegment, path string, metadata object, source nativeAudioInfo) (os.FileInfo, error) {
+// Stage a completely tagged and verified dot-prefixed file for atomic linking in Phase 3.
+func (m splitMaster) renderStaged(ctx context.Context, segment splitSegment, path string, metadata object, source nativeAudioInfo) (string, os.FileInfo, error) {
 	base := filepath.Join(filepath.Dir(path), newID(".split-"))
 	raw, err := m.storage.OpenFile(base, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	defer m.storage.Remove(base)
-	defer raw.Close()
+	keepBase := false
+	defer func() {
+		_ = raw.Close()
+		if !keepBase {
+			_ = m.storage.Remove(base)
+		}
+	}()
 	tags := writebackTags(metadata, m.format, nil)
 	output, err := segment.outputArgs(m.format, source, tags)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	args := []string{"-nostdin", "-v", "error", "-xerror", "-y", "-protocol_whitelist", "file,pipe",
 		"-ss", fmt.Sprintf("%dms", segment.StartMS), "-i", "/dev/fd/3", "-t", fmt.Sprintf("%dms", segment.EndMS-segment.StartMS),
@@ -277,35 +434,40 @@ func (m splitMaster) render(ctx context.Context, segment splitSegment, path stri
 	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, output...)...)
 	cmd.ExtraFiles = []*os.File{m.file, raw}
 	if err = cmd.Run(); err != nil {
-		return nil, failure(409, "split_encode_failed")
+		return "", nil, failure(409, "split_encode_failed")
 	}
 	temp, name := raw, base
+	keepTagged := false
 	if writer := audioTagWriters[m.format]; writer != nil {
 		name = base + ".tags"
 		temp, err = m.storage.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
-		defer m.storage.Remove(name)
-		defer temp.Close()
+		defer func() {
+			_ = temp.Close()
+			if !keepTagged {
+				_ = m.storage.Remove(name)
+			}
+		}()
 		if _, err = writer(raw, temp, tags, nil); err != nil {
-			return nil, failure(409, "split_tags_failed")
+			return "", nil, failure(409, "split_tags_failed")
 		}
 	} else if m.format == "wav" {
 		if err = tagSplitWAV(raw, tags); err != nil {
-			return nil, failure(409, "split_tags_failed")
+			return "", nil, failure(409, "split_tags_failed")
 		}
 	}
 	if err = temp.Sync(); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	info, err := temp.Stat()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	audio, err := probeAudioNative(temp, info.Size(), m.format)
 	if err != nil || audio.SampleRate != source.SampleRate || audio.Channels != source.Channels || audio.Codec != source.Codec {
-		return nil, failure(409, "split_verification_failed")
+		return "", nil, failure(409, "split_verification_failed")
 	}
 	// A truncated input can still make ffmpeg exit successfully.
 	duration := int64(audio.Duration*1000 + .5)
@@ -315,26 +477,26 @@ func (m splitMaster) render(ctx context.Context, segment splitSegment, path stri
 			audio.BitDepth = splitStreamValue(ctx, temp, "bits_per_raw_sample")
 		}
 		if duration != want || audio.BitDepth != source.BitDepth {
-			return nil, failure(409, "split_verification_failed")
+			return "", nil, failure(409, "split_verification_failed")
 		}
 	} else if segment.hasFade() {
 		// Allow for encoder delay and padding at both ends of a lossy stream.
 		padding := int64(3 * 1152 * 1000 / audio.SampleRate)
 		if duration < want-padding || duration > want+padding {
-			return nil, failure(409, "split_verification_failed")
+			return "", nil, failure(409, "split_verification_failed")
 		}
 	}
 	metadata["duration_ms"] = duration
 	metadata["size_bytes"], metadata["bitrate_kbps"] = info.Size(), audio.BitRate/1000
-	if err = m.storage.Link(name, path); err != nil {
-		return nil, err
+	if name == base {
+		keepBase = true
+	} else {
+		keepTagged = true
 	}
-	return info, nil
+	return name, info, nil
 }
 
-func (m splitMaster) create(ctx context.Context, tx pgx.Tx, u user, segments []splitSegment) ([]json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+func (m splitMaster) stageSegments(ctx context.Context, segments []splitSegment) ([]stagedSplitSegment, error) {
 	stat, err := m.file.Stat()
 	if err != nil {
 		return nil, err
@@ -356,10 +518,13 @@ func (m splitMaster) create(ctx context.Context, tx pgx.Tx, u user, segments []s
 			}
 		}
 	}
-	var published, ids []string
+	staged := make([]stagedSplitSegment, 0, len(segments))
+	cleanup := true
 	defer func() {
-		for _, path := range published {
-			_ = m.storage.Remove(path)
+		if cleanup {
+			for _, seg := range staged {
+				_ = m.storage.Remove(seg.stagedPath)
+			}
 		}
 	}()
 	for _, segment := range segments {
@@ -378,29 +543,46 @@ func (m splitMaster) create(ctx context.Context, tx pgx.Tx, u user, segments []s
 		}
 		meta["added_at"] = time.Now().UTC()
 		name := musicPathComponent(segment.Title, "track") + " [" + id + "]." + m.format
-		path := filepath.Join(filepath.Dir(m.path), name)
+		finalPath := filepath.Join(filepath.Dir(m.path), name)
 		meta["relative_path"] = name
-		info, err := m.render(ctx, segment, path, meta, source)
+		stagedPath, info, err := m.renderStaged(ctx, segment, finalPath, meta, source)
 		if err != nil {
 			return nil, err
 		}
-		published = append(published, path)
-		terms := []string{segment.Title, stringField(meta, "album")}
-		for field := range metadataArrays {
-			terms = append(terms, stringList(meta[field])...)
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path)
-			SELECT $1,library_id,$2,$3,$4,$5,$6,$7,cover_path FROM tracks WHERE id=$8`,
-			id, path, info.Size(), info.ModTime().UnixNano(), browseSortKey(segment.Title), normalize(strings.Join(terms, " ")), meta, m.id); err != nil {
-			return nil, err
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO track_artists(track_id,artist_id,role)
-			SELECT $1,artist_id,role FROM track_artists WHERE track_id=$2`, id, m.id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
+		staged = append(staged, stagedSplitSegment{id: id, finalPath: finalPath, stagedPath: stagedPath, info: info, meta: meta})
 	}
-	if _, err = tx.Exec(ctx, `UPDATE tracks SET metadata=jsonb_set(metadata,'{split_children}',to_jsonb($2::text[])) WHERE id=$1`, m.id, ids); err != nil {
+	cleanup = false
+	return staged, nil
+}
+
+func (m splitMaster) commitStaged(ctx context.Context, tx pgx.Tx, storage *os.Root, u user, staged []stagedSplitSegment) ([]json.RawMessage, error) {
+	var published, ids []string
+	defer func() {
+		for _, path := range published {
+			_ = storage.Remove(path)
+		}
+	}()
+	for _, seg := range staged {
+		if err := storage.Link(seg.stagedPath, seg.finalPath); err != nil {
+			return nil, err
+		}
+		published = append(published, seg.finalPath)
+		terms := []string{stringField(seg.meta, "title"), stringField(seg.meta, "album")}
+		for field := range metadataArrays {
+			terms = append(terms, stringList(seg.meta[field])...)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path)
+			SELECT $1,library_id,$2,$3,$4,$5,$6,$7,cover_path FROM tracks WHERE id=$8`,
+			seg.id, seg.finalPath, seg.info.Size(), seg.info.ModTime().UnixNano(), browseSortKey(stringField(seg.meta, "title")), normalize(strings.Join(terms, " ")), seg.meta, m.id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO track_artists(track_id,artist_id,role)
+			SELECT $1,artist_id,role FROM track_artists WHERE track_id=$2`, seg.id, m.id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, seg.id)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tracks SET metadata=jsonb_set(metadata,'{split_children}',to_jsonb($2::text[])) WHERE id=$1`, m.id, ids); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT `+trackJSON+`
