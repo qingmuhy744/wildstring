@@ -117,6 +117,23 @@ func probeAudioNative(r io.ReaderAt, size int64, format string) (nativeAudioInfo
 	return info, nil
 }
 
+// A native FLAC starts with its 4-byte signature and a 4-byte block header
+// followed by the 34-byte STREAMINFO. Leave PICTURE blocks to the importer.
+func playbackBitDepth(r io.ReaderAt, size int64, format string) any {
+	switch format {
+	case "flac":
+		size = min(size, 4+4+34)
+	case "wav":
+	default:
+		return nil
+	}
+	info, err := probeAudioNative(r, size, format)
+	if err != nil || info.BitDepth == 0 {
+		return nil
+	}
+	return info.BitDepth
+}
+
 // probeAudioWithFallback tries pure-Go parsing first and falls back to ffprobe
 // only for unknown formats or files whose native metadata cannot be parsed.
 func probeAudioWithFallback(ctx context.Context, r *os.File, size int64, format string) (nativeAudioInfo, probeResult, bool, error) {

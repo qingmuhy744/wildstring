@@ -626,7 +626,7 @@ func (d *driveService) driveTrack(r *http.Request, u user, id string, selected b
 	if selected {
 		args = catalogArgs(r, u)
 	}
-	track, err := findTrack(r.Context(), d.s.db, args, id)
+	track, err := findPlaybackTrack(r.Context(), d.s.db, args, id)
 	if err != nil {
 		return true, trackRecord{}, driveAccount{}, "", err
 	}
@@ -690,7 +690,7 @@ func (s *server) drivePlayback(w http.ResponseWriter, r *http.Request, u user, i
 		return true, err
 	}
 	if plan["mode"] == "transcode" && s.transcoding != nil {
-		plan["cache_state"] = s.transcoding.cacheState(r.Context(), cacheKey(id, track, plan))
+		plan["cache_state"] = s.transcoding.cacheState(cacheKey(id, track, plan))
 	}
 	writeJSON(w, 200, plan)
 	return true, nil
