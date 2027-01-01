@@ -479,6 +479,8 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 	}
 	found := 0
 	warnings := []string{}
+	rate, _ := ctx.Value(pluginRateKey{}).(pluginRateOptions)
+	paced := false
 	for _, pluginID := range pluginIDs {
 		p, err := getPlugin(ctx, s.db, pluginID, true, false)
 		if err != nil || !p.Enabled || !p.LyricsEnabled {
@@ -494,6 +496,16 @@ func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, 
 			}
 			warnings = append(warnings, fallback)
 			return false
+		}
+		// Charge a batch once, at the first search not blocked by a source cooldown.
+		if rate.batch != "" && !paced {
+			tag, err := s.db.Exec(ctx, `UPDATE go_lyric_batches SET next_at=now()+$2::interval
+			 WHERE id=$1 AND status='running' AND NOT EXISTS (
+			  SELECT FROM go_plugin_pacing WHERE plugin_id=$3 AND cooldown_until>now())`, rate.batch, rate.interval, pluginID)
+			if err != nil {
+				return nil, err
+			}
+			paced = tag.RowsAffected() > 0
 		}
 		raw, err := s.callPlugin(ctx, p, "search", strings.TrimSpace(track.Title+" "+strings.Join(track.Artists, " ")))
 		if err != nil {
