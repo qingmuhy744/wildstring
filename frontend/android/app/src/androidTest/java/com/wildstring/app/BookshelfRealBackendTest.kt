@@ -1483,15 +1483,11 @@ class BookshelfRealBackendTest {
             }
             try {
                 openBookshelf()
-                compose.waitForIdle()
-                if (compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isNotEmpty()) {
-                    compose.onNodeWithTag("books-series-back").performClick()
-                    compose.waitUntil(10_000) {
-                        compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isEmpty()
-                    }
-                }
                 val readCard = hasText("Portable Pages", substring = true) and hasClickAction()
-                compose.waitUntil(15_000) { compose.onAllNodes(readCard).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isEmpty() &&
+                        compose.onAllNodes(readCard).fetchSemanticsNodes().isNotEmpty()
+                }
                 compose.onAllNodes(readCard).onFirst().performClick()
                 val openRead = hasText(uiString(R.string.books_continue_reading_action)) or hasText(uiString(R.string.books_read))
                 compose.waitUntil(10_000) { compose.onAllNodes(openRead).fetchSemanticsNodes().isNotEmpty() }
