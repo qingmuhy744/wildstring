@@ -81,7 +81,12 @@ internal fun ReaderVoiceOptions(
             Text(stringResource(R.string.narration_unsynced), color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { settings.save(prefs) }) { Text(stringResource(R.string.books_retry)) }
         }
-        Text(stringResource(R.string.reader_models_book_engine), style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.reader_models_book_engine), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            SettingsButton(openModels, Modifier.testTag("reader-manage-models")) {
+                Text(stringResource(R.string.narration_models))
+            }
+        }
         ReaderEnginePicker(prefs.mode) { narration.update(prefs.copy(mode = it)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.narration_voice), Modifier.weight(1f))
@@ -138,9 +143,6 @@ internal fun ReaderVoiceOptions(
                     Modifier.testTag("reader-sleep-$minutes"),
                 )
             }
-        }
-        SettingsButton(openModels, Modifier.testTag("reader-manage-models")) {
-            Text(stringResource(R.string.narration_models))
         }
     }
 }
