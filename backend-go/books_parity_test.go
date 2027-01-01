@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"math"
 	"net/http"
@@ -207,9 +208,9 @@ func TestPDFParserHelpers(t *testing.T) {
 	if len(lines) != 1 || lines[0][0] != 0.1 || lines[0][1] != 0.1 || lines[0][2] != 0.5 || lines[0][3] != 0.15 {
 		t.Fatalf("unexpected lines: %+v", lines)
 	}
-	w, h, words := parsePDFBBoxWords(bboxXML)
-	if w != 100 || h != 200 || len(words) != 2 || words[0].text != "Hello" {
-		t.Fatalf("unexpected bbox words: w=%v h=%v words=%+v", w, h, words)
+	page, err := readPDFBBoxPage(xml.NewDecoder(bytes.NewReader(bboxXML)))
+	if err != nil || page.width != 100 || page.height != 200 || len(page.words) != 2 || page.text[page.words[0].start:page.words[0].end] != "Hello" {
+		t.Fatalf("unexpected bbox page: %+v, %v", page, err)
 	}
 }
 
