@@ -208,10 +208,6 @@
   margin-block: 16px;
   font-variant-numeric: tabular-nums;
 }
-.inspection-progress progress {
-  width: 100%;
-  accent-color: var(--accent);
-}
 .inspection-scope-note {
   align-self: center;
   margin: 0;

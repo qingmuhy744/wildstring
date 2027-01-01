@@ -468,11 +468,8 @@
   text-decoration: none;
   padding: 7px 10px;
 }
-.transcript-help progress {
-  display: block;
-  width: 100%;
+.transcript-help .ws-progress {
   margin-block: 6px;
-  accent-color: var(--accent);
 }
 .episode-notes-reader .episode-transcript h4 {
   margin-block: 8px;

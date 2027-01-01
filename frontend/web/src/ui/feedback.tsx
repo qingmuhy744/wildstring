@@ -82,10 +82,57 @@ export function LoadingPlaceholder({
 }: HTMLAttributes<HTMLElement> & { as?: 'div' | 'p' }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(true), 150);
+    const timer = window.setTimeout(() => setVisible(true), 250);
     return () => window.clearTimeout(timer);
   }, []);
-  return <Tag {...props} style={visible ? undefined : { opacity: 0 }} />;
+  return <Tag {...props} style={visible ? props.style : { ...props.style, opacity: 0 }} />;
+}
+
+export function Progress({
+  value,
+  max = 100,
+  size,
+  label,
+  delayed = false,
+  ...props
+}: Pick<HTMLAttributes<HTMLSpanElement>, 'aria-hidden' | 'aria-valuetext' | 'style'> & {
+  value?: number;
+  max?: number;
+  size?: 'sm' | 'md';
+  label?: string;
+  delayed?: boolean;
+}) {
+  const now = value === undefined || max <= 0 ? undefined : Math.min(max, Math.max(0, value));
+  const Track = delayed && now === undefined ? LoadingPlaceholder : 'span';
+  return (
+    <Track
+      {...props}
+      className="ws-progress"
+      data-size={size ?? (now === undefined ? 'sm' : 'md')}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={max > 0 ? max : undefined}
+      aria-valuenow={now}
+    >
+      <span style={now === undefined ? undefined : { width: (now / max) * 100 + '%' }} />
+    </Track>
+  );
+}
+
+export function Spinner({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="ws-spinner" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M20 12a8 8 0 1 1-8-8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        vectorEffect="non-scaling-stroke"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }
 
 export function EmptyState({

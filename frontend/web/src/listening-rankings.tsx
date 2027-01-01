@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, listeningTime, type Track } from './api';
@@ -221,9 +222,9 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
         </p>
       )}
       {loading && (
-        <p role="status" className="muted">
+        <LoadingPlaceholder as="p" role="status" className="muted">
           {t('rankings.loading')}
-        </p>
+        </LoadingPlaceholder>
       )}
       {rows.length < total && (
         <button disabled={loading || playing} onClick={() => void more()}>

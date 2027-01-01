@@ -126,7 +126,9 @@ function QueryHistory({ trackId, initialOpen }: { trackId: string; initialOpen: 
           {error}
         </p>
       ) : !jobs ? (
-        <p role="status">{t('metadataTasks.loading')}</p>
+        <LoadingPlaceholder as="p" role="status">
+          {t('metadataTasks.loading')}
+        </LoadingPlaceholder>
       ) : jobs.length ? (
         jobs.map((job) => (
           <div key={job.id}>
@@ -1020,14 +1022,16 @@ export function MetadataReviewDialog({
                     <p role="alert">{statusError}</p>
                     <button onClick={retryProgress}>{t('metadataRefresh.retryProgress')}</button>
                   </>
-                ) : waitingId && (!progress || progress.queued + progress.running > 0) ? (
+                ) : waitingId && !progress ? (
+                  <LoadingPlaceholder as="p" role="status">
+                    {t('metadataRefresh.loadingProgress')}
+                  </LoadingPlaceholder>
+                ) : waitingId && progress && progress.queued + progress.running > 0 ? (
                   <p role="status">
-                    {progress
-                      ? t('metadataTasks.queueStatus', {
-                          queued: progress.queued,
-                          running: progress.running,
-                        })
-                      : t('metadataRefresh.loadingProgress')}
+                    {t('metadataTasks.queueStatus', {
+                      queued: progress.queued,
+                      running: progress.running,
+                    })}
                   </p>
                 ) : (
                   <p>{t('metadataReview.noReviewableTracks')}</p>

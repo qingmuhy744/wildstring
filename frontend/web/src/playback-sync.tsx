@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import {
   episodeId,
@@ -631,13 +632,15 @@ export function PlaybackSync({
           {busy ? t('playbackSync.loading') : t('playbackSync.loadProgress')}
         </button>
       </footer>
-      <div className="device-resume-progress" aria-hidden="true">
-        <div
-          key={offerKey}
-          className="device-resume-progress-bar"
-          style={{ animationDuration: `${COUNTDOWN_MS}ms` }}
-        />
-      </div>
+      <Progress
+        key={offerKey}
+        aria-hidden="true"
+        value={100}
+        style={{
+          animationDuration: `${COUNTDOWN_MS}ms`,
+          animationPlayState: isHovered || busy ? 'paused' : 'running',
+        }}
+      />
     </aside>
   ) : null;
 }

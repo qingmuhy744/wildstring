@@ -126,17 +126,6 @@
   display: grid;
   gap: 0.4rem;
 }
-.book-chapter-track {
-  height: calc(var(--spacing) * 1);
-  border-radius: var(--radius-lg);
-  background: var(--border);
-}
-.book-chapter-track span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-}
 .book-chapter-status {
   margin-inline-start: auto;
   flex-shrink: 0;

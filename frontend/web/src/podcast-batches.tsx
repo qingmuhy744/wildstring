@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { ControlRow } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -108,7 +109,7 @@ export function BatchMonitor({ podcastId }: { podcastId: string }) {
                 })}
               </strong>
               <time dateTime={b.created_at}>{new Date(b.created_at).toLocaleString()}</time>
-              <progress aria-label={t('compute.progress')} value={finished} max={b.total} />
+              <Progress label={t('compute.progress')} value={finished} max={b.total} />
               <div className="muted">
                 {(['running', 'queued', 'skipped', 'failed', 'cancelled'] as const)
                   .filter((key) => b[key])

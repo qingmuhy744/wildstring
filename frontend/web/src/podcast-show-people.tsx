@@ -5,7 +5,7 @@ import { api, ApiError, time, type Track } from './api';
 import { readPodcastTrack } from './podcast-remote';
 import { Icon } from './icons';
 import { Button, ControlRow, Input } from './ui/controls';
-import { EmptyState } from './ui/feedback';
+import { LoadingPlaceholder, EmptyState } from './ui/feedback';
 import { ModalShell } from './ui/overlays';
 import { PodcastPeople } from './podcast-people';
 
@@ -297,9 +297,9 @@ export function ShowPeople({
             )}
           </div>
         ) : !rows ? (
-          <p role="status" className="muted">
+          <LoadingPlaceholder as="p" role="status" className="muted">
             {t(discover ? 'podcastPeople.scanning' : 'podcastPeople.loading')}
-          </p>
+          </LoadingPlaceholder>
         ) : rows.length === 0 ? (
           <p role="status" className="muted">
             {t('podcastPeople.emptySection.' + section)}

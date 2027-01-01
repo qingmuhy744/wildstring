@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Select } from './ui/controls';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -314,7 +315,11 @@ function SubmissionDialog({
           {item.preview_url ? (
             <>
               <Preview key={attempt} item={item} onState={setPreview} />
-              {preview === 'loading' && <p role="status">{t('common.loading')}</p>}
+              {preview === 'loading' && (
+                <LoadingPlaceholder as="p" role="status">
+                  {t('common.loading')}
+                </LoadingPlaceholder>
+              )}
               {preview === 'failed' && (
                 <div className="sharing-line" role="alert">
                   {t('sharing.previewFailed')}

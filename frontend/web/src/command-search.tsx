@@ -1,4 +1,5 @@
 import { Icon } from './icons';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Button, ControlRow, Input, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -199,9 +200,16 @@ export function CommandSearch({
           )}
         </div>
       )}
-      {term && !results.length && !errors.length && (
-        <p role="status">{t(loading ? 'common.loading' : 'commands.empty')}</p>
-      )}
+      {term &&
+        !results.length &&
+        !errors.length &&
+        (loading ? (
+          <LoadingPlaceholder as="p" role="status">
+            {t('common.loading')}
+          </LoadingPlaceholder>
+        ) : (
+          <p role="status">{t('commands.empty')}</p>
+        ))}
       <div
         id="command-results"
         role="grid"

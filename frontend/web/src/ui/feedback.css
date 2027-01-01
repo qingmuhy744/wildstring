@@ -1,4 +1,53 @@
 @layer ws.ui {
+  .ws-progress {
+    display: block;
+    width: 100%;
+    height: var(--track-md);
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--track-bg);
+  }
+  .ws-progress[data-size='sm'] {
+    height: var(--track-sm);
+  }
+  .ws-progress > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+  }
+  .ws-progress:not([aria-valuenow]) > span {
+    width: 40%;
+    transform: translateX(75%);
+    animation: ws-progress-travel var(--dur-progress) ease-in-out infinite;
+  }
+  @keyframes ws-progress-travel {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
+  .ws-spinner {
+    flex: none;
+    vertical-align: middle;
+    animation: var(--spinner-animation, ws-spin) var(--dur-spin) linear infinite;
+  }
+  @keyframes ws-spin {
+    to {
+      rotate: 1turn;
+    }
+  }
+  @media (forced-colors: active) {
+    .ws-progress {
+      forced-color-adjust: none;
+      background: GrayText;
+    }
+    .ws-progress > span {
+      background: Highlight;
+    }
+  }
   .ws-tabs {
     display: inline-flex;
     max-inline-size: 100%;

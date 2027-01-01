@@ -1,4 +1,5 @@
 import { Icon } from './icons';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow, Input, Button } from './ui/controls';
 import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -187,7 +188,9 @@ export function GenerateRule({
         </label>
       )}
       {busy || (connections.loading && !sourceId) ? (
-        <p role="status">{t('common.loading')}</p>
+        <LoadingPlaceholder as="p" role="status">
+          {t('common.loading')}
+        </LoadingPlaceholder>
       ) : connections.error ? (
         <p role="alert" className="error rule-inline-status">
           <span>{connections.error}</span>
@@ -359,7 +362,9 @@ export function BookLibraryRules({
             <button onClick={() => setRetry((r) => r + 1)}>{t('bookRules.retry')}</button>
           </>
         ) : (
-          <p role="status">{t('common.loading')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('common.loading')}
+          </LoadingPlaceholder>
         )
       ) : (
         <>
@@ -462,7 +467,11 @@ export function BookLibraryRules({
             />
             {t('bookRules.apply')}
           </label>
-          {busy && <p role="status">{t('common.loading')}</p>}
+          {busy && (
+            <LoadingPlaceholder as="p" role="status">
+              {t('common.loading')}
+            </LoadingPlaceholder>
+          )}
           {reloaded && <p role="status">{t('bookRules.reloaded')}</p>}
           {preview && <RulePreview preview={preview} />}
           {error && (

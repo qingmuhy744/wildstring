@@ -1,4 +1,5 @@
 import { QRCodeSVG } from 'qrcode.react';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -148,7 +149,9 @@ export function PluginQrLogin({
             )}
           </>
         ) : (
-          <p role="status">{t('common.loading')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('common.loading')}
+          </LoadingPlaceholder>
         )}
       </ModalShell>
     </>

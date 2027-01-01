@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { InitialMember } from './sharing-access';
 import { hasRole, useSpaces, type Role } from './sharing';
@@ -349,7 +350,9 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       {notice && <p role="status">{notice}</p>}
       {view === 'list' &&
         (loading && libraries.length === 0 ? (
-          <p role="status">{t('libraryLifecycle.loading')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('libraryLifecycle.loading')}
+          </LoadingPlaceholder>
         ) : libraries.length > 0 ? (
           <div className="music-library-list">
             {libraries.map((item) => (

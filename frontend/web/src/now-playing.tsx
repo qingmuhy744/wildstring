@@ -1,5 +1,5 @@
 import { ControlRow } from './ui/controls';
-import { toast } from './ui/feedback';
+import { LoadingPlaceholder, toast } from './ui/feedback';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { useSurfaceMotion } from './ui/motion';
 import { useLyricPreferences } from './lyric-preferences';
@@ -1044,9 +1044,9 @@ function LyricsPanel({
               )}
             </div>
           ) : !lyrics ? (
-            <p className="lyric-empty" role="status">
+            <LoadingPlaceholder as="p" className="lyric-empty" role="status">
               {t('nowPlaying.lyricsLoading')}
-            </p>
+            </LoadingPlaceholder>
           ) : lyrics.kind === 'none' ? (
             <p className="lyric-empty" role="status">
               {t('nowPlaying.noLyricsHint')}

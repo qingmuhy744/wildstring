@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -211,9 +212,9 @@ export function ImportFolderDialog({
           </ControlRow>
           <div className="import-folder-list">
             {busy && !listing ? (
-              <p className="muted" role="status">
+              <LoadingPlaceholder as="p" className="muted" role="status">
                 {t('importFolderDialog.loadingDirectory')}
-              </p>
+              </LoadingPlaceholder>
             ) : (
               visible.map((item) =>
                 item.kind === 'folder' ? (

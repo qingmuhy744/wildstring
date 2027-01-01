@@ -317,10 +317,9 @@ test('刷新弹窗轮询本批进度，查询失败单独重试且终态停止�
   expect(posts).toBe(1);
   await dialog.getByRole('button', { name: '重试查询进度', exact: true }).click();
   await expect(dialog.getByRole('status')).toContainText('本批查询已结束');
-  await expect(dialog.getByRole('progressbar', { name: '本批元数据更新进度' })).toHaveAttribute(
-    'value',
-    '3',
-  );
+  const batchProgress = dialog.getByRole('progressbar', { name: '本批元数据更新进度' });
+  await expect(batchProgress).toHaveAttribute('aria-valuenow', '3');
+  await expect(batchProgress).toHaveAttribute('aria-valuemax', '3');
   await expect(dialog).toContainText('TLS 连接提前断开');
   await expect(dialog).toContainText('没有新增资料 1 首');
   await expect(dialog).not.toContainText('已有 1 首正在处理');

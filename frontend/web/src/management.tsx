@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Button, ControlRow, ControlStrip, FilterPill, SegmentedControl } from './ui';
 import { SharingAccess, SpaceAccess } from './sharing-access';
 import { SharingSubmissions, BookTrash } from './sharing-submissions';
@@ -955,7 +956,9 @@ function ManagementContent({
       )}
       {needsOverview &&
         (loading && !overview && !independent ? (
-          <p role="status">{t('management.loadingOverview')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('management.loadingOverview')}
+          </LoadingPlaceholder>
         ) : (
           (overview || independent) && (
             <>
@@ -1337,7 +1340,9 @@ function ManagementContent({
                           )}
                         </p>
                       ) : (
-                        <p role="status">{t('management.loadingTracks')}</p>
+                        <LoadingPlaceholder as="p" role="status">
+                          {t('management.loadingTracks')}
+                        </LoadingPlaceholder>
                       )}
                     </section>
                   )}
@@ -1354,7 +1359,9 @@ function ManagementContent({
                           </Button>
                         </p>
                       ) : (
-                        <p role="status">{t('common.loading')}</p>
+                        <LoadingPlaceholder as="p" role="status">
+                          {t('common.loading')}
+                        </LoadingPlaceholder>
                       )}
                     </section>
                   )}

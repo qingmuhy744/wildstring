@@ -1,4 +1,5 @@
 import { Icon } from './icons';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Select } from './ui/controls';
 import {
   BookSearchForm,
@@ -482,7 +483,11 @@ export function PdfReader({
       )}
       <div className="pdf-workspace">
         <div className="pdf-viewport" ref={viewport}>
-          {!size && !failure && <p role="status">{t('pdf.loading')}</p>}
+          {!size && !failure && (
+            <LoadingPlaceholder as="p" role="status">
+              {t('pdf.loading')}
+            </LoadingPlaceholder>
+          )}
           {path && (
             <div
               className="pdf-page"

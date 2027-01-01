@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useTranslation } from 'react-i18next';
 import { readPodcastEpisode } from './podcast-remote';
 import i18n from './i18n';
@@ -30,7 +31,9 @@ export function useEpisodeDescription(id: string | null, initial: string | undef
         </button>
       </div>
     ) : (
-      <p role="status">{t('common.loading')}</p>
+      <LoadingPlaceholder as="p" role="status">
+        {t('common.loading')}
+      </LoadingPlaceholder>
     );
   return { description, status };
 }

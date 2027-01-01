@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { ControlRow } from './ui/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { libraryQuery } from './podcast-libraries';
@@ -257,10 +258,10 @@ export function PodcastOpmlImportDialog({
                     failed,
                   })}
             </div>
-            <progress
+            <Progress
               max={chosen.length || 1}
               value={done}
-              aria-label={t('podcastOpml.progressAriaLabel')}
+              label={t('podcastOpml.progressAriaLabel')}
             />
             <ul className="podcast-search-list podcast-opml-list">
               {results.map((item) => (

@@ -1,6 +1,6 @@
 import { HoldButton } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
-import { LoadingPlaceholder } from './ui/feedback';
+import { LoadingPlaceholder, Progress } from './ui/feedback';
 import { useModelConnections } from './model-connection';
 import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -932,7 +932,12 @@ function TaskDrafts({
     setHeld(held.filter((id) => id !== value.id && !superseded.includes(id)));
     advance(pending.filter((d) => d.id !== value.id && !superseded.includes(d.id)));
   }
-  if (loading) return <p role="status">{t('common.loading')}</p>;
+  if (loading)
+    return (
+      <LoadingPlaceholder as="p" role="status">
+        {t('common.loading')}
+      </LoadingPlaceholder>
+    );
   return (
     <section className="task-review" aria-label={t('review.scope')}>
       <header ref={top} className="workspace-card">
@@ -1574,7 +1579,11 @@ function InspectionGroups({
                   />
                 </>
               ) : (
-                results.loading && <p role="status">{t('common.loading')}</p>
+                results.loading && (
+                  <LoadingPlaceholder as="p" role="status">
+                    {t('common.loading')}
+                  </LoadingPlaceholder>
+                )
               )}
             </div>
           )}
@@ -1978,8 +1987,8 @@ export function AgentTasks({
                         })}
                       </span>
                       {item.counts.total > 0 && (
-                        <progress
-                          aria-label={t('agentWorkbench.inspectionProgressAria')}
+                        <Progress
+                          label={t('agentWorkbench.inspectionProgressAria')}
                           value={item.counts.processed ?? 0}
                           max={item.counts.total}
                         />

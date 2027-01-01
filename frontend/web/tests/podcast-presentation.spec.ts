@@ -162,6 +162,7 @@ for (const reduced of [false, true]) {
         button.locator('.glyph-pause').evaluate((node) => Number(getComputedStyle(node).opacity)),
       )
       .toBe(1);
+    await expect(button.locator('.playback-glyph .ws-spinner')).toHaveCSS('animation-name', 'none');
     const samples = await button.evaluate(async (element) => {
       const glyph = element.querySelector('.playback-glyph')!;
       const frames: {

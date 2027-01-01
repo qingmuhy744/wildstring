@@ -1,4 +1,5 @@
 import { ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { copyTextToClipboard } from './clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -288,9 +289,9 @@ export function ExternalRecommendations({
             </button>
           </div>
           {loading && (
-            <p role="status" className="muted">
+            <LoadingPlaceholder as="p" role="status" className="muted">
               {t('external.loadingList')}
-            </p>
+            </LoadingPlaceholder>
           )}
           <div className="external-suggestion-grid">
             {visible.map((item) => {

@@ -1,4 +1,5 @@
 import { HoldButton } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow, Select, Switch } from './ui/controls';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
@@ -95,7 +96,11 @@ export function SearchService() {
         unavailable={search.unsupported}
       />
       {search.error && <button onClick={search.reload}>{t('common.refresh')}</button>}
-      {search.loading && !search.value && <p role="status">{t('common.loading')}</p>}
+      {search.loading && !search.value && (
+        <LoadingPlaceholder as="p" role="status">
+          {t('common.loading')}
+        </LoadingPlaceholder>
+      )}
       {search.value && (
         <form
           onSubmit={(e) => {

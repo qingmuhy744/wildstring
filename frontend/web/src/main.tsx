@@ -1,4 +1,5 @@
 import './ui/tokens.css';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ConfirmationDialog } from './ui/confirmation';
 import { TooltipProvider } from './ui/overlays';
 import { MotionConfig } from 'motion/react';
@@ -144,10 +145,12 @@ function Login({
                     </span>
                     <p>{t('login.qrHint')}</p>
                   </>
-                ) : qr.display === 'loading' || qr.display === 'approved' ? (
-                  <p role="status">
-                    {qr.display === 'loading' ? t('common.loading') : t('login.submitting')}
-                  </p>
+                ) : qr.display === 'loading' ? (
+                  <LoadingPlaceholder as="p" role="status">
+                    {t('common.loading')}
+                  </LoadingPlaceholder>
+                ) : qr.display === 'approved' ? (
+                  <p role="status">{t('login.submitting')}</p>
                 ) : (
                   <>
                     <p role="alert">{t(`login.qrState.${qr.display}`)}</p>

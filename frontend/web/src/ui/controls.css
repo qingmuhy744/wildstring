@@ -80,6 +80,67 @@
     color: var(--muted);
   }
 
+  input[type='number'] {
+    appearance: textfield;
+  }
+
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+
+  .ws-slider {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  @media (forced-colors: none) {
+    .ws-slider {
+      appearance: none;
+    }
+
+    .ws-slider::-webkit-slider-runnable-track {
+      height: var(--track-md);
+      border-radius: var(--radius-pill);
+      background: linear-gradient(
+        to right,
+        var(--accent) var(--slider-fill),
+        var(--track-bg) var(--slider-fill)
+      );
+    }
+
+    .ws-slider::-webkit-slider-thumb {
+      appearance: none;
+      width: var(--slider-thumb-size);
+      height: var(--slider-thumb-size);
+      margin-top: calc((var(--track-md) - var(--slider-thumb-size)) / 2);
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .ws-slider::-moz-range-track,
+    .ws-slider::-moz-range-progress {
+      height: var(--track-md);
+      border-radius: var(--radius-pill);
+      background: var(--track-bg);
+    }
+
+    .ws-slider::-moz-range-progress {
+      background: var(--accent);
+    }
+
+    .ws-slider::-moz-range-thumb {
+      width: var(--slider-thumb-size);
+      height: var(--slider-thumb-size);
+      border: 0;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+  }
+
   button.ws-control {
     align-items: center;
     justify-content: center;
@@ -156,14 +217,10 @@
     opacity: 0;
   }
 
-  .ws-button[aria-busy='true']::after {
-    content: '';
+  .ws-button > .ws-spinner {
     position: absolute;
-    width: 1em;
-    height: 1em;
-    border: 2px solid;
-    border-inline-end-color: transparent;
-    border-radius: 50%;
+    inset: 0;
+    margin: auto;
   }
 
   .ws-switch {
@@ -315,10 +372,6 @@
       transition: transform var(--dur-pop) var(--ease-out);
     }
 
-    .ws-button[aria-busy='true']::after {
-      animation: ws-button-spin 900ms linear infinite;
-    }
-
     .ws-select-popup {
       transition:
         transform var(--dur-pop) var(--ease-out),
@@ -332,12 +385,6 @@
 
     .ws-select-popup[data-ending-style] {
       transition-duration: calc(var(--dur-pop) * 0.8);
-    }
-  }
-
-  @keyframes ws-button-spin {
-    to {
-      transform: rotate(1turn);
     }
   }
 }

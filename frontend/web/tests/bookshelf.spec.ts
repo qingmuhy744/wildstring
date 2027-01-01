@@ -933,7 +933,11 @@ test('双载体摘要、对齐与阅读器自定义高亮', async ({ page, isMob
     await expect(page.locator('.book-carrier-progress')).toContainText('已听 · 第二章');
     const directory = page.locator('.book-detail-chapter-list');
     await expect(directory.locator('[aria-current=true]')).toContainText('听至 0:00 /');
-    await expect(directory.locator('.book-chapter-track')).toHaveCount(1);
+    await expect(directory.locator('.ws-progress')).toHaveCount(1);
+    await expect(directory.locator('.ws-progress')).toHaveAttribute('aria-valuenow', '500');
+    const bookProgress = page.getByRole('progressbar', { name: '整本进度' });
+    await expect(bookProgress).toHaveAttribute('aria-valuetext', /已播 .+，总时长 .+/);
+    await expect(bookProgress).toHaveCSS('height', '4px');
     await expect(directory.locator('li').first()).toContainText('未听');
     const historyPath = `**${prefix}/chapter-progress`;
     await page.route(historyPath, async (route) => {
@@ -2632,7 +2636,7 @@ test('书架快响应不闪骨架，失败后可重试，减弱动效也延后�
   const placeholder = page.locator('.bookshelf-loading');
   await expect(placeholder.getByRole('status')).toBeAttached();
   await expect(placeholder.locator('.bookshelf-skeleton-card')).toHaveCount(6);
-  await page.clock.runFor(149);
+  await page.clock.runFor(249);
   expect(await placeholder.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
   release();
   const retry = page.locator('.bookshelf').getByRole('alert').getByRole('button', { name: '重试' });

@@ -411,10 +411,6 @@
   color: var(--danger);
 }
 
-.podcast-opml-preview progress {
-  width: 100%;
-}
-
 a.podcasts-action-btn {
   display: inline-flex;
   align-items: center;

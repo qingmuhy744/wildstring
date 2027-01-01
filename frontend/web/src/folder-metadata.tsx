@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
@@ -311,9 +312,9 @@ export function FolderMetadataEditor({
         </p>
       )}
       {loading ? (
-        <p className="muted" role="status">
+        <LoadingPlaceholder as="p" className="muted" role="status">
           {t('editRecovery.loadingFolders')}
-        </p>
+        </LoadingPlaceholder>
       ) : !folders.length ? (
         !error && <p className="muted">{t('folderMetadata.noFolders')}</p>
       ) : (

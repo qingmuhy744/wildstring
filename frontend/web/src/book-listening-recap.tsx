@@ -1,4 +1,5 @@
 import { ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
@@ -138,7 +139,11 @@ export function ListeningRecap({
           </button>
         </div>
       )}
-      {busy && <p role="status">{t('common.loading')}</p>}
+      {busy && (
+        <LoadingPlaceholder as="p" role="status">
+          {t('common.loading')}
+        </LoadingPlaceholder>
+      )}
       {snapshot?.error && <div role="alert">{snapshot.error}</div>}
       {snapshot?.data &&
         (snapshot.data.passages.length ? (

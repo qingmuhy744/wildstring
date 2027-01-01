@@ -10,7 +10,7 @@ import { LoginDevices } from './login-devices';
 import type { AiAccess } from './agent-api';
 import { useModelConnections } from './model-connection';
 import { useWorkspaceResource, WorkspaceNotice, errorFeedback } from './workspace-ui';
-import { toast } from './ui/feedback';
+import { LoadingPlaceholder, toast } from './ui/feedback';
 import { RowMenu } from './row-menu';
 import { DesktopDialog } from './shortcuts';
 import { libraryUser } from './library-context';
@@ -295,7 +295,11 @@ export function UsersPanel() {
       </div>
       <WorkspaceNotice error={error} unavailable={unsupported} />
       {error && <button onClick={reload}>{t('accountsAdmin.reloadAccounts')}</button>}
-      {loading && !value && <p role="status">{t('common.loading')}</p>}
+      {loading && !value && (
+        <LoadingPlaceholder as="p" role="status">
+          {t('common.loading')}
+        </LoadingPlaceholder>
+      )}
       {value && (
         <div className="account-table">
           <div className="account-list-heading" aria-hidden="true">
@@ -556,7 +560,11 @@ function AccountDialog({
           {creating && (
             <>
               {profile === 'user' && <p className="muted">{t('aiAccess.newUser')}</p>}
-              {libraries.loading && <p role="status">{t('common.loading')}</p>}
+              {libraries.loading && (
+                <LoadingPlaceholder as="p" role="status">
+                  {t('common.loading')}
+                </LoadingPlaceholder>
+              )}
               <WorkspaceNotice error={libraries.error} unavailable={libraries.unsupported} />
               {libraries.error && (
                 <button type="button" onClick={libraries.reload}>

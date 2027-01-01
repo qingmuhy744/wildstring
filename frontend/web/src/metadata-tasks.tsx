@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { hints } from './help-content';
@@ -291,14 +292,19 @@ export function MetadataJobs({
       <div className="management-section-heading">
         <div>
           <h2>{t('metadataTasks.headingTitle')}</h2>
-          <p className="muted" role="status">
-            {value
-              ? pendingCount
-                ? t('metadataTasks.queueSummary', { count: pendingCount })
-                : t('metadataTasks.queueClear')
-              : !error && t('metadataTasks.loadingTasks')}
-            {activeCount ? t('metadataTasks.activeSummary', { count: activeCount }) : ''}
-          </p>
+          {!value && !error ? (
+            <LoadingPlaceholder as="p" className="muted" role="status">
+              {t('metadataTasks.loadingTasks')}
+            </LoadingPlaceholder>
+          ) : (
+            <p className="muted" role="status">
+              {value &&
+                (pendingCount
+                  ? t('metadataTasks.queueSummary', { count: pendingCount })
+                  : t('metadataTasks.queueClear'))}
+              {activeCount ? t('metadataTasks.activeSummary', { count: activeCount }) : ''}
+            </p>
+          )}
           {batchId && (
             <button
               onClick={() => {
@@ -375,7 +381,11 @@ export function MetadataJobs({
           )}
         </>
       ) : (
-        !error && <p role="status">{t('metadataTasks.loading')}</p>
+        !error && (
+          <LoadingPlaceholder as="p" role="status">
+            {t('metadataTasks.loading')}
+          </LoadingPlaceholder>
+        )
       )}
       <details
         className="metadata-task-history"
@@ -423,7 +433,9 @@ export function MetadataJobs({
             )}
           </>
         ) : (
-          <p role="status">{t('metadataTasks.loadingHistory')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('metadataTasks.loadingHistory')}
+          </LoadingPlaceholder>
         )}
       </details>
     </section>

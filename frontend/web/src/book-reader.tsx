@@ -5,8 +5,9 @@ import {
   useNarrowReader,
   ReaderSidePanel,
 } from './book-search';
+import { LoadingPlaceholder } from './ui/feedback';
 import { indicatorTransition, useOverlayMotion } from './ui/motion';
-import { Button, ControlRow, Select } from './ui/controls';
+import { Button, ControlRow, Select, Slider } from './ui/controls';
 import { HoldButton } from './ui/confirmation';
 import { useWorkspaceResource } from './workspace-ui';
 import { useModelConnections } from './model-connection';
@@ -1717,16 +1718,18 @@ export function BookReader({
                       </li>
                     ))}
                   </ul>
+                ) : manifestState === 'loading' ? (
+                  <LoadingPlaceholder as="p" role="status" className="muted book-sheet-status">
+                    {t('bookshelf.loading')}
+                  </LoadingPlaceholder>
                 ) : (
                   <p role="status" className="muted book-sheet-status">
                     {t(
                       manifestState === 'ready'
                         ? 'bookshelf.noContents'
-                        : manifestState === 'loading'
-                          ? 'bookshelf.loading'
-                          : manifestState === 'denied'
-                            ? 'bookshelf.readDenied'
-                            : 'bookshelf.contentsLoadFailed',
+                        : manifestState === 'denied'
+                          ? 'bookshelf.readDenied'
+                          : 'bookshelf.contentsLoadFailed',
                     )}
                   </p>
                 ))}
@@ -1742,7 +1745,11 @@ export function BookReader({
                       {t('bookshelf.bookmark')}
                     </button>
                   </div>
-                  {notesState === 'loading' && <p role="status">{t('bookshelf.loading')}</p>}
+                  {notesState === 'loading' && (
+                    <LoadingPlaceholder as="p" role="status">
+                      {t('bookshelf.loading')}
+                    </LoadingPlaceholder>
+                  )}
                   {notesState === 'denied' && (
                     <p role="alert" className="error">
                       {t('bookshelf.readDenied')}
@@ -1973,8 +1980,8 @@ export function BookReader({
                   ).map(([key, label, min, max, step, value]) => (
                     <label className="bookshelf-range" key={key}>
                       <span>{label}</span>
-                      <input
-                        type="range"
+                      <Slider
+                        size="sm"
                         aria-label={label}
                         aria-valuetext={value}
                         min={min}
@@ -2201,9 +2208,9 @@ export function BookReader({
         >
           {loadedSpine !== spine ? (
             failedSpine !== spine && (
-              <p role="status" className="muted book-reader-loading">
+              <LoadingPlaceholder as="p" role="status" className="muted book-reader-loading">
                 {t('bookshelf.loading')}
-              </p>
+              </LoadingPlaceholder>
             )
           ) : (
             <article
@@ -2290,7 +2297,9 @@ export function BookReader({
             <div className="book-recall-results">
               <strong>{recall.query}</strong>
               {mentions.loading ? (
-                <p role="status">{t('bookshelf.loading')}</p>
+                <LoadingPlaceholder as="p" role="status">
+                  {t('bookshelf.loading')}
+                </LoadingPlaceholder>
               ) : mentions.unsupported ? (
                 <p role="alert">{t('bookshelf.readDenied')}</p>
               ) : mentions.error ? (
@@ -2346,7 +2355,13 @@ export function BookReader({
         )}
         {hasAI && chat && (
           <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
-            <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+            <Suspense
+              fallback={
+                <LoadingPlaceholder as="p" role="status">
+                  {t('common.loading')}
+                </LoadingPlaceholder>
+              }
+            >
               {renderAssistant({
                 book_id: book.id,
                 open: chat.open,
