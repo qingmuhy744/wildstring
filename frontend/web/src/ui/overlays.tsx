@@ -109,6 +109,29 @@ export function ModalShell({
       {...props}
       data-layout={layout}
       data-closing={!open || undefined}
+      onPointerDown={(event) => {
+        props.onPointerDown?.(event);
+        // WebKit may ignore closedby="any". A backdrop press targets the dialog itself.
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.target !== event.currentTarget ||
+          !open ||
+          closeDisabled ||
+          event.currentTarget.getAttribute('closedby') !== 'any'
+        )
+          return;
+        const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < left ||
+          event.clientX > right ||
+          event.clientY < top ||
+          event.clientY > bottom
+        ) {
+          event.preventDefault();
+          onEscape();
+        }
+      }}
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();

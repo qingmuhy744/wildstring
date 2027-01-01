@@ -169,6 +169,9 @@ function Login({
                     required
                     maxLength={32}
                     autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder={t('login.usernamePlaceholder')}
                     autoFocus
                   />

@@ -9,6 +9,10 @@ test('手机核对后扫码登录，浏览器获得独立会话', async ({ page,
   });
   expect(phone.ok()).toBe(true);
   await page.goto('/');
+  const username = page.locator('input[autocomplete="username"]');
+  await expect(username).toHaveAttribute('autocapitalize', 'none');
+  await expect(username).toHaveAttribute('autocorrect', 'off');
+  await expect(username).toHaveAttribute('spellcheck', 'false');
   const challenge = page.waitForResponse('**/api/v1/auth/qr/start');
   await page.getByRole('button', { name: '扫码登录' }).click();
   const { request_id } = await (await challenge).json();

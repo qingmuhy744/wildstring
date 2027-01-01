@@ -738,7 +738,7 @@ dialog.book-edit-panel {
   width: min(100% - 2rem, 48rem);
   margin-inline: auto;
 }
-.book-reader-layout .book-reader button:where(:not(.dialog-close)),
+.book-reader-layout .book-reader button:where(:not(.dialog-close, .ws-control)),
 .book-reader-layout .book-reader textarea,
 .book-reader-layout
   .book-reader
@@ -747,7 +747,7 @@ dialog.book-edit-panel {
   color: var(--text);
   min-block-size: 2.25rem;
 }
-.book-reader-layout .book-reader button:where(:not(.dialog-close)) {
+.book-reader-layout .book-reader button:where(:not(.dialog-close, .ws-control)) {
   padding: 0.4rem 0.75rem;
   font-size: 0.8125rem;
   background: transparent;
@@ -758,7 +758,7 @@ dialog.book-edit-panel {
   color: var(--on-accent);
 }
 @media (hover: hover) and (pointer: fine) {
-  .book-reader-layout .book-reader button:not(.primary, .dialog-close):hover {
+  .book-reader-layout .book-reader button:not(.primary, .dialog-close, .ws-control):hover {
     background: var(--bg-hover);
     color: var(--text);
   }
@@ -769,7 +769,9 @@ dialog.book-edit-panel {
     color: var(--on-accent);
   }
 }
-.book-reader-layout .book-reader button:is([aria-pressed='true'], [aria-expanded='true']) {
+.book-reader-layout
+  .book-reader
+  button:where(:not(.ws-control)):is([aria-pressed='true'], [aria-expanded='true']) {
   background: var(--nav-active);
   border-color: var(--border);
   color: var(--text);
@@ -777,7 +779,9 @@ dialog.book-edit-panel {
 @media (hover: hover) and (pointer: fine) {
   .book-reader-layout
     .book-reader
-    button:is([aria-pressed='true'], [aria-expanded='true']):not(.primary):hover {
+    button:where(:not(.ws-control)):is([aria-pressed='true'], [aria-expanded='true']):not(
+      .primary
+    ):hover {
     background: var(--nav-active);
     border-color: var(--border);
     color: var(--text);
@@ -1569,6 +1573,7 @@ aside.book-recall-panel .book-recall-results {
   width: 100%;
 }
 .book-reader-paginated {
+  overflow-x: hidden;
   overflow-y: hidden;
   padding-block: 1.25rem;
 }

@@ -44,6 +44,7 @@ import {
   type ReactNode,
   lazy,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -101,7 +102,7 @@ import { TrackFileInfoDialog } from './track-file-info-dialog';
 import { clearCatalogScroll, resetWorkspaceDetail, scrollPrefix } from './workspace-history';
 import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
-import { desktopEnabled, useDesktopSession } from './desktop';
+import { DesktopContext, desktopEnabled, useDesktopSession } from './desktop';
 import { DesktopInstall } from './desktop-install';
 import { TrackList, useTrackSelection } from './track-list';
 import { PlaylistTransferDialog, type PlaylistTransfer } from './playlist-transfer';
@@ -835,13 +836,14 @@ export function Library({
     volume: player.volume,
   });
   useMediaSession(player, bookAudio);
+  const offline = useContext(DesktopContext)?.offline;
   const playing = player.playing || player.wantsPlayback || bookAudio.playing || cast.playing;
   useEffect(() => {
-    if (bookAudio.book) {
+    if (bookAudio.book || offline) {
       setQueueOpen(false);
       setLyricsOpen(false);
     }
-  }, [bookAudio.book]);
+  }, [bookAudio.book, offline]);
   const favoritesPlaylist = catalog.find((item) => item.kind === 'favorites');
   const activePlaylist = view === 'favorites' ? favoritesPlaylist : playlist;
   const artistGrid = view === 'artists' && !selectedArtist;
@@ -1848,7 +1850,7 @@ export function Library({
     },
     {
       adjust: (deltaPercent) => {
-        if (cast.activeTargetId) {
+        if (cast.activeTargetId && !offline) {
           if (!cast.activeDevice?.capabilities.can_set_volume) {
             castHint(volumeHintAnchor(), t('cast.noVolume'));
             return;
@@ -1860,7 +1862,7 @@ export function Library({
         player.stepVolume(deltaPercent);
       },
       toggleMute: () => {
-        if (cast.activeTargetId) {
+        if (cast.activeTargetId && !offline) {
           if (!cast.activeDevice?.capabilities.can_mute) {
             castHint(volumeHintAnchor(), t('cast.noMute'));
             return;
@@ -3459,6 +3461,7 @@ export function Library({
           )}
         </AnimatePresence>
         <PlayerBar
+          hidden={!!offline}
           onOpenPodcast={openPodcastShow}
           player={player}
           cast={cast}
@@ -3695,7 +3698,8 @@ export function Library({
         <SplitDialog
           track={splittingTrack}
           pausePlayback={() => {
-            if (bookAudio.playing) bookAudio.togglePlay();
+            if (offline) offline.current?.pause();
+            else if (bookAudio.playing) bookAudio.togglePlay();
             else if (cast.playing) void cast.toggleRemote();
             else if (player.playing || player.wantsPlayback || player.pendingPlay()) player.pause();
           }}

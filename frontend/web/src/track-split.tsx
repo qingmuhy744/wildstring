@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, artist, streamUrl, time, type Track } from './api';
+import { api, ApiError, artist, time, type Track } from './api';
+import { CutPreview } from './cut-preview';
 import i18n from './i18n';
 import { Icon } from './icons';
 import {
@@ -17,6 +18,9 @@ import './track-split.css';
 type Numbering = 'subtrack' | 'sequential';
 type Span = { start_ms: number; end_ms: number };
 type Segment = Span & { title: string; version: string };
+type Part = Segment & { id: number };
+const boundaries = ['start_ms', 'end_ms'] as const;
+type Boundary = (typeof boundaries)[number];
 type Analysis = {
   duration_ms: number;
   numbering_default: Numbering;
@@ -31,112 +35,172 @@ export function splitError(error: unknown) {
   return error instanceof Error ? error.message : i18n.t('common.actionError');
 }
 
-// An audition never becomes a queue item or a source of progress events for the player.
-function CutPreview({
-  track,
-  cut,
-  duration,
-  stop,
-}: {
-  track: Track;
-  cut: number;
-  duration: number;
-  stop: (failed?: boolean) => void;
-}) {
-  const audio = useRef<HTMLAudioElement>(null);
-  useLayoutEffect(() => {
-    const sample = audio.current!;
-    const end = Math.min(duration, cut + 3000);
-    let timer: number;
-    sample.src = streamUrl(track);
-    sample.currentTime = Math.max(0, cut - 3000) / 1000;
-    sample.onplaying = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => stop(), end - sample.currentTime * 1000);
-    };
-    sample.onwaiting = () => clearTimeout(timer);
-    sample.onended = () => stop();
-    sample.onerror = () => stop(true);
-    void sample.play().catch((error) => {
-      // Releasing a preview also aborts its pending play() request.
-      if (error.name !== 'AbortError') stop(true);
-    });
-    return () => {
-      clearTimeout(timer);
-      sample.onplaying = sample.onwaiting = sample.onended = sample.onerror = null;
-      sample.pause();
-      sample.removeAttribute('src');
-      sample.load();
-    };
-  }, [cut, duration, track, stop]);
-  return <audio ref={audio} />;
+function isCut(segments: Part[], index: number, key: Boundary, duration: number) {
+  const at = segments[index][key];
+  return at > 0 && at < duration && (key === 'end_ms' || at !== segments[index - 1]?.end_ms);
 }
 
-function Waveform({ analysis, segments }: { analysis: Analysis; segments: Segment[] }) {
+function Waveform({
+  analysis,
+  segments,
+  disabled,
+  edit,
+  children,
+}: {
+  analysis: Analysis;
+  segments: Part[];
+  disabled: boolean;
+  edit: (next: Part[]) => void;
+  children: ReactNode;
+}) {
+  const [drag, setDrag] = useState<{ id: string; move: (x: number) => void }>();
   const { t } = useTranslation();
   const { duration_ms: duration, waveform, trimmed_silences: silence } = analysis;
   const x = (ms: number) => 960 * Math.min(1, Math.max(0, ms / duration));
   return (
     <figure className="split-wave">
-      <svg
-        viewBox="0 0 960 112"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={t('trackSplit.wave', { count: segments.length })}
-      >
-        <defs>
-          <pattern id="split-stripes" width="8" height="8" patternUnits="userSpaceOnUse">
-            <path d="M-2 2 2-2 M0 8 8 0 M6 10 10 6" stroke="currentColor" strokeOpacity=".24" />
-          </pattern>
-        </defs>
-        {silence.map(({ start_ms, end_ms }) => (
-          <rect
-            key={start_ms}
-            x={x(start_ms)}
-            width={x(end_ms) - x(start_ms)}
-            height="112"
-            fill="url(#split-stripes)"
-          />
-        ))}
-        {segments.map(
-          ({ start_ms, end_ms }, i) =>
-            Number.isFinite(start_ms + end_ms) &&
-            start_ms < end_ms && (
-              <g key={i} className="split-region">
-                <rect
-                  x={x(start_ms)}
-                  width={x(end_ms) - x(start_ms)}
-                  height="112"
-                  fill="currentColor"
-                  opacity=".09"
-                />
-                <path
-                  d={`M${x(start_ms)} 0v112 M${x(end_ms)} 0v112`}
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                />
-              </g>
-            ),
-        )}
-        {waveform.map((level, i) => {
-          const height = Math.max(2, level * 94);
-          const at = ((i + 0.5) * duration) / waveform.length;
-          const index = segments.findIndex((s) => s.start_ms <= at && at < s.end_ms);
-          return (
+      <div className="split-timeline">
+        <svg
+          viewBox="0 0 960 112"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={t('trackSplit.wave', { count: segments.length })}
+        >
+          <defs>
+            <pattern id="split-stripes" width="8" height="8" patternUnits="userSpaceOnUse">
+              <path d="M-2 2 2-2 M0 8 8 0 M6 10 10 6" stroke="currentColor" strokeOpacity=".24" />
+            </pattern>
+          </defs>
+          {silence.map(({ start_ms, end_ms }) => (
             <rect
-              key={i}
-              className="split-bar"
-              data-tone={index < 0 ? 'gap' : index % 2 ? 'second' : 'first'}
-              x={i * 8 + 1.5}
-              y={56 - height / 2}
-              width={5}
-              height={height}
-              rx={2.5}
-              fill="currentColor"
+              key={start_ms}
+              x={x(start_ms)}
+              width={x(end_ms) - x(start_ms)}
+              height="112"
+              fill="url(#split-stripes)"
             />
-          );
-        })}
-      </svg>
+          ))}
+          {segments.map(
+            ({ id, start_ms, end_ms }) =>
+              Number.isFinite(start_ms + end_ms) &&
+              start_ms < end_ms && (
+                <g key={id} className="split-region">
+                  <rect
+                    x={x(start_ms)}
+                    width={x(end_ms) - x(start_ms)}
+                    height="112"
+                    fill="currentColor"
+                    opacity=".09"
+                  />
+                  <path
+                    d={`M${x(start_ms)} 0v112 M${x(end_ms)} 0v112`}
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  />
+                </g>
+              ),
+          )}
+          {waveform.map((level, i) => {
+            const height = Math.max(2, level * 94);
+            const at = ((i + 0.5) * duration) / waveform.length;
+            const index = segments.findIndex((s) => s.start_ms <= at && at < s.end_ms);
+            return (
+              <rect
+                key={i}
+                className="split-bar"
+                data-tone={index < 0 ? 'gap' : index % 2 ? 'second' : 'first'}
+                x={i * 8 + 1.5}
+                y={56 - height / 2}
+                width={5}
+                height={height}
+                rx={2.5}
+                fill="currentColor"
+              />
+            );
+          })}
+        </svg>
+        {segments.map((part, index) =>
+          boundaries.map((key) => {
+            const id = part.id + key;
+            // Keep the captured handle mounted when a gap closes, so dragging can reverse.
+            if (drag?.id !== id && !isCut(segments, index, key, duration)) return null;
+            const at = part[key];
+            const start = key === 'start_ms';
+            const next = segments[index + 1];
+            const shared = !start && next?.start_ms === at;
+            if (shared && drag?.id === next.id + 'start_ms') return null;
+            const min = start ? (segments[index - 1]?.end_ms ?? 0) : part.start_ms + 5000;
+            const max = start
+              ? part.end_ms - 5000
+              : shared
+                ? next.end_ms - 5000
+                : (next?.start_ms ?? duration);
+            if (!(min <= at && at <= max)) return null;
+            const label = t(start ? 'trackSplit.startFor' : 'trackSplit.endFor', {
+              index: index + 1,
+            });
+            function move(ms: number) {
+              const value = Math.max(min, Math.min(max, Math.round(ms)));
+              const parts = segments.slice();
+              parts[index] = { ...part, [key]: value };
+              if (shared) parts[index + 1] = { ...next, start_ms: value };
+              edit(parts);
+            }
+            return (
+              <span
+                key={id}
+                className="split-handle"
+                data-edge={key}
+                role="slider"
+                tabIndex={disabled ? -1 : 0}
+                aria-disabled={disabled}
+                aria-label={t('trackSplit.handle', { label })}
+                aria-description={t('trackSplit.adjust')}
+                aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
+                aria-valuemin={min / 1000}
+                aria-valuemax={max / 1000}
+                aria-valuenow={at / 1000}
+                style={{ left: (at / duration) * 100 + '%' }}
+                onKeyDown={(event) => {
+                  if (disabled) return;
+                  const step = event.shiftKey ? 1000 : 100;
+                  const values: Record<string, number> = {
+                    ArrowLeft: at - step,
+                    ArrowDown: at - step,
+                    ArrowRight: at + step,
+                    ArrowUp: at + step,
+                    Home: min,
+                    End: max,
+                  };
+                  if (!Object.hasOwn(values, event.key)) return;
+                  event.preventDefault();
+                  if (start && index > 0 && values[event.key] <= min) {
+                    // A joined cut is represented by the preceding end handle.
+                    const end = event.currentTarget.previousElementSibling;
+                    if (end instanceof HTMLElement) end.focus({ preventScroll: true });
+                  }
+                  move(values[event.key]);
+                }}
+                onPointerDown={(event) => {
+                  if (disabled || !event.isPrimary || event.button !== 0) return;
+                  const handle = event.currentTarget;
+                  handle.focus({ preventScroll: true });
+                  handle.setPointerCapture(event.pointerId);
+                  const width = handle.parentElement!.getBoundingClientRect().width;
+                  const origin = event.clientX;
+                  setDrag({ id, move: (x) => move(at + ((x - origin) / width) * duration) });
+                }}
+                onPointerMove={(event) => {
+                  if (event.currentTarget.hasPointerCapture(event.pointerId))
+                    drag?.move(event.clientX);
+                }}
+                onLostPointerCapture={() => setDrag(undefined)}
+              />
+            );
+          }),
+        )}
+        {children}
+      </div>
       <figcaption>
         <span>0:00</span>
         <span>
@@ -164,7 +228,8 @@ export function SplitDialog({
   const { t } = useTranslation();
   const [expected, setExpected] = useState('');
   const [analysis, setAnalysis] = useState<Analysis>();
-  const [segments, setSegments] = useState<Segment[]>([]);
+  const nextId = useRef(0);
+  const [segments, setSegments] = useState<Part[]>([]);
   const [numbering, setNumbering] = useState<Numbering>('subtrack');
   const [analyzing, setAnalyzing] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -198,7 +263,7 @@ export function SplitDialog({
         if (controller.signal.aborted) return;
         setAnalysis(result);
         setNumbering(result.numbering_default);
-        setSegments(result.segments);
+        setSegments(result.segments.map((part) => ({ ...part, id: ++nextId.current })));
         setDirty(false);
       })
       .catch((reason) => {
@@ -216,7 +281,11 @@ export function SplitDialog({
     setError('');
     setAnalyzing(true);
   }
-  function edit(next: Segment[]) {
+  async function close() {
+    stopPreview();
+    if (!dirty || (await confirmAction(t('trackSplit.discard')))) onClose();
+  }
+  function edit(next: Part[]) {
     stopPreview();
     setSegments(next);
     setDirty(true);
@@ -274,7 +343,8 @@ export function SplitDialog({
       title={t('trackSplit.title')}
       className="split-dialog"
       style={{ width: 'min(912px, calc(100% - 24px))' }}
-      onClose={onClose}
+      onClose={close}
+      onEscape={close}
       closeDisabled={saving}
       footer={
         <>
@@ -289,7 +359,7 @@ export function SplitDialog({
               </span>
             )}
           </div>
-          <Button disabled={saving} onClick={onClose}>
+          <Button disabled={saving} onClick={close}>
             {t('common.cancel')}
           </Button>
           <Button
@@ -335,7 +405,17 @@ export function SplitDialog({
       </div>
       {analysis && (
         <>
-          <Waveform analysis={analysis} segments={segments} />
+          <Waveform analysis={analysis} segments={segments} disabled={busy} edit={edit}>
+            {cut !== undefined && (
+              <CutPreview
+                key={cut}
+                track={track}
+                duration={duration}
+                cut={cut}
+                stop={stopPreview}
+              />
+            )}
+          </Waveform>
           <div className="split-numbering">
             <strong>{t('trackSplit.numbering')}</strong>
             <SegmentedControl
@@ -369,7 +449,7 @@ export function SplitDialog({
               }
               const canDivide = segments.length < 12 && part.end_ms - part.start_ms >= 10000;
               return (
-                <li key={index} className="split-segment">
+                <li key={part.id} className="split-segment">
                   <strong className="split-index">{number}</strong>
                   <label>
                     {t('trackSplit.segmentTitle')}
@@ -391,14 +471,10 @@ export function SplitDialog({
                       onChange={(e) => update({ version: e.target.value })}
                     />
                   </label>
-                  {(['start_ms', 'end_ms'] as const).map((key) => {
+                  {boundaries.map((key) => {
                     const at = part[key];
                     const start = key === 'start_ms';
-                    const preview =
-                      Number.isFinite(at) &&
-                      at >= 0 &&
-                      at <= duration &&
-                      (start ? at > 0 && at !== segments[index - 1]?.end_ms : at < duration);
+                    const preview = isCut(segments, index, key, duration);
                     const label = t(start ? 'trackSplit.startFor' : 'trackSplit.endFor', {
                       index: index + 1,
                     });
@@ -458,7 +534,12 @@ export function SplitDialog({
                           index,
                           1,
                           { ...part, end_ms: mid },
-                          { ...part, start_ms: mid, title: `${part.title} ${index + 2}` },
+                          {
+                            ...part,
+                            id: ++nextId.current,
+                            start_ms: mid,
+                            title: `${part.title} ${index + 2}`,
+                          },
                         );
                         edit(next);
                       }}
@@ -480,9 +561,6 @@ export function SplitDialog({
               );
             })}
           </ol>
-          {cut !== undefined && (
-            <CutPreview key={cut} track={track} duration={duration} cut={cut} stop={stopPreview} />
-          )}
         </>
       )}
     </ModalShell>

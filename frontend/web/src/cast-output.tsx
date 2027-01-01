@@ -444,9 +444,7 @@ export function CastOutputControl({
               </div>
             )}
           </div>,
-          wrapRef.current?.closest('dialog[open]') ||
-            (fullscreen && wrapRef.current?.closest('.fullscreen-player')) ||
-            document.body,
+          wrapRef.current?.closest('.fullscreen-player, dialog[open]') ?? document.body,
         )}
     </div>
   );

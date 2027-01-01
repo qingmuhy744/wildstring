@@ -227,6 +227,14 @@
   width: min(100%, 224px);
   height: auto;
 }
+.plugin-qr .ws-modal-body > img {
+  box-sizing: border-box;
+  width: min(100%, 248px);
+  background: var(--qr-paper);
+  padding: 12px;
+  border-radius: var(--radius-qr);
+  image-rendering: pixelated;
+}
 .plugin-qr p[aria-hidden='true'] {
   visibility: hidden;
 }

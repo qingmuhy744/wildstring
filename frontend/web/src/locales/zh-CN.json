@@ -1149,6 +1149,8 @@
     "confirmTitle": "确认操作",
     "confirmAction": "确认",
     "holdAction": "按住 1.2 秒，或按两次回车确认",
+    "releaseToCancel": "松手取消",
+    "holdCountdown": "继续按住 {{seconds}}s…",
     "pressAgain": "再按一次回车确认"
   },
   "connection": {
@@ -1159,6 +1161,12 @@
     "unreachable": "无法连接音乐服务。"
   },
   "desktop": {
+    "onClose": "关闭主窗口时",
+    "tray": "最小化到托盘",
+    "quit": "直接退出",
+    "noTray": "系统托盘不可用，关闭主窗口时将自动退出。",
+    "trayHint": "关闭主窗口后仍可继续播放。从托盘图标可重新打开窗口或退出。",
+    "endOffline": "结束离线播放",
     "title": "服务器与缓存",
     "url": "服务器地址",
     "test": "测试连接",
@@ -3564,6 +3572,22 @@
     "failed": "AI 整理未完成：{{error}}",
     "scanFailed": "本地扫描已完成；AI 识别未完成：{{error}}"
   },
+  "pageZones": {
+    "settings": "阅读设置",
+    "adjust": "调整翻页热区",
+    "center": "菜单与选词",
+    "left": "左侧分界线",
+    "right": "右侧分界线",
+    "presets": "翻页热区预设",
+    "balanced": "均衡",
+    "rightHand": "右手单手",
+    "narrowEdges": "窄边缘",
+    "largeEdges": "大翻页区",
+    "link": "对称联动",
+    "swap": "左右互换",
+    "reset": "恢复默认",
+    "done": "完成"
+  },
   "bookshelf": {
     "allSeries": "全部系列",
     "seriesOption": "{{name}} ({{count}})",
@@ -4295,8 +4319,8 @@
     "volumeHelp": "点击滑杆后可用方向键或滚轮微调；全局可用 Shift + ↑/↓ 或 {{fineKey}} 调节。",
     "audioDisconnected": "音频连接中断，请点击播放重试。",
     "audioFileChangedOrUnreadable": "音频文件已变化或不可读，请在服务端重新扫描曲库。",
-    "browserCannotDecodeOriginal": "浏览器无法解码这首原始音频，可换个浏览器或播放其他曲目。",
-    "browserCannotDecodePodcast": "浏览器无法解码本期播客的音频格式。",
+    "cannotDecodeOriginal": "无法解码原始音频。无损曲目可切换到 AAC 音质重试。",
+    "cannotDecodePodcast": "无法解码本期播客的音频。请重试或播放其他单集。",
     "buffering": "缓冲中…",
     "cannotConnectMusicService": "无法连接音乐服务，请检查连接后重试。",
     "cannotPlayPodcastStatus": "无法播放本期播客（{{status}}），请稍后重试。",
@@ -6522,6 +6546,8 @@
     "startFor": "第 {{index}} 段开始（秒）",
     "endFor": "第 {{index}} 段结束（秒）",
     "preview": "试听切点 ±3s",
+    "handle": "切点 · {{label}}",
+    "adjust": "拖动切点，或用左右方向键微调 0.1 秒，按住 Shift 调整 1 秒。",
     "previewFailed": "试听失败，请检查音频是否可用。",
     "divide": "平分此段",
     "divideFor": "平分第 {{index}} 段",
@@ -6531,6 +6557,7 @@
     "invalid": "请检查第 {{index}} 段的起止时间。每段至少 5 秒，不能重叠或超出曲长。",
     "preserve": "保留原长母带，播放专辑时只播放子轨。",
     "replace": "重新分析会替换已编辑的分段，继续吗？",
+    "discard": "放弃未保存的分轨修改并关闭？",
     "errors": {
       "remote_storage_read_only": "远端音乐库只读，请改用本地副本库。",
       "managed_copy_required": "分轨需要独立的托管副本，硬链接文件无法分轨。",
@@ -6538,7 +6565,13 @@
       "split_track_number_occupied": "后续曲号已被占用，请改用子曲号。",
       "track_already_split": "该曲目已分轨，请刷新曲目列表。",
       "split_analysis_failed": "音频分析失败，请检查文件能否播放后重试。",
+      "invalid_expected_parts": "期望段数应为 2 到 8 段，也可以选择自动分析。",
+      "invalid_split": "请选择编号方式，并将曲目分成 2 到 12 段。",
+      "invalid_split_segment": "分段信息无效，请检查曲名、版本说明和起止时间。每段至少 5 秒，不能重叠。",
       "invalid_split_number": "顺延需要有效的母带曲号，请改用子曲号。",
+      "split_encode_failed": "子轨编码失败，请检查原音频能否播放后重试。",
+      "split_tags_failed": "写入子轨标签失败，请检查曲名和版本说明后重试。",
+      "split_verification_failed": "子轨文件校验失败，请检查原音频后重新生成。",
       "split_format_unsupported": "仅支持 FLAC、MP3 和 M4A/MP4 音频。",
       "split_group_changed": "子轨已变更，无法撤销分轨，请重新扫描。",
       "track_not_split": "未找到该组分轨，请刷新曲目列表。"

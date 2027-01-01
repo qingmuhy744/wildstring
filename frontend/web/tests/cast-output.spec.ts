@@ -6980,6 +6980,34 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await captureExperience(page, 'cast-no-seek', [1360, 900]);
 });
 
+test('全屏投放可以 Tab 进入设备列表，Escape 逐层关闭并归还焦点', async ({ page }) => {
+  const { popover, local, speaker } = await openCastFixture(page);
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  const enter = page.getByRole('button', { name: '全屏播放', exact: true });
+  await enter.click();
+  const full = page.locator('.fullscreen-player');
+  const output = full.getByTestId('fullscreen-cast-output');
+  await output.press('Enter');
+  await expect(popover.getByRole('button', { name: '关闭' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(local).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(speaker).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(output).toBeFocused();
+  await output.evaluate((el) => {
+    el.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
+  });
+  await page.keyboard.press('Escape');
+  await expect(output).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(full).toBeHidden();
+  await expect(enter).toBeFocused();
+});
+
 for (const podcast of [false, true]) {
   test(`全屏切换音箱与本机，保留${podcast ? '播客文章位置' : '音乐播放器'}`, async ({ page }) => {
     test.skip(podcast && process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
