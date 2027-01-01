@@ -17,7 +17,9 @@ std::string translate(llama_model * model, llama_context * ctx, const std::strin
                 "without any additional explanation:\n\n";
     message += text;
     llama_chat_message chat{"user", message.c_str()};
-    const char * tmpl = llama_model_chat_template(model, nullptr);
+    // This GGUF's BOS marker makes llama.cpp detect Hunyuan VL, which puts
+    // the user marker after the text. Hy-MT3 needs BOS, User, text, Assistant.
+    constexpr const char * tmpl = "hunyuan-dense";
     const int length = llama_chat_apply_template(tmpl, &chat, 1, true, nullptr, 0);
     if (length <= 0) throw std::runtime_error("Unsupported translation template");
     std::string prompt(length, '\0');
