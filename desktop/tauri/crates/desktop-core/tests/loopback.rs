@@ -10,7 +10,7 @@ use reqwest::{Client, RequestBuilder, Response};
 use serde_json::{Value, json};
 use std::{convert::Infallible, fs, path::Path, time::Duration};
 use tokio::{net::TcpListener, task::JoinHandle};
-use wildstring_desktop_core::{Command, Desktop};
+use wildstring_desktop_core::{Command, Desktop, Theme};
 
 const TRACK: &str = "/api/v1/tracks/t1/stream";
 const TOKEN: &str = "X-WildString-Desktop";
@@ -520,4 +520,202 @@ async fn forbidden_streams_are_not_saved_and_session_revocation_removes_previous
     }
     assert_eq!(w.who().await, "");
     w.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn restart_reuses_origin_and_replaces_only_an_occupied_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("data/servers.json");
+    fs::create_dir(dir.path().join("data")).unwrap();
+    fs::write(&config, r#"{"servers":[],"active":null}"#).unwrap();
+
+    let first = Window::open(dir.path()).await;
+    let origin = first.base.clone();
+    let port = reqwest::Url::parse(&origin).unwrap().port().unwrap();
+    first.app.shutdown().await;
+    let second = Window::open(dir.path()).await;
+    assert_eq!(second.base, origin);
+    assert_ne!(second.cookie, first.cookie);
+    assert_ne!(second.token, first.token);
+    assert_eq!(first.get("/").send().await.unwrap().status(), 401);
+    second.app.shutdown().await;
+
+    let occupied = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    let third = Window::open(dir.path()).await;
+    assert_ne!(third.base, origin);
+    let persisted: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+    assert_eq!(
+        third.base,
+        format!("http://127.0.0.1:{}", persisted["loopback_port"])
+    );
+    third.app.shutdown().await;
+    drop(occupied);
+    let fourth = Window::open(dir.path()).await;
+    assert_eq!(fourth.base, third.base);
+    fourth.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn only_hide_with_a_working_tray_and_persist_user_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Window::open(dir.path()).await;
+    let state = w.state().await;
+    assert_eq!(state["close_behavior"], "tray");
+    assert_eq!(state["tray_hint_shown"], false);
+    assert_eq!(state["tray_available"], false);
+    assert!(!w.app.hide_on_close().await);
+
+    w.app.set_tray_probe(|| true).await;
+    assert!(w.app.hide_on_close().await);
+    assert_eq!(w.state().await["tray_available"], true);
+    for invalid in [
+        json!({"close_behavior":"hide"}),
+        json!({"tray_available":false}),
+        json!({"tray_hint_shown":1}),
+    ] {
+        assert_eq!(w.command("preferences", invalid).await.status(), 400);
+    }
+    for change in [
+        json!({"close_behavior":"quit"}),
+        json!({"tray_hint_shown":true}),
+    ] {
+        assert_eq!(w.command("preferences", change).await.status(), 200);
+        assert!(!w.app.hide_on_close().await);
+    }
+    w.app.shutdown().await;
+    let w = Window::open(dir.path()).await;
+    let state = w.state().await;
+    assert_eq!(state["close_behavior"], "quit");
+    assert_eq!(state["tray_hint_shown"], true);
+    assert_eq!(state["tray_available"], false);
+    w.app.set_tray_probe(|| true).await;
+    assert!(!w.app.hide_on_close().await);
+    w.command("preferences", json!({"close_behavior":"tray"}))
+        .await
+        .error_for_status()
+        .unwrap();
+    assert!(w.app.hide_on_close().await);
+    w.app.set_tray_probe(|| false).await;
+    assert_eq!(w.state().await["tray_available"], false);
+    assert!(!w.app.hide_on_close().await);
+    w.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn native_preferences_and_theme_require_the_control_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Window::open(dir.path()).await;
+    let mut theme = w.app.theme();
+    for (action, body) in [
+        ("theme", json!({"theme":"dark"})),
+        ("preferences", json!({"close_behavior":"quit"})),
+    ] {
+        let path = format!("/__wildstring_desktop/{action}");
+        assert_eq!(
+            w.post(&path).json(&body).send().await.unwrap().status(),
+            403
+        );
+        assert_eq!(
+            w.post(&path)
+                .header(TOKEN, "wrong")
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+    }
+    assert_eq!(w.state().await["close_behavior"], "tray");
+    assert_eq!(
+        w.command("theme", json!({"theme":"auto"})).await.status(),
+        400
+    );
+    assert!(!theme.has_changed().unwrap());
+    for (name, expected) in [
+        ("dark", Theme::Dark),
+        ("light", Theme::Light),
+        ("system", Theme::System),
+    ] {
+        assert_eq!(
+            w.command("theme", json!({"theme":name})).await.status(),
+            204
+        );
+        assert!(theme.has_changed().unwrap());
+        assert_eq!(*theme.borrow_and_update(), expected);
+    }
+    w.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn playback_only_publishes_desktop_owned_cover_files() {
+    use base64::prelude::{BASE64_STANDARD, Engine};
+    let dir = tempfile::tempdir().unwrap();
+    let w = Window::open(dir.path()).await;
+    let playback = w.app.playback();
+    for data in [
+        "file:///tmp/private",
+        "https://other.invalid/cover.png",
+        "data:image/svg+xml;base64,PHN2Zz4=",
+        "data:image/png;base64,YWJj",
+        "data:image/jpeg;base64,!",
+    ] {
+        assert_eq!(
+            w.command(
+                "playback",
+                json!({"title":"River","playing":true,"cover_data_url":data})
+            )
+            .await
+            .status(),
+            400
+        );
+    }
+    assert!(!playback.has_changed().unwrap());
+
+    let image = include_bytes!("../../../src-tauri/icons/32x32.png");
+    let data = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(image));
+    assert_eq!(
+        w.command(
+            "playback",
+            json!({"title":"River","playing":true,"cover_data_url":data})
+        )
+        .await
+        .status(),
+        204
+    );
+    let url = playback.borrow().cover.as_ref().unwrap().url.clone();
+    #[cfg(windows)]
+    let path = std::path::PathBuf::from(url.strip_prefix("file://").unwrap());
+    #[cfg(not(windows))]
+    let path = reqwest::Url::parse(&url).unwrap().to_file_path().unwrap();
+    assert!(path.starts_with(dir.path().join("data/covers")));
+    assert_eq!(fs::read(&path).unwrap(), image.as_slice());
+    assert_eq!(
+        w.command(
+            "playback",
+            json!({"title":"Next","playing":false,"cover_url":"file:///tmp/private"})
+        )
+        .await
+        .status(),
+        204
+    );
+    assert!(playback.borrow().cover.is_none());
+    assert!(!path.exists());
+
+    w.command(
+        "playback",
+        json!({"title":"River","playing":true,"cover_data_url":data}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let last_published = playback.borrow().clone();
+    assert!(last_published.cover.is_some());
+    w.app.shutdown().await;
+    assert_eq!(
+        fs::read_dir(dir.path().join("data/covers"))
+            .unwrap()
+            .count(),
+        0
+    );
 }

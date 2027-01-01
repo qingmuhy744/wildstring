@@ -130,16 +130,29 @@ impl Download {
 impl Cache {
     pub(crate) fn open(directory: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&directory)?;
-        let mut cache: Self = match fs::read(directory.join(INDEX)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    directory,
-                    limit_mb: DEFAULT_LIMIT_MB,
-                    entries: Vec::new(),
-                });
-            }
+        let index = directory.join(INDEX);
+        let saved = match fs::read(&index) {
+            Ok(bytes) => serde_json::from_slice::<Self>(&bytes)
+                .inspect_err(|e| {
+                    eprintln!(
+                        "warning: corrupt audio cache index at {}:{}, starting empty",
+                        e.line(),
+                        e.column()
+                    );
+                    if let Err(e) = fs::rename(index, directory.join("index.json.corrupt")) {
+                        eprintln!("warning: could not back up the audio cache index: {e}");
+                    }
+                })
+                .ok(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
+        };
+        let Some(mut cache) = saved else {
+            return Ok(Self {
+                directory,
+                limit_mb: DEFAULT_LIMIT_MB,
+                entries: Vec::new(),
+            });
         };
         cache.entries.retain(|entry| {
             entry.item.size_bytes > 0
@@ -153,10 +166,9 @@ impl Cache {
     }
 
     fn save(&self) -> io::Result<()> {
-        let mut temp = NamedTempFile::new_in(&self.directory)?;
-        temp.write_all(&serde_json::to_vec(self)?)?;
-        temp.persist(self.directory.join(INDEX))?;
-        Ok(())
+        crate::save(&self.directory, INDEX, |f| {
+            f.write_all(&serde_json::to_vec(self)?)
+        })
     }
 
     pub(crate) fn used_bytes(&self) -> u64 {
@@ -207,20 +219,22 @@ impl Cache {
         self.trim(limit)
     }
 
-    fn remove(&mut self, index: usize) -> io::Result<u64> {
-        let file = media_file(&self.directory, &self.entries[index].item.path);
+    fn remove(&mut self, index: usize) -> u64 {
+        // Logout must revoke access even if the audio file is still in use.
+        let item = self.entries.remove(index).item;
+        let file = media_file(&self.directory, &item.path);
         if let Err(e) = fs::remove_file(file)
             && e.kind() != io::ErrorKind::NotFound
         {
-            return Err(e);
+            eprintln!("warning: could not remove cached audio: {e}");
         }
-        Ok(self.entries.remove(index).item.size_bytes)
+        item.size_bytes
     }
 
     fn trim(&mut self, limit: u64) -> io::Result<()> {
         let mut used = self.used_bytes();
         while used > limit {
-            used -= self.remove(self.entries.len() - 1)?;
+            used -= self.remove(self.entries.len() - 1);
         }
         self.save()
     }
@@ -236,7 +250,7 @@ impl Cache {
 
     pub(crate) fn evict(&mut self, path: &str) -> io::Result<()> {
         if let Some(i) = self.entries.iter().position(|e| e.item.path == path) {
-            self.remove(i)?;
+            self.remove(i);
             self.save()?;
         }
         Ok(())
@@ -330,6 +344,51 @@ mod tests {
             .await
             .unwrap();
         cache.commit(download).unwrap();
+    }
+
+    #[test]
+    fn corrupt_index_is_backed_up_and_cache_can_be_used_again() {
+        for broken in [r#"{"limit_mb":1,"#, r#"{"limit_mb":1,"entries":false}"#] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(INDEX), broken).unwrap();
+            let mut cache = Cache::open(dir.path().into()).unwrap();
+            assert!(cache.view().items.is_empty());
+            assert_eq!(cache.view().limit_mb, DEFAULT_LIMIT_MB);
+            cache.set_limit(2).unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.path().join("index.json.corrupt")).unwrap(),
+                broken
+            );
+            assert_eq!(Cache::open(dir.path().into()).unwrap().view().limit_mb, 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn clear_continues_after_a_failed_delete_and_forgets_leftover_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cache = Cache::open(dir.path().into()).unwrap();
+        put(&mut cache, PATH, "old").await;
+        put(&mut cache, "other", "new").await;
+
+        // Block remove_file on the oldest item even when running with elevated permissions.
+        let blocked = media_file(dir.path(), PATH);
+        fs::remove_file(&blocked).unwrap();
+        fs::create_dir(&blocked).unwrap();
+        cache.clear().unwrap();
+        assert!(cache.view().items.is_empty());
+        assert!(!media_file(dir.path(), "other").exists());
+
+        // A leftover file that becomes readable again must not survive a login change.
+        fs::remove_dir(&blocked).unwrap();
+        fs::write(&blocked, "old").unwrap();
+        let mut reopened = Cache::open(dir.path().into()).unwrap();
+        assert!(
+            reopened
+                .serve(PATH, Method::GET, HeaderMap::new())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

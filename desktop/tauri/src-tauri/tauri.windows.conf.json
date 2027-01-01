@@ -1,5 +1,9 @@
 {
   "bundle": {
-    "targets": ["nsis", "msi"]
+    "targets": ["nsis", "msi"],
+    "windows": {
+      "nsis": { "languages": ["SimpChinese", "English"] },
+      "wix": { "language": ["zh-CN", "en-US"] }
+    }
   }
 }

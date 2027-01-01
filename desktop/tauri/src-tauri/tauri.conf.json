@@ -15,6 +15,7 @@
         "minHeight": 480,
         "preventOverflow": true,
         "dragDropEnabled": false,
+        "backgroundColor": "#141311",
         "backgroundThrottling": "disabled"
       }
     ]
