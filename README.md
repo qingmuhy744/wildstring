@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.13.1](docs/releases/v0.13.1.md)** · 新增 `pgvector` 书籍与播客混合语义检索、AI 个人档案直跳、零剧透「前文回顾」、托管副本标签原子写回、内置音频探刀无损分轨（含按段淡入淡出）与多版本折叠、统一外部推送（吱 Zhi / Webhook / Telegram）、数据源插件扫码登录，首次发布 **Tauri 2 桌面端（Linux / Windows）**与 **Cast Bridge 静态程序及镜像**，并完成四端通透超薄磨砂底栏、可视化阅读热区编辑器、全站原语统一与后端 3 P0 + 7 P1 性能加固。**升级要求**：PostgreSQL 须启用 `pgvector`（跨 Alpine→Debian 须 `pg_dump` / `pg_restore`），并按「服务端 `v0.13.1` → 插件 `v2027.01.01` → Worker `v0.1.4`」顺序升级，同步更新各客户端。
+**升级到 [v0.13.2](docs/releases/v0.13.2.md)** · 新增 `pgvector` 书籍与播客混合语义检索、AI 个人档案直跳、零剧透「前文回顾」、托管副本标签原子写回、内置音频探刀无损分轨（含按段淡入淡出）与多版本折叠、统一外部推送（吱 Zhi / Webhook / Telegram）、数据源插件扫码登录，首次发布 **Tauri 2 桌面端（Linux / Windows）**与 **Cast Bridge 静态程序及镜像**，并完成四端通透超薄磨砂底栏、可视化阅读热区编辑器、全站原语统一与后端 3 P0 + 7 P1 性能加固。**升级要求**：PostgreSQL 须启用 `pgvector`（跨 Alpine→Debian 须 `pg_dump` / `pg_restore`），并按「服务端 `v0.13.2` → 插件 `v2027.01.01` → Worker `v0.1.4`」顺序升级，同步更新各客户端。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.13.1`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.13.2`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -78,7 +78,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.13.1](docs/releases/v0.13.1.md)** · 个人声音档案与全端体验代际升级：`pgvector` 书籍/播客语义检索与 AI 档案直跳、零剧透「前文回顾」、托管副本标签写回与内置音频探刀无损分轨/多版本折叠、吱 Zhi / Webhook / Telegram 统一推送与插件扫码授权、首次随版发布 Tauri 2 桌面端（Linux / Windows）与 Cast Bridge，以及四端通透超薄磨砂底栏、可视化阅读热区编辑、全站视觉原语统一与后端 3 P0 + 7 P1 性能加固。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.13.2](docs/releases/v0.13.2.md)** · 个人声音档案与全端体验代际升级：`pgvector` 书籍/播客语义检索与 AI 档案直跳、零剧透「前文回顾」、托管副本标签写回与内置音频探刀无损分轨/多版本折叠、吱 Zhi / Webhook / Telegram 统一推送与插件扫码授权、首次随版发布 Tauri 2 桌面端（Linux / Windows）与 Cast Bridge，以及四端通透超薄磨砂底栏、可视化阅读热区编辑、全站视觉原语统一与后端 3 P0 + 7 P1 性能加固。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 ## 本地开发
 
