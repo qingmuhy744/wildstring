@@ -30,22 +30,26 @@ type embedItem struct {
 }
 
 type workerCapabilities struct {
-	Types          []string `json:"job_types"`
-	TextEmbed      bool     `json:"text_embed,omitempty"`
-	EmbeddingModel string   `json:"embedding_model,omitempty"`
-	EmbeddingDim   int      `json:"embedding_dim,omitempty"`
-	Engines        []string `json:"engines,omitempty"`
-	Device         string   `json:"device,omitempty"`
-	DType          string   `json:"dtype,omitempty"`
-	Target         float64  `json:"chunk_target_sec,omitempty"`
-	Backends       []string `json:"voiceprint_backends,omitempty"`
-	Aligner        string   `json:"lyrics_aligner,omitempty"`
-	Separator      string   `json:"lyrics_separator,omitempty"`
-	Compact        *bool    `json:"prefer_compact_nas_audio,omitempty"`
-	Switch         bool     `json:"after_chunk"`
-	Priority       bool     `json:"priority_only,omitempty"`
-	Prefetch       bool     `json:"prefetch_only,omitempty"`
-	Before         bool     `json:"before_prefetch,omitempty"`
+	Types            []string `json:"job_types"`
+	TextEmbed        bool     `json:"text_embed,omitempty"`
+	EmbeddingModel   string   `json:"embedding_model,omitempty"`
+	EmbeddingDim     int      `json:"embedding_dim,omitempty"`
+	EbookTTS         bool     `json:"ebook_tts,omitempty"`
+	TTSModel         string   `json:"tts_model,omitempty"`
+	EbookTranslate   bool     `json:"ebook_translate,omitempty"`
+	TranslationModel string   `json:"translation_model,omitempty"`
+	Engines          []string `json:"engines,omitempty"`
+	Device           string   `json:"device,omitempty"`
+	DType            string   `json:"dtype,omitempty"`
+	Target           float64  `json:"chunk_target_sec,omitempty"`
+	Backends         []string `json:"voiceprint_backends,omitempty"`
+	Aligner          string   `json:"lyrics_aligner,omitempty"`
+	Separator        string   `json:"lyrics_separator,omitempty"`
+	Compact          *bool    `json:"prefer_compact_nas_audio,omitempty"`
+	Switch           bool     `json:"after_chunk"`
+	Priority         bool     `json:"priority_only,omitempty"`
+	Prefetch         bool     `json:"prefetch_only,omitempty"`
+	Before           bool     `json:"before_prefetch,omitempty"`
 }
 type workerIdentity struct {
 	ID, Name string
@@ -159,6 +163,19 @@ type workerJob struct {
 
 	bookFileIndex int         // resolved from the authorized chapter for Drive audio
 	items         []embedItem // resolved from the authorized text sources at claim
+	paragraph     ebookWorkerRequest
+}
+
+func (j workerJob) textStage() string {
+	switch j.Kind {
+	case "text_embed":
+		return "embedding"
+	case "ebook_tts":
+		return "synthesizing"
+	case "ebook_translate":
+		return "translating"
+	}
+	return ""
 }
 
 func (j workerJob) running(node string) bool {
@@ -187,14 +204,22 @@ func (s *server) nextWorkerJob(ctx context.Context, tx pgx.Tx, node string, c wo
  AND (NOT $2 OR (j.job_type='transcribe' AND (j.batch_id IS NOT NULL OR j.book_id IS NOT NULL)))
  AND (NOT $3 OR j.mode='after_chunk') AND ($4 OR j.mode!='after_chunk')
  AND (j.mode!='dedicated' OR j.target_worker=$5)
+ AND (j.job_type!='ebook_tts' OR j.extra_options_json->>'model'=$6)
+ AND (j.job_type!='ebook_translate' OR j.extra_options_json->>'model'=$7)
  AND (j.track_id IS NULL OR EXISTS (SELECT 1 FROM worker_libraries g WHERE g.library_id=t.library_id AND g.worker_id=$5))
  AND CASE WHEN j.job_type='text_embed' AND j.extra_options_json->>'kind'='podcast' THEN EXISTS (
    SELECT FROM podcast_embedding_access a WHERE a.worker_id=$5 AND a.library_id=j.extra_options_json->>'library_id')
  ELSE (j.book_id IS NULL AND j.job_type!='text_embed') OR EXISTS (
    SELECT FROM worker_book_libraries g WHERE g.worker_id=$5 AND g.library_id=
    CASE WHEN j.job_type='text_embed' THEN j.extra_options_json->>'library_id' ELSE bk.library_id END) END
- ORDER BY CASE WHEN j.job_type!='text_embed' THEN 1 WHEN j.extra_options_json->>'purpose'='query' THEN 0 ELSE 2 END,
- j.batch_id IS NOT NULL,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, c.Types, c.Prefetch, c.Priority, c.Switch, node).Scan(&job)
+ ORDER BY CASE
+   WHEN j.mode='interactive' OR j.extra_options_json->>'purpose'='query' THEN 0
+   WHEN j.job_type IN ('transcribe','audiobook','lyrics_align','voiceprint_only') THEN 1
+   WHEN j.mode='prefetch' THEN 2
+   WHEN j.job_type='text_embed' THEN 3
+   ELSE 1
+ END,
+ j.batch_id IS NOT NULL,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, c.Types, c.Prefetch, c.Priority, c.Switch, node, c.TTSModel, c.TranslationModel).Scan(&job)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return workerJob{}, nil
 		}
@@ -204,6 +229,8 @@ func (s *server) nextWorkerJob(ctx context.Context, tx pgx.Tx, node string, c wo
 		switch {
 		case job.Kind == "text_embed":
 			job.items, err = s.embeddingItems(ctx, tx, job, node)
+		case job.Kind == "ebook_tts" || job.Kind == "ebook_translate":
+			job.paragraph, err = job.ebookParagraph(ctx, tx, node)
 		case job.Episode != "":
 			return job, nil
 		default:
@@ -277,6 +304,7 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 		return failure(422, "invalid_wait_sec")
 	}
 	c := body.Capabilities
+	c.TTSModel, c.TranslationModel = strings.TrimSpace(c.TTSModel), strings.TrimSpace(c.TranslationModel)
 	raw, _ := json.Marshal(c)
 	if len(raw) > 16384 {
 		return failure(413, "capabilities_payload_too_large")
@@ -291,6 +319,14 @@ func (s *server) claimTranscriptionJob(w http.ResponseWriter, r *http.Request, n
 		case "text_embed":
 			if temporary || !c.TextEmbed || c.EmbeddingModel != embeddingModel || c.EmbeddingDim != embeddingDim {
 				return failure(422, "invalid_text_embed_capability")
+			}
+		case "ebook_tts":
+			if temporary || !c.EbookTTS || c.TTSModel == "" || len(c.TTSModel) > 256 || strings.ContainsRune(c.TTSModel, '\x00') {
+				return failure(422, "invalid_ebook_tts_capability")
+			}
+		case "ebook_translate":
+			if temporary || !c.EbookTranslate || c.TranslationModel == "" || len(c.TranslationModel) > 256 || strings.ContainsRune(c.TranslationModel, '\x00') {
+				return failure(422, "invalid_ebook_translate_capability")
 			}
 		default:
 			return failure(422, "invalid_worker_job_types")
@@ -348,6 +384,16 @@ func (s *server) claimReadyJob(ctx context.Context, w http.ResponseWriter, node 
 	if _, err = tx.Exec(ctx, reclaimLeases, maxTranscriptionAttempts); err != nil {
 		return false, err
 	}
+	expired, err := s.expireStaleEbookJobs(ctx, tx, time.Now())
+	if err != nil {
+		return false, err
+	}
+	notifyExpired := func() {
+		if expired > 0 {
+			s.ebookDone.notify()
+			expired = 0
+		}
+	}
 	job, err := s.nextWorkerJob(ctx, tx, node.ID, c)
 	if err != nil {
 		return false, err
@@ -369,6 +415,7 @@ func (s *server) claimReadyJob(ctx context.Context, w http.ResponseWriter, node 
 			return false, err
 		}
 		tx = nil
+		notifyExpired()
 		for range 16 {
 			stagedBook, err := s.stageNextEmbeddingBook(ctx, node.ID)
 			if err != nil {
@@ -428,23 +475,36 @@ func (s *server) claimReadyJob(ctx context.Context, w http.ResponseWriter, node 
 		}
 	}
 	if job.ID == "" {
-		return false, tx.Commit(ctx)
+		if err = tx.Commit(ctx); err != nil {
+			return false, err
+		}
+		notifyExpired()
+		return false, nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE compute_jobs SET status='running',stage=CASE WHEN job_type='text_embed' THEN 'embedding' ELSE 'downloading' END,worker_id=$2,worker_name=$3,lease_expires_at=now()+$4::interval,
+	stage := job.textStage()
+	_, err = tx.Exec(ctx, `UPDATE compute_jobs SET status='running',stage=coalesce(nullif($7,''),'downloading'),worker_id=$2,worker_name=$3,lease_expires_at=now()+$4::interval,
  switch_chunk=CASE WHEN $5 THEN (SELECT progress_chunk FROM compute_jobs WHERE worker_id=$2 AND status='running' AND stage='transcribing'
  AND episode_id IS NOT NULL AND progress_chunk BETWEEN 1 AND total_chunks-1 ORDER BY updated_at DESC LIMIT 1) END,
  prefetched=$6,chunk_finished_at=NULL,total_chunks=0,progress_chunk=0,elapsed_sec=0,
  started_at=coalesce(started_at,now()),attempt_count=attempt_count+1,version=version+1,updated_at=now(),
- fail_idempotency_key=NULL,retry_at=NULL,error_code=NULL,error_detail=NULL WHERE id=$1`, job.ID, node.ID, node.Name, defaultTranscriptionLease, c.Priority, c.Prefetch)
+ fail_idempotency_key=NULL,retry_at=NULL,error_code=NULL,error_detail=NULL WHERE id=$1`, job.ID, node.ID, node.Name, defaultTranscriptionLease, c.Priority, c.Prefetch, stage)
 	if err != nil {
 		return false, err
 	}
 	result := object{"job_id": job.ID, "job_type": job.Kind, "lease_sec": int(defaultTranscriptionLease.Seconds())}
-	if job.Kind == "text_embed" {
+	if stage != "" {
 		if err = tx.Commit(ctx); err != nil {
 			return false, err
 		}
-		result["items"] = job.items
+		notifyExpired()
+		switch job.Kind {
+		case "text_embed":
+			result["items"] = job.items
+		case "ebook_tts":
+			result["text"], result["voice_id"], result["tts_model"] = job.paragraph.Text, job.paragraph.Voice, job.paragraph.Model
+		case "ebook_translate":
+			result["text"], result["target_lang"], result["translation_model"] = job.paragraph.Text, job.paragraph.TargetLanguage, job.paragraph.Model
+		}
 		writeJSON(w, 200, result)
 		return true, nil
 	}
@@ -499,6 +559,7 @@ func (s *server) claimReadyJob(ctx context.Context, w http.ResponseWriter, node 
 	if err = tx.Commit(ctx); err != nil {
 		return false, err
 	}
+	notifyExpired()
 	if local != "" {
 		if f, e := s.media.Open(local); e == nil {
 			defer f.Close()
@@ -542,11 +603,18 @@ func (s *server) transcriptionJobProgress(w http.ResponseWriter, r *http.Request
 	if !job.running(node.ID) {
 		return failure(409, "job_lease_lost")
 	}
-	if job.Kind == "text_embed" {
-		if _, err = s.embeddingItems(ctx, tx, job, node.ID); err != nil {
+	if stage := job.textStage(); stage != "" {
+		if job.Kind == "text_embed" {
+			_, err = s.embeddingItems(ctx, tx, job, node.ID)
+			if err != nil {
+				return err
+			}
+		} else if _, err = job.ebookParagraph(ctx, tx, node.ID); err != nil {
+			_ = tx.Rollback(ctx)
+			s.failStaleEbookJob(ctx, job.ID, node.ID, err)
 			return err
 		}
-		body.Stage = "embedding"
+		body.Stage = stage
 	} else {
 		switch body.Stage {
 		case "queued", "downloading", "chunking", "transcribing", "voiceprint", "separating", "aligning", "completed", "failed", "cancelled":
@@ -589,7 +657,7 @@ func (s *server) transcriptionJobAudio(w http.ResponseWriter, r *http.Request, n
 	if err != nil {
 		return err
 	}
-	if job.Kind == "text_embed" {
+	if job.textStage() != "" {
 		return failure(404, "job_not_found")
 	}
 	if job.Node != node.ID {

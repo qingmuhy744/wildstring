@@ -150,3 +150,13 @@ CREATE OR REPLACE TRIGGER shared_book_noted AFTER INSERT ON book_personal_items
  FOR EACH ROW EXECUTE FUNCTION mark_shared_book_used();
 
 ALTER TABLE books ADD COLUMN IF NOT EXISTS ebook_bytes bigint;
+
+CREATE TABLE IF NOT EXISTS book_tts_preferences (
+ user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+ book_id text NOT NULL REFERENCES books ON DELETE CASCADE,
+ voice_id text NOT NULL,
+ speed double precision NOT NULL,
+ target_lang text,
+ PRIMARY KEY (user_id, book_id)
+);
+ALTER TABLE book_tts_preferences DROP COLUMN IF EXISTS engine_mode;

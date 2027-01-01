@@ -469,6 +469,17 @@ func (s *server) pairBooks(w http.ResponseWriter, r *http.Request, u user) error
 	if _, err = tx.Exec(r.Context(), `UPDATE book_ebook_assets SET book_id=$1 WHERE book_id=$2`, target, other); err != nil {
 		return err
 	}
+	if targetPath == "" {
+		if _, err = tx.Exec(r.Context(), `UPDATE book_tts_preferences p SET book_id=$1 WHERE book_id=$2 AND NOT EXISTS (SELECT 1 FROM book_tts_preferences t WHERE t.book_id=$1 AND t.user_id=p.user_id)`, target, other); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(r.Context(), `UPDATE book_paragraph_tts SET book_id=$1 WHERE book_id=$2`, target, other); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(r.Context(), `UPDATE book_paragraph_translations SET book_id=$1 WHERE book_id=$2`, target, other); err != nil {
+			return err
+		}
+	}
 	if _, err = tx.Exec(r.Context(), `UPDATE drive_book_items SET book_id=$1 WHERE book_id=$2`, target, other); err != nil {
 		return err
 	}
@@ -547,6 +558,15 @@ func (s *server) splitBook(w http.ResponseWriter, r *http.Request, u user) error
 		}
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE book_ebook_assets SET book_id=$2 WHERE book_id=$1`, id, newID)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `UPDATE book_tts_preferences SET book_id=$2 WHERE book_id=$1`, id, newID)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `UPDATE book_paragraph_tts SET book_id=$2 WHERE book_id=$1`, id, newID)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), `UPDATE book_paragraph_translations SET book_id=$2 WHERE book_id=$1`, id, newID)
 		}
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE drive_book_items SET book_id=$2 WHERE book_id=$1 AND kind='ebook'`, id, newID)

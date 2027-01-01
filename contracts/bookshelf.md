@@ -20,6 +20,10 @@ Web 书库配置编辑固定开窗版本。遇版本冲突或响应丢失时重�
 
 `GET /api/v1/books` 支持按 `library_id`、`q`（书名、副标题、作者、演播者、系列）、`series_name`（系列名）、`format`（`ebook` / `audiobook` / `audio`）、`progress_status`（`unread` / `in_progress` / `finished`）过滤，并按 `limit`、`offset` 分页，返回 `items`、`total` 与 `has_more`。默认先显示近期继续阅读或收听的书籍，按系列筛选时先显示无卷号条目，再按 `series_index` 升序排列。系列可以同时包含全本电子书和分卷有声书。
 
+传 `sort=title` 按标题升序，优先于近期进度与系列卷号。跳过开头的空白和标点，汉字取无声调拼音，与不区分大小写的拉丁字母混排，同键按书目 ID 固定顺序。数字、符号和无法映射的首字归入末尾的 `#`。例如《三体》在 S，「盗墓笔记」在 D，“紅樓夢”在 H。开启 `group_by_series=true` 时，多本合并的系列按系列名排序并占一个位置，单本按书名。
+
+`GET /api/v1/books/index` 使用与上述标题列表相同的授权、显示范围及 `library_id`、`format`、`progress_status`、`q`、`series_name`、`group_by_series` 筛选。响应 `{kind:"books",total,groups:[{key,offset,count}]}` 覆盖分页前的完整范围。固定返回 A 到 Z 及 # 共 27 组，`offset` 是首个条目的零基序号，空组为 `null` 且 `count=0`。滑轨跳转时保留筛选条件，以对应的 `offset` 请求 `GET /api/v1/books?sort=title`。未授权的指定库返回 404 `book_library_not_found`，无效类型、进度或分页返回 422 `invalid_request`。
+
 列表和 `GET /api/v1/books/{book_id}` 均返回登录用户在该书库的 `role`、`can_withdraw`、`can_edit`、`can_manage`、`can_delete`，以及独立的 `metadata_version`、书目标题、副标题、`authors`、`narrators`、`series_name`、`series_index`、`description`、`tags`、封面及载体状态。只读 `ebook_summary` 提供 `format`、`chapter_count`、`spine_count`、`total_chars`，`audiobook_summary` 提供 `total_duration_ms`、`chapter_count`、`codec_summary`。无对应载体或简介时相应值为 `null`。详情另含出版社、年份、语言、ISBN、`overrides` 和 `locked_fields`。书库筛选或单本请求中，无权访问与不存在均返回 404。响应不暴露服务器物理路径，音乐库选择标头不影响书库访问。
 
 Android 书籍详情在书名下显示已知的有声书总时长。右上角「书籍操作」里的「书籍信息」展示格式、简介和同系列书籍，并可跳转到其他分册。具备对应权限的用户还可选择「编辑书籍」。手机进入全屏编辑，平板打开居中弹窗。有上传权限时，可点书名旁的封面或缺图占位图直接选图，封面独立上传。关闭和保存固定在顶部，有未保存的手工修改时关闭需确认。重新扫描和删除在操作菜单中按权限显示，删除保留二次确认。Web 书目详情的「编辑书籍」打开弹窗，按权限提供字段编辑、封面和载体操作。手动保存成功后关闭，失败或有冲突时保留草稿。在线候选仍需按字段处理，应用后保留其他手工修改。书架卡片和详情顶部共用「书目操作」菜单，具备管理权限时可从中重新扫描或删除书目。Google Drive 书库不显示重新扫描。「问 AI 助手」进入书籍对话。带电子书的书目在助手内读取当前账号的批注，有批注时显示「选择批注」。弹窗支持搜索笔记或划线、按章节筛选和跨章复核已选内容。章节名称来自书目页的电子书目录，目录未就绪时显示章节序号。默认均不选，点击「完成」更新提问上下文，取消或关闭保留上次确认的选择。首问只附带主动勾选的笔记文字，未写笔记的划线则使用所选摘录。用于请求批注的书籍 ID、未选批注与整章正文不随提问发送。
@@ -99,7 +103,7 @@ Web 书架可对已加载的当前筛选结果多选。Shift 点击选中区间�
 
 Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架在当前筛选范围内有待确认文件时提供直达入口。Web 管理中心可维护规则并按状态查看、预览和处置文件，可多选当前页待处理项进行批量处置。具备书库管理权限的账号在有该书待处理项时可从单书详情直接处置。
 
-本地封面依次匹配 `cover`、`folder`、`front`、实际目录名和书名，文件名与图片扩展名均忽略大小写，并跳过隐藏文件和符号链接。扫描封面的上限为 64 MiB 与 8000 万像素，按 EXIF 方向缩放至 1600×1600 以内。HTTP 封面上传及 EPUB 图片上限为 8 MiB 与 2400 万像素。
+本地封面依次匹配 `cover`、`folder`、`front`、实际目录名和书名，文件名与图片扩展名均忽略大小写，并跳过隐藏文件和符号链接。扫描封面的上限为 64 MiB 与 8000 万像素，按 EXIF 方向缩放至 1600×1600 以内。HTTP 封面上传及 EPUB、MOBI、AZW3 内嵌图片上限为 8 MiB 与 2400 万像素。
 
 `GET /api/v1/books/{book_id}/cover` 按书库成员资格读取 JPEG，书目不可见或缺图时返回 404。响应遵循[封面缓存](local-library-assets.md#封面缓存)约定，弱 `ETag` 按托管路径、文件大小和修改时间生成。`If-None-Match` 命中返回 304，无需读取图片内容。
 
@@ -115,7 +119,7 @@ Android 书架仅在选定一个本地书库且当前账号拥有该库管理权
 
 所有者在「管理中心 → 媒体库 → 书架与回收站 → 书库与存储」选择 Google Drive，按[共享存储契约](storage-and-podcast-resources.md#google-drive-媒体存储)绑定目录和设置服务器热缓存。书库列表提供 `storage_backend`，所有者可查看绑定、授权状态、最近同步时间与热缓存占用。成员角色与自动配对沿用书架规则。
 
-首次同步扫描所选目录，后续按变更同步。EPUB 和 TXT 的章节与图片在服务端解析并保存。PDF 的目录、检索、分行和页面渲染由服务端按版本读取原件。电子书下载和有声书播放使用同源端点，支持 Range。客户端无需 Drive 凭据。音频探测逐个暂存文件，读取标签、时长和内嵌章节后释放临时文件。已解析的 EPUB 和 TXT 正文在云端原件缺失后仍可阅读。下载原件、收听缺失音轨或渲染尚未缓存的 PDF 页面需先恢复文件并同步。
+首次同步扫描所选目录，后续按变更同步。EPUB、TXT、MOBI 和 AZW3 的章节与图片在服务端解析并保存。PDF 的目录、检索、分行和页面渲染由服务端按版本读取原件。电子书下载和有声书播放使用同源端点，支持 Range。客户端无需 Drive 凭据。音频探测逐个暂存文件，读取标签、时长和内嵌章节后释放临时文件。已解析的 EPUB、TXT、MOBI 和 AZW3 正文在云端原件缺失后仍可阅读。下载原件、收听缺失音轨或渲染尚未缓存的 PDF 页面需先恢复文件并同步。
 
 所有者在 Web 书架选定已连接的 `drive.file` 托管书库后，具备该库添加权限才能上传电子书。选择只读 Drive 书库时隐藏两项上传操作。电子书仍使用 `POST /api/v1/books` 或 `POST /api/v1/books/{id}/ebook`。通过「编辑书籍 → 上传电子书」附加原文时，文件存入对应的有声书文件夹。配对与拆分仅转移服务端载体引用和个人状态，Drive 上的原文件保留在原处。
 
@@ -129,13 +133,25 @@ Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标
 
 `POST /api/v1/books` 以 multipart 提交 `file`，必须明确指定 `library_id`。缺少目标返回 422 `library_selection_required`，没有合适的库时不会自动建库或选择其他人的库。`POST /api/v1/books/{id}/ebook` 向现有书目附加电子书，由书目决定目标库，额外指定的库必须一致。成功直传返回 201 `{id}`。开启上传确认后，库管理员仍直接入库，其他有权上传者收到 202 `{status:"pending",submission_id}`。管理员可预览原件，按投稿版本确认或说明退回原因，确认时再次核对提交者权限和文件摘要。详情和决定使用 `/api/v1/sharing/submissions/{id}` 及其子路径。
 
-上传电子书和封面、下载有界缩略图也支持[独立媒体授权](agent-platform.md#媒体数据通道)。电子书上传只收 EPUB、TXT 和 PDF，书籍封面单独上传。硬链接库不接受直传，返回 409 `book_upload_library_required`。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
+上传电子书和封面、下载有界缩略图也支持[独立媒体授权](agent-platform.md#媒体数据通道)。电子书上传接受 EPUB、TXT、PDF 和无 DRM 的 MOBI、AZW3，书籍封面单独上传。硬链接库不接受直传，返回 409 `book_upload_library_required`。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。本地有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 仅所有者可用的 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 
-EPUB、TXT 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
+### MOBI 与 AZW3
 
-`GET /api/v1/books/{book_id}/ebook/manifest` 逐章返回 `is_group` 与可空 `target_spine_index`。TXT 仅季或卷层级的单标题块、EPUB 仅含标题块的页面在后面有可读章时视作分组。连续分组指向之后首个非空可读章的原始 `spine_index`。普通章、无标题续段、卷首正文、纯图封面与无后继的尾页返回 false 和 null。客户端目录与顺序导航可跳转到目标，恢复、搜索、书签、批注仍使用原锚点，不重排或删除章节。
+支持无 DRM 的 MOBI 与 AZW3，单本文件与解压上限均为 64 MiB，超出返回 413 `ebook_too_large`。本地扫描、监听、硬链接预检、独立副本、上传确认、重扫和 Drive 同步识别 `.mobi` 和 `.azw3`，扩展名忽略大小写。它们按电子书准入，短 TXT 待确认规则保持原样。下载 MIME 分别为 `application/x-mobipocket-ebook` 和 `application/vnd.amazon.ebook`。
+
+服务端以纯 Go 读取 PalmDB、独立 PalmDOC、MOBI6/7 和 KF8。支持无压缩与 PalmDOC LZ77、UTF-8 与 CP1252。双头书优先读取 KF8 的 HTML 主流与骨架、片段，缺少骨架时使用可用 NCX、分页和一至三级标题。EXTH 503 书名优先于内置完整书名和 PalmDB 名，100 可重复提供作者，101、103、104、106、524 分别映射出版社、纯文本简介、ISBN、出版日期和语言。保留可编辑的 `published_year`，完整日期另见只读 `source_published_date`（YYYY-MM-DD）。内嵌封面按首图记录与 EXTH 201 定位，缺少偏移时尝试首个图片记录。既有封面和目录封面优先。JPEG、PNG、GIF、WebP 插图统一转为 JPEG，控制记录和外链不作为插图读取。
+
+上传拒绝时返回 422。加密内容为 `drm_protected_ebook`，Huff/CDIC 为 `unsupported_mobi_huff_cdic`，其余未知压缩、版本、编码分别为 `unsupported_mobi_compression`、`unsupported_mobi_version`、`ebook_encoding_unsupported`。损坏容器或正文为 `invalid_mobi`，块数超限为 `mobi_too_large`，不可用图片为 `book_image_invalid`，音视频记录为 `audio_upload_forbidden`。批量扫描按单文件计错并继续，其余书目可正常入库。
+
+### 电子书章节与资源
+
+`GET /api/v1/books/{book_id}/ebook/chapters/{spine}` 返回 `{spine_index,title,blocks}`，`GET /api/v1/books/{book_id}/ebook/assets/{key}` 读取块引用的本书图片。新增格式的 `format` 使用 `mobi` 或 `azw3`。章节位置同时用于正文向量、`search_archive`、`ebook/recall` 和 `get_book_text`。助手仍需 `books:text`，沿用[阅读范围与防剧透规则](agent-platform.md#阅读范围与引用)。
+
+EPUB、TXT、MOBI、AZW3 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
+
+`GET /api/v1/books/{book_id}/ebook/manifest` 逐章返回 `is_group` 与可空 `target_spine_index`。TXT 仅季或卷层级的单标题块、EPUB、MOBI、AZW3 仅含标题块的页面在后面有可读章时视作分组。连续分组指向之后首个非空可读章的原始 `spine_index`。普通章、无标题续段、卷首正文、纯图封面与无后继的尾页返回 false 和 null。客户端目录与顺序导航可跳转到目标，恢复、搜索、书签、批注仍使用原锚点，不重排或删除章节。
 
 顶层 `last_readable_spine_index` 返回最后一个可读章的原始索引，无可读章为 null。提交 `completed=true` 的门槛为该章末块，忽略尾部空页与纯分组标题，手动标完读也定位到该章。全书无可读内容沿用末页兜底。
 
@@ -143,13 +159,52 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 在 Android 阅读器中，手机目录从底部打开，平板沿用侧栏。打开时定位到当前章附近。选择目录项从目标章开头继续阅读，清除先前的临时跳转记录。搜索、标注、对齐和问答引用仍支持返回。当前阅读会话按账号、书目和原文版本缓存最近三章，关书或重新载入时释放。正文显示无需等待离线缓存写入。
 
+### 电子书朗读偏好
+
+`GET /api/v1/books/{book}/tts-preferences` 读取当前账号和本书的偏好。向同一路径 `PUT` JSON 更新，省略的字段保持原值。两者均返回 200 和全部三个字段。算力模式属于设备本地设置，不由服务端同步。书架会话读写均需登录，写请求携带 `X-Wildstring-Client`。无权访问、已回收或没有电子书载体返回 404 `book_not_found`，未知字段（含 `engine_mode`）或非法取值返回 422 `invalid_request`。
+
+| 字段 | 默认值 | 取值 |
+| --- | --- | --- |
+| `voice_id` | `warm_narrator` | 最长 64 字符，限 `warm_narrator`、`calm_narrator`、`bright_narrator`、`deep_narrator`、`gentle_storyteller`、`lively_storyteller`、`clear_reader`、`soft_reader` |
+| `speed` | 1.0 | 0.5 到 2.0，含端点。原速音频由客户端调速播放 |
+| `target_lang` | `null` | `zh-CN` 或 `en`，显式传 `null` 清除默认翻译目标 |
+
+### 段落朗读和翻译
+
+以下接口与阅读正文使用相同的成员授权。请求必须使用本版章节的零基整数 `spine_index` 和 `block_index`。服务端自行取出该段，去掉控制字符和多余空白，保留 `don’t`、`——`、`…` 等自然停顿和连写。位置缺失、负数、未知字段或超范围参数返回 422 `invalid_request`，找不到块返回 404 `book_block_not_found`，清洗后超过 4,000 个字符返回 422 `ebook_block_too_large`。仅获授权的节点朗读与翻译结果进入全书共享缓存；个人对话模型回退译文按账号隔离，**客户端不得上传本机生成的音频或译文**，请求体也不接收原文。
+
+- 只读成员（`viewer`）可读取已缓存的朗读音频和共享节点译文，但未命中缓存时触发节点任务、预取或模型回退需要 `editor` 或 `manager` 角色，否则返回 403 `permission_denied`。
+- 服务端 TTS 音频存放在媒体卷 `cache/ebook-tts/`，记录 `size_bytes` 与 `last_accessed_at`，受环境变量 `WILDSTRING_EBOOK_TTS_CACHE_MAX_MB`（默认 `1024` MiB）容量上限与 LRU 淘汰约束。同键替换时删除旧音频文件；永久删除书目、删除书库或移除电子书载体时同步删除磁盘音频；启动与定期清理回收遗留的临时文件和孤儿音频。
+
+`POST /api/v1/books/{book}/ebook/tts` 除位置外可传 `voice_id`、`speed`（同上，只对本次生效）、`prefetch`（0–3，默认 0）和 `wait_ms`（0–15000，默认 8000）。纯图片或清洗后的空段返回 422 `empty_tts_block`。
+
+- 按书目、清洗后 UTF-8 正文的 SHA-256 与音色查询音频。缓存命中立即返回 200 并刷新 `last_accessed_at`。未命中时由 `editor` 或 `manager` 唤醒有权处理本库的在线朗读节点。等待期间由完成事件立即唤醒并返回 200。
+- 成功体为 `{status:"ready",cache_key,audio_url,duration_ms,format,source}`，`format` 是 `ogg`、`opus` 或 `wav`，`source` 为 `cache` 或 `worker`。改变语速复用音频。具编辑权限时，即使命中缓存，也可按 `prefetch` 后台为后续非空且不超限段落去重预取，可跨章，跳过已有缓存和冷却期内的失败段。
+- 未命中且无可用节点时返回 503 `tts_worker_unavailable`。近期已失败段落处于 60 秒负缓存冷却期内时直接返回 502 `ebook_worker_failed`。
+- `GET /api/v1/books/{book}/ebook/tts/audio/{cache_key}` 按书目和键再次鉴权并刷新 `last_accessed_at`。支持 HEAD、`Accept-Ranges: bytes`、206 和 416。无权访问、键与书不匹配或媒体缺失返回 404 `tts_audio_not_found`。
+
+`POST /api/v1/books/{book}/ebook/translate` 除位置外必须传 `target_lang`（`zh-CN` 或 `en`）。图片或空段返回 422 `empty_translation_block`。先查本书共享节点译文（`user_id IS NULL`），再查本人个人模型译文（`user_id = 当前账号`），命中无需模型权限或编辑角色。未命中时要求 `editor` 或 `manager`，优先选择有权处理本库的在线翻译节点，最多等待 15 秒。没有节点时，使用本人可访问的站内对话模型，只提交这一段，要求仅输出忠实简洁的译文，结果仅存入本人范围，不写入全书共享缓存。沿用站内 AI 授权和配额，额度耗尽返回 429。无可用提供方返回 503 `translation_provider_unavailable`，模型译文无效返回 502 `invalid_translation`。成功返回 200 `{status:"ready",translation,source,model}`，`source` 为 `cache`、`worker` 或 `model`。
+
+两种节点任务仍在排队或运行时，等待到期返回 202 `{status:"queued",job_id}`。排队超过 5 分钟或无匹配在线节点时自动过期为 `ebook_worker_offline` 并返回 502 `ebook_worker_failed`。可用相同段落参数重试，任务继续运行，同键在途请求复用任务。客户端不通过通用任务接口读取私有段落。
+
+#### Worker Protocol V1
+
+所有者通过 `PUT /api/v1/podcasts/transcription-workers/{worker_id}/book-libraries` 授权。节点携带独立 Bearer 令牌、`X-WildString-Worker-Protocol: 1` 和 `protocol_version: 1`，向 `POST /api/v1/transcription/worker/claim` 声明 `capabilities.job_types`，可用 `wait_sec=0..25` 长轮询。新交互请求优先并立即唤醒节点。领取返回任务 ID、类型、租期、清洗后的 `text` 和下表字段。
+
+| 类型 | capabilities 附加字段 | 领取附加字段 | complete 附加字段 |
+| --- | --- | --- | --- |
+| `ebook_tts` | `ebook_tts:true`、`tts_model`，例如 `Zyphra/ZONOS3-Mini` | `voice_id,tts_model` | `tts_model,format,duration_ms,audio_base64` |
+| `ebook_translate` | `ebook_translate:true`、`translation_model` | `target_lang,translation_model` | `translation_model,translation` |
+
+节点用 `POST /api/v1/podcasts/transcription-jobs/{job_id}/progress` 续租，向同任务的 `/complete` 提交原 `job_type` 与结果，凭 `Idempotency-Key` 幂等重交，失败走 `/fail`。原速音频用标准 Base64，解码后不超过 16 MiB，时长须为正整数，校验 RIFF/WAVE 或 Ogg Opus/Vorbis 头。超限为 413 `ebook_audio_too_large`。音频先在事务外写入临时文件并改名落盘，提交成功后淘汰超额缓存并删除被替换的旧文件。无效能力、数据或模型不匹配为 422 `invalid_ebook_tts_capability`、`invalid_ebook_translate_capability`、`invalid_ebook_audio`、`invalid_translation`、`tts_model_mismatch`、`translation_model_mismatch`。撤权、降级为只读成员、段落变化或租约失效返回 403 或 409 并立即结束失效租约，节点丢弃结果。完整声明、调度与重试见[计算契约](compute.md#电子书段落朗读与翻译)，存储与授权边界见[阅读架构](../docs/architecture/ebook-reading.md)。
+
 ### 正文、笔记与逐字稿搜索
 
 以下 GET 接口共用查询参数 `q`（1 至 200 字）和 `mode`。默认 `hybrid`，显式 `keyword` 只查关键词，不向节点发送查询。响应含 `items` 和 `semantic_available`。每条结果的 `match_kind` 为 `exact`（关键词命中）或 `semantic`（仅按语义召回）。
 
 | 范围 | 路径 | 结果与定位 |
 | --- | --- | --- |
-| TXT、EPUB 正文 | `/api/v1/books/{book_id}/ebook/search` | 最多 50 条，用 `spine_index`、`block_index`、`char_offset` 定位摘录 `excerpt`。 |
+| TXT、EPUB、MOBI、AZW3 正文 | `/api/v1/books/{book_id}/ebook/search` | 最多 50 条，用 `spine_index`、`block_index`、`char_offset` 定位摘录 `excerpt`。 |
 | PDF 文字层 | `/api/v1/books/{book_id}/ebook/pdf/{sha256}/search` | 最多 100 条，返回从零开始的 `page`、`excerpt` 和 `rects`。语义命中定位到页，无精确字框时矩形数组为空。 |
 | 个人笔记 | `/api/v1/books/notes/search` | 汇总本人勾选书库的批注、划线、书签与已同步的手写识别文字，优先人工校正。可用 `library_id` 限定单库。合并后按 `offset`、`limit` 分页，默认 50 条，最多 100 条，附 `total` 和 `has_more`。 |
 | 有声书逐字稿 | `/api/v1/books/{book_id}/audiobook/transcripts/search` | 跨章查找与当前音频签名、分章边界一致的最近成功稿件，优先校订层，跳过隐藏章。最多 50 条，返回 `chapter_index`、章内秒数 `start` 和 `end` 及 `text`。 |

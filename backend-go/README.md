@@ -27,7 +27,7 @@ curl --fail http://127.0.0.1:18791/health/ready
 
 媒体和 PostgreSQL 使用独立持久卷。升级前记录两个镜像的版本和摘要，保留原镜像及私有配置。要自行构建，可在仓库根目录执行 `docker build -f deploy/Dockerfile.go -t wildstring-go:local .` 并设置 `WILDSTRING_GO_IMAGE=wildstring-go:local`。
 
-备份时停止 `api`，通过 PostgreSQL 容器的 `pg_dump --format=custom --no-owner` 导出数据库，同时用 `tar --format=pax` 归档媒体卷。PAX 保留播放校验依赖的纳秒级文件时间。恢复时将两份归档写入同一个新 Compose 项目的空卷，先执行 `pg_restore --exit-on-error --no-owner`，再启动 `api`。私有凭据同媒体卷存放，备份应继承私有权限。需要回退时先停止新版，使用原镜像及与它匹配的备份恢复，验证后再切换入口。
+备份时停止 `api`，通过 PostgreSQL 容器的 `pg_dump --format=custom --no-owner` 导出数据库，同时用 `tar --format=pax` 归档媒体卷。PAX 保留播放校验依赖的纳秒级文件时间。媒体卷内的 `cache/` 目录（封面缩略图、PDF 文本缓存、电子书 TTS 音频缓存、转码缓存）可按需重建，备份时可排除（例如 `tar --exclude='cache/*'`）。恢复时将两份归档写入同一个新 Compose 项目的空卷，先执行 `pg_restore --exit-on-error --no-owner`，再启动 `api`。私有凭据同媒体卷存放，备份应继承私有权限。需要回退时先停止新版，使用原镜像及与它匹配的备份恢复，验证后再切换入口。
 
 升级 AI 配置前保留上述备份。系统只保留原本由服务器所有者创建的实例模型、共享开关和连接总用量。个人模型、旧检索配置、个人端点策略与检索缓存会从数据库移除，原密钥文件不会自动删除或重新关联。已有会话和消息保留。所有者应重新配置独立检索服务，并逐一为普通成员[授权和分配额度](../contracts/agent-platform.md#账号授权与用量)。普通成员默认停用 AI，联网检索需本人开启。
 

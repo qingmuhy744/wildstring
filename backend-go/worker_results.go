@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"math"
 	"net/http"
 	"sort"
@@ -17,12 +18,18 @@ type embedVector struct {
 }
 
 type workerResult struct {
-	Version        int     `json:"protocol_version"`
-	Kind           string  `json:"job_type"`
-	Model          *string `json:"transcription_model"`
-	EmbeddingModel string  `json:"embedding_model"`
-	EmbeddingDim   int     `json:"embedding_dim"`
-	Vectors        []struct {
+	Version          int     `json:"protocol_version"`
+	Kind             string  `json:"job_type"`
+	Model            *string `json:"transcription_model"`
+	EmbeddingModel   string  `json:"embedding_model"`
+	EmbeddingDim     int     `json:"embedding_dim"`
+	TTSModel         string  `json:"tts_model"`
+	AudioBase64      string  `json:"audio_base64"`
+	Format           string  `json:"format"`
+	DurationMS       int32   `json:"duration_ms"`
+	TranslationModel string  `json:"translation_model"`
+	Translation      string  `json:"translation"`
+	Vectors          []struct {
 		ID        string `json:"id"`
 		Embedding []any  `json:"embedding"`
 	} `json:"vectors"`
@@ -202,6 +209,48 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 		return failure(422, "invalid_request")
 	}
 	ctx := r.Context()
+	var stagedKey, stagedAudioPath string
+	var stagedSize int64
+	if body.Kind == "ebook_tts" {
+		preJob, err := fetchWorkerJob(ctx, s.db, r.PathValue("job_id"), false)
+		if err != nil {
+			return err
+		}
+		key := r.Header.Get("Idempotency-Key")
+		if preJob.Status == "completed" && preJob.Node == node.ID && key != "" && key == preJob.CompletedKey {
+			writeJSON(w, 200, object{"ok": true, "idempotent": true})
+			return nil
+		}
+		if !preJob.running(node.ID) {
+			return failure(409, "job_cancelled_or_lease_lost")
+		}
+		if body.Kind != preJob.Kind {
+			return failure(422, "job_type_mismatch")
+		}
+		opts, err := preJob.ebookParagraph(ctx, s.db, node.ID)
+		if err != nil {
+			s.failStaleEbookJob(ctx, preJob.ID, node.ID, err)
+			return err
+		}
+		if body.TTSModel != opts.Model {
+			return failure(422, "tts_model_mismatch")
+		}
+		audio, err := body.ebookAudio()
+		if err != nil {
+			return err
+		}
+		stagedKey = newID("")
+		stagedSize = int64(len(audio))
+		stagedAudioPath, err = s.stageEbookTTSAudio(stagedKey, body.Format, audio)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if stagedAudioPath != "" {
+				_ = s.media.Remove(stagedAudioPath)
+			}
+		}()
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -225,7 +274,7 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 	var output any
 	reply := object{"ok": true}
 	var snap chapterSnapshot
-	if job.Kind != "text_embed" {
+	if job.textStage() == "" {
 		_, file, err := s.authorizeWorkerMedia(ctx, tx, &job, node.ID)
 		if err != nil {
 			return err
@@ -237,6 +286,7 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 			return err
 		}
 	}
+	var oldAudioPath string
 	switch {
 	case job.Kind == "text_embed":
 		items, err := s.embeddingItems(ctx, tx, job, node.ID)
@@ -252,6 +302,14 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 		} else if err := s.saveEmbeddings(ctx, tx, job, vectors); err != nil {
 			return err
 		}
+	case job.Kind == "ebook_tts" || job.Kind == "ebook_translate":
+		oldAudioPath, err = s.saveEbookResult(ctx, tx, job, node.ID, body, stagedKey, stagedSize)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			s.failStaleEbookJob(ctx, job.ID, node.ID, err)
+			return err
+		}
+		body.Metrics = nil
 	case job.Book != "":
 		segments := body.cleanSegments(snap.Mode, true)
 		if len(segments) == 0 || len(segments) != len(body.Segments) {
@@ -291,6 +349,18 @@ func (s *server) transcriptionJobComplete(w http.ResponseWriter, r *http.Request
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
+	}
+	stagedAudioPath = ""
+	if oldAudioPath != "" {
+		_ = s.media.Remove(oldAudioPath)
+	}
+	if job.Kind == "ebook_tts" {
+		if err := s.evictEbookTTSCache(ctx); err != nil {
+			log.Printf("ebook tts cache eviction failed: %v", err)
+		}
+		s.ebookDone.notify()
+	} else if job.Kind == "ebook_translate" {
+		s.ebookDone.notify()
 	}
 	if job.Episode != "" {
 		s.publishTranscription(ctx, job.ID, "")
@@ -333,22 +403,28 @@ func (s *server) transcriptionJobFail(w http.ResponseWriter, r *http.Request, no
 	}
 	status := "failed"
 	retry := body.Retryable && job.Attempts < maxTranscriptionAttempts
-	if job.Kind == "text_embed" {
-		var opts embeddingRequest
-		if err = json.Unmarshal(job.Options, &opts); err != nil {
-			return err
-		}
+	if job.textStage() != "" {
 		// Errors may quote the input. Keep only known protocol codes.
 		body.Detail = ""
 		switch body.Code {
-		case "invalid_text_embed_job", "unsupported_job_type":
+		case "invalid_text_embed_job", "invalid_ebook_tts_job", "invalid_ebook_translate_job", "unsupported_job_type":
 			retry = false
 		case "network_error", "upload_failed", "inference_oom", "lease_expired":
 		default:
 			body.Code = "worker_internal_error"
 		}
-		// A search falls back to keyword matches before the first retry.
-		retry = retry && opts.Purpose == "document"
+		if job.Kind == "text_embed" {
+			var opts embeddingRequest
+			if err = json.Unmarshal(job.Options, &opts); err != nil {
+				return err
+			}
+			// A search falls back to keyword matches before the first retry.
+			retry = retry && opts.Purpose == "document"
+		} else if _, err = job.ebookParagraph(ctx, tx, node.ID); err != nil {
+			_ = tx.Rollback(ctx)
+			s.failStaleEbookJob(ctx, job.ID, node.ID, err)
+			return err
+		}
 		body.Retryable = retry
 	} else {
 		switch body.Code {
@@ -368,6 +444,9 @@ func (s *server) transcriptionJobFail(w http.ResponseWriter, r *http.Request, no
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
+	}
+	if (job.Kind == "ebook_tts" || job.Kind == "ebook_translate") && status == "failed" {
+		s.ebookDone.notify()
 	}
 	if job.Episode != "" {
 		s.publishTranscription(ctx, job.ID, "")

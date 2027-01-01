@@ -30,10 +30,10 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
  FROM transcription_workers w
  LEFT JOIN LATERAL (
  SELECT jsonb_agg(jsonb_build_object('job_type',job_type,'stage',stage,'progress_chunk',progress_chunk,'total_chunks',total_chunks,
- 'elapsed_sec',elapsed_sec,'switch_chunk',switch_chunk,'content_mode',CASE WHEN job_type!='text_embed' THEN extra_options_json->'content_mode' END,
+ 'elapsed_sec',elapsed_sec,'switch_chunk',switch_chunk,'content_mode',CASE WHEN job_type NOT IN ('text_embed','ebook_tts','ebook_translate') THEN extra_options_json->'content_mode' END,
  'audiobook',job_type='transcribe' AND book_id IS NOT NULL,
  'title',title,'role',CASE WHEN prefetched THEN 'prefetched' WHEN idx=1 THEN 'active' ELSE 'suspended' END) ORDER BY idx) AS jobs
- FROM (SELECT j.*,CASE WHEN j.job_type!='text_embed' THEN coalesce(t.metadata->>'title',e.metadata->>'title',b.title) END AS title,
+ FROM (SELECT j.*,CASE WHEN j.job_type NOT IN ('text_embed','ebook_tts','ebook_translate') THEN coalesce(t.metadata->>'title',e.metadata->>'title',b.title) END AS title,
  row_number() OVER(ORDER BY j.prefetched,j.job_type='lyrics_align' DESC,(j.id=w.telemetry->>'active_job_id') DESC,j.started_at) AS idx
  FROM compute_jobs j LEFT JOIN tracks t ON t.id=j.track_id LEFT JOIN podcast_episodes e ON e.id=j.episode_id LEFT JOIN books b ON b.id=j.book_id
  WHERE j.worker_id=w.id AND j.status='running' AND j.lease_expires_at>=now()) a) running ON true
@@ -118,6 +118,8 @@ func (s *server) listTranscriptionWorkers(w http.ResponseWriter, r *http.Request
 		"voiceprint_only": 0,
 		"lyrics_align":    0,
 		"text_embed":      0,
+		"ebook_tts":       0,
+		"ebook_translate": 0,
 		"paused":          0,
 		"retry":           0,
 		"expired":         0,
