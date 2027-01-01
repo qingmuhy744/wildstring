@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -306,14 +308,61 @@ type portableMusicExportRow struct {
 	Hash                *string
 }
 
-var musicPortablePublish sync.Mutex
+type portablePublishLock struct {
+	mu    sync.RWMutex
+	users int
+}
+
+var portablePublishMu sync.Mutex
+var portablePublishLocks = map[string]*portablePublishLock{}
+
+// Count waiters as well as writers, so a key can be reclaimed after its last use.
+func lockMusicPortable(key string, shared bool) func() {
+	portablePublishMu.Lock()
+	entry := portablePublishLocks[key]
+	if entry == nil {
+		entry = &portablePublishLock{}
+		portablePublishLocks[key] = entry
+	}
+	entry.users++
+	portablePublishMu.Unlock()
+
+	var lock sync.Locker = &entry.mu
+	if shared {
+		lock = entry.mu.RLocker()
+	}
+	lock.Lock()
+	return func() {
+		lock.Unlock()
+		portablePublishMu.Lock()
+		entry.users--
+		if entry.users == 0 {
+			delete(portablePublishLocks, key)
+		}
+		portablePublishMu.Unlock()
+	}
+}
 
 func (s *server) writeMusicPortable(ctx context.Context, library string, folders map[string]bool) (int, error) {
-	musicPortablePublish.Lock()
-	defer musicPortablePublish.Unlock()
+	// Full exports own the library. Partial exports share it and lock folders in order before reading.
+	defer lockMusicPortable(library, folders != nil)()
+	names := slices.Sorted(maps.Keys(folders))
+	for _, folder := range names {
+		defer lockMusicPortable(library+"\x00"+folder, false)()
+	}
+	prefix := ""
+	if len(names) == 1 && names[0] != "." {
+		prefix = names[0] + "/"
+	}
+	// Mirror musicAlbumFolder for clean paths. Under C collation, include ſ and K
+	// explicitly for Go's case folding of disc/disk. Leave noncanonical paths to filepath.Dir below.
 	rows, err := s.db.Query(ctx, `SELECT t.id,t.relative_path,t.size_bytes,t.mtime_ns,t.lyrics,t.metadata,coalesce(m.overrides,'{}'),t.cover_path,h.sha256
 	 FROM tracks t LEFT JOIN music_metadata m ON m.track_id=t.id LEFT JOIN music_portable_hashes h ON h.track_id=t.id AND h.size_bytes=t.size_bytes AND h.mtime_ns=t.mtime_ns
-	 WHERE t.library_id=$1 AND t.metadata->>'status'='available' AND NOT t.trashed AND relative_path NOT LIKE 'gdrive/%' ORDER BY relative_path`, library)
+	 WHERE t.library_id=$1 AND NOT t.trashed AND t.relative_path NOT LIKE 'gdrive/%'
+	 AND ($2::text[] IS NULL OR t.relative_path ~ '(^/|//|(^|/)\.\.?/)'
+	      OR (starts_with(t.relative_path,$3) AND coalesce(nullif(regexp_replace(t.relative_path COLLATE "C",
+	          '(?i)(^|/)((cd|di[sſ][ckK]|碟)[ _-]*[0-9]+/)?[^/]*$', ''), ''), '.') = ANY($2)))
+	 AND t.metadata->>'status'='available' ORDER BY t.relative_path`, library, names, prefix)
 	if err != nil {
 		return 0, err
 	}

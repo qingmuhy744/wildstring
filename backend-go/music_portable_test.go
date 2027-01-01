@@ -2,15 +2,200 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
+
+func portableTracks(t *testing.T, paths ...string) (context.Context, *server) {
+	t.Helper()
+	ctx, s := isolatedContractServer(t)
+	if _, err := s.db.Exec(ctx, `INSERT INTO libraries(id,name) VALUES('music','Music');
+		INSERT INTO music_album_metadata VALUES('music','album','专辑简介',3,now())`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.media.WriteFile("art.jpg", makeTestJPEG(t, 8, 8), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if err := publishPortableAsset(s.media, path, []byte(path)); err != nil {
+			t.Fatal(err)
+		}
+		info, err := s.media.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics,cover_path)
+			VALUES($1,'music',$1,$2,$3,'song','song','{"status":"available","album_id":"album","description":"曲目简介"}',
+			'{"kind":"synced","format":"lrc","lines":[{"text":"合成歌词","time_ms":300}]}','art.jpg')`, path, info.Size(), info.ModTime().UnixNano()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ctx, s
+}
+
+func portableFiles(t *testing.T, s *server, folder string) map[string]string {
+	t.Helper()
+	assets := map[string]string{}
+	dir := filepath.Join(folder, portableDir)
+	err := fs.WalkDir(s.media.FS(), dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := s.media.ReadFile(path)
+		assets[strings.TrimPrefix(path, dir+"/")] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return assets
+}
+
+func TestMusicPortableRefreshFolders(t *testing.T) {
+	ctx, s := portableTracks(t, "one.wav", "Cd1/two.wav", "A%_/three.wav", "A%_/dIsC -_2/four.wav",
+		"A%_/碟-3/five.wav", "A%_/Disk4/six.wav", "./A%_//seven.wav", "A%_/Disk4/../eight.wav",
+		`A%_\literal/nine.wav`, "A%_/DiſK5/ten.wav", "A%_/Disk4/CD1/nested.wav", "A%_/other/other.wav", "a%_/lower.wav", "ABC/sibling.wav")
+	if _, err := s.db.Exec(ctx, `UPDATE tracks SET cover_path=NULL WHERE id='A%_/three.wav'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.writeMusicPortable(ctx, "music", nil); err != nil {
+		t.Fatal(err)
+	}
+	targets := []string{"one.wav", "A%_/dIsC -_2/four.wav", `A%_\literal/nine.wav`}
+	want := map[string]map[string]string{}
+	for _, id := range targets {
+		folder := musicAlbumFolder(id)
+		want[folder] = portableFiles(t, s, folder)
+		if err := s.media.RemoveAll(filepath.Join(folder, portableDir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want["."]["cover.jpg"] == "" || !strings.Contains(want["."]["manifest.json"], "曲目简介") ||
+		!strings.Contains(want["A%_"]["manifest.json"], "covers/") || !strings.Contains(want["A%_"]["manifest.json"], "lyric_bundle_file") {
+		t.Fatal("full export missing cover, lyrics or track description")
+	}
+	// A full-library fetch would try to decode this unrelated override as an object.
+	if _, err := s.db.Exec(ctx, `INSERT INTO music_metadata(track_id,observed,overrides)
+		VALUES('A%_/other/other.wav','{}','[]')`); err != nil {
+		t.Fatal(err)
+	}
+	untouched := []string{"A%_/Disk4", "A%_/other", "a%_", "ABC"}
+	for _, folder := range untouched {
+		if err := s.media.WriteFile(filepath.Join(folder, portableDir, "manifest.json"), []byte("unchanged"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range targets {
+		s.refreshMusicPortable(ctx, id)
+	}
+	for folder, files := range want {
+		if !maps.Equal(portableFiles(t, s, folder), files) {
+			t.Fatalf("partial export differs from full export in %q", folder)
+		}
+	}
+	var description string
+	if err := s.db.QueryRow(ctx, `SELECT description FROM music_album_metadata WHERE library_id='music' AND album_id='album' AND version=3`).Scan(&description); err != nil || description != "专辑简介" {
+		t.Fatalf("album description changed: %q, %v", description, err)
+	}
+	if _, err := s.db.Exec(ctx, "UPDATE tracks SET trashed=true"); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshMusicPortable(ctx, targets...)
+	for folder := range want {
+		if _, err := s.media.Stat(filepath.Join(folder, portableDir)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("stale sidecar in %q: %v", folder, err)
+		}
+	}
+	for _, folder := range untouched {
+		if portableFiles(t, s, folder)["manifest.json"] != "unchanged" {
+			t.Fatalf("unexpected write to %q", folder)
+		}
+	}
+}
+
+func TestMusicPortableConcurrentRefresh(t *testing.T) {
+	ctx, s := portableTracks(t, "A/one.wav", "B/two.wav")
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// Hold A's digest upsert mid-export, without blocking reads or writes in B.
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `INSERT INTO music_portable_hashes VALUES('A/one.wav',0,0,'')`); err != nil {
+		t.Fatal(err)
+	}
+	const rounds = 4
+	const concurrent = 1 + 3*rounds
+	done := make(chan error, concurrent)
+	write := func(folders map[string]bool) {
+		_, err := s.writeMusicPortable(ctx, "music", folders)
+		done <- err
+	}
+	go write(map[string]bool{"A": true})
+	for {
+		var blocked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	go write(map[string]bool{"B": true})
+	wait := func() {
+		t.Helper()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("portable export blocked")
+		}
+	}
+	wait()
+	if portableFiles(t, s, "B")["manifest.json"] == "" {
+		t.Fatal("B did not finish while A was blocked")
+	}
+	for range rounds {
+		go write(map[string]bool{"A": true})
+		go write(map[string]bool{"B": true, "A": true})
+		go write(nil)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range concurrent {
+		wait()
+	}
+	a, b := portableFiles(t, s, "A"), portableFiles(t, s, "B")
+	if _, err := s.writeMusicPortable(ctx, "music", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(a, portableFiles(t, s, "A")) || !maps.Equal(b, portableFiles(t, s, "B")) {
+		t.Fatal("concurrent exports left inconsistent files")
+	}
+	portablePublishMu.Lock()
+	defer portablePublishMu.Unlock()
+	if len(portablePublishLocks) != 0 {
+		t.Fatalf("unused publish locks retained: %v", portablePublishLocks)
+	}
+}
 
 func TestMusicPortableRoundTrip(t *testing.T) {
 	ctx, s := isolatedContractServer(t)
