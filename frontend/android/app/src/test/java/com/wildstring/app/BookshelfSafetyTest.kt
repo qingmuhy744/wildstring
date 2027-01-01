@@ -16,7 +16,7 @@ import com.wildstring.app.data.networkGson
 import com.wildstring.app.data.rebaseDraft
 import com.wildstring.app.data.saveBookMetadata
 import com.wildstring.app.data.withBookMetadataVersion
-import com.wildstring.app.ui.ebookUploadMimeType
+import com.wildstring.app.data.ebookUploadMimeType
 import com.wildstring.app.ui.readerMessage
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -43,13 +43,15 @@ class BookshelfSafetyTest {
         }
     }
 
-    @Test fun unsupportedEbookNamesExplainAcceptedFormatsWithoutShowingTheFileName() {
+    @Test fun ebookUploadMimeTypeAcceptsDrmFreeMobiAndAzw3AndRejectsOthers() {
         assertEquals("application/epub+zip", ebookUploadMimeType("Book.EPUB"))
         assertEquals("text/plain", ebookUploadMimeType("Book.txt"))
         assertEquals("application/pdf", ebookUploadMimeType("Book.Pdf"))
-        for (name in listOf("personal.mobi", "no-extension")) {
+        assertEquals("application/x-mobipocket-ebook", ebookUploadMimeType("novel.MOBI"))
+        assertEquals("application/vnd.amazon.ebook", ebookUploadMimeType("novel.azw3"))
+        for (name in listOf("archive.zip", "song.mp3", "no-extension")) {
             val error = assertThrows(IllegalArgumentException::class.java) { ebookUploadMimeType(name) }
-            assertEquals("不支持此电子书格式，请选择 EPUB、TXT 或 PDF 文件。", friendlyError(error))
+            assertEquals("不支持此电子书格式，请选择 EPUB、TXT、PDF 或无 DRM 的 MOBI / AZW3 文件。", friendlyError(error))
         }
     }
 

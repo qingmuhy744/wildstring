@@ -1764,7 +1764,13 @@
     <string name="books_no_annotations">No annotations</string>
     <string name="books_delete">Delete</string>
     <string name="books_upload_failed">Upload failed. Check the file format and size.</string>
-    <string name="books_upload_unsupported_format">Unsupported ebook format. Choose an EPUB, TXT or PDF file.</string>
+    <string name="books_upload_unsupported_format">Unsupported ebook format. Choose an EPUB, TXT, PDF, or DRM-free MOBI / AZW3 file.</string>
+    <string name="books_upload_drm_protected">DRM-protected ebooks are not supported.</string>
+    <string name="books_upload_huff_cdic">MOBI files with Huff/CDIC compression are not supported yet.</string>
+    <string name="books_upload_too_large">Ebook exceeds the 64 MiB size limit.</string>
+    <string name="books_import_external_title">Import to bookshelf</string>
+    <string name="books_import_external_confirm">Import &amp; open</string>
+    <string name="books_import_external_choose_library">Choose target library</string>
     <string name="books_sync_conflict">Reading position updated on another device. Reload before syncing.</string>
     <string name="books_audio_sync_conflict">Listening position updated on another device. Sync is paused.</string>
     <string name="books_resume_from_server">Resume from server</string>

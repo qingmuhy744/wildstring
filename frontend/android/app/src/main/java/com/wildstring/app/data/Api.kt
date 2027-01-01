@@ -136,6 +136,11 @@ interface Api {
     @DELETE suspend fun removeTrack(@Url url: String, @Query("version") version: Int): ResponseBody
     @POST("api/v1/listening") suspend fun listening(@Body body: ListeningRequest, @Tag owner: RequestOwner? = null): ResponseBody
     @GET("api/v1/books") suspend fun books(@Query("library_id") libraryId: String? = null, @Query("limit") limit: Int = 100, @Query("offset") offset: Int = 0, @Query("series_name") seriesName: String? = null, @Query("q") query: String? = null): BookItems<BookSummary>
+    @GET("api/v1/books/index") suspend fun booksIndex(@QueryMap filters: Map<String, String>, @Tag owner: RequestOwner): BrowseIndex
+    @GET("api/v1/books?sort=title") suspend fun booksByTitle(
+        @QueryMap filters: Map<String, String>, @Query("offset") offset: Int, @Tag owner: RequestOwner,
+        @Query("limit") limit: Int = 100,
+    ): Page<BookTitleEntry>
     @GET("api/v1/book-libraries") suspend fun bookLibraries(): BookItems<BookLibrary>
     @POST("api/v1/book-libraries/{id}/scan") suspend fun scanBookLibrary(
         @Path("id") id: String, @Tag owner: RequestOwner,
@@ -219,6 +224,16 @@ interface Api {
     ): BookNoteSearchResponse
     @GET suspend fun pdfInk(@Url url: String, @Tag owner: RequestOwner): PdfInk
     @PUT suspend fun savePdfInk(@Url url: String, @Body ink: PdfInk, @Tag owner: RequestOwner): JsonObject
+    @GET("api/v1/books/{id}/tts-preferences")
+    suspend fun readingPreferences(@Path("id") id: String, @Tag owner: RequestOwner): JsonObject
+    @PUT("api/v1/books/{id}/tts-preferences")
+    suspend fun saveReadingPreferences(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: JsonObject): JsonObject
+    @POST("api/v1/books/{id}/ebook/tts")
+    suspend fun paragraphSpeech(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: SpeechRequest): JsonObject
+    @GET("api/v1/books/{id}/ebook/tts/audio/{key}")
+    suspend fun paragraphAudio(@Path("id") id: String, @Path("key") key: String, @Tag owner: RequestOwner): ResponseBody
+    @POST("api/v1/books/{id}/ebook/translate")
+    suspend fun paragraphTranslation(@Path("id") id: String, @Tag owner: RequestOwner, @Body body: TranslationRequest): JsonObject
     @GET("api/v1/books/{id}/ebook/manifest") suspend fun bookManifest(@Path("id") id: String): BookManifest
     @GET("api/v1/books/{id}/ebook/chapters/{index}") suspend fun bookChapter(
         @Path("id") id: String, @Path("index") index: Int,

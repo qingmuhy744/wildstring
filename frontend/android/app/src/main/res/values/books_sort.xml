@@ -1,0 +1,5 @@
+<resources>
+    <string name="books_sort">Sort by</string>
+    <string name="books_sort_default">Default order</string>
+    <string name="books_sort_title">Title (A–Z)</string>
+</resources>

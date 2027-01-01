@@ -95,6 +95,12 @@ class CachePrivacyTest {
             session.configure("http://127.0.0.1:4321/", true)
             assertNull(cache.read("catalog"))
             assertEquals(0L to 0L, cache.usage())
+            val readerPrefs = com.wildstring.app.data.AccountPreferences.forAccount(context, "reader", "srv1", "u1", emptySet())
+            readerPrefs.edit().putString("voice:b1", "{}").putBoolean("voice-pending:b1", true).putBoolean("dark", true).apply()
+            com.wildstring.app.data.clearBookVoicePrefs(context, "srv1", "u1")
+            assertFalse(readerPrefs.contains("voice:b1"))
+            assertFalse(readerPrefs.contains("voice-pending:b1"))
+            assertTrue(readerPrefs.getBoolean("dark", false))
         } finally { session.invalidate(); cache.clear(); context.cacheDir.deleteCacheTree() }
     }
 }

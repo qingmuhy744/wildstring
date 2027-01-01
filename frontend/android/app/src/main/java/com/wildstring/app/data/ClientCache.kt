@@ -20,9 +20,20 @@ internal fun File.pruneCacheScopes(keep: Set<String>) {
     listFiles()?.forEach { if (it.name !in keep) it.deleteCacheTree() }
 }
 
+internal fun clearBookVoicePrefs(context: Context, serverId: String?, userId: String?) {
+    if (serverId == null || userId == null) return
+    val prefs = AccountPreferences.forAccount(context, "reader", serverId, userId, emptySet())
+    prefs.edit {
+        prefs.all.keys
+            .filter { it.startsWith("voice:") || it.startsWith("voice-pending:") }
+            .forEach { remove(it) }
+    }
+}
+
 @Singleton
 class ClientCache @Inject constructor(@ApplicationContext context: Context, private val session: SessionStore, private val settings: AppSettings) {
     private val pdfRoot = File(context.cacheDir, "pdf")
+    private val readerRoot = File(context.cacheDir, "reader-v1")
     private val metadataRoot = File(context.cacheDir, "private-metadata-v2")
     private val artworkRoot = File(context.cacheDir, "private-artwork-v2")
     private var metadata = BoundedFileStore(File(metadataRoot, "unselected"))
@@ -55,6 +66,7 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     private fun prune() {
         val keep = session.retainedStorageScopes()
         pdfRoot.pruneCacheScopes(keep)
+        readerRoot.pruneCacheScopes(keep)
         metadataRoot.pruneCacheScopes(keep)
         artworkRoot.pruneCacheScopes(keep)
     }
@@ -86,7 +98,12 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
         }
     }
     @Synchronized fun clear(expected: String? = session.cacheScope()) {
-        session.withStorageScope(expected) { ensureOwner(); metadata.clear(); artwork.clear() }
+        session.withStorageScope(expected) { storage ->
+            ensureOwner()
+            metadata.clear()
+            artwork.clear()
+            File(readerRoot, storage).deleteCacheTree()
+        }
         ensureOwner()
     }
     @Synchronized fun invalidateCatalog(expected: String? = session.cacheScope()) {

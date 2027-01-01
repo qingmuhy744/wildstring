@@ -1,0 +1,114 @@
+package com.wildstring.app
+
+import com.google.gson.JsonObject
+import com.wildstring.app.data.Api
+import com.wildstring.app.data.BookBlock
+import com.wildstring.app.data.ReaderCompute
+import com.wildstring.app.data.ReaderVoice
+import com.wildstring.app.data.ReadingPreferences
+import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.ui.paragraphError
+import java.io.IOException
+import java.lang.reflect.Proxy
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
+
+class ReaderComputeTest {
+    private val block = BookBlock(index = 3, tag = "p", text = "Hello world", imageKey = null)
+    private val owner = RequestOwner("scope")
+
+    private fun apiProxy(handle: (String, Array<Any?>) -> Any?): Api =
+        Proxy.newProxyInstance(Api::class.java.classLoader, arrayOf(Api::class.java)) { _, method, args ->
+            handle(method.name, args ?: emptyArray())
+        } as Api
+
+    private fun httpError(code: Int, detail: String): HttpException =
+        HttpException(
+            Response.error<JsonObject>(
+                code,
+                """{"detail":"$detail"}""".toResponseBody("application/json".toMediaType()),
+            ),
+        )
+
+    @Test
+    fun preferencesSerializeThreeFieldsWithoutEngineMode() {
+        val prefs = ReadingPreferences(voice = ReaderVoice.Deep, speed = 1.25f, target = "en")
+        val json = prefs.json()
+        assertEquals("deep_narrator", json["voice_id"].asString)
+        assertEquals(1.25f, json["speed"].asFloat, 0.0001f)
+        assertEquals("en", json["target_lang"].asString)
+        assertFalse(json.has("engine_mode"))
+        assertEquals(prefs, ReadingPreferences.parse(json))
+    }
+
+    @Test
+    fun readyPollsQueuedThenFetchesAudio() = runBlocking {
+        var calls = 0
+        val sample = byteArrayOf(1, 2, 3, 4)
+        val compute = ReaderCompute(
+            api = {
+                apiProxy { name, _ ->
+                    when (name) {
+                        "paragraphSpeech" -> {
+                            calls++
+                            JsonObject().apply {
+                                if (calls == 1) addProperty("status", "queued")
+                                else {
+                                    addProperty("status", "ready")
+                                    addProperty("cache_key", "ck1")
+                                }
+                            }
+                        }
+                        "paragraphAudio" -> sample.toResponseBody("audio/wav".toMediaType())
+                        else -> error("Unexpected $name")
+                    }
+                }
+            },
+            book = "b1",
+            owner = owner,
+            maxWaitMs = 5_000L,
+        )
+        val audio = compute.audio(0, block, ReadingPreferences())
+        assertEquals(2, calls)
+        assertArrayEquals(sample, (audio as com.wildstring.app.data.ParagraphAudio.Original).bytes)
+    }
+
+    @Test
+    fun readyTimesOutWhenServerStaysQueued() {
+        val compute = ReaderCompute(
+            api = {
+                apiProxy { name, _ ->
+                    when (name) {
+                        "paragraphTranslation" -> JsonObject().apply { addProperty("status", "queued") }
+                        else -> error("Unexpected $name")
+                    }
+                }
+            },
+            book = "b1",
+            owner = owner,
+            maxWaitMs = 100L,
+        )
+        assertThrows(IOException::class.java) {
+            runBlocking { compute.translation(0, block, ReadingPreferences(target = "zh-CN")) }
+        }
+    }
+
+    @Test
+    fun errorMappingCoversD6PermissionBlockSizeAndOfflineWorker() {
+        assertEquals(R.string.narration_permission_denied, httpError(403, "permission_denied").paragraphError())
+        assertEquals(R.string.books_read_denied, httpError(404, "book_not_found").paragraphError())
+        assertEquals(R.string.narration_block_too_large, httpError(422, "ebook_block_too_large").paragraphError())
+        assertEquals(R.string.narration_no_worker, httpError(503, "tts_worker_unavailable").paragraphError())
+        assertEquals(R.string.narration_quota, httpError(429, "quota_exceeded").paragraphError())
+        assertTrue(httpError(502, "ebook_worker_failed").paragraphError() == R.string.narration_failed)
+    }
+}

@@ -1,0 +1,37 @@
+<resources>
+    <string name="narration_title">AI 朗读</string>
+    <string name="narration_switch">切到 AI 朗读</string>
+    <string name="narration_human">切回真人伴读</string>
+    <string name="narration_settings">朗读与翻译</string>
+    <string name="narration_voice">音色</string>
+    <string name="narration_speed">语速</string>
+    <string name="narration_target">翻译目标</string>
+    <string name="narration_zh">中文</string>
+    <string name="narration_en">英文</string>
+    <string name="narration_translate">译文</string>
+    <string name="narration_collapse">收起译文</string>
+    <string name="narration_compare">对照翻译</string>
+    <string name="narration_follow">回到朗读位置</string>
+    <string name="narration_sleep">睡眠定时</string>
+    <string name="narration_off">关闭</string>
+    <string name="narration_end">读完本段</string>
+    <string name="narration_minutes">%1$d 分钟</string>
+    <string name="narration_quota">翻译额度已用完</string>
+    <string name="narration_no_worker">暂无可用算力节点，请稍后重试</string>
+    <string name="narration_permission_denied">只读成员仅可播放已有缓存或阅读共享译文</string>
+    <string name="narration_block_too_large">此段正文过长，暂不支持朗读或翻译</string>
+    <string name="narration_failed">此段处理失败，请重试</string>
+    <string name="narration_empty">此处没有可朗读的正文</string>
+    <string name="narration_unsynced">偏好同步失败，正在使用本机设置</string>
+    <string name="narration_tap">从这段开始朗读</string>
+    <string name="narration_warm">温暖旁白</string>
+    <string name="narration_calm">沉静旁白</string>
+    <string name="narration_bright">明亮旁白</string>
+    <string name="narration_deep">低沉旁白</string>
+    <string name="narration_gentle">温柔讲述</string>
+    <string name="narration_lively">生动讲述</string>
+    <string name="narration_clear">清晰朗读</string>
+    <string name="narration_soft">轻声朗读</string>
+    <string name="narration_slower">减慢语速</string>
+    <string name="narration_faster">加快语速</string>
+</resources>

@@ -1,0 +1,37 @@
+<resources>
+    <string name="narration_title">AI narration</string>
+    <string name="narration_switch">Switch to AI narration</string>
+    <string name="narration_human">Switch to audiobook</string>
+    <string name="narration_settings">Narration and translation</string>
+    <string name="narration_voice">Voice</string>
+    <string name="narration_speed">Speed</string>
+    <string name="narration_target">Translate into</string>
+    <string name="narration_zh">Chinese</string>
+    <string name="narration_en">English</string>
+    <string name="narration_translate">Translate</string>
+    <string name="narration_collapse">Hide translation</string>
+    <string name="narration_compare">Inline translation</string>
+    <string name="narration_follow">Follow narration</string>
+    <string name="narration_sleep">Sleep timer</string>
+    <string name="narration_off">Off</string>
+    <string name="narration_end">End of paragraph</string>
+    <string name="narration_minutes">%1$d min</string>
+    <string name="narration_quota">Translation quota reached</string>
+    <string name="narration_no_worker">Worker node unavailable. Try again later.</string>
+    <string name="narration_permission_denied">Cached audio and shared translations only for read-only members.</string>
+    <string name="narration_block_too_large">This paragraph is too long to synthesize or translate.</string>
+    <string name="narration_failed">Could not process this paragraph. Try again.</string>
+    <string name="narration_empty">No readable text here</string>
+    <string name="narration_unsynced">Preferences could not sync. Using device settings.</string>
+    <string name="narration_tap">Read from this paragraph</string>
+    <string name="narration_warm">Warm narrator</string>
+    <string name="narration_calm">Calm narrator</string>
+    <string name="narration_bright">Bright narrator</string>
+    <string name="narration_deep">Deep narrator</string>
+    <string name="narration_gentle">Gentle storyteller</string>
+    <string name="narration_lively">Lively storyteller</string>
+    <string name="narration_clear">Clear reader</string>
+    <string name="narration_soft">Soft reader</string>
+    <string name="narration_slower">Slower</string>
+    <string name="narration_faster">Faster</string>
+</resources>

@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleExternalEbookIntent(intent)
         com.wildstring.app.update.AppUpdater.get(this).checkAutomatically()
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -119,6 +120,21 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExternalEbookIntent(intent)
+    }
+
+    private fun handleExternalEbookIntent(intent: Intent?) {
+        when (val parsed = com.wildstring.app.data.extractExternalEbookIntent(this, intent)) {
+            is com.wildstring.app.data.ExternalEbookParseResult.Ready -> model.queueExternalEbookImport(parsed.item)
+            com.wildstring.app.data.ExternalEbookParseResult.Unsupported ->
+                model.notify(AppLanguage.string(R.string.books_upload_unsupported_format))
+            com.wildstring.app.data.ExternalEbookParseResult.Ignored -> Unit
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         DiagnosticLog.record("app", "foreground")

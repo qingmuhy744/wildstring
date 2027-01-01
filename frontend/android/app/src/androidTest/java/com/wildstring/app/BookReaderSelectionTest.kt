@@ -585,6 +585,90 @@ class BookReaderSelectionTest {
         }
     }
 
+    @Test fun textOnlyNarrationAndInlineTranslation() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        val played = java.util.concurrent.LinkedBlockingQueue<Int>()
+        MockWebServer().use { server ->
+            val base = fixture(withProgress = true)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                    return when {
+                        path.endsWith("/tts-preferences") -> json("""{"voice_id":"warm_narrator","speed":1,"target_lang":"zh-CN"}""")
+                        path.endsWith("/ebook/tts") -> {
+                            played.add(JsonParser.parseString(request.body.readUtf8()).asJsonObject["block_index"].asInt)
+                            json("""{"status":"ready","cache_key":"test","format":"wav","source":"cache"}""")
+                        }
+                        path.endsWith("/tts/audio/test") -> {
+                            // Silent mono PCM exercises the real decoder and playback completion callback.
+                            val bytes = 8 * 16_000
+                            val wav = okio.Buffer().writeUtf8("RIFF").writeIntLe(bytes + 36).writeUtf8("WAVEfmt ")
+                                .writeIntLe(16).writeShortLe(1).writeShortLe(1).writeIntLe(8_000).writeIntLe(16_000)
+                                .writeShortLe(2).writeShortLe(16).writeUtf8("data").writeIntLe(bytes).write(ByteArray(bytes))
+                            MockResponse().setHeader("Content-Type", "audio/wav").setBody(wav)
+                        }
+                        path.endsWith("/ebook/translate") -> json("""{"status":"ready","translation":"河面上的光越过旧桥，洒在水面上。","source":"cache"}""")
+                        path.endsWith("/books/river") -> json("""{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],
+                            "has_ebook":true,"has_audiobook":false,"ebook_summary":{"format":"txt"}}""")
+                        else -> base.dispatch(request)
+                    }
+                }
+            }
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
+                compose.runOnIdle {
+                    vm.openArchiveHit(JsonObject().apply {
+                        addProperty("kind", "ebook")
+                        addProperty("book_id", "river")
+                        addProperty("spine_index", 3)
+                    })
+                }
+                compose.waitUntil(15_000) { body.isDisplayed() }
+                compose.onNodeWithTag("book-reader-audio-toggle").assertIsDisplayed().performClick()
+                compose.waitUntil(5_000) { played.isNotEmpty() }
+                assertEquals(0, played.poll())
+                compose.onNodeWithTag("reader-narration").assertIsDisplayed()
+                // D10A: jump paragraphs using the leading play button instead of hijacking body taps.
+                compose.onNodeWithTag("narrate-block-2").performScrollTo().performClick()
+                compose.waitUntil(5_000) { played.isNotEmpty() }
+                assertEquals(2, played.poll())
+                compose.onNodeWithTag("narration-compare").performClick()
+                compose.onNodeWithTag("translate-2").performClick()
+                val translated = compose.onNodeWithText("河面上的光越过旧桥，洒在水面上。")
+                compose.waitUntil(5_000) { translated.isDisplayed() }
+                auditShot("reader", settle = true)
+                compose.onNodeWithTag("translate-2").performClick()
+                translated.assertDoesNotExist()
+                compose.onNodeWithTag("narration-options").performClick()
+                compose.onNodeWithTag("reader-sleep-0").performScrollTo().performClick()
+                // D1A′: local engine picker and model manager stay hidden in v0.14.0.
+                compose.onNodeWithTag("reader-engine-local").assertDoesNotExist()
+                compose.onNode(hasText(uiString(R.string.books_close)) and
+                    hasAnySibling(hasText(uiString(R.string.narration_settings)))).performClick()
+                compose.onNodeWithText(uiString(R.string.narration_end)).assertIsDisplayed()
+                compose.waitUntil(12_000) {
+                    compose.onNode(hasTestTag("narration-play") and hasContentDescription(uiString(R.string.play))).isDisplayed()
+                }
+                assertTrue("Paragraph timer requested another paragraph", played.isEmpty())
+                compose.onNodeWithTag("narration-play").performClick()
+                compose.waitUntil(5_000) { played.isNotEmpty() }
+                assertEquals(3, played.poll())
+            } finally {
+                compose.runOnIdle {
+                    vm.bookPlayback.stopAndClose()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
     private fun withPagedReader(pdf: Boolean = false, check: (MusicViewModel, String) -> Unit) {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"

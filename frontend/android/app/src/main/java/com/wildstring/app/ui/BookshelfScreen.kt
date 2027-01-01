@@ -29,11 +29,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -89,6 +91,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +102,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
@@ -175,13 +179,9 @@ import com.wildstring.app.ui.designsystem.DetailHeroShell
 import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildMenuItem
-
-internal fun ebookUploadMimeType(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
-    "pdf" -> "application/pdf"
-    "epub" -> "application/epub+zip"
-    "txt" -> "text/plain"
-    else -> throw IllegalArgumentException(AppLanguage.string(R.string.books_upload_unsupported_format))
-}
+import com.wildstring.app.data.ReaderCompute
+import com.wildstring.app.data.ebookPickerTypes
+import com.wildstring.app.data.ebookUploadMimeType
 
 internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt: String, allowedMime: (String) -> String): MultipartBody.Part {
     val resolver = contentResolver
@@ -271,6 +271,7 @@ internal fun BookshelfScreen(
         mutableStateOf(ShelfFilters())
     }
     val noteListState = key(owner, filter, filters.library) { rememberLazyListState() }
+    val titleListState = key(owner, filter, filters) { rememberLazyListState() }
     val seriesOptions = remember(books, filters.library) {
         books?.let { extractSeriesOptions(it, filters.library) }.orEmpty()
     }
@@ -289,6 +290,19 @@ internal fun BookshelfScreen(
         }
     }
     var reload by remember(owner) { mutableIntStateOf(0) }
+    val titles = if (filters.byTitle && !searchNotesMode && books != null) {
+        remember(shelf, bookLibraries, filters, filter, reload, vmState.shelfRevision) {
+            ShelfTitleCatalog(repository.api(), RequestOwner(profile), filters, filter)
+        }
+    } else null
+    LaunchedEffect(titles) { titles?.load(0) }
+    LaunchedEffect(titles?.error) {
+        if (titles?.error == R.string.books_read_denied) {
+            shelfError = R.string.books_read_denied
+            shelf.libraries = null
+            books = null
+        }
+    }
     var coverRev by shelf.coverRevision
     var uploading by remember(owner) { mutableStateOf(false) }
     var uploadLibraryId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
@@ -430,13 +444,7 @@ internal fun BookshelfScreen(
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: HttpException) {
-                actionError = when {
-                    cause.code() == 422 && parseAgentErrorCode(extractHttpErrorDetail(cause)) == "unsupported_ebook_format" ->
-                        AppLanguage.string(R.string.books_upload_unsupported_format)
-                    cause.code() == 422 && context.contentResolver.getType(uri) == "application/pdf" -> AppLanguage.string(R.string.pdf_invalid)
-                    cause.code() in setOf(413, 422) -> AppLanguage.string(R.string.books_upload_failed)
-                    else -> friendlyError(cause)
-                }
+                actionError = ebookUploadErrorMessage(cause, if (context.contentResolver.getType(uri) == "application/pdf") "PDF" else null)
             } catch (cause: Exception) {
                 actionError = friendlyError(cause)
             } finally {
@@ -453,7 +461,7 @@ internal fun BookshelfScreen(
     if (chooseUpload) UploadTargetDialog(uploadTargets, close = { chooseUpload = false }) { target ->
         chooseUpload = false
         uploadLibraryId = target.id
-        selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
+        selectEbook.launch(ebookPickerTypes)
     }
     val selectCover = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val bookId = coverTargetBookId
@@ -661,7 +669,7 @@ internal fun BookshelfScreen(
                         },
                         onAttachEbook = {
                             attachTargetBookId = book.id
-                            selectEbook.launch(arrayOf("application/epub+zip", "text/plain", "application/pdf"))
+                            selectEbook.launch(ebookPickerTypes)
                         },
                         onOpenSeriesBook = { selectedId = it },
                         onRefreshBook = {
@@ -692,7 +700,7 @@ internal fun BookshelfScreen(
                     seriesOptions.firstOrNull { it.key == key }
                 }
 
-                shelfError?.let { message ->
+                (shelfError ?: titles?.error)?.let { message ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(message), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -724,7 +732,10 @@ internal fun BookshelfScreen(
                     }
                 }
 
-                val entries = remember(visible, filters.grouped, activeSeries) {
+                val order by remember(titles, visible) {
+                    derivedStateOf { titles?.order(visible.orEmpty()) }
+                }
+                val entries = if (titles != null) order?.entries else remember(visible, filters.grouped, activeSeries) {
                     visible?.let { buildBookshelfEntries(it, filters.grouped, activeSeries?.key) }
                 }
 
@@ -921,7 +932,7 @@ internal fun BookshelfScreen(
                             }
                         }
                     }
-                } else if (delayedSkeleton(visible == null && !error)) {
+                } else if (delayedSkeleton(entries == null && !error && titles?.error == null)) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(cardMinWidth),
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("books-skeleton"),
@@ -948,7 +959,7 @@ internal fun BookshelfScreen(
                         } else {
                             Text(stringResource(R.string.books_no_matches), style = MaterialTheme.typography.titleMedium)
                             TextButton(
-                                onClick = { closeSearch(); filters = ShelfFilters(grouped = filters.grouped) },
+                                onClick = { closeSearch(); filters = ShelfFilters(grouped = filters.grouped, byTitle = filters.byTitle) },
                                 modifier = Modifier.testTag("books-clear-filters"),
                             ) {
                                 Text(stringResource(R.string.books_show_all, total))
@@ -957,26 +968,30 @@ internal fun BookshelfScreen(
                     }
                 } else if (entries != null) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val showRail = titles != null && WindowInsets.ime.getBottom(density) == 0
+                        val gutter = alphabetGutter(showRail)
+                        val available = maxWidth - gutter
                         val sparse = entries.size <= 2
                         val columns = when {
-                            sparse -> if (maxWidth >= 840.dp) 2 else 1
-                            else -> ((maxWidth + 12.dp) / (cardMinWidth + 12.dp)).toInt().coerceAtLeast(1)
+                            sparse -> if (available >= 840.dp) 2 else 1
+                            else -> ((available + 12.dp) / (cardMinWidth + 12.dp)).toInt().coerceAtLeast(1)
                         }
-                        val coverWidth = if (sparse) (maxWidth / columns * .36f).coerceIn(96.dp, 172.dp)
-                            else (maxWidth - 12.dp * (columns - 1)) / columns
+                        val coverWidth = if (sparse) (available / columns * .36f).coerceIn(96.dp, 172.dp)
+                            else (available - 12.dp * (columns - 1)) / columns
                         val rows = remember(entries, columns) { entries.chunked(columns) }
                         LazyColumn(
-                            state = if (q.isEmpty()) gridState else resultsState,
-                            modifier = Modifier.fillMaxSize().testTag("books-grid"),
+                            state = if (titles != null) titleListState else if (q.isEmpty()) gridState else resultsState,
+                            modifier = Modifier.fillMaxSize().padding(end = gutter).testTag("books-grid"),
                             contentPadding = PaddingValues(bottom = LocalCatalogBottomPadding.current + 16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(rows, key = { row ->
+                            itemsIndexed(rows, key = { index, row ->
                                 when (val first = row.first()) {
                                     is ShelfGridEntry.Series -> "series:${first.group.key}"
                                     is ShelfGridEntry.Book -> first.book.id
+                                    null -> "loading:$index"
                                 }
-                            }) { row ->
+                            }) { _, row ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().then(
                                         if (sparse) Modifier else Modifier.height(coverWidth * 1.5f + summaryHeight)
@@ -985,6 +1000,7 @@ internal fun BookshelfScreen(
                                 ) {
                                     row.forEach { entry ->
                                         when (entry) {
+                                            null -> SkeletonBlock(Modifier.weight(1f).aspectRatio(2f / 3f))
                                             is ShelfGridEntry.Series -> {
                                                 val group = entry.group
                                                 val activeBook = bookPlaybackState.book
@@ -1079,6 +1095,16 @@ internal fun BookshelfScreen(
                                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
+                        }
+                        if (titles != null) key(titles) {
+                            ShelfTitleRail(
+                                titles,
+                                checkNotNull(order),
+                                titleListState,
+                                columns,
+                                showRail,
+                                bottomPadding = LocalCatalogBottomPadding.current + 12.dp,
+                            )
                         }
                     }
                 }
@@ -2726,6 +2752,7 @@ private fun BookReading(
     val touch = LocalTactileFeedback.current
     val repository = vm.repository
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
+    val musicState by vm.state.collectAsStateWithLifecycle()
     val bookPlaybackState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val isThisBookAudio = book.hasAudiobook && bookPlaybackState.book?.id == book.id
     var showAudioBar by rememberSaveable(book.id) {
@@ -2753,7 +2780,13 @@ private fun BookReading(
     }
     var blocks by remember(recentChapters, spine) { mutableStateOf(recentChapters[spine]?.blocks) }
     var imageSizes by remember(book.id) { mutableStateOf<Map<String, BookImageSize>>(emptyMap()) }
-    var paged by rememberSaveable(book.id) { mutableStateOf(false) }
+    var preferPages by rememberSaveable(book.id) { mutableStateOf(false) }
+    var natural by remember(book.id, owner) { mutableStateOf(false) }
+    var compare by rememberSaveable(book.id) { mutableStateOf(false) }
+    var voiceOptions by remember { mutableStateOf(false) }
+    var bottomBarHeight by remember(book.id) { mutableStateOf(0.dp) }
+    // Inline content can grow beyond a page. Restore the previous layout when leaving comparison or narration.
+    val paged = preferPages && !compare && !natural
     val readerPrefs = remember(owner) {
         AccountPreferences.forAccount(context, "reader", repository.session.activeServerId, repository.session.account?.id, emptySet())
     }
@@ -2837,7 +2870,7 @@ private fun BookReading(
             addProperty("spine_index", spine)
             addProperty("block_index", index)
             addProperty("char_offset", offset)
-            addProperty("reading_mode", if (paged) "paginated" else "scroll")
+            addProperty("reading_mode", if (preferPages) "paginated" else "scroll")
             addProperty("completed", completed)
         }
         scope.launch {
@@ -2965,7 +2998,7 @@ private fun BookReading(
             }
             val progress = sync.load()
             if (progress.version > 0) {
-                paged = progress.mode == "paginated"
+                preferPages = progress.mode == "paginated"
             }
             val explicitTarget = pendingInitialAnchor
             if (explicitTarget != null) {
@@ -3024,39 +3057,40 @@ private fun BookReading(
         notesLoading = false
     }
 
+    suspend fun loadChapter(index: Int): BookChapterContent {
+        recentChapters[index]?.let { return it }
+        val data = checkNotNull(manifest)
+        val cacheKey = MessageDigest.getInstance("SHA-256")
+            .digest("${owner.orEmpty()}/${book.id}/${data.cacheKey}/$index".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val file = File(File(context.filesDir, "book_cache"), cacheKey)
+        val content = try {
+            repository.api().bookChapter(book.id, index)
+        } catch (_: IOException) {
+            return withContext(Dispatchers.IO) {
+                gson.fromJson(file.readText(), BookChapterContent::class.java)
+            }.also { recentChapters.put(index, it) }
+        }
+        recentChapters.put(index, content)
+        scope.launch(Dispatchers.IO) {
+            try {
+                file.parentFile?.mkdirs()
+                file.writeText(gson.toJson(content))
+                file.parentFile?.listFiles()?.filter(File::isFile)?.sortedByDescending(File::lastModified)
+                    ?.drop(96)?.forEach { it.delete() }
+            } catch (_: IOException) {
+                // The downloaded chapter remains readable even if storage is full.
+            }
+        }
+        return content
+    }
+
     LaunchedEffect(recentChapters, spine) {
         val data = manifest ?: return@LaunchedEffect
         val index = spine
         imageSizes = emptyMap()
-        val cacheKey = MessageDigest.getInstance("SHA-256")
-            .digest("${owner.orEmpty()}/${book.id}/${data.cacheKey}/$spine".toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        val file = File(File(context.filesDir, "book_cache"), cacheKey)
         try {
-            val content = recentChapters[index] ?: run {
-                val downloaded = try {
-                    repository.api().bookChapter(book.id, index)
-                } catch (_: IOException) {
-                    null
-                }
-                if (downloaded != null) {
-                    // Rendering must not wait for serialization or offline cache eviction.
-                    launch(Dispatchers.IO) {
-                        try {
-                            file.parentFile?.mkdirs()
-                            file.writeText(gson.toJson(downloaded))
-                            file.parentFile?.listFiles()?.filter(File::isFile)?.sortedByDescending(File::lastModified)
-                                ?.drop(96)?.forEach { it.delete() }
-                        } catch (_: IOException) {
-                            // The downloaded chapter remains readable even if storage is full.
-                        }
-                    }
-                    downloaded
-                } else withContext(Dispatchers.IO) {
-                    gson.fromJson(file.readText(), BookChapterContent::class.java)
-                }
-            }
-            recentChapters.put(index, content)
+            val content = loadChapter(index)
             if (!paged) blocks = content.blocks
             val assetKeys = content.blocks.mapNotNull { it.imageKey }.distinct()
             if (assetKeys.isNotEmpty()) {
@@ -3099,6 +3133,78 @@ private fun BookReading(
     }
 
     val order = remember(manifest) { manifest?.readingOrder().orEmpty() }
+    val compute = remember(owner, book.id) {
+        ReaderCompute(repository::api, book.id, RequestOwner(repository.session.cacheScope()))
+    }
+    val voiceSettings = remember(compute) {
+        BookVoiceSettings(compute, readerPrefs, book.id, scope)
+    }
+    LaunchedEffect(voiceSettings) { voiceSettings.load() }
+    val narration = remember(compute, recentChapters) {
+        ReaderNarration(context.applicationContext, scope, compute, voiceSettings, order) { loadChapter(it).blocks }
+    }
+    DisposableEffect(narration) { onDispose { narration.close() } }
+    val translations = remember(compute, spine, voiceSettings.value.target) {
+        ChapterTranslations(compute, spine, voiceSettings, scope)
+    }
+    DisposableEffect(translations) { onDispose { translations.clear() } }
+    fun toggleCompare() {
+        showTools = false
+        clearSelection()
+        compare = !compare
+        if (!compare) translations.clear()
+    }
+    fun stopNatural() {
+        natural = false
+        narration.close()
+    }
+    fun startNatural(index: Int) {
+        clearSelection()
+        showTools = false
+        showAudioBar = false
+        natural = true
+        // D5A: single audio focus — pause music and audiobook before starting AI narration.
+        vm.pausePlayback()
+        if (bookPlaybackState.loading) vm.bookPlayback.stopAndClose() else vm.bookPlayback.pause()
+        narration.following = true
+        narration.start(spine, index)
+    }
+    fun openAudio() {
+        val wasNatural = natural
+        val chapterRatio = if (wasNatural && order.size > 1) {
+            order.indexOf(spine).coerceAtLeast(0).toFloat() / (order.size - 1)
+        } else null
+        stopNatural()
+        showTools = false
+        showAudioBar = true
+        val visibleAudio = bookPlaybackState.chapters.filterNot { it.hidden }
+        val alignedChapter = if (chapterRatio != null && visibleAudio.isNotEmpty() && bookPlaybackState.book?.id == book.id) {
+            visibleAudio.getOrNull((chapterRatio * (visibleAudio.size - 1)).roundToInt())?.index
+        } else null
+        vm.bookPlayback.open(book, autoplay = true, targetChapterIndex = alignedChapter)
+    }
+    // D5A: if music or audiobook begins playing externally, pause AI narration immediately.
+    LaunchedEffect(musicState.playing, bookPlaybackState.playing) {
+        if ((musicState.playing || bookPlaybackState.playing) && (narration.playing || narration.loading)) {
+            narration.pause()
+        }
+    }
+    val spoken = narration.current
+    LaunchedEffect(spoken, narration.following) {
+        if (spoken != null && narration.following) {
+            if (spine != spoken.spine || anchor != spoken.block.index || charOffset != 0) {
+                moveTo(spoken.spine, spoken.block.index)
+            }
+        }
+    }
+    LaunchedEffect(scrollList, narration) {
+        scrollList.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) narration.following = false
+        }
+    }
+    LaunchedEffect(spine, hasSelection) {
+        if (hasSelection || (spoken != null && spoken.spine != spine)) narration.following = false
+    }
     val position = order.indexOf(spine)
     val previousSpine = remember(order, spine) { order.lastOrNull { it < spine } }
     val nextSpine = remember(order, spine) { order.firstOrNull { it > spine } }
@@ -3109,7 +3215,7 @@ private fun BookReading(
         panelMode = PanelMode.SEARCH
         showPanel = true
     }
-    val find = rememberBookFind(foreground && !showPanel && !showTypography && !editingZones && !hasSelection &&
+    val find = rememberBookFind(foreground && !showPanel && !showTypography && !voiceOptions && !editingZones && !hasSelection &&
         annotation == null && editingAnnotation == null && !syncConflict && !error, ::openSearch)
     val activeChapterTitle = chapterTitle(spine)
     val listening = book.listeningProgress
@@ -3120,6 +3226,12 @@ private fun BookReading(
     }
     val window = LocalActivity.current?.window
     val view = LocalView.current
+
+    val keepAwake = foreground && narration.playing && narration.sleep == null
+    DisposableEffect(view, keepAwake) {
+        if (keepAwake) view.keepScreenOn = true
+        onDispose { if (keepAwake) view.keepScreenOn = false }
+    }
 
     DisposableEffect(window, view, dark, appDark, suppressSystemBars) {
         val lightBars = if (suppressSystemBars) !appDark else !dark
@@ -3171,7 +3283,9 @@ private fun BookReading(
                     val pinned = canPin && (pinPanel || recalling)
                     val readingWidth = if (canPin) minOf(760.dp, maxWidth - pinnedPanelWidth) else 760.dp
                     val margin = typography.margin.dp
-                    val audioBarOpen = book.hasAudiobook && showAudioBar
+                    val audioBarOpen = natural || (book.hasAudiobook && showAudioBar)
+                    val bottomReserve = if (audioBarOpen) maxOf(bottomBarHeight + 16.dp, 88.dp) else 28.dp
+                    LaunchedEffect(audioBarOpen) { if (!audioBarOpen) bottomBarHeight = 0.dp }
 
                     Box(Modifier.fillMaxSize().padding(end = if (pinned && showPanel) pinnedPanelWidth else 0.dp)) {
                     Column(
@@ -3208,7 +3322,7 @@ private fun BookReading(
                             }
                         }
 
-                        if (audioBarOpen && isThisBookAudio && bookPlaybackState.syncConflict) {
+                        if (!natural && audioBarOpen && isThisBookAudio && bookPlaybackState.syncConflict) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -3489,7 +3603,7 @@ private fun BookReading(
                                         LazyColumn(
                                             textColumn,
                                             state = list,
-                                            contentPadding = PaddingValues(bottom = if (audioBarOpen) 88.dp else 28.dp),
+                                            contentPadding = PaddingValues(bottom = bottomReserve),
                                             verticalArrangement = Arrangement.spacedBy(spacing),
                                         ) {
                                             items(chapter, key = { it.index }) { block ->
@@ -3508,7 +3622,50 @@ private fun BookReading(
                                                             },
                                                     )
                                                 } else {
-                                                    BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
+                                                    // D10A: keep body tap zones intact; jump to a paragraph via leading play or accessibility action.
+                                                    val active = spoken?.spine == spine && spoken.block.index == block.index
+                                                    val canNarrateBlock = natural && block.text.isNotBlank()
+                                                    val highlightMod = if (!canNarrateBlock) Modifier else {
+                                                        val label = stringResource(R.string.narration_tap)
+                                                        Modifier
+                                                            .background(
+                                                                if (active) readerColors.primary.copy(alpha = 0.14f) else Color.Transparent,
+                                                                WildStringShapes.row,
+                                                            )
+                                                            .semantics {
+                                                                selected = active
+                                                                customActions = listOf(CustomAccessibilityAction(label) { startNatural(block.index); true })
+                                                            }
+                                                    }
+                                                    if (canNarrateBlock) {
+                                                        Row(
+                                                            highlightMod.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.Top,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        ) {
+                                                            DisableSelection {
+                                                                IconButton(
+                                                                    onClick = { startNatural(block.index) },
+                                                                    modifier = Modifier.size(32.dp).testTag("narrate-block-${block.index}"),
+                                                                ) {
+                                                                    Icon(
+                                                                        if (active && narration.playing) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
+                                                                        stringResource(R.string.narration_tap),
+                                                                        Modifier.size(18.dp),
+                                                                        tint = if (active) readerColors.primary else ink.copy(alpha = 0.6f),
+                                                                    )
+                                                                }
+                                                            }
+                                                            Box(Modifier.weight(1f)) {
+                                                                BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
+                                                            }
+                                                        }
+                                                    } else {
+                                                        BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
+                                                    }
+                                                    if (compare && block.text.isNotBlank() && voiceSettings.loaded) {
+                                                        InlineTranslation(block, translations) { voiceOptions = true }
+                                                    }
                                                 }
                                             }
                                             if (order.size > 1) {
@@ -3596,7 +3753,7 @@ private fun BookReading(
                                     moveTo(origin.spine, origin.block, origin.offset, origin.viewport)
                                 },
                                 modifier = Modifier.align(Alignment.CenterHorizontally)
-                                    .padding(bottom = if (audioBarOpen) 88.dp else WildStringSpacing.section)
+                                    .padding(bottom = if (audioBarOpen) bottomReserve else WildStringSpacing.section)
                                     .heightIn(min = WildStringSizes.touchTarget)
                                     .testTag("book-recall-return"),
                                 shape = WildStringShapes.pill,
@@ -3617,7 +3774,7 @@ private fun BookReading(
                             start = WildStringSpacing.group,
                             end = WildStringSpacing.group,
                             top = topInset,
-                            bottom = if (audioBarOpen) 88.dp else WildStringSpacing.group,
+                            bottom = if (audioBarOpen) bottomReserve else WildStringSpacing.group,
                         ),
                     ) {
                         Column(
@@ -3628,9 +3785,14 @@ private fun BookReading(
                             ReaderQuickSettings(
                                 paged = paged,
                                 dark = dark,
-                                onPagedChange = {
+                                onPagedChange = { want ->
                                     clearSelection()
-                                    paged = it
+                                    if (want && (natural || compare)) {
+                                        stopNatural()
+                                        compare = false
+                                        translations.clear()
+                                    }
+                                    preferPages = want
                                     if (blocks != null) savePosition(anchor, charOffset)
                                 },
                                 onDarkChange = { changePaper(ReaderPaper.load(readerPrefs, it)) },
@@ -3685,6 +3847,30 @@ private fun BookReading(
                                 panelMode = PanelMode.NOTES
                                 showPanel = true
                             }
+                            HorizontalDivider(Modifier.padding(horizontal = WildStringSpacing.section))
+                            ReaderToolHeading(R.string.narration_settings)
+                            WildMenuItem(
+                                stringResource(R.string.narration_title),
+                                icon = Icons.Default.RecordVoiceOver,
+                                selected = natural,
+                                onClick = {
+                                    if (natural) stopNatural() else startNatural(anchor)
+                                },
+                            )
+                            WildMenuItem(
+                                stringResource(R.string.narration_compare),
+                                icon = Icons.Default.Translate,
+                                selected = compare,
+                                onClick = ::toggleCompare,
+                            )
+                            WildMenuItem(
+                                stringResource(R.string.narration_settings),
+                                icon = Icons.Default.Tune,
+                                onClick = {
+                                    showTools = false
+                                    voiceOptions = true
+                                },
+                            )
                             if (hasAI) {
                                 HorizontalDivider(Modifier.padding(horizontal = WildStringSpacing.section))
                                 ReaderToolHeading(R.string.books_reading_extensions)
@@ -3744,13 +3930,15 @@ private fun BookReading(
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Toc, stringResource(R.string.books_contents), tint = ink)
                                     }
-                                    if (book.hasAudiobook) {
-                                        val audioHighlighted = showAudioBar || (isThisBookAudio && bookPlaybackState.playing)
+                                    if (book.hasEbook) {
+                                        val audioHighlighted = audioBarOpen || (isThisBookAudio && bookPlaybackState.playing)
                                         IconButton(
                                             onClick = {
                                                 showTools = false
                                                 clearSelection()
-                                                if (!showAudioBar) {
+                                                if (natural) stopNatural()
+                                                else if (!book.hasAudiobook) startNatural(anchor)
+                                                else if (!showAudioBar) {
                                                     showAudioBar = true
                                                     if (!isThisBookAudio) {
                                                         vm.bookPlayback.open(book, autoplay = true)
@@ -3766,7 +3954,7 @@ private fun BookReading(
                                         ) {
                                             Icon(
                                                 Icons.Default.Headphones,
-                                                stringResource(R.string.books_companion_audio),
+                                                stringResource(if (book.hasAudiobook) R.string.books_companion_audio else R.string.narration_title),
                                                 tint = if (audioHighlighted) MaterialTheme.colorScheme.primary else ink,
                                             )
                                         }
@@ -3792,18 +3980,37 @@ private fun BookReading(
                                 )
                             }
                         },
-                        bottomBar = if (book.hasAudiobook) {
+                        bottomBar = if (book.hasEbook) {
                             {
                                 // Mask scrolled lines on both sides of the capsule without moving the reading anchor.
-                                Box(Modifier.fillMaxWidth().background(palette), contentAlignment = Alignment.BottomCenter) {
-                                    BookCompanionAudioBar(
+                                val barSurface = if (paper.custom) readerColors.surface else palette
+                                val barDensity = LocalDensity.current
+                                Box(
+                                    Modifier.fillMaxWidth().background(palette).onSizeChanged {
+                                        bottomBarHeight = with(barDensity) { it.height.toDp() }
+                                    },
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    if (natural) NaturalVoiceBar(
+                                        narration = narration,
+                                        prefs = voiceSettings.value,
+                                        compare = compare,
+                                        palette = barSurface,
+                                        ink = readerColors.onSurface,
+                                        onCompare = ::toggleCompare,
+                                        toggle = { narration.toggle(spine, anchor) },
+                                        options = { voiceOptions = true },
+                                        audiobook = if (book.hasAudiobook) ::openAudio else null,
+                                        close = ::stopNatural,
+                                    ) else if (book.hasAudiobook) BookCompanionAudioBar(
                                         vm = vm,
                                         book = book,
                                         bookPlaybackState = bookPlaybackState,
                                         isThisBookAudio = isThisBookAudio,
-                                        palette = if (paper.custom) readerColors.surface else palette,
+                                        palette = barSurface,
                                         ink = readerColors.onSurface,
                                         onExpandPlayer = onExpandAudioPlayer,
+                                        onNarrate = { startNatural(anchor) },
                                         onHide = { showAudioBar = false },
                                     )
                                 }
@@ -4015,6 +4222,11 @@ private fun BookReading(
                 }
 
                 if (editingZones) ReaderTapEditor(tapSettings) { editingZones = false }
+                if (voiceOptions) {
+                    BookReaderDialog(stringResource(R.string.narration_settings), close = { voiceOptions = false }) {
+                        ReaderVoiceOptions(voiceSettings, narration)
+                    }
+                }
                 if (showTypography) {
                     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                         if (uri != null) {
@@ -4504,6 +4716,7 @@ private fun BookCompanionAudioBar(
     palette: Color,
     ink: Color,
     onExpandPlayer: () -> Unit,
+    onNarrate: () -> Unit,
     onHide: () -> Unit,
 ) {
     val tablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
@@ -4637,6 +4850,12 @@ private fun BookCompanionAudioBar(
                 arrowSize = 16.dp,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = ink),
             )
+            IconButton(
+                onClick = onNarrate,
+                modifier = Modifier.size(48.dp).testTag("book-companion-narrate"),
+            ) {
+                Icon(Icons.Default.RecordVoiceOver, stringResource(R.string.narration_switch), tint = ink)
+            }
             IconButton(
                 onClick = onHide,
                 modifier = Modifier.size(48.dp).testTag("book-reader-audio-hide"),

@@ -43,9 +43,19 @@ internal data class ShelfFilters(
     val tag: String? = null,
     val series: String? = null,
     val grouped: Boolean = true,
+    val byTitle: Boolean = false,
 ) : java.io.Serializable {
     fun withLibrary(library: String?): ShelfFilters =
         if (library == this.library) this else copy(library = library, tag = null, series = null)
+
+    fun titleQuery(search: String): Map<String, String> = buildMap {
+        library?.let { put("library_id", it) }
+        if (format != "all") put("format", format)
+        if (status != "all") put("progress_status", status)
+        if (search.isNotBlank()) put("q", search.trim())
+        if (series != null) put("series_name", series)
+        else if (grouped) put("group_by_series", "true")
+    }
 }
 
 internal fun extractTagOptions(books: List<BookSummary>, libraryFilter: String?): List<String> =
@@ -91,6 +101,10 @@ internal fun ShelfFilterBar(
             ) { update(value.withLibrary(it)) }
         }
         if (notes) return
+        ShelfMenu(
+            R.string.books_sort, "books-sort", panel, value.byTitle,
+            listOf(false to stringResource(R.string.books_sort_default), true to stringResource(R.string.books_sort_title)),
+        ) { update(value.copy(byTitle = it)) }
         ShelfMenu(R.string.books_filter_format, "books-format-filter", panel, value.format, formats) {
             update(value.copy(format = it))
         }
@@ -142,6 +156,7 @@ internal fun ShelfFilterBar(
         val active = buildList {
             libraries.find { it.id == filters.library }?.let { add(it.name) }
             if (!notes) {
+                if (filters.byTitle) add("A–Z")
                 formats.find { it.first != "all" && it.first == filters.format }?.let { add(it.second) }
                 statuses.find { it.first != "all" && it.first == filters.status }?.let { add(it.second) }
                 filters.tag?.let { add(it) }
@@ -188,7 +203,7 @@ private fun PhoneShelfBar(
     BoxWithConstraints(Modifier.fillMaxWidth().height(WildStringSizes.phoneToolbar).testTag("books-filters").padding(start = 10.dp, end = 6.dp)) {
         // Reserve both tabs and all icon targets before allowing a long library or series name to grow.
         val showClear = filtered && maxWidth >= 300.dp
-        val filterRoom = (maxWidth - 152.dp - if (showClear) 48.dp else 0.dp).coerceIn(WildStringSizes.touchTarget, 108.dp)
+        val filterRoom = (maxWidth - 152.dp - if (showClear) 48.dp else 0.dp).coerceIn(WildStringSizes.touchTarget, 180.dp)
         val iconOnly = filterRoom < 72.dp * LocalDensity.current.fontScale
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { mode() }
