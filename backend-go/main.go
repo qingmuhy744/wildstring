@@ -99,7 +99,7 @@ func environment(name, fallback string) string {
 	return fallback
 }
 
-const defaultAppVersion = "0.13.2"
+const defaultAppVersion = "0.14.0"
 
 func appVersion() string {
 	return environment("WILDSTRING_APP_VERSION", defaultAppVersion)
