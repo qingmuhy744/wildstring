@@ -2,7 +2,14 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.rememberDelayedLoading
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.diagnostics.DiagnosticLog
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -110,6 +117,7 @@ import com.wildstring.app.R
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import com.wildstring.app.update.AppUpdater
 import com.wildstring.app.update.UpdatePrompt
+import com.wildstring.app.update.UpdateSettings
 import com.wildstring.app.update.UpdateSettingsDialog
 import com.wildstring.app.data.*
 import kotlinx.coroutines.Job
@@ -359,7 +367,7 @@ private fun PlaybackHandoffNotice(model: MusicViewModel, state: MusicState, moti
                             Text(
                                 if (longForm != null) stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
                                 else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             ActionStatus(action)
@@ -389,7 +397,7 @@ private fun RestoringSession(state: MusicState, retry: () -> Unit, login: () -> 
         Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (waiting) {
-                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                WildSpinner(SpinnerSize.Lg28)
                 Text(stringResource(R.string.connecting), style = MaterialTheme.typography.titleMedium)
             } else {
                 Text(stringResource(R.string.session_unreachable), style = MaterialTheme.typography.titleMedium)
@@ -487,7 +495,7 @@ internal fun ConnectionScreen(
                     OutlinedTextField(password, { password = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(onClick = { submit(false) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.connecting && server.isNotBlank() && username.isNotBlank()) {
-                        if (state.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                        if (state.connecting) WildSpinner(SpinnerSize.Md20, color = LocalContentColor.current)
                         else Text(stringResource(R.string.connect_sign_in))
                     }
                     if (supportsQr) {
@@ -515,7 +523,7 @@ internal fun ConnectionScreen(
         }
     }
     if (!state.connected) {
-        if (updates) UpdateSettingsDialog(updater) { updates = false }
+        if (updates) UpdateSettingsDialog(dismiss = { updates = false }) { UpdateSettings(updater) }
         else if (crashReports) {
             CrashReportsDialog {
                 crashReports = false
@@ -1110,7 +1118,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                     modifier = if (replaceTabs) Modifier.height(CATALOG_TOOLBAR_HEIGHT) else Modifier,
                                                     title = { Text(stringResource(R.string.pl_tools_selected_count, count),
                                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")) },
+                                                        style = WildStringType.numeric(MaterialTheme.typography.titleMedium)) },
                                                     navigationIcon = {
                                                         IconButton(::exitTrackSelection, Modifier.testTag("catalog-exit-selection")) {
                                                             Icon(Icons.Default.Close, stringResource(R.string.close))
@@ -1136,7 +1144,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                                                     windowInsets = WindowInsets(0, 0, 0, 0),
                                                 )
-                                                if (selectionBusy) LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                                                if (selectionBusy) WildProgressBar(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                                             }
                                         } else catalogHeader(state)
                                     }, controls = {
@@ -1173,7 +1181,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                 if (state.query.isNotBlank() && !state.loading && state.error == null && state.total > 0) {
                                                     Text(stringResource(R.string.artist_count, state.total),
                                                         Modifier.padding(vertical = 4.dp).testTag("catalog-result-count"),
-                                                        color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                                                        color = Muted, style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
                                                 }
                                             }
                                         }
@@ -1196,8 +1204,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                 if (state.collection == "artists" && state.albumFilter == null) {
                                                     Column(Modifier.fillMaxWidth().padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
                                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                            FilterChip(state.kind == "albums", { vm.kind("albums") }, label = { Text(stringResource(R.string.albums)) })
-                                                            FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
+                                                            FilterPill(stringResource(R.string.albums), state.kind == "albums", { vm.kind("albums") })
+                                                            FilterPill(stringResource(R.string.tracks), state.kind == "tracks", { vm.kind("tracks") })
                                                             if (!rail) {
                                                                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                                                                     ArtistRoleFilter(state.role, vm::role, compact = true)
@@ -1217,7 +1225,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     CatalogSortControls(state, vm::sort, vm::toggleSortOrder)
                                                     if (state.tab == "library" && state.collection == null) MusicUpload(vm, state)
-                                                    if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                                    if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = WildStringType.numeric(MaterialTheme.typography.labelMedium), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                                 }
                                                 if (!state.catalogAccessDenied && (state.kind == "tracks" || state.kind == "recent")) CatalogToolbar(state,
                                                     play = playCatalog, splitAlbum = splitAlbum, sort = vm::sort, reverse = vm::toggleSortOrder,
@@ -1243,7 +1251,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                         LaunchedEffect(state.loading) {
                                             if (!state.loading) manualRefresh = false
                                         }
-                                        val showRefreshIndicator = if (manualRefresh) state.loading else delayed(state.loading && state.hasContent, 320)
+                                        val showRefreshIndicator = if (manualRefresh) state.loading else rememberDelayedLoading(state.loading && state.hasContent, 320)
                                         Box(Modifier.weight(1f)) {
                                             PullToRefreshBox(isRefreshing = showRefreshIndicator, onRefresh = { refreshCatalog() },
                                                 modifier = Modifier.fillMaxSize().clipToBounds().testTag("catalog-refresh-area").semantics {
@@ -1583,7 +1591,7 @@ private fun AlbumActionsSheet(
         MusicSheetHeader(vm, album.id, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
             val artist = album.artists.joinToString(" / ")
             Text(listOf(artist, stringResource(R.string.track_count, album.trackCount)).filter(String::isNotBlank).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = Muted,
+                style = WildStringType.numeric(MaterialTheme.typography.bodyMedium), color = Muted,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState(), overscrollEffect = null)) {
@@ -1891,12 +1899,12 @@ internal fun TrackRow(vm: MusicViewModel, primary: Track, track: Track, state: M
         val preparingIndicator: @Composable () -> Unit = {
             val label = stringResource(R.string.preparing)
             Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
+                WildSpinner(SpinnerSize.Sm16, Modifier.semantics { contentDescription = label })
             }
         }
         if (album) Box(Modifier.widthIn(min = 30.dp), contentAlignment = Alignment.Center) {
             if (preparing) preparingIndicator() else if (current) PlaybackIndicator(state.playing, state.buffering)
-            else Text(track.albumNumber(), color = Muted, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
+            else Text(track.albumNumber(), color = Muted, style = WildStringType.numeric(MaterialTheme.typography.bodySmall), fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
         } else Box(Modifier.size(size.coverDp.dp).clip(WildStringShapes.cover).testTag("track-cover-$index"), contentAlignment = Alignment.Center) {
             Cover(vm, track, track.title, Modifier.fillMaxSize())
             if (preparing) preparingIndicator() else if (current) {
@@ -1925,7 +1933,7 @@ internal fun TrackRow(vm: MusicViewModel, primary: Track, track: Track, state: M
         if (columns) {
             TrackMetadataColumns(vm, track, "track", index.toString(), selectionMode = checked != null, showAlbum = !album)
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
+                style = WildStringType.numeric(MaterialTheme.typography.bodySmall), textAlign = TextAlign.End)
         }
         if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
         else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) {
@@ -2056,18 +2064,8 @@ private fun ArtistRoleFilter(
             ) {
                 artistRoles.forEach { (key, label) ->
                     val active = current.first == key
-                    FilterChip(
-                        selected = active,
-                        onClick = { if (!active) onRoleSelected(key) },
-                        label = { Text(stringResource(label), maxLines = 1) },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = colors.surface,
-                            labelColor = colors.onSurfaceVariant,
-                            selectedContainerColor = colors.primary,
-                            selectedLabelColor = colors.onPrimary,
-                        ),
-                        border = if (active) null else BorderStroke(1.dp, colors.outlineVariant),
+                    FilterPill(
+                        stringResource(label), active, { if (!active) onRoleSelected(key) },
                         modifier = Modifier.testTag("artist-role-$key")
                             .then(if (active) Modifier.bringIntoViewRequester(activeChip) else Modifier),
                     )
@@ -2108,10 +2106,9 @@ private fun ArtistRoleFilter(
             DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                 artistRoles.forEach { (key, label) ->
                     val active = current.first == key
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label), color = if (active) colors.primary else colors.onSurface) },
-                        trailingIcon = { if (active) Icon(Icons.Default.Check, null, tint = colors.primary) },
-                        modifier = Modifier.testTag("artist-role-option-$key").semantics { selected = active },
+                    WildMenuItem(
+                        label = stringResource(label), selected = active,
+                        modifier = Modifier.testTag("artist-role-option-$key"),
                         onClick = {
                             expanded = false
                             if (!active) onRoleSelected(key)
@@ -2127,12 +2124,12 @@ private fun ArtistRoleFilter(
 @Composable
 internal fun CollectionActionIcon(icon: ImageVector, preparing: Boolean) {
     val size = Modifier.size(18.dp)
-    if (!delayed(preparing, 320)) {
+    if (!rememberDelayedLoading(preparing, 320)) {
         Icon(icon, null, size)
     } else {
         val label = stringResource(R.string.preparing)
         if (LocalWaveformMotion.current && playbackMotionAllowed()) {
-            CircularProgressIndicator(size.semantics { contentDescription = label }, color = LocalContentColor.current, strokeWidth = 2.dp)
+            WildSpinner(SpinnerSize.Sm16, Modifier.semantics { contentDescription = label }, color = LocalContentColor.current)
         } else Icon(Icons.Default.HourglassEmpty, label, size)
     }
 }
@@ -2192,7 +2189,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         }
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
-        val countStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        val countStyle = WildStringType.numeric(MaterialTheme.typography.labelMedium)
         val sortChrome = if (leadingSort) 46.dp else 36.dp
         val libraryWidth = if (libraries.size > 1) 48.dp else 0.dp
         val trailingWidth = when {
@@ -2499,7 +2496,7 @@ private fun RowScope.ActiveSleepTimer(deadline: Long?, onSleep: () -> Unit) {
         Text(
             if (deadline == null) stringResource(R.string.sleep_track_badge)
             else stringResource(R.string.minutes_value, (deadline - now + 59_999L) / 60_000L),
-            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -2735,24 +2732,12 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
             ) {
                 val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
                 Box(contentAlignment = Alignment.Center) {
-                    if (castState?.waitingForDirectStart == true || delayed(effectiveBuffering, 300)) {
-                        val spinnerMod = Modifier.size(if (compact) 46.dp else 52.dp)
-                        if (motionAllowed) {
-                            CircularProgressIndicator(
-                                spinnerMod,
-                                color = LocalContentColor.current.copy(alpha = 0.88f),
-                                trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            CircularProgressIndicator(
-                                progress = { .75f },
-                                modifier = spinnerMod,
-                                color = LocalContentColor.current.copy(alpha = 0.88f),
-                                trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                                strokeWidth = 2.dp,
-                            )
-                        }
+                    if (castState?.waitingForDirectStart == true || rememberDelayedLoading(effectiveBuffering, 300)) {
+                        WildSpinner(
+                            SpinnerSize.Xl48, motionAllowed = motionAllowed,
+                            color = LocalContentColor.current.copy(alpha = 0.88f),
+                            trackColor = LocalContentColor.current.copy(alpha = 0.2f),
+                        )
                     }
                     val playPauseIcon: @Composable (Boolean) -> Unit = { playing ->
                         Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp).offset(x = if (playing) 0.dp else 1.dp))
@@ -2796,7 +2781,7 @@ internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, remotePosit
     val feedback = LocalTactileFeedback.current
     val elapsed = formatTime(scrub?.toLong() ?: position)
     val total = formatTime(duration)
-    val timeStyle = @Composable { text: String -> Text(text, color = Muted, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+    val timeStyle = @Composable { text: String -> Text(text, color = Muted, style = WildStringType.numeric(LocalTextStyle.current), fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
     val buffered by vm.buffered.collectAsStateWithLifecycle()
     val slider = @Composable { modifier: Modifier ->
         PlaybackSlider(value = scrub ?: position.coerceAtMost(duration).toFloat(), onValueChange = { scrub = it }, bufferedValue = buffered.toFloat(), modifier = modifier,
@@ -2821,7 +2806,7 @@ private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifie
                 LyricViewport(state.lyrics, position, vm::seek, onBlank, Modifier.fillMaxSize(), onArtwork,
                     followDelayMs = preferences.lyricFollowSeconds * 1_000L, playing = state.playing,
                     lyricSize = preferences.lyricSize)
-                LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                WildProgressBar(Modifier.align(Alignment.TopCenter))
             }
             state.lyricsError != null -> ErrorMessage(state.lyricsError) { vm.refreshLyrics() }
             state.lyrics.lines.isEmpty() -> Text(stringResource(R.string.no_lyrics), color = Muted)

@@ -1,6 +1,11 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.formatBytes
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.diagnostics.DiagnosticLog
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -123,7 +128,6 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { if (settingsOwner == vm.repository.session.cacheScope()) podcastPlayback = null }
     }
-    fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
     val resources = LocalResources.current
     val sidebar: (@Composable () -> Unit)? = if (wide) {
         {
@@ -341,7 +345,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             clearing = true
                             scope.launch { vm.clearCache().join(); clearing = false; message = resources.getString(R.string.cache_cleared) }
                         }
-                        Text(stringResource(R.string.cache_summary, mb(usage.first + usage.second + usage.third)),
+                        Text(stringResource(R.string.cache_summary, formatBytes(usage.first + usage.second + usage.third)),
                             Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     SettingsGroup(stringResource(R.string.settings_downloads)) {
@@ -382,7 +386,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                 leadingContent = { Icon(Icons.Default.Translate, null) },
                                 trailingContent = {
                                     when (packState) {
-                                        ModelPackState.Downloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                        ModelPackState.Downloading -> WildSpinner(SpinnerSize.Md20)
                                         ModelPackState.Downloaded -> SettingsButton(
                                             onClick = { vm.handwritingModels.remove(lang) },
                                             modifier = Modifier.testTag("ink-model-remove-$lang"),
@@ -413,7 +417,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             if (uri != null) vm.readerFonts.upload(uri)
                         }
                         if (readerFontsState.loading && readerFontsState.items.isEmpty()) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
+                            WildProgressBar(Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                         } else if (readerFontsState.items.isEmpty()) {
                             Text(
                                 stringResource(R.string.reader_fonts_empty),
@@ -436,8 +440,8 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                     headlineContent = { Text(font.name, fontFamily = readerFontsState.loadedFamilies[font.id] ?: FontFamily.Default) },
                                     supportingContent = {
                                         Text(
-                                            "${font.format.uppercase()} · ${mb(font.fileSize)} · $statusText",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                            "${font.format.uppercase()} · ${formatBytes(font.fileSize)} · $statusText",
+                                            style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                             color = if (dl is FontDownloadState.Failed) MaterialTheme.colorScheme.error
@@ -448,7 +452,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                                     trailingContent = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             when (dl) {
-                                                FontDownloadState.Downloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                                FontDownloadState.Downloading -> WildSpinner(SpinnerSize.Md20)
                                                 FontDownloadState.Downloaded -> SettingsButton(onClick = { vm.readerFonts.removeLocal(font) }) {
                                                     Text(stringResource(R.string.reader_fonts_remove_local))
                                                 }
@@ -590,7 +594,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
             if (showLogo) Image(painterResource(R.drawable.ic_wildstring), null, Modifier.size(40.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-                Text(version, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace, color = colors.onSurface)
+                Text(version, style = WildStringType.numeric(MaterialTheme.typography.bodyMedium), fontFamily = FontFamily.Monospace, color = colors.onSurface)
             }
         }
         if (commitTime.isNotBlank()) {
@@ -731,7 +735,7 @@ internal fun SettingsButton(
     description: String? = null, change: (T) -> Unit, tag: String = title) {
     var open by rememberSaveable { mutableStateOf(false) }
     val feedback = LocalSettingsFeedback.current
-    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(value, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")) }, leadingContent = { Icon(icon, null) },
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(value, style = WildStringType.numeric(LocalTextStyle.current)) }, leadingContent = { Icon(icon, null) },
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) }, modifier = Modifier.testTag("setting-$tag").clickable { open = true })
     if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).testTag("setting-choices-$tag")) {
@@ -740,7 +744,7 @@ internal fun SettingsButton(
                 Row(Modifier.fillMaxWidth().testTag("setting-option-$tag-$id").selectable(selected == id, role = Role.RadioButton, onClick = { feedback(); change(id); open = false })
                     .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected == id, onClick = null)
-                    Text(label, Modifier.padding(start = 16.dp), style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
+                    Text(label, Modifier.padding(start = 16.dp), style = WildStringType.numeric(LocalTextStyle.current))
                 }
             }
         }
@@ -826,7 +830,7 @@ internal fun SettingsButton(
         mb >= 1024 -> resources.getString(R.string.cache_gb, mb / 1024)
         else -> resources.getString(R.string.cache_mb, mb)
     } }
-    SettingsChoice(label, stringResource(R.string.cache_limit_value, limit(value), "%.1f".format(used / 1048576.0)), Icons.Default.Storage,
+    SettingsChoice(label, stringResource(R.string.cache_limit_value, limit(value), formatBytes(used)), Icons.Default.Storage,
         options.map { it to limit(it) }, value, change = change, tag = tag)
 }
 

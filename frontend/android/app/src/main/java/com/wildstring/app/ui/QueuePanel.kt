@@ -2,6 +2,7 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
@@ -180,7 +181,7 @@ internal fun PodcastQueuePanel(
         if (cloud.queueRows.isNotEmpty()) Text(
             stringResource(R.string.q_panel_queue_title, cloud.queueRows.size),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(MaterialTheme.typography.titleSmall),
         )
         if (cloud.queueFull) PodcastQueueFullNote(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         PodcastQueueRows(
@@ -460,7 +461,7 @@ private fun QueueUndoBar(
                 Column(Modifier.weight(1f)) {
                     Text(latest.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(stringResource(R.string.queue_removed_count, count),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(undo) { Text(stringResource(R.string.queue_undo)) }
@@ -820,7 +821,7 @@ private fun QueueChromeRow(
             else Text(
                 (index + 1).toString(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.labelSmall),
             )
         }
         if (cover != null) {
@@ -841,7 +842,7 @@ private fun QueueChromeRow(
                 maxLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = WildStringType.numeric(MaterialTheme.typography.bodySmall), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (phoneSheet && onMoveUp == null && onMoveDown == null) {
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {

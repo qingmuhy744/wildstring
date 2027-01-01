@@ -1,5 +1,8 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 import com.wildstring.app.data.Track
 import com.wildstring.app.data.formatTime
+import com.wildstring.app.ui.designsystem.WildSlider
 import java.util.Locale
 
 private val stamp = Regex("""^\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?]""")
@@ -111,7 +115,7 @@ internal fun LyricTiming(vm: MusicViewModel, track: Track, text: String, dirty: 
                     Text(time?.let { formatTime(it) + "." + (it % 1000 / 10).toString().padStart(2, '0') }
                         ?: (index + 1).toString().padStart(2, '0'),
                         Modifier.widthIn(min = 68.dp), color = if (chosen) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                        style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
                     Text(draft.lines[index].ifBlank { stringResource(R.string.lib_mgmt_interlude) }, Modifier.weight(1f),
                         color = if (chosen) colors.onSecondaryContainer else colors.onSurface,
                         style = if (chosen) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge)
@@ -147,7 +151,7 @@ internal fun LyricTiming(vm: MusicViewModel, track: Track, text: String, dirty: 
                     HorizontalDivider()
                     Text(if (complete) stringResource(R.string.lyrics_timing_ready) else
                         stringResource(R.string.lyrics_mark_count, count, draft.lines.size),
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = colors.primary)
+                        style = WildStringType.numeric(MaterialTheme.typography.labelLarge), color = colors.primary)
                     Text(draft.lines[draft.cursor].ifBlank { stringResource(R.string.lib_mgmt_interlude) },
                         style = MaterialTheme.typography.titleLarge, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -203,17 +207,17 @@ private fun TimingTransport(vm: MusicViewModel, track: Track, active: Boolean, p
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton({ if (active) vm.toggle() else listen(0) }, Modifier.testTag("timing-play")) {
-            if (active && buffering) CircularProgressIndicator(Modifier.size(20.dp))
+            if (active && buffering) WildSpinner(SpinnerSize.Md20)
             else Icon(if (active && playing) Icons.Default.Pause else Icons.Default.PlayArrow, stringResource(play))
         }
         IconButton({ vm.seek((position - 5000).coerceAtLeast(0L)) }, enabled = active) {
             Icon(Icons.Default.Replay5, stringResource(R.string.lyrics_rewind))
         }
         Text(formatTime(playhead) + " / " + formatTime(end), Modifier.weight(1f),
-            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
         IconButton({ listen(0) }) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.lib_mgmt_seek_start)) }
     }
-    Slider(playhead.toFloat(), { dragging = it }, Modifier.fillMaxWidth().testTag("timing-progress"),
+    WildSlider(playhead.toFloat(), { dragging = it }, Modifier.fillMaxWidth().testTag("timing-progress"),
         valueRange = 0f..end.toFloat(), enabled = active,
         onValueChangeFinished = { dragging?.let { vm.seek(it.toLong()) }; dragging = null })
 }

@@ -101,7 +101,7 @@ internal fun MediaCard(
         Text(title, Modifier.padding(top = WildStringSpacing.related),
             style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(byline, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

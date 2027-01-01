@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 internal data class NotePage(
@@ -195,7 +198,7 @@ private fun PdfNotes(
             }
         }
         when {
-            all == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            all == null -> WildProgressBar()
             all.isEmpty() && stickies.pins.isEmpty() -> if (failure == null && stickies.failure == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.ink_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -249,11 +252,11 @@ private fun PdfNotes(
                 if (thisBookRunning) {
                     Spacer(Modifier.height(WildStringSpacing.related))
                     val progress = if (bookTask.total > 0) bookTask.processed.toFloat() / bookTask.total else 0f
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    WildProgressBar(progress = { progress })
                     Spacer(Modifier.height(WildStringSpacing.inline))
                     Text(
                         stringResource(R.string.ink_progress, bookTask.processed, bookTask.total),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -271,7 +274,7 @@ private fun PdfNotes(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en).forEach { (id, label) ->
-                            FilterChip(language == id, { language = id }, { Text(stringResource(label)) })
+                            FilterPill(stringResource(label), language == id, { language = id })
                         }
                         Spacer(Modifier.weight(1f))
                         if (modelState != ModelPackState.Downloaded) {
@@ -377,7 +380,7 @@ private fun NoteRow(
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.pdf_page_number_label, note.page + 1), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                Text(stringResource(R.string.pdf_page_number_label, note.page + 1), style = WildStringType.numeric(MaterialTheme.typography.titleMedium))
                 if (stored?.edited == true) {
                     Text(
                         stringResource(R.string.ink_edited),
@@ -451,7 +454,7 @@ internal fun RecognizeInk(
                     RecognitionPhase.Idle -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en).forEach { (id, label) ->
-                                FilterChip(chosenLanguage == id, { chosenLanguage = id }, { Text(stringResource(label)) })
+                                FilterPill(stringResource(label), chosenLanguage == id, { chosenLanguage = id })
                             }
                         }
                         if (modelState != ModelPackState.Downloaded) {
@@ -463,7 +466,7 @@ internal fun RecognizeInk(
                         }
                     }
                     RecognitionPhase.Running -> {
-                        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("pdf-recognize-progress"))
+                        WildProgressBar(Modifier.testTag("pdf-recognize-progress"))
                         Text(
                             stringResource(R.string.ink_progress_selection),
                             style = MaterialTheme.typography.bodyMedium,

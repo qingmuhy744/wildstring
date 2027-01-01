@@ -2,6 +2,12 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.ProgressBarSize
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
@@ -78,6 +84,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildStringShapes
@@ -393,7 +400,7 @@ private fun PodcastUnifiedQueueBanner(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             if (pendingCount > 0) Text(
-                                pendingCount.toString(), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                pendingCount.toString(), style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -445,7 +452,7 @@ private fun PodcastUnifiedQueueBanner(
                             ) {
                                 Text(
                                     pendingCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.labelSmall),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -780,11 +787,8 @@ private fun PodcastUnifiedQueueSheet(
                                             "queue_next" to R.string.podcast_action_queue_next,
                                             "ignore" to R.string.podcast_action_ignore,
                                         ).forEach { (action, labelRes) ->
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(labelRes)) },
-                                                leadingIcon = if (currentAction == action) {
-                                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                                } else null,
+                                            WildMenuItem(
+                                                label = stringResource(labelRes), selected = currentAction == action,
                                                 onClick = {
                                                     menuOpen = false
                                                     onUpdateShowDelivery(show.id, action)
@@ -860,7 +864,7 @@ private fun PodcastUnifiedQueueSheet(
                                 ) {
                                     Text(
                                         "${stringResource(R.string.podcast_pending_episodes_title)} (${pendingRows.size})",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                        style = WildStringType.numeric(MaterialTheme.typography.titleSmall),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     episodesPane(Modifier.fillMaxWidth().weight(1f), false)
@@ -872,7 +876,7 @@ private fun PodcastUnifiedQueueSheet(
                                 ) {
                                     Text(
                                         "${stringResource(R.string.podcast_rules_tab)} (${followedShows.size})",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                        style = WildStringType.numeric(MaterialTheme.typography.titleSmall),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     rulesPane(Modifier.fillMaxWidth().weight(1f))
@@ -999,7 +1003,7 @@ private fun PodcastQueuePicker(
                     Text(episode.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val meta = listOf(formatShortPubDate(episode.pubDate), formatDuration(episode.durationSeconds))
                         .filter { it.isNotBlank() }.joinToString(" · ")
-                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    if (meta.isNotEmpty()) Text(meta, style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val active = episode.id == currentEpisode
@@ -1067,11 +1071,10 @@ internal fun PodcastFollowedMenu(
             )
             when {
                 error != null -> DropdownMenuItem(text = { Text(stringResource(R.string.podcast_sync_retry)) }, onClick = { onRetry() })
-                loading || preference == null -> Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                loading || preference == null -> Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { WildSpinner(SpinnerSize.Md20) }
                 else -> listOf("queue_last", "queue_next", "ignore").forEach { value ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(label(value))) },
-                        trailingIcon = { if (action == value) Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) },
+                    WildMenuItem(
+                        label = stringResource(label(value)), selected = action == value,
                         onClick = { open = false; if (action != value) onChange(value, preference.autoLimit) },
                         modifier = Modifier.testTag("podcast-follow-option-$value"),
                     )
@@ -1267,14 +1270,14 @@ private fun PodcastCardItem(
                 ) {
                     Text(
                         text = stringResource(R.string.pod_scr_episodes_count, podcast.totalEpisodes),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, softWrap = false,
                     )
                     if (podcast.unplayedEpisodes > 0) {
                         Text(
                             text = stringResource(R.string.pod_scr_unplayed_count, podcast.unplayedEpisodes),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, softWrap = false,
                         )
@@ -1522,7 +1525,7 @@ private fun PodcastDetailView(
                                                 }
                                             }
                                         },
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         modifier = Modifier.padding(top = 2.dp),
@@ -1622,22 +1625,12 @@ private fun PodcastDetailView(
                             .padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val colors = MaterialTheme.colorScheme
                         for ((scope, label) in listOf(
                             "all" to R.string.pod_scr_filter_all,
                             "unplayed" to R.string.pod_scr_filter_unplayed,
                             "favorite" to R.string.podcast_filter_favorites,
                         )) {
-                            FilterChip(
-                                selected = episodeScope == scope,
-                                onClick = { episodeScope = scope },
-                                label = { Text(stringResource(label), maxLines = 1, softWrap = false) },
-                                shape = MaterialTheme.shapes.small,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = colors.primaryContainer,
-                                    selectedLabelColor = colors.onPrimaryContainer,
-                                ),
-                            )
+                            FilterPill(stringResource(label), episodeScope == scope, { episodeScope = scope })
                         }
                     }
                     Spacer(Modifier.height(WildStringSpacing.group))
@@ -1844,7 +1837,7 @@ internal fun EpisodeRowItem(
             if (shortDate.isNotBlank()) {
                 Text(
                     text = shortDate,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false,
@@ -1853,7 +1846,7 @@ internal fun EpisodeRowItem(
             if (durationText.isNotBlank()) {
                 Text(
                     text = if (shortDate.isBlank()) durationText else separator + durationText,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     color = emphasis,
                     maxLines = 1,
                     softWrap = false,
@@ -1886,7 +1879,7 @@ internal fun EpisodeRowItem(
                         R.string.pod_scr_remaining_minutes,
                         ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1),
                     ),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.tertiary,
                     maxLines = 1,
                     softWrap = false,
@@ -2044,16 +2037,11 @@ internal fun EpisodeRowItem(
                     queueAction()
                 }
             }
-            // Full-width under the metadata: an unsized LinearProgressIndicator defaults to 240dp and
-            // must never share a row with the title.
             if (episode.positionSeconds > 0 && !episode.completed && episode.durationSeconds > 0) {
-                LinearProgressIndicator(
+                WildProgressBar(
                     progress = { (episode.positionSeconds.toFloat() / episode.durationSeconds).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(start = 54.dp, top = 8.dp).height(WildStringSizes.episodeProgress).testTag("podcast-episode-progress-${episode.id}"),
-                    color = MaterialTheme.colorScheme.tertiary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
+                    modifier = Modifier.padding(start = 54.dp, top = 8.dp).testTag("podcast-episode-progress-${episode.id}"),
+                    size = ProgressBarSize.Episode,
                 )
             }
         }
@@ -2070,8 +2058,8 @@ internal fun EpisodeRowItem(
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PodcastArticleText(episode.description.ifBlank { stringResource(R.string.pod_scr_no_episode_intro) }, Modifier.fillMaxWidth())
-                    if (episode.pubDate.isNotBlank()) Text(stringResource(R.string.pod_scr_pub_date, episode.pubDate), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (durationText.isNotBlank()) Text(stringResource(R.string.pod_scr_duration, durationText), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (episode.pubDate.isNotBlank()) Text(stringResource(R.string.pod_scr_pub_date, episode.pubDate), style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (durationText.isNotBlank()) Text(stringResource(R.string.pod_scr_duration, durationText), style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = { Button(onClick = { details = false; onPlay() }) { Text(stringResource(R.string.pod_scr_play_episode_btn)) } },

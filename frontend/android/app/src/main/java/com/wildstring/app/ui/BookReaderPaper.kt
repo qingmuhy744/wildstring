@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,7 +13,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +30,7 @@ import androidx.core.content.edit
 import com.wildstring.app.R
 import kotlin.math.roundToInt
 import com.wildstring.app.ui.designsystem.ReaderColors
+import com.wildstring.app.ui.designsystem.WildSlider
 
 // Keep colour outside ReaderTypography so changing paper never invalidates pagination.
 internal data class ReaderPaper(val color: Color, val custom: Boolean = false) {
@@ -112,7 +113,7 @@ internal fun ReaderPaperPicker(paper: ReaderPaper, prefs: SharedPreferences, cha
             val value = (sample.toArgb() shr shift) and 255
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.widthIn(min = 48.dp), style = MaterialTheme.typography.bodySmall)
-                Slider(
+                WildSlider(
                     value = value.toFloat(),
                     valueRange = 0f..255f,
                     onValueChange = {
@@ -126,7 +127,7 @@ internal fun ReaderPaperPicker(paper: ReaderPaper, prefs: SharedPreferences, cha
                     },
                 )
                 Text(value.toString(), Modifier.padding(start = 8.dp).widthIn(min = 28.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
             }
         }
     }

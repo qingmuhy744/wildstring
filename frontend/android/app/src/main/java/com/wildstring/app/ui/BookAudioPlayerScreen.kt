@@ -2,8 +2,16 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.rememberDelayedLoading
+import com.wildstring.app.ui.designsystem.ProgressBarSize
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -410,24 +418,12 @@ private fun ColumnScope.BookPlayerTransport(
         ) {
             val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
             Box(contentAlignment = Alignment.Center) {
-                if (bookState.loading || waitingForSpeaker || delayed(bookState.buffering, 300)) {
-                    val spinnerMod = Modifier.size(48.dp)
-                    if (motionAllowed) {
-                        CircularProgressIndicator(
-                            spinnerMod,
-                            color = LocalContentColor.current.copy(alpha = 0.88f),
-                            trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            progress = { .75f },
-                            modifier = spinnerMod,
-                            color = LocalContentColor.current.copy(alpha = 0.88f),
-                            trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                            strokeWidth = 2.dp,
-                        )
-                    }
+                if (bookState.loading || waitingForSpeaker || rememberDelayedLoading(bookState.buffering, 300)) {
+                    WildSpinner(
+                        SpinnerSize.Xl48, motionAllowed = motionAllowed,
+                        color = LocalContentColor.current.copy(alpha = 0.88f),
+                        trackColor = LocalContentColor.current.copy(alpha = 0.2f),
+                    )
                 }
                 val playPauseIcon: @Composable (Boolean) -> Unit = { playing ->
                     Icon(
@@ -579,7 +575,7 @@ internal fun BookPlayerActions(
     val speed = if (bookState.casting) "1×" else bookState.speed.toString().removeSuffix(".0") + "×"
     val series = stringResource(R.string.books_series_autoplay)
     val chapters = stringResource(R.string.books_chapters)
-    val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    val style = WildStringType.numeric(MaterialTheme.typography.labelLarge)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val gap = 8.dp
@@ -624,11 +620,8 @@ internal fun BookPlayerActions(
                 }
                 DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
                     BOOK_PLAYBACK_RATES.forEach { rate ->
-                        DropdownMenuItem(
-                            text = { Text("${rate}×", style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")) },
-                            trailingIcon = if (kotlin.math.abs(bookState.speed - rate) < 0.01f) {
-                                { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
-                            } else null,
+                        WildMenuItem(
+                            label = "${rate}×", selected = kotlin.math.abs(bookState.speed - rate) < 0.01f,
                             onClick = tactile(TactileKind.Select) {
                                 speedMenuOpen = false
                                 onSpeed(rate)
@@ -695,7 +688,7 @@ internal fun BookPlayerActions(
 internal fun BookAudioRemaining(remainingMs: Long) {
     Text(
         stringResource(R.string.books_listening_time_remaining, formatTime(remainingMs)),
-        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -850,27 +843,24 @@ internal fun BookPlayerChapterList(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = section == null,
-                    onClick = {
+                FilterPill(
+                    label = stringResource(R.string.books_all_chapter_sections),
+                    active = section == null,
+                    click = {
                         focus.clearFocus()
                         section = null
                         locate = 0
                     },
-                    label = { Text(stringResource(R.string.books_all_chapter_sections)) },
-                    shape = MaterialTheme.shapes.small,
                 )
                 groups.forEach { group ->
-                    FilterChip(
-                        selected = section == group.orEmpty(),
-                        onClick = {
+                    FilterPill(
+                        label = group ?: stringResource(R.string.books_ungrouped_chapters),
+                        active = section == group.orEmpty(),
+                        click = {
                             focus.clearFocus()
                             section = group.orEmpty()
                             locate = 0
                         },
-                        label = { Text(group ?: stringResource(R.string.books_ungrouped_chapters), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.widthIn(max = 220.dp),
                     )
                 }
             }
@@ -901,7 +891,7 @@ internal fun BookPlayerChapterList(
                         },
                     ) {
                         Text(stringResource(if (showHidden) R.string.books_hide_hidden_chapters else R.string.books_show_hidden_chapters, hidden),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                     }
                 }
             }
@@ -962,7 +952,7 @@ internal fun BookPlayerChapterList(
                         visits.incompleteHistory -> stringResource(R.string.chapter_unknown)
                         else -> stringResource(R.string.chapter_unheard)
                     }
-                    val secondary = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                    val secondary = WildStringType.numeric(MaterialTheme.typography.labelSmall)
                     Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             chapter.title,
@@ -975,11 +965,9 @@ internal fun BookPlayerChapterList(
                             Text(label, style = secondary, color = if (current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (partial) {
-                            LinearProgressIndicator(
+                            WildProgressBar(
                                 progress = { position.toFloat() / duration },
-                                modifier = Modifier.fillMaxWidth(),
-                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
-                                drawStopIndicator = {},
+                                size = ProgressBarSize.Episode,
                             )
                         }
                     }

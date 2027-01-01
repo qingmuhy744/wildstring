@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -10,6 +11,6 @@ import com.wildstring.app.R
 internal fun DraftLengthError(limit: Int) {
     Text(
         stringResource(R.string.draft_too_long, limit),
-        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+        style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
     )
 }

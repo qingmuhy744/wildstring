@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,7 +24,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextIndent
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -33,6 +33,7 @@ import com.wildstring.app.data.BookBlock
 import com.wildstring.app.data.FontDownloadState
 import com.wildstring.app.data.ReaderFont
 import com.wildstring.app.data.ReaderFontsUiState
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
 
@@ -125,25 +126,19 @@ internal fun ReaderSettings(
                     fontsState.items.forEach { font ->
                         val active = type.fontId == font.id
                         val dl = fontsState.downloads[font.id] ?: FontDownloadState.NotDownloaded
-                        FilterChip(
-                            selected = active,
-                            onClick = {
+                        val suffix = when (dl) {
+                            FontDownloadState.Downloading -> " · ${stringResource(R.string.reader_fonts_downloading)}"
+                            is FontDownloadState.Failed -> " · ${stringResource(R.string.reader_fonts_failed)}"
+                            else -> ""
+                        }
+                        FilterPill(
+                            label = font.name + suffix,
+                            active = active,
+                            click = {
                                 if (dl is FontDownloadState.Failed) onRetryFont(font)
                                 onSelectCustomFont(font)
                             },
-                            label = {
-                                val suffix = when (dl) {
-                                    FontDownloadState.Downloading -> " · ${stringResource(R.string.reader_fonts_downloading)}"
-                                    is FontDownloadState.Failed -> " · ${stringResource(R.string.reader_fonts_failed)}"
-                                    else -> ""
-                                }
-                                Text(
-                                    font.name + suffix,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontFamily = fontsState.loadedFamilies[font.id] ?: FontFamily.Default,
-                                )
-                            },
+                            fontFamily = fontsState.loadedFamilies[font.id] ?: FontFamily.Default,
                         )
                     }
                     if (fontsState.canManage && onUploadFont != null) {
@@ -204,7 +199,7 @@ private fun ReaderStep(label: Int, value: String, index: Int, range: IntRange, c
             Icon(Icons.Default.Remove, stringResource(R.string.books_decrease, name))
         }
         Box(Modifier.widthIn(min = 72.dp), contentAlignment = Alignment.Center) {
-            Text(value, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            Text(value, style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
         }
         IconButton(onClick = { change(index + 1) }, enabled = index < range.last) {
             Icon(Icons.Default.Add, stringResource(R.string.books_increase, name))

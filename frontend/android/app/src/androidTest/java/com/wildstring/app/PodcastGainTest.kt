@@ -7,7 +7,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -124,6 +126,7 @@ class PodcastGainTest {
                 compose.onNodeWithTag("podcast-controls-more").performClick()
                 compose.onNodeWithText(uiString(R.string.podcast_gain_title)).performClick()
                 compose.onNodeWithTag("podcast-gain-slider").assertIsDisplayed()
+                    .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
             }
             fun closeGain() { compose.onNodeWithText(uiString(R.string.done)).performClick() }
             fun setGain(db: Float) { compose.onNodeWithTag("podcast-gain-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(db) } }
@@ -135,6 +138,9 @@ class PodcastGainTest {
                     openGain()
                     setGain(6f)
                     assertEquals(6, vm.settings.podcastGainDb(show.id))
+                    compose.onNodeWithTag("podcast-gain-slider").assert(
+                        SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(6f, 0f..12f, 11))
+                    )
                     compose.onNodeWithText("+6 dB").assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.podcast_gain_distortion)).assertIsDisplayed()
                     capture("podcast-gain-dialog-$suffix")

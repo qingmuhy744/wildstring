@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import com.wildstring.app.AppLanguage
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.FilterPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -79,7 +82,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ scope.launch { action.run { result = vm.repository.agentApi().refreshExternalMusic() } } }, enabled = !action.busy && preferences?.externalEnabled == true) { Text(if (action.busy) stringResource(R.string.ext_music_discovering) else stringResource(R.string.ext_music_refresh_batch)) }
-                FilterChip(wantedOnly, { wantedOnly = !wantedOnly }, label = { Text(stringResource(R.string.ext_music_want_to_listen)) })
+                FilterPill(stringResource(R.string.ext_music_want_to_listen), wantedOnly, { wantedOnly = !wantedOnly })
                 Spacer(Modifier.weight(1f))
                 IconButton({ action.message = null; settings = true }, enabled = preferences != null, modifier = Modifier.testTag("external-music-settings")) {
                     Icon(Icons.Default.Tune, stringResource(R.string.ext_music_settings_icon))
@@ -90,9 +93,9 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
                 musicDate(page.generatedAt)?.let {
                     val updated = stringResource(R.string.ext_music_updated_at, it)
                     val label = if (page.cached) "$updated · ${stringResource(R.string.ext_music_cached_suffix)}" else updated
-                    Text(label, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                    Text(label, style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                 }
-                musicDate(page.nextRefreshAt)?.let { Text(stringResource(R.string.ext_music_next_update, it), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
+                musicDate(page.nextRefreshAt)?.let { Text(stringResource(R.string.ext_music_next_update, it), style = WildStringType.numeric(MaterialTheme.typography.bodySmall)) }
                 if (page.stale) Text(stringResource(R.string.ext_music_stale_hint), style = MaterialTheme.typography.bodySmall)
                 page.sourceStatus.filter { it.status != "disabled" }.forEach { source -> Text("${recommendationSource(source.id, externalSourceLabels)} · ${if (source.status == "ok") stringResource(R.string.ext_music_source_ok, source.candidateCount, source.matched) else if (source.status == "empty") stringResource(R.string.ext_music_source_empty) else stringResource(R.string.ext_music_source_unavailable)}", style = MaterialTheme.typography.bodySmall) }
                 page.warnings.distinct().forEach { Text(it.description(externalSourceLabels), style = MaterialTheme.typography.bodySmall) }
@@ -113,7 +116,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
                         versions.isNotEmpty() -> stringResource(R.string.ext_music_in_library_versions, versions.size)
                         item.inLibrary -> stringResource(R.string.ext_music_in_library)
                         else -> stringResource(R.string.ext_music_external_unimported)
-                    }, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                    }, style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
                     if (versions.isNotEmpty()) {
                         TextButton({ versionSelection = item }) { Text(stringResource(R.string.ext_music_choose_version)) }
                     }
@@ -148,7 +151,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
                             supportingContent = {
                                 Text(
                                     "${track.format.uppercase()} · ${formatTime(track.durationMs)}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                 )
                             },
                             leadingContent = { Icon(Icons.Default.PlayArrow, null) },
@@ -181,7 +184,7 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     var value by remember { mutableStateOf(original) }; var tags by remember { mutableStateOf(original.lastfmTags.joinToString(", ")) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.ext_music_settings_dialog_title)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) WildProgressBar()
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.ext_music_enable_discovery), Modifier.weight(1f)); Switch(value.externalEnabled, { value = value.copy(externalEnabled = it) }) }
             Text(stringResource(R.string.ext_music_enable_discovery_hint), style = MaterialTheme.typography.bodySmall)

@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.input.InputTransformation
@@ -229,7 +230,7 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
                                                     Text(titleText, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                                                 }
                                             }
-                                            if (previewing) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                                            if (previewing) item { WildProgressBar() }
                                             previewError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                                             preview?.let { value ->
                                                 item { Text(stringResource(R.string.pod_exp_author_episodes, value.author, value.episodeCount), style = MaterialTheme.typography.bodySmall) }

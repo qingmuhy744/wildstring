@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.R
 import com.wildstring.app.AppLanguage
 import androidx.compose.ui.res.stringResource
@@ -21,6 +23,8 @@ import com.google.gson.JsonObject
 import com.wildstring.app.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.FilterPill
+import com.wildstring.app.ui.designsystem.WildSlider
 import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private data class CandidateQualitySummary(
@@ -119,13 +123,22 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
         ActionStatus(action)
         FilledTonalButton({ scope.launch { action.run { vm.repository.feature("manage/tracks/${track.id}/online-lyrics", "POST", query = library); load() } } }, enabled = !action.busy && !running, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(if (running) stringResource(R.string.src_plugin_searching_lyrics) else stringResource(R.string.src_plugin_find_online_lyrics)) }
         if (running) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            WildProgressBar()
         }
         if (allCandidates.size > 1) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(filterMode == "all", { filterMode = "all" }, label = { Text(stringResource(R.string.src_plugin_filter_all, allCandidates.size), maxLines = 1, softWrap = false) })
-                FilterChip(filterMode == "word", { filterMode = "word" }, label = { Text(stringResource(R.string.src_plugin_filter_word, allCandidates.count { candidateQualitySummary(it).wordTimed }), maxLines = 1, softWrap = false) })
-                FilterChip(filterMode == "bilingual", { filterMode = "bilingual" }, label = { Text(stringResource(R.string.src_plugin_filter_bilingual, allCandidates.count { candidateQualitySummary(it).bilingual }), maxLines = 1, softWrap = false) })
+                FilterPill(
+                    stringResource(R.string.src_plugin_filter_all, allCandidates.size),
+                    filterMode == "all", { filterMode = "all" },
+                )
+                FilterPill(
+                    stringResource(R.string.src_plugin_filter_word, allCandidates.count { candidateQualitySummary(it).wordTimed }),
+                    filterMode == "word", { filterMode = "word" },
+                )
+                FilterPill(
+                    stringResource(R.string.src_plugin_filter_bilingual, allCandidates.count { candidateQualitySummary(it).bilingual }),
+                    filterMode == "bilingual", { filterMode = "bilingual" },
+                )
             }
         }
         filteredCandidates.forEach { candidate ->
@@ -188,11 +201,11 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                                 TextButton({ vm.play(listOf(track)) }) { Icon(Icons.Default.PlayArrow, null); Text(stringResource(R.string.src_plugin_play_to_audition)) }
                             } else {
                                 TextButton(vm::toggle) { Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null); Text(if (state.playing) stringResource(R.string.src_plugin_audition_pause) else stringResource(R.string.src_plugin_audition_play)) }
-                                Text(formatTime(position) + " / " + formatTime(track.durationMs), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                                Text(formatTime(position) + " / " + formatTime(track.durationMs), style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                             }
                         }
                         if (isCurrentTrack && track.durationMs > 0) {
-                            Slider(
+                            WildSlider(
                                 value = position.toFloat().coerceIn(0f, track.durationMs.toFloat()),
                                 onValueChange = { vm.seek(it.toLong()) },
                                 valueRange = 0f..track.durationMs.toFloat(),
@@ -202,10 +215,9 @@ private fun candidateQualitySummary(candidate: JsonObject): CandidateQualitySumm
                     }
                 }
                 if (hasWords) {
-                    FilterChip(
-                        selected = showWordSplits,
-                        onClick = { showWordSplits = !showWordSplits },
-                        label = { Text(stringResource(R.string.src_plugin_show_word_splits)) },
+                    FilterPill(
+                        stringResource(R.string.src_plugin_show_word_splits), showWordSplits,
+                        { showWordSplits = !showWordSplits },
                     )
                 }
                 Text(lines.joinToString("\n\n") { line ->

@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
@@ -48,6 +50,6 @@ import androidx.compose.ui.unit.dp
             Icon(if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (loved) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add),
                 Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }, tint = color)
         }
-        if (pending) CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 1.dp, color = color.copy(alpha = .4f))
+        if (pending) WildSpinner(SpinnerSize.Xl48, color = color.copy(alpha = .4f))
     }
 }

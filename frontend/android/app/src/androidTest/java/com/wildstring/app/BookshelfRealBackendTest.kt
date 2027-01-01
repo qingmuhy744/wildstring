@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -100,10 +101,10 @@ class BookshelfRealBackendTest {
     }
 
     private fun setReaderDarkMode(dark: Boolean) {
-        // The same account retains reader preferences across books and test retries.
-        val darkMode = compose.onNodeWithText(uiString(R.string.books_dark))
-        if (darkMode.fetchSemanticsNode().config[SemanticsProperties.Selected] != dark) darkMode.performClick()
-        darkMode.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, dark))
+        val day = compose.onNodeWithText(uiString(R.string.books_day))
+        val night = compose.onNodeWithText(uiString(R.string.books_night))
+        (if (dark) night else day).performClick().assertIsSelected()
+        (if (dark) day else night).assertIsNotSelected()
     }
 
     @Test fun opensLibraryAndReadsInBothModes() {
@@ -270,11 +271,11 @@ class BookshelfRealBackendTest {
                         compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isEmpty()
                 }
                 // The compositor can still return a bookshelf frame after semantics has switched.
-                val bounds = input.fetchSemanticsNode().boundsInRoot
-                val x = (bounds.left + bounds.width * 0.7f).toInt()
-                val y = bounds.center.y.toInt()
                 val background = (if (theme == "dark") darkColors else lightColors).surfaceVariant.toArgb()
-                capture("assistant-phone-$theme.png") { image -> image.getPixel(x, y) == background }
+                capture("assistant-phone-$theme.png") { image ->
+                    val bounds = input.fetchSemanticsNode().boundsInWindow
+                    image.getPixel((bounds.left + bounds.width * 0.7f).toInt(), bounds.center.y.toInt()) == background
+                }
             }
             compose.runOnIdle { vm.settings.appearance("light") }
             compose.waitForIdle()
@@ -296,9 +297,10 @@ class BookshelfRealBackendTest {
         compose.onNodeWithTag("book-reader-bottom-bar").assertDoesNotExist()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         setReaderDarkMode(false)
-        val paginated = compose.onAllNodesWithText(uiString(R.string.books_pages))
-        if (paginated.fetchSemanticsNodes().isNotEmpty()) paginated.onFirst().performClick()
-        compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsDisplayed()
+        val paginated = compose.onNodeWithText(uiString(R.string.books_pages))
+        val scroll = compose.onNodeWithText(uiString(R.string.books_scroll))
+        scroll.performClick().assertIsSelected()
+        paginated.assertIsNotSelected()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         capture("reader-scroll.png")
         val stage = compose.onNodeWithTag("book-reader-stage").getBoundsInRoot()
@@ -314,13 +316,14 @@ class BookshelfRealBackendTest {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
-        compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+        val contents = compose.onNodeWithContentDescription(uiString(R.string.books_contents))
+        contents.performClick()
         compose.onNodeWithText("Chapter 2 — The Door").assertIsDisplayed()
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
         capture("reader-contents.png")
         compose.onNodeWithText("Chapter 2 — The Door").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(chapter2).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText(uiString(R.string.books_contents)) and hasClickAction()).performClick()
+        contents.performClick()
         compose.onNodeWithText("Chapter 1 — A Window").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(chapter).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
@@ -389,10 +392,10 @@ class BookshelfRealBackendTest {
             }
         }
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-        compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
-        compose.onNodeWithText(uiString(R.string.books_pages)).assertIsDisplayed()
+        paginated.performClick().assertIsSelected()
+        scroll.assertIsNotSelected()
         compose.onNodeWithTag("book-reader-tools-backdrop").performTouchInput {
-            click(Offset(centerX, bottom - 40f))
+            click(Offset(4f, centerY))
         }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("book-reader-tools").fetchSemanticsNodes().isEmpty()
@@ -416,7 +419,8 @@ class BookshelfRealBackendTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText(mark).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(mark).performClick()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-        compose.onNodeWithText(uiString(R.string.books_pages)).performClick()
+        scroll.performClick().assertIsSelected()
+        paginated.assertIsNotSelected()
         capture("reader-tools.png")
         compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
         compose.onNodeWithContentDescription(uiString(R.string.books_increase, uiString(R.string.books_size))).performClick()
@@ -432,7 +436,7 @@ class BookshelfRealBackendTest {
         compose.runOnIdle { vm.settings.appearance("dark") }
         setReaderDarkMode(true)
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-        compose.onNode(hasText(uiString(R.string.books_contents)) and hasClickAction()).performClick()
+        contents.performClick()
         compose.onNodeWithText("Chapter 2 — The Door").assertIsDisplayed()
         capture("reader-contents-dark.png")
         compose.onNode(hasText("Chapter 1 — A Window", substring = false) and hasClickAction()).performClick()
@@ -442,23 +446,31 @@ class BookshelfRealBackendTest {
         capture("reader-selection-toolbar-dark.png")
         compose.onNodeWithContentDescription(uiString(R.string.books_write_annotation)).performClick()
         compose.onAllNodesWithText(uiString(R.string.books_close), substring = false).assertCountEquals(1)
-        val dialogSurface = darkColors.surfaceContainerLow.toArgb()
-        val dialogDrawn: (Bitmap) -> Boolean = { frame ->
-            frame.getPixel(frame.width / 2 + 100, frame.height / 2 - 100) == dialogSurface
+        fun captureAnnotation(name: String, title: Int) {
+            val pane = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, uiString(title)))
+            // Sample the dialog's top padding, clear of the excerpt and colour controls at every density.
+            val inset = with(compose.density) { 8.dp.roundToPx() }
+            capture(name) { frame ->
+                val bounds = pane.fetchSemanticsNode().boundsInWindow
+                frame.getPixel(bounds.center.x.toInt(), bounds.top.toInt() + inset) == darkColors.surfaceContainerLow.toArgb()
+            }
         }
-        capture("reader-annotation-dialog-dark.png", dialogDrawn)
+        captureAnnotation("reader-annotation-dialog-dark.png", R.string.books_annotate)
         compose.onNodeWithText(uiString(R.string.books_close)).performClick()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         compose.onNodeWithText(uiString(R.string.books_annotations), substring = false).performClick()
         compose.onAllNodesWithContentDescription(uiString(R.string.books_edit_note)).onFirst().performClick()
+        if (phone) compose.onNodeWithTag("book-reader-panel").assertDoesNotExist()
+        compose.onNodeWithTag("book-annotation-edit-save").assertIsDisplayed().assertHasClickAction()
         val editDialog = hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, uiString(R.string.books_edit_note)))
         val editClose = hasText(uiString(R.string.books_close), substring = false) and editDialog
         compose.onAllNodes(editClose).assertCountEquals(1)
         val editColors = listOf(R.string.books_amber, R.string.books_terracotta, R.string.books_sage, R.string.books_stone)
             .map { compose.onNode(hasContentDescription(uiString(it)) and editDialog).assertIsDisplayed().getBoundsInRoot() }
         assertTrue(editColors.zipWithNext().all { (a, b) -> a.top == b.top && a.right <= b.left })
-        capture("reader-annotation-edit-dark.png", dialogDrawn)
+        captureAnnotation("reader-annotation-edit-dark.png", R.string.books_edit_note)
         compose.onNode(editClose).performClick()
+        compose.onNodeWithTag("book-reader-panel").assertIsDisplayed()
         compose.onNodeWithText(uiString(R.string.books_close), substring = false).performClick()
         first.performTouchInput { longClick(Offset(20f, centerY)) }
         compose.onNodeWithContentDescription(uiString(R.string.books_copy_selection)).performClick()
@@ -957,7 +969,7 @@ class BookshelfRealBackendTest {
                 }
                 if (InstrumentationRegistry.getArguments().getString("tryInkModel") == "yes" && !hasGoSettings) {
                     compose.onNodeWithTag("pdf-recognize").performClick()
-                    compose.waitUntil(60_000) { compose.onAllNodesWithTag("pdf-recognize-progress").fetchSemanticsNodes().isEmpty() }
+                    compose.waitUntil(60_000) { compose.onNodeWithTag("pdf-recognized-text").isDisplayed() }
                     compose.onNodeWithTag("pdf-recognized-text").assertIsDisplayed()
                     capture("pdf-model.png")
                     compose.onNodeWithTag("pdf-recognize-done").performClick()
@@ -1514,9 +1526,9 @@ class BookshelfRealBackendTest {
                 }
                 if (compose.onAllNodesWithTag("book-reader-pager").fetchSemanticsNodes().isEmpty()) {
                     compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-                    compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
+                    compose.onNodeWithText(uiString(R.string.books_pages)).performClick().assertIsSelected()
                     compose.onNodeWithTag("book-reader-tools-backdrop").performTouchInput {
-                        click(Offset(centerX, centerY))
+                        click(Offset(4f, centerY))
                     }
                     compose.waitUntil(5_000) {
                         compose.onAllNodesWithTag("book-reader-pager").fetchSemanticsNodes().isNotEmpty() &&

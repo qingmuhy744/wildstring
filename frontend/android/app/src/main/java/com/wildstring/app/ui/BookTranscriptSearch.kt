@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -123,7 +125,7 @@ internal fun BookTranscriptSearchPane(
                 Icon(Icons.Default.Close, stringResource(R.string.close))
             }
         }
-        if (search.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (search.searching) WildProgressBar()
         search.error?.let {
             Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
         }
@@ -144,7 +146,7 @@ internal fun BookTranscriptSearchPane(
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.book_source_at, hit.chapter + 1, formatTime(hit.positionMs)),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                            style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
                         Text(bookSearchExcerpt(hit.text, hit.matchKind), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface)
                     }

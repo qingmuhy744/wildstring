@@ -609,8 +609,26 @@ class BookReaderSelectionTest {
                 indicator.assertTextEquals("1 / $pages")
                 val initial = pager.fetchSemanticsNode().boundsInRoot
                 checkFullscreen(vm, "tap")
+                val controls = listOf(
+                    R.string.books_back, R.string.books_search, R.string.books_contents,
+                    R.string.books_companion_audio, R.string.books_tools,
+                ).map {
+                    compose.onNode(hasContentDescription(uiString(it)) and hasAnyAncestor(hasTestTag("book-reader-top-bar")))
+                        .assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).getBoundsInRoot()
+                }
+                assertTrue(controls.zipWithNext().all { (a, b) -> a.right <= b.left && a.top == b.top })
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-                tapReader(0.85f, yFraction = 0.85f)
+                val inTools = hasAnyAncestor(hasTestTag("book-reader-tools"))
+                for (label in listOf(R.string.books_search, R.string.books_listen, R.string.books_companion_audio)) {
+                    compose.onNode(inTools and (hasText(uiString(label)) or hasContentDescription(uiString(label)))).assertDoesNotExist()
+                }
+                compose.onNode(inTools and hasText(uiString(R.string.ask_assistant))).assertHasClickAction()
+                compose.onNodeWithText(uiString(R.string.books_pages)).assertIsSelected().performClick().assertIsSelected()
+                compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsNotSelected()
+                compose.onNodeWithText(uiString(if (theme == "dark") R.string.books_night else R.string.books_day))
+                    .performClick().assertIsSelected()
+                auditShot("reader-tools", settle = true)
+                compose.onNodeWithTag("book-reader-tools-backdrop").performTouchInput { click(Offset(4f, centerY)) }
                 compose.onNodeWithTag("book-reader-tools").assertDoesNotExist()
                 topBar.assertIsDisplayed()
                 indicator.assertTextEquals("1 / $pages")
@@ -868,8 +886,9 @@ class BookReaderSelectionTest {
                 assertEquals(72f, inset(), 1f)
                 auditShot("reader-warm-paper")
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-                val darkMode = compose.onNodeWithText(uiString(R.string.books_dark))
-                darkMode.assertIsNotSelected().performClick().assertIsSelected()
+                val day = compose.onNodeWithText(uiString(R.string.books_day)).assertIsSelected()
+                compose.onNodeWithText(uiString(R.string.books_night)).assertIsNotSelected().performClick().assertIsSelected()
+                day.assertIsNotSelected()
                 compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
                 custom.assertIsSelected()
                 compose.onNodeWithText(uiString(if (appearance == "dark") R.string.reader_paper_night else R.string.reader_paper_white)).performClick()
@@ -900,19 +919,20 @@ class BookReaderSelectionTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Before the river").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.books_next_chapter)).performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
-                compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+                val contents = compose.onNodeWithContentDescription(uiString(R.string.books_contents))
+                contents.performClick()
                 compose.onNodeWithText("第一季").assertIsDisplayed()
                 auditShot("reader-contents")
                 compose.onNodeWithText("第二卷 渡口").performScrollTo().performClick()
                 compose.waitUntil(10_000) { compose.onNodeWithText("After the river").isDisplayed() }
                 compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
-                compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+                contents.performClick()
                 compose.onNodeWithText("第一季").performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
                 compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
                 center.assertTextEquals("2 / 3")
                 assertEquals(1, firstChapterReads.get())
-                compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+                contents.performClick()
                 compose.onNodeWithText("第一季").performClick()
                 compose.waitUntil(5_000) { !compose.onNodeWithTag("book-reader-panel").isDisplayed() }
                 compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
@@ -938,7 +958,9 @@ class BookReaderSelectionTest {
                 assertEquals(72f, inset(), 1f)
 
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
-                compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
+                val scroll = compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsSelected()
+                compose.onNodeWithText(uiString(R.string.books_pages)).assertIsNotSelected().performClick().assertIsSelected()
+                scroll.assertIsNotSelected()
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 pager.assertIsDisplayed()
                 compose.waitForKeyWindow(pager)

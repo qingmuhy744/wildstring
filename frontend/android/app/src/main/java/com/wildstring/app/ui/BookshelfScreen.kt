@@ -2,6 +2,11 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.rememberDelayedLoading
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.drawable.BitmapDrawable
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.foundation.text.input.TextFieldState
@@ -155,6 +161,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.source
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringColors
 import com.wildstring.app.ui.designsystem.ReaderColors
 import com.wildstring.app.ui.designsystem.WildStringShapes
@@ -165,6 +172,7 @@ import com.wildstring.app.ui.designsystem.BookCoverCard
 import com.wildstring.app.ui.designsystem.DetailHeroShell
 import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
+import com.wildstring.app.ui.designsystem.WildMenuItem
 
 internal fun android.content.Context.buildMultipartFromUri(uri: Uri, fallbackExt: String, allowedMime: (String) -> String): MultipartBody.Part {
     val resolver = contentResolver
@@ -742,7 +750,7 @@ internal fun BookshelfScreen(
                         )
                         Text(
                             stringResource(R.string.books_series_book_count, seriesCount),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -802,7 +810,7 @@ internal fun BookshelfScreen(
                         }
                     }
                     val searching = active && q.isNotEmpty() && (local == null || (remote == null && failure == null) || (books == null && !error))
-                    if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (searching) WildProgressBar()
                     if (search.composition == null) remote?.let { BookSearchStatus(it.semanticAvailable) }
                     failure?.let { message ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -845,7 +853,7 @@ internal fun BookshelfScreen(
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 Text(pdfBooks[hit.bookId]?.title ?: hit.bookTitle, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(stringResource(R.string.pdf_page_number_label, hit.page + 1), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(stringResource(R.string.pdf_page_number_label, hit.page + 1), style = WildStringType.numeric(MaterialTheme.typography.labelSmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 Text(stringResource(R.string.search_local_only), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                                             }
                                             Text(hit.excerpt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -884,7 +892,7 @@ internal fun BookshelfScreen(
                                                         hit.page != null -> stringResource(R.string.pdf_page_number_label, hit.page + 1)
                                                         else -> hit.chapterTitle.orEmpty()
                                                     },
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    style = WildStringType.numeric(MaterialTheme.typography.labelSmall),
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                                 Text(
@@ -1178,7 +1186,7 @@ private fun RowScope.BookshelfGridCard(
             if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (progress == null && meta.isNotEmpty()) Text(meta,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (resumeBook != null) BookProgressLines(resumeBook, showPercent = sparse)
             if (sparse && progress != null && resumeBook != null) {
@@ -1234,7 +1242,7 @@ private fun BookProgressLines(book: BookSummary, showPercent: Boolean = false) {
                         stringResource(R.string.pdf_page_number_label, progress.spineIndex + 1)
                     else progress.location(listening),
                 ) + if (showPercent && !progress.chapterTitle.isNullOrBlank()) " · ${progress.percent}%" else "",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                 color = if (book.resumeKind == (if (listening) "listening" else "reading"))
                     MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1525,7 +1533,7 @@ private fun BookDetailScreen(
                             if (carrierLine.isNotEmpty()) {
                                 Text(
                                     carrierLine,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                                     color = if (book.progressStatus == "in_progress") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -1547,7 +1555,7 @@ private fun BookDetailScreen(
                         TextButton(onClick = tactile {
                             offerAlignment = false
                             vm.bookPlayback.open(book, alignment = alignment)
-                        }) { Text(alignment.label(reading = false, source), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) }
+                        }) { Text(alignment.label(reading = false, source), style = WildStringType.numeric(MaterialTheme.typography.labelLarge)) }
                     },
                     dismissButton = {
                         TextButton(onClick = tactile {
@@ -1637,7 +1645,7 @@ private fun BookDetailScreen(
                                         ) {
                                             Text(
                                                 if (count == null) stringResource(R.string.books_contents) else stringResource(labelRes, count),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                                style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
                                                 fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Medium,
                                                 color = if (selectedTab) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -1675,7 +1683,7 @@ private fun BookDetailScreen(
                                 Text(
                                     headerMeta,
                                     modifier = Modifier.weight(1f), textAlign = TextAlign.End,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1693,7 +1701,7 @@ private fun BookDetailScreen(
                                     Text(stringResource(R.string.books_retry))
                                 }
                             } else if (list == null) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                WildProgressBar()
                             } else if (list.isEmpty()) {
                                 Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             } else {
@@ -1725,7 +1733,7 @@ private fun BookDetailScreen(
                                 }
                             }
                             if (list == null && ebookError == null) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                WildProgressBar()
                             } else if (list != null && list.isEmpty()) {
                                 Text(stringResource(R.string.books_contents_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             } else if (list != null) {
@@ -1988,7 +1996,7 @@ private fun BookEditDialog(
         ) {
             BookCoverThumb(vm, book, Modifier.fillMaxSize(), cacheRevision = coverRevision, showAudioBadge = false)
             when {
-                uploading -> CircularProgressIndicator(Modifier.size(24.dp))
+                uploading -> WildSpinner(SpinnerSize.Lg28)
                 else -> Icon(if (book.hasCover) Icons.Default.Edit else Icons.Default.AddPhotoAlternate, null,
                     Modifier.align(Alignment.BottomEnd).padding(4.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
                         .padding(6.dp).size(16.dp))
@@ -2005,7 +2013,7 @@ private fun BookEditDialog(
             }
             if (canEdit) {
                 if (snapshot == null) {
-                    if (metadataError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (metadataError == null) WildProgressBar()
                 } else if (comparison != null) {
                     BookMetadataConflictPanel(
                         review = comparison,
@@ -2070,17 +2078,15 @@ private fun BookEditDialog(
                             ) {
                                 availableSources.forEach { source ->
                                     val chosen = source.id in selectedSources
-                                    FilterChip(
-                                        selected = chosen,
-                                        enabled = !busy,
-                                        onClick = {
+                                    FilterPill(
+                                        label = source.name,
+                                        active = chosen,
+                                        click = {
                                             selectedSources = if (chosen) selectedSources - source.id else selectedSources + source.id
                                         },
-                                        label = { Text(source.name, maxLines = 1, softWrap = false) },
-                                        leadingIcon = if (chosen) {
-                                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                        } else null,
                                         modifier = Modifier.focusProperties { canFocus = false }.testTag("books-source-chip-${source.id}"),
+                                        enabled = !busy,
+                                        leadingIcon = Icons.Default.Check.takeIf { chosen },
                                     )
                                 }
                             }
@@ -2370,7 +2376,7 @@ private fun BookEditDialog(
                     }
                 }
                 HorizontalDivider()
-                if (busy || uploading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) WildProgressBar()
                 metadataError?.let { error ->
                     Text(
                         error,
@@ -2440,7 +2446,7 @@ private fun BookInformationDialog(
                 ) + bookSecondaryMetadataFields(book)
                 for ((label, value) in fields) {
                     Text(stringResource(R.string.books_credit, stringResource(label), value),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                        style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
                 }
                 book.description?.takeIf { it.isNotBlank() }?.let {
                     Text(stringResource(R.string.books_field_description), style = MaterialTheme.typography.labelLarge,
@@ -3257,7 +3263,7 @@ private fun BookReading(
                             )
                         }
                         if (chapter == null && !error) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            WildProgressBar()
                         }
                         if (!chapter.isNullOrEmpty()) {
                             val highlights = annotations.filter { it.spine == spine }
@@ -3401,7 +3407,7 @@ private fun BookReading(
                                                         modifier = Modifier
                                                             .graphicsLayer { alpha = if (hideForAudio) 0f else 1f }
                                                             .testTag("book-reader-page-indicator"),
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                        style = WildStringType.numeric(MaterialTheme.typography.labelSmall),
                                                         color = if (paper.custom) ink else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
                                                 }
@@ -3530,7 +3536,7 @@ private fun BookReading(
                                                                     maxLines = 1,
                                                                     textAlign = TextAlign.Center,
                                                                     overflow = TextOverflow.Ellipsis,
-                                                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                                                                     color = if (paper.custom) ink else ink.copy(alpha = 0.65f),
                                                                 )
                                                                 if (nextSpine != null) {
@@ -3588,45 +3594,35 @@ private fun BookReading(
                         animate = animateReaderUi,
                         close = { showTools = false },
                         contentMaxWidth = readingWidth,
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topInset),
+                        contentPadding = PaddingValues(
+                            start = WildStringSpacing.group,
+                            end = WildStringSpacing.group,
+                            top = topInset,
+                            bottom = if (audioBarOpen) 88.dp else WildStringSpacing.group,
+                        ),
                     ) {
-                        FlowRow(
-                            Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            maxItemsInEachRow = if (book.hasAudiobook) 3 else 4,
+                        Column(
+                            Modifier.widthIn(max = 360.dp).fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = WildStringSpacing.group),
                         ) {
-                            TextButton(onClick = {
+                            ReaderQuickSettings(
+                                paged = paged,
+                                dark = dark,
+                                onPagedChange = {
+                                    clearSelection()
+                                    paged = it
+                                    if (blocks != null) savePosition(anchor, charOffset)
+                                },
+                                onDarkChange = { changePaper(ReaderPaper.load(readerPrefs, it)) },
+                            )
+                            ReaderToolHeading(R.string.books_layout_notes)
+                            WildMenuItem(stringResource(R.string.books_typography), icon = Icons.Default.FormatSize) {
                                 clearSelection()
                                 showTools = false
                                 showTypography = true
-                            }) { Text(stringResource(R.string.books_typography)) }
-                            TextButton(onClick = {
-                                clearSelection()
-                                paged = !paged
-                                if (blocks != null) savePosition(anchor, charOffset)
-                            }) {
-                                Text(
-                                    stringResource(if (paged) R.string.books_pages else R.string.books_scroll),
-                                    fontWeight = if (paged) FontWeight.SemiBold else FontWeight.Medium,
-                                )
                             }
-                            TextButton(onClick = {
-                                changePaper(ReaderPaper.load(readerPrefs, !dark))
-                            }, modifier = Modifier.semantics { selected = dark }) {
-                                Text(
-                                    stringResource(R.string.books_dark),
-                                    color = if (dark) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (dark) FontWeight.SemiBold else FontWeight.Medium,
-                                )
-                            }
-                            TextButton(onClick = {
-                                notesRetry++
-                                showTools = false
-                                panelMode = PanelMode.MARKS
-                                showPanel = true
-                            }) { Text(stringResource(R.string.books_marks)) }
-                            TextButton(onClick = {
+                            WildMenuItem(stringResource(R.string.books_add_mark), icon = Icons.Default.BookmarkAdd) {
                                 scope.launch {
                                     try {
                                         val raw = blocks?.getOrNull(anchor)?.text.orEmpty()
@@ -3653,31 +3649,29 @@ private fun BookReading(
                                     } catch (cause: CancellationException) { throw cause }
                                     catch (_: Exception) { error = true }
                                 }
-                            }) { Text(stringResource(R.string.books_add_mark)) }
-                            TextButton(onClick = {
+                            }
+                            WildMenuItem(stringResource(R.string.books_marks), icon = Icons.Default.Bookmarks) {
+                                notesRetry++
+                                showTools = false
+                                panelMode = PanelMode.MARKS
+                                showPanel = true
+                            }
+                            WildMenuItem(stringResource(R.string.books_annotations), icon = Icons.Default.BorderColor) {
                                 showTools = false
                                 panelMode = PanelMode.ANNOTATIONS
                                 showPanel = true
-                            }) { Text(stringResource(R.string.books_annotations)) }
-                            TextButton(onClick = {
+                            }
+                            WildMenuItem(stringResource(R.string.books_notes), icon = Icons.Default.EditNote) {
                                 showTools = false
                                 panelMode = PanelMode.NOTES
                                 showPanel = true
-                            }) { Text(stringResource(R.string.books_notes)) }
-                            TextButton(onClick = {
-                                showTools = false
-                                panelMode = PanelMode.SEARCH
-                                showPanel = true
-                            }) { Text(stringResource(R.string.books_search)) }
-                            if (hasAI) TextButton({ askReader(null) }, enabled = blocks != null) {
-                                Text(stringResource(R.string.book_ask_ai))
                             }
-                            if (book.hasAudiobook) {
-                                TextButton(onClick = {
-                                    showTools = false
-                                    showAudioBar = true
-                                    vm.bookPlayback.open(book, autoplay = true)
-                                }) { Text(stringResource(R.string.books_listen)) }
+                            if (hasAI) {
+                                HorizontalDivider(Modifier.padding(horizontal = WildStringSpacing.section))
+                                ReaderToolHeading(R.string.books_reading_extensions)
+                                WildMenuItem(stringResource(R.string.ask_assistant), icon = Icons.Default.AutoAwesome, enabled = blocks != null) {
+                                    askReader(null)
+                                }
                             }
                         }
                     }
@@ -3720,16 +3714,17 @@ private fun BookReading(
                                     ) {
                                         Icon(Icons.Default.Search, stringResource(R.string.books_search), tint = ink)
                                     }
-                                    TextButton(
+                                    IconButton(
                                         onClick = {
                                             clearSelection()
                                             showTools = false
                                             panelMode = PanelMode.CONTENTS
                                             showPanel = true
                                         },
-                                        modifier = Modifier.focusProperties { canFocus = false },
-                                        contentPadding = PaddingValues(horizontal = 8.dp),
-                                    ) { Text(stringResource(R.string.books_contents), maxLines = 1, softWrap = false) }
+                                        modifier = Modifier.size(WildStringSizes.touchTarget).focusProperties { canFocus = false },
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Toc, stringResource(R.string.books_contents), tint = ink)
+                                    }
                                     if (book.hasAudiobook) {
                                         val audioHighlighted = showAudioBar || (isThisBookAudio && bookPlaybackState.playing)
                                         IconButton(
@@ -3818,8 +3813,13 @@ private fun BookReading(
                     PanelMode.SEARCH -> stringResource(R.string.books_search)
                 }
 
+                // A phone sheet owns a separate window above the in-reader editor. Keep its list position while editing.
+                val notePanelList = key(book.id, panelMode, showPanel) { rememberLazyListState() }
                 BookReaderPanel(
-                    showPanel, canPin || tabletCompanion, animateReaderUi, panelTitle,
+                    visible = showPanel && (canPin || editingAnnotation == null),
+                    wide = canPin || tabletCompanion,
+                    animate = animateReaderUi,
+                    title = panelTitle,
                     close = { showPanel = false },
                     pinned = pinned,
                     bottomSheet = panelMode != PanelMode.RECAP,
@@ -3829,7 +3829,7 @@ private fun BookReading(
                 ) {
                     Column {
                         if (panelMode in listOf(PanelMode.NOTES, PanelMode.MARKS, PanelMode.ANNOTATIONS)) {
-                            if (notesLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (notesLoading) WildProgressBar()
                             notesError?.let { message ->
                                 Text(stringResource(message), color = MaterialTheme.colorScheme.error)
                                 if (message == R.string.books_notes_failed) {
@@ -3865,7 +3865,7 @@ private fun BookReading(
                                     }
                                 }
                             }
-                            PanelMode.NOTES -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PanelMode.NOTES -> LazyColumn(state = notePanelList, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (!notesLoading && notesError == null && marks.isEmpty() && annotations.isEmpty()) {
                                     item { Text(stringResource(R.string.books_no_notes), style = MaterialTheme.typography.bodySmall) }
                                 }
@@ -3940,7 +3940,7 @@ private fun BookReading(
                                     }
                                 }
                             }
-                            PanelMode.ANNOTATIONS -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PanelMode.ANNOTATIONS -> LazyColumn(state = notePanelList, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (!notesLoading && notesError == null && annotations.isEmpty()) item { Text(stringResource(R.string.books_no_annotations)) }
                                 items(annotations, key = { it.id }) { ann ->
                                     AnnotationNoteCard(
@@ -4261,7 +4261,7 @@ internal fun EbookContentsRow(
                 else -> stringResource(R.string.chapter_unread)
             }
             Text(
-                status, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                status, style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                 color = if (active) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -4528,11 +4528,10 @@ private fun BookCompanionAudioBar(
             ) {
                 if (tablet) {
                     Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
+                        WildSpinner(
+                            SpinnerSize.Lg28, progress = { fraction },
+                            modifier = Modifier.clearAndSetSemantics {},
                             trackColor = MaterialTheme.colorScheme.outlineVariant,
-                            strokeWidth = 2.dp,
                         )
                         Icon(Icons.Default.Headphones, null, Modifier.size(20.dp), tint = ink)
                     }
@@ -4548,7 +4547,7 @@ private fun BookCompanionAudioBar(
                     )
                     Text(
                         subtitle,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                         color = if (active?.error != null) MaterialTheme.colorScheme.error else subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -4577,12 +4576,11 @@ private fun BookCompanionAudioBar(
                 modifier = Modifier.size(48.dp).semantics { selected = playing }.testTag("book-reader-audio-play"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (loading || delayed(buffering, 300)) {
-                        CircularProgressIndicator(
-                            Modifier.size(28.dp),
+                    if (loading || rememberDelayedLoading(buffering, 300)) {
+                        WildSpinner(
+                            SpinnerSize.Lg28,
                             color = LocalContentColor.current.copy(alpha = 0.88f),
                             trackColor = LocalContentColor.current.copy(alpha = 0.2f),
-                            strokeWidth = 2.dp,
                         )
                     }
                     Icon(

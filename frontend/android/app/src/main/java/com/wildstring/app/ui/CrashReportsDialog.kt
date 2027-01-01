@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import android.content.Intent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -26,6 +27,7 @@ import com.wildstring.app.diagnostics.CrashReport
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
 
@@ -78,7 +80,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                 } else {
                     Text(
                         text = stringResource(R.string.crash_reports_count, reports.size),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -94,20 +96,10 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                         ) {
                             reports.forEachIndexed { index, report ->
                                 val timeText = dateFormat.format(Date(report.timestamp))
-                                FilterChip(
-                                    selected = selectedIndex == index,
-                                    onClick = {
-                                        selectedIndex = index
-                                        copied = false
-                                    },
-                                    label = {
-                                        Text(
-                                            "$timeText · ${report.summary}",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                            maxLines = 1
-                                        )
-                                    }
-                                )
+                                FilterPill("$timeText · ${report.summary}", selectedIndex == index, {
+                                    selectedIndex = index
+                                    copied = false
+                                })
                             }
                         }
                     }
@@ -126,7 +118,7 @@ internal fun CrashReportsDialog(onDismiss: () -> Unit) {
                                 Text(
                                     text = report.content,
                                     fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                     modifier = Modifier
                                         .verticalScroll(vScroll)
                                         .horizontalScroll(hScroll)
@@ -250,7 +242,7 @@ internal fun CrashRecoveryScreen(
                 } else {
                     Text(
                         text = stringResource(R.string.crash_reports_count, reports.size),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (reports.size > 1) {
@@ -263,20 +255,10 @@ internal fun CrashRecoveryScreen(
                         ) {
                             reports.forEachIndexed { index, report ->
                                 val timeText = dateFormat.format(Date(report.timestamp))
-                                FilterChip(
-                                    selected = selectedIndex == index,
-                                    onClick = {
-                                        selectedIndex = index
-                                        copied = false
-                                    },
-                                    label = {
-                                        Text(
-                                            "$timeText · ${report.summary}",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                            maxLines = 1,
-                                        )
-                                    },
-                                )
+                                FilterPill("$timeText · ${report.summary}", selectedIndex == index, {
+                                    selectedIndex = index
+                                    copied = false
+                                })
                             }
                         }
                     }
@@ -294,7 +276,7 @@ internal fun CrashRecoveryScreen(
                                 Text(
                                     text = report.content,
                                     fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                     modifier = Modifier
                                         .verticalScroll(vScroll)
                                         .horizontalScroll(hScroll)

@@ -1,10 +1,11 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -15,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
@@ -56,11 +55,11 @@ internal fun TrackEdition(vm: MusicViewModel, primary: Track, active: Track, ind
         if (switchable) DropdownMenu(expanded, { expanded = false }) {
             (listOf(primary) + primary.alternates).forEach { edition ->
                 val current = edition.id == active.id
-                DropdownMenuItem(
-                    text = { Text(edition.version?.takeIf(String::isNotBlank) ?: fallback) },
-                    leadingIcon = { Box(Modifier.size(20.dp)) { if (current) Icon(Icons.Default.Check, null) } },
-                    trailingIcon = { Text(formatTime(edition.durationMs).padStart(5, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")) },
-                    modifier = Modifier.testTag("edition-option-${edition.id}").semantics { selected = current },
+                WildMenuItem(
+                    label = edition.version?.takeIf(String::isNotBlank) ?: fallback,
+                    detail = formatTime(edition.durationMs).padStart(5, '0'),
+                    selected = current,
+                    modifier = Modifier.testTag("edition-option-${edition.id}"),
                     onClick = tactile {
                         expanded = false
                         vm.playEdition(primary, edition, index)
@@ -85,14 +84,14 @@ internal fun SplitGroupMenu(vm: MusicViewModel, state: MusicState, group: TrackS
             contentPadding = PaddingValues(horizontal = WildStringSpacing.related),
         ) {
             Text(stringResource(R.string.edition_split_group, group.childIds.size),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
             Icon(Icons.Default.ExpandMore, null, Modifier.size(16.dp))
         }
         DropdownMenu(expanded, { expanded = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.edition_play_mother)) },
                 leadingIcon = { Icon(Icons.Default.PlayArrow, null) },
-                trailingIcon = { Text(formatTime(mother.durationMs).padStart(5, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")) },
+                trailingIcon = { Text(formatTime(mother.durationMs).padStart(5, '0'), style = WildStringType.numeric(MaterialTheme.typography.labelMedium)) },
                 modifier = Modifier.testTag("play-mother-$index"),
                 onClick = tactile { expanded = false; vm.play(listOf(mother)) },
             )

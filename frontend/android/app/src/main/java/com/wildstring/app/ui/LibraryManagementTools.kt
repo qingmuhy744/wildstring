@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -187,7 +188,7 @@ private fun EditorHeader(vm: MusicViewModel, artworkId: String, coverId: String?
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                Text(subtitle, style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -285,7 +286,7 @@ private fun OnlineMetadataMatcher(
         }
         if (suggestions.isNotEmpty()) {
             Text(stringResource(R.string.lib_mgmt_candidates_count, suggestions.size),
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -313,7 +314,7 @@ private fun OnlineMetadataMatcher(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (score == null) source else "$source · " + stringResource(R.string.lib_mgmt_score_match, (score * 100).toInt()),
-                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        Modifier.weight(1f), style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     )
                     TextButton({ onApply(updates, index + 1) }, enabled = enabled && updates.isNotEmpty()) {
                         Text(stringResource(R.string.lib_mgmt_apply_to_form))
@@ -385,7 +386,7 @@ internal fun MetadataPanel(vm: MusicViewModel, track: Track) {
                     singleLine = key !in peopleFields,
                     maxLines = if (key in peopleFields) 5 else 1,
                     keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
-                    textStyle = if (number) MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum") else MaterialTheme.typography.bodyLarge,
+                    textStyle = if (number) WildStringType.numeric(MaterialTheme.typography.bodyLarge) else MaterialTheme.typography.bodyLarge,
                     isError = error != null,
                     supportingText = if (error != null) { { Text(stringResource(error)) } } else null,
                 )
@@ -653,13 +654,13 @@ internal fun AlbumMetadataPanel(vm: MusicViewModel, albumId: String, libraryId: 
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             tracks.take(10).forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text((index + 1).toString(), Modifier.widthIn(min = 24.dp), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    Text((index + 1).toString(), Modifier.widthIn(min = 24.dp), style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(item.text("title"), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (tracks.size > 10) Text(stringResource(R.string.metadata_remaining_tracks, tracks.size - 10),
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         })
     }

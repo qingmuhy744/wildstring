@@ -1,6 +1,9 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
@@ -199,7 +202,7 @@ import kotlinx.coroutines.withContext
                             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selected == route.url, { scope.launch { manager.select(route.url); selected = session.manualRoute } }, enabled = !busy); Text(stringResource(R.string.srv_scr_manual_prefix, route.name) + if (session.activeRouteUrl == route.url) stringResource(R.string.srv_scr_current_suffix) else "") }
-                                    Text(route.url, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(route.url, style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     probes[route.url]?.let { probe ->
                                         val line = when (probe) {
                                             is RouteProbe.Connected -> stringResource(R.string.srv_scr_test_ok, probe.latencyMs)
@@ -211,7 +214,7 @@ import kotlinx.coroutines.withContext
                                             RouteProbe.SessionExpired -> WarnColor
                                             is RouteProbe.Unreachable -> MaterialTheme.colorScheme.error
                                         }
-                                        Text(line, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = tint)
+                                        Text(line, style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = tint)
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related), verticalAlignment = Alignment.CenterVertically) {
                                         IconButton({ name = route.name; url = route.url; http = route.allowHttp }) { Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.srv_scr_rename_relogin)) }
@@ -224,7 +227,7 @@ import kotlinx.coroutines.withContext
                                                 testing = testing - target.url
                                             }
                                         }, enabled = route.url !in testing) {
-                                            if (route.url in testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Default.NetworkCheck, contentDescription = stringResource(R.string.srv_scr_test))
+                                            if (route.url in testing) WildSpinner(SpinnerSize.Md20) else Icon(Icons.Default.NetworkCheck, contentDescription = stringResource(R.string.srv_scr_test))
                                         }
                                         Box {
                                             var expanded by remember(route.url) { mutableStateOf(false) }

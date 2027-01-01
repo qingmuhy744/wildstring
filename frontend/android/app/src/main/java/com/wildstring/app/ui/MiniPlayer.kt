@@ -1,5 +1,8 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.rememberDelayedLoading
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
 import com.wildstring.app.R
 import com.wildstring.app.data.Track
 import androidx.compose.ui.res.stringResource
@@ -368,13 +371,13 @@ internal fun MiniPlaybackButton(
             disabledContentColor = if (flat) colors.onSurfaceVariant else colors.onPrimaryContainer,
         ),
     ) {
-        if (waiting || delayed(buffering, 300)) {
-            val indicator = Modifier.size(18.dp).clearAndSetSemantics {}
-            if (motionAllowed) {
-                CircularProgressIndicator(indicator, color = LocalContentColor.current, strokeWidth = 2.dp)
-            } else {
-                CircularProgressIndicator(progress = { .75f }, modifier = indicator, color = LocalContentColor.current, strokeWidth = 2.dp)
-            }
+        if (waiting || rememberDelayedLoading(buffering, 300)) {
+            WildSpinner(
+                SpinnerSize.Md20,
+                modifier = Modifier.clearAndSetSemantics {},
+                color = LocalContentColor.current,
+                motionAllowed = motionAllowed,
+            )
         } else {
             val glyph: @Composable (Boolean) -> Unit = { isPlaying ->
                 Icon(

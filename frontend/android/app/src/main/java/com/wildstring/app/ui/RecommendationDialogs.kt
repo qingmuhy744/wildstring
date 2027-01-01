@@ -1,5 +1,8 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.AppLanguage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -37,7 +40,7 @@ internal fun RecommendationPlaylistDialog(vm: MusicViewModel, tracks: List<Track
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.rec_dlg_selected_count_order, tracks.size))
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (loading) WildProgressBar()
                 if (created == null) {
                     Row(Modifier.fillMaxWidth().clickable(enabled = !action.busy) { target = null }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(target == null, { target = null }, enabled = !action.busy); Text(stringResource(R.string.rec_dlg_new_playlist))
@@ -80,7 +83,7 @@ internal fun RecommendationLyricsDialog(vm: MusicViewModel, track: Track, dismis
             Text(stringResource(R.string.rec_dlg_lyrics_preview, track.artist), color = MaterialTheme.colorScheme.onSurfaceVariant)
             when {
                 error != null -> Text(error.orEmpty())
-                lyrics == null -> CircularProgressIndicator()
+                lyrics == null -> WildSpinner(SpinnerSize.Lg28)
                 lyrics!!.lines.isEmpty() -> Text(stringResource(R.string.rec_dlg_no_lyrics))
                 else -> lyrics!!.lines.forEach { Text(it.text) }
             }

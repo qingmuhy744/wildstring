@@ -1,7 +1,10 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,7 +48,7 @@ internal fun CompanionPrompts(
             InputChip(
                 selected = true, enabled = enabled, onClick = { select(null) },
                 label = { Text(stringResource(R.string.ask_talking, context.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                trailingIcon = { Text("×") }, modifier = Modifier.testTag("assistant-context"),
+                trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.close), Modifier.size(16.dp)) }, modifier = Modifier.testTag("assistant-context"),
             )
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(context.kind.first, context.kind.second).forEach {
@@ -130,7 +133,7 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
     }
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-            if (value == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (value == null && error == null) WildProgressBar()
             if (value?.text("kind") == "playlist") {
                 val payload = value.getAsJsonObject("payload")
                 val patch = payload.text("operation") == "patch"
@@ -156,7 +159,7 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                     if (playable.isNotEmpty()) {
                         val count = stringResource(R.string.pl_tools_track_count, playable.size)
                         Text("$count · ${formatTime(playable.sumOf { it.durationMs })}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                            style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (playable.isNotEmpty()) {
@@ -178,18 +181,18 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                             else -> Text(draftLabel(value.text("status")))
                         }
                     }
-                    if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (saving) WildProgressBar()
                     (if (expanded) rows else rows.take(5)).forEachIndexed { index, track ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text((index + 1).toString(), style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"), fontFamily = FontFamily.Monospace)
+                            Text((index + 1).toString(), style = WildStringType.numeric(LocalTextStyle.current), fontFamily = FontFamily.Monospace)
                             if (track == null) Text(stringResource(R.string.ask_unavailable))
                             else {
                                 Column(Modifier.weight(1f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Text(formatTime(track.durationMs), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                                Text(formatTime(track.durationMs), fontFamily = FontFamily.Monospace, style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                                 IconButton({ vm.play(listOf(track), 0) }) {
                                     Icon(Icons.Default.PlayArrow, stringResource(R.string.ask_play_one, track.title))
                                 }

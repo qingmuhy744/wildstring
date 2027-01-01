@@ -1,5 +1,9 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,8 +24,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.request.ImageRequest
@@ -67,10 +69,9 @@ internal fun SongLibraryFilter(libraries: List<MusicLibrary>, library: MusicLibr
             val options = listOf(null to stringResource(R.string.music_all_libraries)) + libraries.map { it.id to it.name }
             for ((id, label) in options) {
                 val active = id == library?.id
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    trailingIcon = { if (active) Icon(Icons.Default.Check, null) },
-                    modifier = Modifier.testTag("music-library-${id ?: "all"}").semantics { selected = active },
+                WildMenuItem(
+                    label = label, selected = active,
+                    modifier = Modifier.testTag("music-library-${id ?: "all"}"),
                     onClick = { expanded = false; select(id) },
                 )
             }
@@ -81,6 +82,7 @@ internal fun SongLibraryFilter(libraries: List<MusicLibrary>, library: MusicLibr
             library.name, active = true, click = { select(null) },
             modifier = Modifier.widthIn(max = chipWidth).padding(end = 8.dp).testTag("music-clear-library"),
             trailing = Icons.Default.Close, trailingDescription = stringResource(R.string.track_info_clear_filter),
+            role = Role.Button,
         )
     }
 }
@@ -96,7 +98,7 @@ internal fun ContentDisplay(vm: MusicViewModel, state: MusicState) {
     LaunchedEffect(owner) { vm.refreshSharing() }
     when {
         sharing.error != null -> ErrorMessage(sharing.error) { vm.refreshSharing() }
-        sharing.data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        sharing.data == null -> WildProgressBar()
         sharing.data.spaces.isEmpty() -> Text(stringResource(R.string.no_memberships))
         else -> {
             if (action.message != DONE_STATUS) ActionStatus(action)
@@ -226,7 +228,7 @@ internal fun MusicUpload(vm: MusicViewModel, state: MusicState) {
         select.launch(arrayOf("audio/*"))
     }
     IconButton({ choose = true }, Modifier.testTag("music-upload"), enabled = !action.busy) {
-        if (action.busy) CircularProgressIndicator(Modifier.size(24.dp))
+        if (action.busy) WildSpinner(SpinnerSize.Lg28)
         else Icon(Icons.Default.UploadFile, stringResource(R.string.music_upload))
     }
     LaunchedEffect(action.message) {

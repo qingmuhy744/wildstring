@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildMenuItem
 import com.wildstring.app.R
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import androidx.compose.ui.res.stringResource
@@ -8,7 +9,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,13 +44,17 @@ internal fun CatalogSortControls(
             Icon(Icons.Default.ArrowDropDown, null)
         }
         DropdownMenu(expanded, { expanded = false }) {
-            choices.forEach { (key, _) -> DropdownMenuItem(text = { Text(stringResource(catalogSortLabel(key, context))) }, onClick = { expanded = false; sort(key) },
-                trailingIcon = { if (state.sort == key) Icon(Icons.Default.Check, null) }) }
+            choices.forEach { (key, _) ->
+                WildMenuItem(label = stringResource(catalogSortLabel(key, context)), selected = state.sort == key) {
+                    expanded = false
+                    sort(key)
+                }
+            }
             HorizontalDivider()
             listOf("asc" to resources.getString(R.string.sort_ascending), "desc" to resources.getString(R.string.sort_descending)).forEach { (key, label) ->
-                DropdownMenuItem(text = { Text(label) }, modifier = Modifier.testTag("catalog-sort-order-$key"),
-                    leadingIcon = { Icon(if (key == "asc") Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null) },
-                    trailingIcon = { if (state.order == key) Icon(Icons.Default.Check, null) },
+                WildMenuItem(label = label, modifier = Modifier.testTag("catalog-sort-order-$key"),
+                    icon = if (key == "asc") Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                    selected = state.order == key,
                     onClick = { expanded = false; if (state.order != key) reverse() })
             }
         }

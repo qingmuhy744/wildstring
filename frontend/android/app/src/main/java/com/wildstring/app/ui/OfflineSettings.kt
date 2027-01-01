@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
@@ -78,8 +79,8 @@ import kotlinx.coroutines.sync.withLock
         ) {
             SettingsGroup {
                 SettingsChoice(
-                    stringResource(R.string.download_capacity), "$capacity GiB", Icons.Default.Storage,
-                    listOf(1, 2, 4, 8, 16, 32, 64).map { it to "$it GiB" }, capacity,
+                    stringResource(R.string.download_capacity), "$capacity GB", Icons.Default.Storage,
+                    listOf(1, 2, 4, 8, 16, 32, 64).map { it to "$it GB" }, capacity,
                     description = stringResource(R.string.offline_capacity_hint),
                     change = { downloads.capacityGb = it; capacity = it }, tag = "offline-capacity",
                 )
@@ -125,7 +126,7 @@ import kotlinx.coroutines.sync.withLock
                         val network = stringResource(if (wifi) R.string.download_wifi_only else R.string.offline_any_network)
                         val count = selected?.let { stringResource(R.string.offline_playlist_count, it.size) }
                         Text(listOfNotNull(downloadQualityLabel(quality), network, count).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = muted)
+                            style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = muted)
                     }
                 }
                 Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = muted)
@@ -135,7 +136,7 @@ import kotlinx.coroutines.sync.withLock
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.download_quality), Modifier.weight(1f))
                     Box {
-                        OutlinedButton({ menu = true }, shape = WildStringShapes.control) { Text(downloadQualityLabel(quality), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) }
+                        OutlinedButton({ menu = true }, shape = WildStringShapes.control) { Text(downloadQualityLabel(quality), style = WildStringType.numeric(MaterialTheme.typography.labelLarge)) }
                         DropdownMenu(menu, { menu = false }) {
                             PlaybackRequest.bitrates.forEach { rate -> DropdownMenuItem(text = { Text(downloadQualityLabel(rate)) },
                                 onClick = { downloads.bitrate = rate; quality = rate; menu = false }) }
@@ -147,7 +148,7 @@ import kotlinx.coroutines.sync.withLock
                     Switch(wifi, ::changeWifi)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.playlist_auto_count, selected.orEmpty().size), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                    Text(stringResource(R.string.playlist_auto_count, selected.orEmpty().size), Modifier.weight(1f), style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
                     OutlinedButton(::choosePlaylists, enabled = selected != null, shape = WildStringShapes.control) { Text(stringResource(R.string.playlist_choose)) }
                 }
                 Text(stringResource(R.string.offline_auto_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

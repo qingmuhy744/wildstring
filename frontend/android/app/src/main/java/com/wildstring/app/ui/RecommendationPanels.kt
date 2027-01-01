@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -53,6 +55,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildStringShapes
@@ -118,7 +121,7 @@ internal fun recommendationIssue(code: String): String = when {
         Text(if (engine.startsWith("ai")) stringResource(R.string.rec_panel_evidence_engine_ai) else stringResource(R.string.rec_panel_evidence_engine_local), style = MaterialTheme.typography.labelMedium)
         statuses.filter { it.status != "disabled" }.forEach { source ->
             val status = when (source.status) { "ok" -> stringResource(R.string.rec_panel_evidence_status_matched, source.matched); "empty" -> stringResource(R.string.rec_panel_evidence_status_empty); else -> stringResource(R.string.rec_panel_evidence_status_unavailable) }
-            Text("${recommendationSource(source.id)} · $status${if (source.cached) stringResource(R.string.rec_panel_evidence_cached_suffix) else ""}", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+            Text("${recommendationSource(source.id)} · $status${if (source.cached) stringResource(R.string.rec_panel_evidence_cached_suffix) else ""}", style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
         }
         if (degraded && warnings.isEmpty()) Text(stringResource(R.string.rec_panel_evidence_degraded_hint), style = MaterialTheme.typography.bodySmall)
         warnings.distinct().forEach { Text(it.description(recommendationSourceLabels), style = MaterialTheme.typography.bodySmall) }
@@ -214,10 +217,10 @@ internal fun recommendationIssue(code: String): String = when {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         DailyCoverMosaic(vm, entries.take(4).map { it.track })
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(dailyDate(daily?.date), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(dailyDate(daily?.date), style = WildStringType.numeric(MaterialTheme.typography.titleLarge), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val sources = daily?.sourceStatus.orEmpty().filter { it.status == "ok" && it.matched > 0 }.take(2).map { recommendationSource(it.id) }
                             Text((listOf(stringResource(R.string.daily_summary, entries.size)) + sources).joinToString(" · "),
-                                Modifier.testTag("daily-summary"), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Modifier.testTag("daily-summary"), style = WildStringType.numeric(MaterialTheme.typography.bodyMedium), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (columns) actions()
                         Box {
@@ -256,7 +259,7 @@ internal fun recommendationIssue(code: String): String = when {
                 Box(Modifier.width(if (selecting) 48.dp else 28.dp), contentAlignment = Alignment.Center) {
                     if (selecting) Checkbox(chosen, { selectTrack(track.id) }, Modifier.testTag("daily-select-${track.id}"))
                     else if (active) PlaybackIndicator(current.playing, current.buffering)
-                    else Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else Text((index + 1).toString().padStart(2, '0'), style = WildStringType.numeric(MaterialTheme.typography.labelMedium), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Cover(vm, track, track.title, Modifier.size(48.dp))
                 val reason = localizeRecommendationReason(item.reason)
@@ -276,7 +279,7 @@ internal fun recommendationIssue(code: String): String = when {
                     Text(reason.ifBlank { track.album.orEmpty() }, Modifier.weight(1.7f),
                         maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     Text(formatTime(track.durationMs), Modifier.widthIn(min = 52.dp), textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!selecting) Box {
                     IconButton({ trackMenu = track.id }, Modifier.testTag("daily-more-${track.id}")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title)) }
@@ -384,7 +387,7 @@ private fun LazyListScope.recommendationPlaceholders(columns: Boolean) {
             FlowRow(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(close) { Icon(Icons.Default.Close, stringResource(R.string.done)) }
-                    Text(stringResource(R.string.daily_selected, count), style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                    Text(stringResource(R.string.daily_selected, count), style = WildStringType.numeric(MaterialTheme.typography.titleSmall))
                     IconButton(toggleAll) { Icon(if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll, stringResource(if (allSelected) R.string.select_none else R.string.select_all)) }
                 }
                 Row {
@@ -439,7 +442,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
     var value by remember { mutableStateOf(original) }; var tags by remember { mutableStateOf(original.lastfmTags.joinToString(", ")) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.rec_panel_settings_title)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.section)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) WildProgressBar()
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Text(stringResource(R.string.rec_panel_settings_hint), style = MaterialTheme.typography.bodySmall)
             SettingsGroup(stringResource(R.string.rec_panel_daily_schedule_title)) {
@@ -447,7 +450,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                     verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.rec_panel_daily_count, value.count), Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                            style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
                         IconButton({ value = value.copy(count = (value.count - 5).coerceAtLeast(1)) }, enabled = !busy && value.count > 1) {
                             Icon(Icons.Default.Remove, stringResource(R.string.rec_panel_decrease_count))
                         }
@@ -466,7 +469,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                         value.dailyTime, { input -> value = value.copy(dailyTime = input.filter { it.isDigit() || it == ':' }.take(5)) },
                         label = { Text(stringResource(R.string.rec_panel_daily_time_label)) },
                         placeholder = { Text("00:00") }, singleLine = true, enabled = !busy,
-                        textStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"), modifier = Modifier.fillMaxWidth(),
+                        textStyle = WildStringType.numeric(LocalTextStyle.current), modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -556,7 +559,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                                 OutlinedTextField(draftName, { draftName = it.take(100) }, Modifier.fillMaxWidth(),
                                     label = { Text(stringResource(R.string.rec_panel_playlist_name_label)) }, singleLine = true)
                                 Text(stringResource(R.string.daily_selected, selected.size),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                                    style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
                                     verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
                                     SettingsButton({ vm.play(selected.map { it.track }) }, enabled = selected.isNotEmpty()) {
@@ -611,11 +614,9 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                         val privacy = stringResource(R.string.rec_panel_rankings_community_hint)
                         for ((id, label) in listOf("personal" to R.string.rec_panel_ranking_personal, "community" to R.string.rec_panel_ranking_community)) {
                             val title = stringResource(label)
-                            FilterChip(
-                                selected = scope == id, onClick = { scope = id }, label = { Text(title) },
+                            FilterPill(
+                                title, scope == id, { scope = id },
                                 modifier = if (id == "community") Modifier.semantics { contentDescription = "$title · $privacy" } else Modifier,
-                                shape = MaterialTheme.shapes.small,
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.onSurface, selectedLabelColor = colors.surface),
                             )
                         }
                     }
@@ -641,7 +642,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                             Text(stringResource(R.string.rec_panel_play_rankings))
                         }
                         Text(stringResource(R.string.rec_panel_top_count, entries.size),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                            style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = colors.onSurfaceVariant)
                     }
                 }
                 if (ranking != null || !action.busy) ActionStatus(action)
@@ -672,7 +673,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(item.rank.toString().padStart(2, '0'), Modifier.width(28.dp), textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium), color = colors.onSurfaceVariant)
                 Cover(vm, track, "", Modifier.size(48.dp))
                 Column(Modifier.weight(if (columns) 2.4f else 1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
@@ -698,7 +699,7 @@ internal fun RecommendationPreferences.withLastfmTags(text: String): Recommendat
 }
 
 @Composable private fun RankingMetric(value: String, emphasized: Boolean, modifier: Modifier = Modifier) {
-    Text(value, modifier, textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+    Text(value, modifier, textAlign = TextAlign.End, style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
         fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
         color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
 }

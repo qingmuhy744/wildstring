@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -28,6 +29,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.FilterPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -365,9 +367,10 @@ internal fun ReadingCompanion(
                 Icon(Icons.Default.AddComment, stringResource(R.string.book_chat_new))
             }
             Spacer(Modifier.weight(1f))
-            FilterChip(
-                selected = ephemeral,
-                onClick = {
+            FilterPill(
+                label = stringResource(R.string.book_ephemeral_mode),
+                active = ephemeral,
+                click = {
                     val next = !ephemeral
                     ephemeral = next
                     ephemeralReplies.clear()
@@ -375,7 +378,6 @@ internal fun ReadingCompanion(
                     error = null
                 },
                 enabled = !busy,
-                label = { Text(stringResource(R.string.book_ephemeral_mode), maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("reading-ephemeral-toggle"),
             )
         }
@@ -387,7 +389,7 @@ internal fun ReadingCompanion(
             ) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                     if (historyLoading && history.isEmpty()) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        WildProgressBar()
                     } else if (history.isEmpty() && historyError != null) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -551,7 +553,7 @@ internal fun ReadingCompanion(
                 }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) WildProgressBar()
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().testTag("reading-input"), maxLines = 3,
             placeholder = { Text(stringResource(R.string.book_question_hint)) }, enabled = !busy,

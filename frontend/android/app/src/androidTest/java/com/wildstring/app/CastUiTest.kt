@@ -865,7 +865,7 @@ class CastUiTest {
                     compose.onAllNodesWithTag("cast-volume-slider").fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("cast-mute-button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                compose.onNodeWithTag("cast-volume-slider").assertIsDisplayed()
+                compose.onNodeWithTag("cast-volume-slider").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 captureScreenshot("cast-phone-dark-output-sheet.png")
                 compose.runOnIdle { vm.settings.appearance("light") }
                 captureScreenshot("cast-phone-light-output-sheet.png")
