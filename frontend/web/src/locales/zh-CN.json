@@ -1842,7 +1842,7 @@
     "model_checksum_mismatch": "模型文件校验失败，请重试下载。",
     "model_download_incomplete": "模型下载中断，请检查服务器网络和代理后重试。",
     "model_invalid_range": "上游返回的下载范围与断点不符，已保留断点，请稍后重试。",
-    "model_prefetch_in_progress": "模型正在下载或核验，请完成后再清理缓存。",
+    "model_prefetch_in_progress": "模型正在下载或核验，请在完成后重试。",
     "model_size_mismatch": "模型文件大小与预期不符，请重试下载。",
     "model_source_unavailable": "模型来源不可用，请检查服务器网络和代理后重试。",
     "model_storage_error": "无法写入模型缓存，请检查媒体卷的可用空间和写入权限后重试。",

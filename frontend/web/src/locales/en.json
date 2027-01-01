@@ -1842,7 +1842,7 @@
     "model_checksum_mismatch": "Model verification failed. Retry the download.",
     "model_download_incomplete": "The download stopped early. Check the server’s network and proxy settings, then retry.",
     "model_invalid_range": "The source returned a different range. Download progress was saved. Try again later.",
-    "model_prefetch_in_progress": "Wait for the model to finish downloading or verifying before clearing the cache.",
+    "model_prefetch_in_progress": "The model is downloading or being verified. Wait for it to finish and try again.",
     "model_size_mismatch": "The model file size did not match the expected size. Retry the download.",
     "model_source_unavailable": "The model source is unavailable. Check the server’s network and proxy settings, then retry.",
     "model_storage_error": "Couldn’t write to the model cache. Check free space and write permissions on the media volume, then retry.",

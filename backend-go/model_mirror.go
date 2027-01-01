@@ -136,8 +136,13 @@ func (s *server) modelStatusLocked(p *modelPack) modelStatus {
 	for _, f := range p.files {
 		result.Expected += f.size
 		name := p.dir() + "/" + f.name
-		info, _ := s.media.Lstat(name)
+		info, err := s.media.Lstat(name)
 		stamp := f.stamp(info)
+		if f.checked != (modelStamp{}) && errors.Is(err, os.ErrNotExist) {
+			// A missing file has nothing to hash. A prefetch can proceed immediately.
+			f.checked, f.valid = modelStamp{}, false
+			_ = s.media.Remove(name + ".verified")
+		}
 		if stamp != f.checked {
 			changed = true
 		} else if f.valid {
@@ -150,18 +155,12 @@ func (s *server) modelStatusLocked(p *modelPack) modelStatus {
 		}
 	}
 	if changed && p.activity == "" {
-		p.activity, p.failure = "verifying", ""
-		s.spawn(func(ctx context.Context) {
-			var code string
-			for _, f := range p.files {
-				if err := s.verifyModelFile(ctx, p, f, false); err != "" {
-					code = err
-				}
-			}
-			p.setActivity("", code)
-		})
+		s.startModelVerificationLocked(p)
 	}
 	switch {
+	case p.activity == "checking":
+		// Standalone checks have no pending download to join.
+		result.Status = "verifying"
 	case p.activity != "":
 		result.Status = p.activity
 	case p.failure != "":
@@ -193,8 +192,26 @@ func (s *server) verifyModelMirror(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		s.modelStatus(p)
+		p.mu.Lock()
+		if p.activity == "" {
+			// Also inspect missing files, which may have orphaned sidecars.
+			s.startModelVerificationLocked(p)
+		}
+		p.mu.Unlock()
 	}
+}
+
+func (s *server) startModelVerificationLocked(p *modelPack) {
+	p.activity, p.failure = "checking", ""
+	s.spawn(func(ctx context.Context) {
+		var code string
+		for _, f := range p.files {
+			if failure := s.verifyModelFile(ctx, p, f, false); failure != "" {
+				code = failure
+			}
+		}
+		p.setActivity("", code)
+	})
 }
 
 func (s *server) listModelPacks(w http.ResponseWriter, _ *http.Request, _ user) error {
@@ -258,7 +275,7 @@ func (s *server) manageModelPack(w http.ResponseWriter, r *http.Request, u user)
 	if p == nil {
 		return failure(404, "model_pack_not_found")
 	}
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		writeJSON(w, 200, s.modelStatus(p))
 		return nil
 	}
@@ -279,6 +296,9 @@ func (s *server) manageModelPack(w http.ResponseWriter, r *http.Request, u user)
 		return nil
 	}
 	status := s.modelStatusLocked(p)
+	if p.activity == "checking" {
+		return failure(409, "model_prefetch_in_progress")
+	}
 	if p.activity == "" && status.Status != "ready" {
 		free, err := s.modelMirror.freeBytes(s.media.Name())
 		if err != nil || free < uint64(status.Expected-status.Downloaded)+modelReserve {
@@ -306,20 +326,35 @@ func (s *server) prefetchModelPack(ctx context.Context, p *modelPack) string {
 			continue
 		}
 		part := p.dir() + "/" + f.name + ".part"
-		var code string
-		for _, source := range []string{f.modelscope, f.huggingface} {
-			p.setActivity("downloading", "")
-			code = f.fetch(ctx, &client, s.media, part, source)
+		sources := []string{f.modelscope, f.huggingface}
+		for len(sources) > 0 {
+			var offset int64
+			if info, err := s.media.Lstat(part); err == nil {
+				if !info.Mode().IsRegular() {
+					return "model_storage_error"
+				}
+				offset = info.Size()
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "model_storage_error"
+			}
+			// A complete part may have survived shutdown before its rename.
+			// Verify it without spending either upstream attempt.
+			var code string
+			if offset < f.size {
+				p.setActivity("downloading", "")
+				code = f.fetch(ctx, &client, s.media, part, sources[0], offset)
+				sources = sources[1:]
+			}
 			if code == "" {
 				p.setActivity("verifying", "")
 				code = s.verifyModelFile(ctx, p, f, true)
 			}
-			if code == "" || code == "model_storage_error" || ctx.Err() != nil {
+			if code == "" {
 				break
 			}
-		}
-		if code != "" {
-			return code
+			if code == "model_storage_error" || ctx.Err() != nil || len(sources) == 0 {
+				return code
+			}
 		}
 	}
 	return ""
@@ -385,8 +420,8 @@ func (s *server) verifyModelFile(ctx context.Context, p *modelPack, f *modelFile
 	if code != "" {
 		_ = s.media.Remove(name + ".verified")
 		if part {
-			if code != "model_storage_error" {
-				_ = s.media.Remove(path)
+			if code != "model_storage_error" && s.media.Remove(path) != nil {
+				return "model_storage_error"
 			}
 			return code
 		}
@@ -397,19 +432,7 @@ func (s *server) verifyModelFile(ctx context.Context, p *modelPack, f *modelFile
 	return code
 }
 
-func (f *modelFile) fetch(ctx context.Context, client *http.Client, media *os.Root, part, source string) string {
-	var offset int64
-	if info, err := media.Lstat(part); err == nil {
-		if !info.Mode().IsRegular() {
-			return "model_storage_error"
-		}
-		offset = info.Size()
-		if offset >= f.size {
-			return ""
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "model_storage_error"
-	}
+func (f *modelFile) fetch(ctx context.Context, client *http.Client, media *os.Root, part, source string, offset int64) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return "model_source_unavailable"

@@ -26,16 +26,19 @@ func syntheticModel(ms, hf string) *modelPack {
 
 func TestModelMirrorDualSource(t *testing.T) {
 	for _, tc := range []struct {
-		name, first, second, contentRange, wantError string
+		name, first, second, contentRange, wantError, existing string
 	}{
-		{"prefer primary", modelBytes, "", "", ""},
-		{"primary unavailable", "", modelBytes, "", ""},
-		{"resume from fallback", "0123", "456789", "bytes 4-9/10", ""},
-		{"fallback ignores range", "0123", modelBytes, "", ""},
-		{"retry corrupt primary", "XXXXXXXXXX", modelBytes, "", ""},
-		{"bad range", "0123", "456789", "bytes 3-8/10", "model_invalid_range"},
-		{"corrupt resumed bytes", "0123", "XXXXXX", "bytes 4-9/10", "model_checksum_mismatch"},
-		{"too many bytes", "too many bytes", "too many bytes", "", "model_size_mismatch"},
+		{"prefer primary", modelBytes, "", "", "", ""},
+		{"primary unavailable", "", modelBytes, "", "", ""},
+		{"resume from fallback", "0123", "456789", "bytes 4-9/10", "", ""},
+		{"fallback ignores range", "0123", modelBytes, "", "", ""},
+		{"retry corrupt primary", "XXXXXXXXXX", modelBytes, "", "", ""},
+		{"bad range", "0123", "456789", "bytes 3-8/10", "model_invalid_range", ""},
+		{"corrupt resumed bytes", "0123", "XXXXXX", "bytes 4-9/10", "model_checksum_mismatch", ""},
+		{"too many bytes", "too many bytes", "too many bytes", "", "model_size_mismatch", ""},
+		{"valid complete part", "", "", "", "", modelBytes},
+		{"corrupt complete part", modelBytes, "", "", "", "XXXXXXXXXX"},
+		{"oversized part", modelBytes, "", "", "", "01234567890"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			media, err := os.OpenRoot(t.TempDir())
@@ -74,10 +77,18 @@ func TestModelMirrorDualSource(t *testing.T) {
 			defer second.Close()
 			p := syntheticModel(first.URL, second.URL)
 			s := &server{media: media, podcastHTTP: first.Client(), modelMirror: onDeviceModels()}
+			name := p.dir() + "/" + p.files[0].name
+			if tc.existing != "" {
+				if err := media.MkdirAll(p.dir(), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := media.WriteFile(name+".part", []byte(tc.existing), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if code := s.prefetchModelPack(t.Context(), p); code != tc.wantError {
 				t.Fatalf("prefetch = %q, want %q", code, tc.wantError)
 			}
-			name := p.dir() + "/" + p.files[0].name
 			data, err := media.ReadFile(name)
 			if tc.wantError != "" {
 				if !os.IsNotExist(err) {
@@ -94,7 +105,11 @@ func TestModelMirrorDualSource(t *testing.T) {
 					t.Fatal(code)
 				}
 			}
-			if primary.Load() != 1 || (tc.second == "" && fallback.Load() != 0) || (tc.second != "" && fallback.Load() != 1) {
+			wantPrimary := int32(1)
+			if tc.existing == modelBytes {
+				wantPrimary = 0
+			}
+			if primary.Load() != wantPrimary || (tc.second == "" && fallback.Load() != 0) || (tc.second != "" && fallback.Load() != 1) {
 				t.Fatalf("unexpected requests %d / %d", primary.Load(), fallback.Load())
 			}
 		})
@@ -216,6 +231,10 @@ func TestModelMirrorAPI(t *testing.T) {
 	} {
 		call("listener", "GET", path, "", 404)
 	}
+	call("owner", "HEAD", manage, "", 200, "X-Wildstring-Client", "")
+	if status := s.modelStatus(p); status.Status != "idle" {
+		t.Fatalf("status probe started work: %+v", status)
+	}
 	call("owner", "DELETE", manage, "", 403, "X-Wildstring-Client", "")
 	call("owner", "POST", manage+"/prefetch", "", 403, "X-Wildstring-Client", "")
 	call("owner", "DELETE", "/api/v1/manage/on-device-models/%2e%2e", "", 404)
@@ -243,6 +262,9 @@ func TestModelMirrorAPI(t *testing.T) {
 		if path == manage && !strings.Contains(w.Body.String(), `"status":"verifying"`) {
 			t.Fatal(w.Body)
 		}
+	}
+	if w := call("owner", "POST", manage+"/prefetch", "", 202); !strings.Contains(w.Body.String(), `"status":"verifying"`) {
+		t.Fatal(w.Body)
 	}
 	call("owner", "DELETE", manage, "", 409)
 	call("listener", "HEAD", file, "", 404)
@@ -274,6 +296,14 @@ func TestModelMirrorAPI(t *testing.T) {
 	}
 	call("listener", "GET", file, "bytes=10-", 416)
 	name := p.dir() + "/model.gguf"
+	if err := s.media.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	call("owner", "POST", manage+"/prefetch", "", 202)
+	s.bgWG.Wait()
+	if status := s.modelStatus(p); status.Status != "ready" || requests.Load() != 2 {
+		t.Fatal("missing file not refetched", status, requests.Load())
+	}
 	if err := s.media.WriteFile(name+".part", []byte("012345678X"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +381,11 @@ func TestModelMirrorSlowVerification(t *testing.T) {
 			t.Fatalf("blocked or incorrect response: %v %s", err, w.Body)
 		}
 	}
+	post := httptest.NewRequest("POST", modelManage+"/prefetch", nil)
+	post.SetPathValue("pack_id", p.id)
+	if err := s.manageModelPack(httptest.NewRecorder(), post, user{Profile: "owner"}); err != failure(409, "model_prefetch_in_progress") {
+		t.Fatalf("prefetch during independent verification: %v", err)
+	}
 	release()
 	s.bgWG.Wait()
 	if status := s.modelStatus(p); status.Status != "ready" {
@@ -383,6 +418,17 @@ func TestModelMirrorSlowVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	restart("ready", 1)
+	if err := media.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	restart("idle", 1)
+	if _, err := media.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("orphaned marker", err)
+	}
+	if err := media.WriteFile(name, []byte(modelBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restart("ready", 2)
 	if err := media.WriteFile(name, []byte("012345678X"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +436,7 @@ func TestModelMirrorSlowVerification(t *testing.T) {
 	if err := media.Chtimes(name, later, later); err != nil {
 		t.Fatal(err)
 	}
-	restart("failed", 2)
+	restart("failed", 3)
 	if _, err := media.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("stale marker", err)
 	}
