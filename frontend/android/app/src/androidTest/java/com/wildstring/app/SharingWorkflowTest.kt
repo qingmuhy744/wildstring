@@ -662,7 +662,8 @@ class SharingWorkflowTest {
         await("library-show-shared").assertIsDisplayed()
         compose.onNodeWithTag("library-show-radio").assertDoesNotExist()
         capture("podcast-library")
-        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithText(uiString(R.string.close)).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(uiString(R.string.podcast_library)).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("夜航电台").assertIsDisplayed()
         compose.onNodeWithText("社区广播").assertDoesNotExist()
         assertTrue(writes.isEmpty())

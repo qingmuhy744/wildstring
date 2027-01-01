@@ -583,8 +583,8 @@ class BookshelfRealBackendTest {
                 }
                 capture("pdf-inline.png")
             } else {
-                compose.onNodeWithTag("pdf-inline-contents").assertIsDisplayed()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("pdf-thumb-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("pdf-inline-contents").assertIsDisplayed()
                 capture("pdf-inline-phone.png")
             }
             compose.onNodeWithText(uiString(R.string.books_read)).performClick()
@@ -1233,7 +1233,17 @@ class BookshelfRealBackendTest {
         toggleGrouping()
         compose.waitUntil(10_000) { compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() }
 
-        compose.onNode(seriesCard).performClick()
+        compose.onNode(seriesCard).performScrollTo()
+        if (compact) {
+            val navTop = compose.onNodeWithTag("bottom-navigation").getBoundsInRoot().top
+            if (compose.onNode(seriesCard).getBoundsInRoot().bottom > navTop) {
+                compose.onNodeWithTag("books-grid").performTouchInput {
+                    swipeUp(startY = bottom * 0.6f, endY = top + 40f)
+                }
+                compose.waitForIdle()
+            }
+        }
+        compose.onNode(seriesCard).assertIsDisplayed().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(uiString(R.string.books_series_book_count, 2)).assertIsDisplayed()
         compose.onAllNodes(hasText(uiString(R.string.books_series_volume, "1"), substring = true)).onFirst().assertIsDisplayed()

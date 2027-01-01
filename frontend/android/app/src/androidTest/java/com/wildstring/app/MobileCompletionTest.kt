@@ -303,10 +303,21 @@ class MobileCompletionTest {
         val connection = compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.quality(0); vm.sharing.mode("off"); vm.connect(address, "mobile-admin", "test-password", true) }
         compose.waitUntil(20_000) { connection.isCompleted && vm.state.value.connected && vm.state.value.server == address && !vm.state.value.loading }
         compose.waitUntil(10_000) { compose.runOnIdle { vm.controller != null } }
-        compose.runOnIdle { vm.controller?.pause(); vm.controller?.stop(); vm.controller?.clearMediaItems() }
+        compose.runOnIdle {
+            vm.controller?.let {
+                it.pause()
+                it.stop()
+                it.clearMediaItems()
+                it.repeatMode = Player.REPEAT_MODE_OFF
+                it.shuffleModeEnabled = false
+            }
+        }
         compose.waitUntil(5_000) {
             compose.runOnIdle {
-                vm.controller?.let { !it.isPlaying && !it.playWhenReady && it.mediaItemCount == 0 } == true
+                vm.controller?.let {
+                    !it.isPlaying && !it.playWhenReady && it.mediaItemCount == 0 &&
+                        it.repeatMode == Player.REPEAT_MODE_OFF && !it.shuffleModeEnabled
+                } == true
             }
         }
         InstrumentationRegistry.getArguments().getString("testTheme")?.let { mode ->
@@ -316,7 +327,7 @@ class MobileCompletionTest {
         }
         return vm
     }
-    private fun cleanup(vm: MusicViewModel) { compose.runOnIdle { vm.sleep.cancel(); vm.repository.session.invalidate(); vm.controller?.stop(); vm.controller?.clearMediaItems() } }
+    private fun cleanup(vm: MusicViewModel) { compose.runOnIdle { vm.sleep.cancel(); vm.repository.session.invalidate(); vm.controller?.let { it.stop(); it.clearMediaItems(); it.repeatMode = Player.REPEAT_MODE_OFF; it.shuffleModeEnabled = false } } }
 
     @Test fun visibleSongPlaysBeforeWindowArrivesAndFillingPreservesPausedEntry() {
         Fixture(257).use { fixture ->
