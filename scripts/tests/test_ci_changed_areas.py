@@ -173,6 +173,14 @@ def test_selected_checks(path, expected):
 @pytest.mark.parametrize(
     "path",
     [
+        ".gitmodules",
+        "third_party/zonos3",
+        "third_party/llama.cpp",
+        "frontend/android/app/src/main/cpp/CMakeLists.txt",
+        "frontend/android/app/src/main/cpp/tts_jni.cpp",
+        "frontend/android/app/src/main/cpp/utf8.h",
+        "frontend/android/app/src/main/cpp/patches/matmul.patch",
+        "frontend/android/app/src/main/cpp/rust-toolchain.toml",
         "frontend/android/app/proguard-rules.pro",
         "frontend/android/app/build.gradle.kts",
         "frontend/android/build.gradle.kts",

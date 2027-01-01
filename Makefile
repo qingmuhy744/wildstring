@@ -108,7 +108,7 @@ android-assemble: ## Build an installable debug APK
 	$(ANDROID) :app:assembleDebug
 
 android-codeql: ## Compile Kotlin without incremental or build caches for CodeQL extraction
-	$(ANDROID) --no-daemon --no-build-cache --rerun-tasks -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug
+	$(ANDROID) --no-daemon --no-build-cache --rerun-tasks -Pwildstring.skipNativeBuild=true -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug
 
 android-package: android-assemble ## Copy APK and SHA256SUMS into artifacts/android
 	$(PYTHON) scripts/package_android.py
