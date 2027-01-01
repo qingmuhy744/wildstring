@@ -617,8 +617,10 @@ func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, 
 		return nil, err
 	}
 	result, err := s.invokePlugin(ctx, p, method, value, secrets)
+	// QR calls authenticate a new session, independent of the saved credentials.
+	qrLogin := method == "auth_qr_start" || method == "auth_qr_poll"
 	if err == nil {
-		if expired && method != "auth_qr_start" && method != "auth_qr_poll" {
+		if expired && !qrLogin {
 			_, err = s.db.Exec(ctx, `UPDATE source_plugins SET auth_status='ok',auth_failed_at=NULL
 				WHERE id=$1 AND version=$2 AND auth_status='expired'`, p.Manifest.ID, p.Version)
 		}
@@ -630,7 +632,7 @@ func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, 
 	}
 	switch problem.code {
 	case pluginAuthFailed:
-		if len(secrets) > 0 && (!expired || !alerted) {
+		if !qrLogin && len(secrets) > 0 && (!expired || !alerted) {
 			err = errors.Join(err, s.expirePluginAuth(ctx, p))
 		}
 	case pluginRateLimited:

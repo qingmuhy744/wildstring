@@ -46,6 +46,12 @@ func (q *pluginQRLogins) add(login pluginQRLogin) (string, error) {
 	return id, nil
 }
 
+func (q *pluginQRLogins) remove(id string) {
+	q.mu.Lock()
+	delete(q.entries, id)
+	q.mu.Unlock()
+}
+
 func validPluginQRImage(data string) bool {
 	prefix, encoded, ok := strings.Cut(data, ",")
 	if !ok || (prefix != "data:image/png;base64" && prefix != "data:image/jpeg;base64") {
@@ -130,18 +136,18 @@ func (s *server) pollPluginQR(w http.ResponseWriter, r *http.Request, u user) er
 	ctx := r.Context()
 	p, err := getPlugin(ctx, s.db, id, true, false)
 	if err != nil {
+		q.remove(body.ID)
 		return err
 	}
 	// A session created by one version must never be handed to its replacement.
 	if p.Version != login.version || !slices.Contains(p.Manifest.Capabilities, "qr_login") {
-		q.mu.Lock()
-		delete(q.entries, body.ID)
-		q.mu.Unlock()
+		q.remove(body.ID)
 		writeJSON(w, 200, object{"status": "expired"})
 		return nil
 	}
 	raw, err := s.callPlugin(ctx, p, "auth_qr_poll", object{"session": login.session})
 	if err != nil {
+		q.remove(body.ID)
 		return err
 	}
 	var poll struct {
@@ -153,6 +159,7 @@ func (s *server) pollPluginQR(w http.ResponseWriter, r *http.Request, u user) er
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if decoder.Decode(&poll) != nil {
+		q.remove(body.ID)
 		return failure(502, "source_plugin_invalid_response")
 	}
 	q.mu.Lock()
@@ -168,6 +175,7 @@ func (s *server) pollPluginQR(w http.ResponseWriter, r *http.Request, u user) er
 	case "authorized", "expired":
 		delete(q.entries, body.ID)
 	default:
+		delete(q.entries, body.ID)
 		q.mu.Unlock()
 		return failure(502, "source_plugin_invalid_response")
 	}

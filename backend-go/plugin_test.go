@@ -783,6 +783,14 @@ func TestPluginQRLogin(t *testing.T) {
 	}
 
 	expectedStep = "private-start"
+	for _, status := range []any{"unknown", 42} {
+		pollReply = object{"status": status}
+		login := start()["login_id"]
+		if request("owner", pollPath, object{"login_id": login}, 502)["detail"] != "source_plugin_invalid_response" {
+			t.Fatal("invalid QR status was not rejected")
+		}
+		poll(login, "expired")
+	}
 	for _, invalid := range []object{
 		{}, {"cookie": ""}, {"unknown": "private-unexpected"}, {"region": "private-region"},
 		{"cookie": "private-invalid\r\n"}, {"cookie": strings.Repeat("x", 8001)},

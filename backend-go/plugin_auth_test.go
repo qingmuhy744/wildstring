@@ -41,11 +41,15 @@ func TestPluginAuthExpiry(t *testing.T) {
 	const authFailed = "source_plugin_auth_failed"
 	var searchError error = failure(502, authFailed)
 	qrStatus := "waiting"
+	var qrError string
 	registerNativePlugin(id, func(_ context.Context, method string, _ any, _, _ map[string]string) (json.RawMessage, error) {
 		switch method {
 		case "auth_qr_start":
 			return json.RawMessage(`{"qr_url":"https://login.example/scan","session":{}}`), nil
 		case "auth_qr_poll":
+			if qrError != "" {
+				return nil, failure(502, qrError)
+			}
 			if qrStatus == "authorized" {
 				return json.RawMessage(`{"status":"authorized","secrets":{"cookie":"private-qr"}}`), nil
 			}
@@ -105,6 +109,36 @@ func TestPluginAuthExpiry(t *testing.T) {
 	p, err := getPlugin(ctx, s.db, id, true, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A failed QR login must leave the saved cookie usable and release its session.
+	for _, code := range []string{authFailed, "source_plugin_worker_failed", ""} {
+		login := call("POST", path+"/qr-login/start", object{}, 200)["login_id"].(string)
+		input := object{"login_id": login}
+		qrStatus, qrError = "expired", code
+		if code != "" {
+			if call("POST", path+"/qr-login/poll", input, 502)["detail"] != code {
+				t.Fatal("QR poll lost the plugin error")
+			}
+		} else if call("POST", path+"/qr-login/poll", input, 200)["status"] != "expired" {
+			t.Fatal("QR poll lost the plugin-reported expiry")
+		}
+		qrStatus, qrError = "waiting", ""
+		if _, exists := s.pluginQR.entries[login]; exists {
+			t.Errorf("terminal QR poll retained the session (error %q)", code)
+		}
+		checkStatus("ok")
+		checkAlerts(0)
+		current, err := getPlugin(ctx, s.db, id, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secrets, err := s.pluginSecrets(current)
+		if err != nil || current.Version != p.Version || secrets["cookie"] != "private-old" {
+			t.Fatal("unsuccessful QR login changed the saved credentials")
+		}
+		if call("POST", path+"/qr-login/poll", input, 200)["status"] != "expired" {
+			t.Fatal("terminal QR session was reusable")
+		}
 	}
 	// Parallel workers may hold the same pre-failure snapshot throughout a batch.
 	var workers sync.WaitGroup
