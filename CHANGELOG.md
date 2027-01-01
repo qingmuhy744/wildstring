@@ -4,6 +4,18 @@
 
 ## [未发布]
 
+## [0.14.0] - 2027-01-01
+
+- **无 DRM 的 MOBI / AZW3 电子书支持与拼音 `A–Z/#` 排序滑轨**：Go 服务端新增纯 Go 解析 PalmDB、MOBI6/7 与 KF8（单本与解压上限 `64 MiB`，拒绝 DRM 与 Huff/CDIC），同步纳入语义向量索引、扫描、上传确认、重扫与 Google Drive；新增 `GET /api/v1/books/index` 与 `sort=title` 汉语拼音首字母排序，Web 与 Android 书架均接入 `A–Z/#` 滑轨跳转。
+- **纯 Worker 电子书逐段 AI 朗读与行内对照译文（`D1A′` / `D2A+` / `D4A` / `D5A` / `D6A` / `D7A` / `D10A`）**：
+  - 服务端新增 `tts-preferences`（仅同步 `voice_id`、`speed`、`target_lang` 三字段，算力模式纯属设备本地）、`ebook/tts` 与 `ebook/translate`；Worker 产物全书共享、个人对话模型回退译文按账号隔离，`viewer` 仅可读取缓存。
+  - TTS 音频缓存统一落盘媒体卷 `cache/ebook-tts/`，受 `WILDSTRING_EBOOK_TTS_CACHE_MAX_MB`（默认 `1024` MiB）LRU 上限、换键清孤儿、删书/删库/移载体清盘与定期孤儿回收约束；任务队列补齐保留期、离线过期、失败负缓存与低优先级预取。
+  - Web 与 Android 统一禁用系统机械 `speechSynthesis`、保持音乐/有声书/AI 朗读全局单一音频焦点（AI 朗读仅写阅读坐标、不计收听统计）；Web 复用单一 `<audio>` 元素逐段播放并支持 `64 MiB` 按账号客户端 LRU 缓存（退出登录/桌面端切号同步清理）；朗读时保留翻页热区，通过段首 `▶` 按钮跳段，手动滚动或选词自动暂停跟随并提供「回到朗读位置」胶囊。
+- **Android 外部电子书导入（`B1A`）**：接入系统 `ACTION_VIEW` 与 `ACTION_SEND`（覆盖 EPUB / MOBI / AZW3 / PDF / TXT 及 `application/octet-stream` 扩展名回退），弹窗轻确认导入书库后自动打开阅读器。
+- **Web 宽屏 `1280px` 居中对齐（方案 B）**：统一桌面端主内容框与浮动播放条宽度上限为 `--shell-max: 1280px`（含 Windows 滚动条对齐），并在底缘添加不拦点击的渐隐遮罩（高对比度模式下自动关闭）。
+- **后端性能与可靠性加固（`P1-10` / `P1-3` / `P1-7`）**：音频分轨 FFmpeg 移出数据库事务并限流；书库 Watch 改为批量比对减少逐文件查询；电子书向量回填拆批执行降低单事务持有时间；同步修复 MOBI 封面事务内借连接与 `bookEbookAsset` 全章读取问题。
+- **升级提示**：**先升服务端 `v0.14.0`（含客户端同步升级），再升 Worker 至 `v0.1.5`**；回退 `v0.13.2` 前先停节点派发并删除 `compute_jobs` 中 `job_type IN ('ebook_tts','ebook_translate')` 的残留记录；日常备份可排除 `cache/`。本版为纯 Worker 朗读，Android 端侧 NDK `.so` 本地推理留待 `v0.14.1`。详情见[发布说明](docs/releases/v0.14.0.md)。
+
 ## [0.13.2] - 2027-01-01
 
 > `v0.13.0` 与 `v0.13.1` 标签因发布前 Android 四分片模拟器门禁未通过而未发布，已前向替代为 `v0.13.2`；本版本包含全部 0.13.0 变更以及 0.13.1、0.13.2 两批前向修复。

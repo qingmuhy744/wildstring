@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.13.2](docs/releases/v0.13.2.md)?** This milestone adds `pgvector` hybrid semantic search for books and podcasts, AI archive jump-to-source cards, spoiler-safe reading recall, managed-copy tag writeback, a built-in lossless audio split workbench (with per-segment fade-in/out) and multi-edition folding, unified outbound notifications (Zhi / Webhook / Telegram), mobile QR login for source plugins, first official **Tauri 2 desktop installers (Linux / Windows)** and **Cast Bridge** binaries/images, ultra-slim translucent bottom chrome with in-place handoff, a visual draggable reader tap-zone editor, unified UI primitives, and 3 P0 + 7 P1 backend performance fixes. **Upgrade notes**: PostgreSQL requires the `pgvector` extension (use `pg_dump`/`pg_restore` when moving from Alpine to Debian), and upgrade in order: **Server `v0.13.2` → Plugins `v2027.01.01` → Worker `v0.1.4`**, updating clients together.
+**Upgrading to [v0.14.0](docs/releases/v0.14.0.md)?** This release adds pure-Go DRM-free MOBI / AZW3 ebook support (`64 MiB` cap), bookshelf pinyin `A–Z/#` title sorting and jump rail, Worker-only ebook paragraph AI narration and inline translation, Android system `ACTION_VIEW`/`ACTION_SEND` import confirmation, Web wide-screen `1280px` aligned layout (Option B) with bottom scrim, and backend `P1-10` / `P1-3` / `P1-7` hardening. **Upgrade order**: **Server `v0.14.0` (with matching clients) → Worker `v0.1.5`**. Backups may exclude `cache/`.
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.13.2` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.0` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -74,7 +74,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.13.2](docs/releases/v0.13.2.md)** · Personal sound archive & full-client upgrade: `pgvector` hybrid semantic search for books/podcasts with jump-to-source AI cards, spoiler-safe reading recall, managed-copy tag writeback, lossless audio split workbench with per-segment fades & multi-edition folding, unified Zhi/Webhook/Telegram push and QR plugin login, first official Tauri 2 desktop (Linux/Windows) & Cast Bridge releases, ultra-slim translucent bottom chrome, visual reader tap-zone editor, unified UI primitives, and 3 P0 + 7 P1 backend performance hardening. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.14.0](docs/releases/v0.14.0.md)** · Pure-Go DRM-free MOBI / AZW3 support, bookshelf pinyin `A–Z/#` rail, Worker-only ebook paragraph AI narration & inline translation (`1 GiB` LRU cache governance, single audio focus, reading-only coordinates), Android external ebook import dialog, Web `1280px` wide-screen Option B alignment with bottom scrim, and backend `P1-10` / `P1-3` / `P1-7` optimizations. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 ## Local development
 
