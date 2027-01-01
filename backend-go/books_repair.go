@@ -72,8 +72,8 @@ func (s *server) repairBookContent(r *http.Request, root *os.Root, name, id stri
 	if len(data) > 256<<20 {
 		return failure(422, "book_file_too_large")
 	}
-	var expected string
-	if err = s.db.QueryRow(r.Context(), `SELECT sha256 FROM books WHERE id=$1`, id).Scan(&expected); err != nil {
+	var expected, library string
+	if err = s.db.QueryRow(r.Context(), `SELECT sha256,library_id FROM books WHERE id=$1`, id).Scan(&expected, &library); err != nil {
 		return err
 	}
 	hash := sha256.Sum256(data)
@@ -85,16 +85,11 @@ func (s *server) repairBookContent(r *http.Request, root *os.Root, name, id stri
 	if strings.EqualFold(filepath.Ext(name), ".pdf") {
 		return nil
 	}
-	var next []bookChapter
-	assets := map[string][]byte{}
-	if strings.EqualFold(filepath.Ext(name), ".txt") {
-		next, err = parseBookTXT(data)
-	} else {
-		_, _, next, assets, err = parseBookEPUBFull(data)
-	}
+	parsed, err := parseEbookContent(r.Context(), strings.ToLower(filepath.Ext(name)), data)
 	if err != nil {
 		return err
 	}
+	next := parsed.chapters
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		return err
@@ -220,7 +215,7 @@ func (s *server) repairBookContent(r *http.Request, root *os.Root, name, id stri
 	if _, err = tx.Exec(r.Context(), `DELETE FROM book_ebook_assets WHERE book_id=$1`, id); err != nil {
 		return err
 	}
-	if err = storeBookAssets(r.Context(), tx, id, assets); err != nil {
+	if err = s.storeEbookResources(r.Context(), tx, id, library, parsed); err != nil {
 		return err
 	}
 	return tx.Commit(r.Context())

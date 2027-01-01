@@ -19,67 +19,96 @@ import (
 
 const maxBookBlocksPerChapter = 200_000
 
+type bookTextBlock struct {
+	content            strings.Builder
+	runs               []object
+	bold, italic, code int
+}
+
+func (block *bookTextBlock) appendText(value string) {
+	if value == "" {
+		return
+	}
+	block.content.WriteString(value)
+	run := object{"text": value}
+	if block.bold > 0 {
+		run["bold"] = true
+	}
+	if block.italic > 0 {
+		run["italic"] = true
+	}
+	if block.code > 0 {
+		run["code"] = true
+	}
+	block.runs = append(block.runs, run)
+}
+
+func (block *bookTextBlock) style(name string, closing bool) {
+	var depth *int
+	switch name {
+	case "b", "strong":
+		depth = &block.bold
+	case "i", "em":
+		depth = &block.italic
+	case "code", "kbd", "samp":
+		depth = &block.code
+	default:
+		return
+	}
+	if closing {
+		*depth = max(0, *depth-1)
+	} else {
+		*depth++
+	}
+}
+
+func (block *bookTextBlock) flush(chapter *bookChapter, tag string) string {
+	text := strings.TrimSpace(block.content.String())
+	if text != "" {
+		for len(block.runs) > 0 {
+			value := strings.TrimLeftFunc(block.runs[0]["text"].(string), unicode.IsSpace)
+			if value == "" {
+				block.runs = block.runs[1:]
+			} else {
+				block.runs[0]["text"] = value
+				break
+			}
+		}
+		for len(block.runs) > 0 {
+			last := len(block.runs) - 1
+			value := strings.TrimRightFunc(block.runs[last]["text"].(string), unicode.IsSpace)
+			if value == "" {
+				block.runs = block.runs[:last]
+			} else {
+				block.runs[last]["text"] = value
+				break
+			}
+		}
+
+		chapter.Blocks = append(chapter.Blocks, bookBlock{BlockIndex: len(chapter.Blocks), Tag: tag, Runs: block.runs, Text: text, CharLen: utf8.RuneCountInString(text)})
+	}
+	block.content.Reset()
+	block.runs = nil
+	return text
+}
+
 func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)) (bookChapter, error) {
 	chapter := bookChapter{Blocks: []bookBlock{}}
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	decoder.Entity = map[string]string{"nbsp": "\u00a0", "mdash": "—", "ndash": "–", "hellip": "…", "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "copy": "©", "reg": "®"}
 	depth, skip, blockDepth := 0, 0, 0
 	tag := ""
-	bold, italic, code := 0, 0, 0
-	var content strings.Builder
-	runs := []object{}
+	var block bookTextBlock
 	var blockLimitErr error
-	appendText := func(value string) {
-		if value == "" {
-			return
-		}
-		content.WriteString(value)
-		run := object{"text": value}
-		if bold > 0 {
-			run["bold"] = true
-		}
-		if italic > 0 {
-			run["italic"] = true
-		}
-		if code > 0 {
-			run["code"] = true
-		}
-		runs = append(runs, run)
-	}
 	flush := func() {
-		text := strings.TrimSpace(content.String())
-		if text != "" {
-			for len(runs) > 0 {
-				value := strings.TrimLeftFunc(runs[0]["text"].(string), unicode.IsSpace)
-				if value == "" {
-					runs = runs[1:]
-				} else {
-					runs[0]["text"] = value
-					break
-				}
-			}
-			for len(runs) > 0 {
-				last := len(runs) - 1
-				value := strings.TrimRightFunc(runs[last]["text"].(string), unicode.IsSpace)
-				if value == "" {
-					runs = runs[:last]
-				} else {
-					runs[last]["text"] = value
-					break
-				}
-			}
-			if chapter.Title == "" && strings.HasPrefix(tag, "h") {
-				chapter.Title = text
-				chapter.Level = 3
-			}
-			if len(chapter.Blocks) >= maxBookBlocksPerChapter {
-				blockLimitErr = failure(422, "epub_too_large")
-				return
-			}
-			chapter.Blocks = append(chapter.Blocks, bookBlock{BlockIndex: len(chapter.Blocks), Tag: tag, Runs: runs, Text: text, CharLen: utf8.RuneCountInString(text)})
+		text := block.flush(&chapter, tag)
+		if text != "" && chapter.Title == "" && strings.HasPrefix(tag, "h") {
+			chapter.Title = text
+			chapter.Level = 3
 		}
-		content.Reset()
-		runs = []object{}
+		if len(chapter.Blocks) > maxBookBlocksPerChapter {
+			blockLimitErr = failure(422, "epub_too_large")
+		}
 	}
 	for {
 		token, err := decoder.Token()
@@ -130,24 +159,19 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 				case "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "pre", "dt", "dd", "figcaption":
 					tag = name
 					blockDepth = depth
-					content.Reset()
-					runs = []object{}
+					block.content.Reset()
+					block.runs = []object{}
 				}
 			} else {
-				switch name {
-				case "b", "strong":
-					bold++
-				case "i", "em":
-					italic++
-				case "code", "kbd", "samp":
-					code++
-				case "br":
-					appendText("\n")
+				if name == "br" {
+					block.appendText("\n")
+				} else {
+					block.style(name, false)
 				}
 			}
 		case xml.CharData:
 			if skip == 0 && blockDepth > 0 {
-				appendText(string(t))
+				block.appendText(string(t))
 			}
 		case xml.EndElement:
 			if skip > 0 {
@@ -165,20 +189,7 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 				}
 				blockDepth = 0
 			} else if blockDepth > 0 {
-				switch name {
-				case "b", "strong":
-					if bold > 0 {
-						bold--
-					}
-				case "i", "em":
-					if italic > 0 {
-						italic--
-					}
-				case "code", "kbd", "samp":
-					if code > 0 {
-						code--
-					}
-				}
+				block.style(name, true)
 			}
 			depth--
 		}
@@ -197,8 +208,27 @@ func parseBookXHTMLWithAssets(data []byte, resolve func(string) (*string, error)
 	}
 	return chapter, nil
 }
-func storeBookAssets(ctx context.Context, tx pgx.Tx, bookID string, assets map[string][]byte) error {
-	for key, data := range assets {
+func (s *server) storeEbookResources(ctx context.Context, tx pgx.Tx, bookID, library string, parsed parsedEbook) error {
+	if len(parsed.extra) > 0 {
+		if err := mergeBookSidecar(ctx, tx, bookID, parsed.extra); err != nil {
+			return err
+		}
+	}
+	if len(parsed.cover) > 0 {
+		storage, closeStorage, err := s.bookStorageRootWith(ctx, tx, library)
+		if err != nil {
+			return err
+		}
+		defer closeStorage()
+		cover, err := writeBookCover(storage, library, parsed.cover)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE books SET cover_path=$2 WHERE id=$1 AND cover_path IS NULL`, bookID, cover); err != nil {
+			return err
+		}
+	}
+	for key, data := range parsed.assets {
 		if _, err := tx.Exec(ctx, `INSERT INTO book_ebook_assets(book_id,asset_key,data) VALUES($1,$2,$3)`, bookID, key, data); err != nil {
 			return err
 		}

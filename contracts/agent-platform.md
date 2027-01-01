@@ -69,7 +69,7 @@
 | kind | 检索内容 | 定位字段 |
 | --- | --- | --- |
 | `podcast` | 单集标题、简介与就绪逐字稿。每集一条，优先校订层。语义片段取合并窗口首句的起始时间和说话人 | `podcast_id,podcast_title,episode_id,episode_title`，分段可有 `start_sec,speaker` |
-| `ebook` | TXT、EPUB 章节块及 PDF 文字层 | `book_id,book_title,format`。电子书 `ebook` 带 `spine_index,block_index,char_offset`，PDF `pdf` 带 `page` |
+| `ebook` | TXT、EPUB、MOBI、AZW3 章节块及 PDF 文字层 | `book_id,book_title,format`。电子书 `ebook` 带 `spine_index,block_index,char_offset`，PDF `pdf` 带 `page` |
 | `audiobook` | 非隐藏章中与当前音频签名和切章边界相符的最新成功逐字稿，优先校订层 | `book_id,book_title,chapter_index,chapter_title,start_sec`，时间相对章首 |
 | `note` | 本人批注、划线、书签和已同步的手写识别文字 | `note_kind` 为 `annotation_note / highlight / bookmark / pdf_ink`。复用电子书或 PDF 定位，听书书签带 `format=audiobook` 和有声书定位 |
 | `lyrics` | 可用曲目的生效歌词，每首取第一个匹配行 | `track_id,title,artist,album_id`，有时间轴时带 `start_ms`。不返回文件路径 |

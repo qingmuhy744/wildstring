@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -238,7 +240,7 @@ func (s *server) restoreBookSidecar(r *http.Request, source *os.Root, library, i
 		return false, err
 	}
 	defer tx.Rollback(r.Context())
-	if err := mergeBookSidecar(r, tx, id, manifest); err != nil {
+	if err := mergeBookSidecar(r.Context(), tx, id, manifest); err != nil {
 		return false, err
 	}
 	if audioMatch {
@@ -319,11 +321,11 @@ func (s *server) restoreBookSidecar(r *http.Request, source *os.Root, library, i
 	return true, nil
 }
 
-func mergeBookSidecar(r *http.Request, tx pgx.Tx, id string, manifest object) error {
+func mergeBookSidecar(ctx context.Context, tx pgx.Tx, id string, manifest object) error {
 	var extra object
 	var title string
 	var authors []string
-	if err := tx.QueryRow(r.Context(), `SELECT title,authors,extra_metadata FROM books WHERE id=$1 FOR UPDATE`, id).Scan(&title, &authors, &extra); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT title,authors,extra_metadata FROM books WHERE id=$1 FOR UPDATE`, id).Scan(&title, &authors, &extra); err != nil {
 		return err
 	}
 	protected := map[string]bool{}
@@ -342,6 +344,12 @@ func mergeBookSidecar(r *http.Request, tx pgx.Tx, id string, manifest object) er
 	if protected["series_name"] || protected["series_index"] {
 		protected["series_name"] = true
 		protected["series_index"] = true
+	}
+	// Keep the embedded date independently of the editable publication year.
+	if date, ok := manifest["source_published_date"].(string); ok {
+		if _, err := time.Parse(time.DateOnly, date); err == nil {
+			extra["source_published_date"] = date
+		}
 	}
 	for key, kind := range bookMetadataFields {
 		v, exists := manifest[key]
@@ -410,7 +418,7 @@ func mergeBookSidecar(r *http.Request, tx pgx.Tx, id string, manifest object) er
 		sort.Strings(names)
 		extra["locked_fields"] = names
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE books SET title=$2,authors=$3,extra_metadata=$4,metadata_version=metadata_version+1 WHERE id=$1 AND (title,authors,extra_metadata) IS DISTINCT FROM ($2,$3,$4)`, id, title, authors, extra); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE books SET title=$2,authors=$3,extra_metadata=$4,metadata_version=metadata_version+1 WHERE id=$1 AND (title,authors,extra_metadata) IS DISTINCT FROM ($2,$3,$4)`, id, title, authors, extra); err != nil {
 		return err
 	}
 	return nil

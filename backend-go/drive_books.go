@@ -102,7 +102,7 @@ func (d *driveService) syncDriveBooks(w http.ResponseWriter, r *http.Request, li
 	all := []string{}
 	for _, file := range tree {
 		ext := strings.ToLower(filepath.Ext(file.Name))
-		if ext != ".epub" && ext != ".txt" && ext != ".pdf" && !bookAudioExtension(ext) {
+		if !ebookExtension(ext) && !bookAudioExtension(ext) {
 			continue
 		}
 		for _, parent := range file.Parents {
@@ -375,25 +375,20 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, false, false, err
 	}
-	data, err := d.downloadDriveBook(r, a, file.ID, 256<<20)
-	if err != nil {
-		return false, false, false, err
-	}
 	ext := strings.ToLower(filepath.Ext(file.Name))
-	var title string
-	authors := []string{}
-	var chapters []bookChapter
-	assets := map[string][]byte{}
-	if ext == ".epub" {
-		title, authors, chapters, assets, err = parseBookEPUBFull(data)
-	} else if ext == ".pdf" {
-		chapters, err = parseBookPDF(r.Context(), data)
-	} else {
-		chapters, err = parseBookTXT(data)
+	maxBytes := int64(256 << 20)
+	if ext == ".mobi" || ext == ".azw3" {
+		maxBytes = maxMOBIBytes
 	}
+	data, err := d.downloadDriveBook(r, a, file.ID, maxBytes)
 	if err != nil {
 		return false, false, false, err
 	}
+	parsed, err := parseUploadedBook(r.Context(), ext, data)
+	if err != nil {
+		return false, false, false, err
+	}
+	title := parsed.title
 	if title == "" {
 		title = strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
 	}
@@ -415,14 +410,7 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 			return false, false, false, err
 		}
 	}
-	digest := sha256.Sum256(data)
 	filename := "gdrive/" + file.ID + ext
-	total := 0
-	for _, chapter := range chapters {
-		for _, block := range chapter.Blocks {
-			total += block.CharLen
-		}
-	}
 	tx, err := d.s.db.Begin(r.Context())
 	if err != nil {
 		return false, false, false, err
@@ -430,15 +418,15 @@ func (d *driveService) syncDriveBookEbook(r *http.Request, a driveAccount, libra
 	defer tx.Rollback(r.Context())
 	if paired || existing {
 		_, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,sha256=$3,chapters=$4,total_chars=$5,
- reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1 AND library_id=$6`, id, filename, hex.EncodeToString(digest[:]), chapters, total, library)
+ reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1 AND library_id=$6`, id, filename, parsed.digest, parsed.chapters, parsed.total, library)
 	} else {
-		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, library, title, authors, filename, hex.EncodeToString(digest[:]), chapters, total)
+		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, library, title, parsed.authors, filename, parsed.digest, parsed.chapters, parsed.total)
 	}
 	if err == nil && existing {
 		_, err = tx.Exec(r.Context(), "DELETE FROM book_ebook_assets WHERE book_id=$1", id)
 	}
 	if err == nil {
-		err = storeBookAssets(r.Context(), tx, id, assets)
+		err = d.s.storeEbookResources(r.Context(), tx, id, library, parsed)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5) ON CONFLICT(library_id,remote_file_id) DO UPDATE SET remote_version=excluded.remote_version,file_size=excluded.file_size,available=true`, library, file.ID, version, id, int64(len(data)))

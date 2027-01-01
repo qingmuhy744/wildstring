@@ -93,7 +93,7 @@ func probeBookHardlink(path string, target *os.Root, targetDev uint64) error {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(name))
-		if entry.Type().IsRegular() && (bookAudioExtension(ext) || ext == ".epub" || ext == ".txt" || ext == ".pdf") {
+		if entry.Type().IsRegular() && (bookAudioExtension(ext) || ebookExtension(ext)) {
 			sample = name
 			return fs.SkipAll
 		}

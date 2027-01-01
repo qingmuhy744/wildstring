@@ -89,7 +89,7 @@ func (s *server) scanBookWatches(ctx context.Context) error {
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(name))
-			if ext != ".epub" && ext != ".txt" && ext != ".pdf" && ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && !isBookAudioSuffix(ext) {
+			if !ebookExtension(ext) && ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" && !isBookAudioSuffix(ext) {
 				return nil
 			}
 			info, err := entry.Info()

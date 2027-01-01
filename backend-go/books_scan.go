@@ -227,18 +227,18 @@ func (s *server) scanBookSources(w http.ResponseWriter, r *http.Request, library
 			if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), ".") {
 				return nil
 			}
-			format := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
-			audio := bookAudioExtension("." + format)
-			if !audio && format != "epub" && format != "txt" && format != "pdf" {
+			ext := strings.ToLower(filepath.Ext(name))
+			audio := bookAudioExtension(ext)
+			if !audio && !ebookExtension(ext) {
 				return nil
 			}
-			if format == "txt" {
+			if ext == ".txt" {
 				seenPaths = append(seenPaths, name)
 			}
 			if bookPatternMatches(name, patterns) {
 				return nil
 			}
-			if format == "txt" && (strings.EqualFold(entry.Name(), "desc.txt") || strings.EqualFold(entry.Name(), "reader.txt")) {
+			if ext == ".txt" && (strings.EqualFold(entry.Name(), "desc.txt") || strings.EqualFold(entry.Name(), "reader.txt")) {
 				return nil
 			}
 			info, err := entry.Info()
@@ -685,7 +685,12 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return false, false, err
 	}
-	if item.size > 256<<20 {
+	extension := strings.ToLower(filepath.Ext(item.name))
+	maxBytes := int64(256 << 20)
+	if extension == ".mobi" || extension == ".azw3" {
+		maxBytes = maxMOBIBytes
+	}
+	if item.size > maxBytes {
 		return false, false, errors.New("ebook too large")
 	}
 	in, err := root.Open(item.name)
@@ -718,12 +723,15 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 			return false, false, err
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(input, 256<<20+1))
+	data, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
 	if snapshot != "" {
 		err = errors.Join(err, input.Close())
 	}
 	if err != nil {
 		return false, false, err
+	}
+	if int64(len(data)) > maxBytes {
+		return false, false, errors.New("ebook too large")
 	}
 	after, err := in.Stat()
 	if err != nil {
@@ -732,22 +740,11 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	if int64(len(data)) != item.size || after.Size() != item.size || after.ModTime().UnixNano() != item.mtime {
 		return false, false, errors.New("source changed during copy")
 	}
-	extension := strings.ToLower(filepath.Ext(item.name))
-	var title string
-	authors := []string{}
-	var chapters []bookChapter
-	assets := map[string][]byte{}
-	if extension == ".epub" {
-		title, authors, chapters, assets, err = parseBookEPUBFull(data)
-	} else if extension == ".pdf" {
-		chapters, err = parseBookPDF(r.Context(), data)
-	} else {
-		chapters, err = parseBookTXT(data)
-
-	}
+	parsed, err := parseUploadedBook(r.Context(), extension, data)
 	if err != nil {
 		return false, false, err
 	}
+	title := parsed.title
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(item.name), filepath.Ext(item.name))
 	}
@@ -783,8 +780,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 			}
 		}
 	}
-	digest := sha256.Sum256(data)
-	managed := "books/" + library + "/" + bookID + "/" + importID("ebook-file", source.ID, item.name, hex.EncodeToString(digest[:])) + extension
+	managed := "books/" + library + "/" + bookID + "/" + importID("ebook-file", source.ID, item.name, parsed.digest) + extension
 	if err = storage.MkdirAll(filepath.Dir(managed), 0700); err != nil {
 		return false, false, err
 	}
@@ -809,12 +805,6 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 			return false, false, err
 		}
 	}
-	total := 0
-	for _, chapter := range chapters {
-		for _, block := range chapter.Blocks {
-			total += block.CharLen
-		}
-	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		_ = storage.Remove(managed)
@@ -823,9 +813,9 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 	defer tx.Rollback(r.Context())
 	if paired {
 		_, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,ebook_bytes=$6,sha256=$3,chapters=$4,total_chars=$5,
- reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1`, bookID, managed, hex.EncodeToString(digest[:]), chapters, total, len(data))
+ reader_revision=CASE WHEN sha256<>$3 OR chapters<>$4 THEN gen_random_uuid()::text ELSE reader_revision END,metadata_version=metadata_version+1 WHERE id=$1`, bookID, managed, parsed.digest, parsed.chapters, parsed.total, len(data))
 	} else {
-		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,ebook_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, bookID, library, title, authors, managed, hex.EncodeToString(digest[:]), chapters, total, len(data))
+		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,ebook_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, bookID, library, title, parsed.authors, managed, parsed.digest, parsed.chapters, parsed.total, len(data))
 	}
 	if err == nil {
 		var cover string
@@ -835,7 +825,7 @@ func (s *server) scanBookEbook(r *http.Request, library string, source bookSourc
 		}
 	}
 	if err == nil {
-		err = storeBookAssets(r.Context(), tx, bookID, assets)
+		err = s.storeEbookResources(r.Context(), tx, bookID, library, parsed)
 	}
 	if err == nil {
 		err = applyScannedBookRules(r.Context(), tx, library, bookID, group, paired)

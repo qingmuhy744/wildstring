@@ -36,7 +36,7 @@ const embeddingStageBatchSize = 256
 
 func bookTextFormat(path string) bool {
 	f := bookPathFormat(path)
-	return f == "txt" || f == "epub"
+	return f == "txt" || f == "epub" || f == "mobi" || f == "azw3"
 }
 
 type bookEmbeddingRow struct {
