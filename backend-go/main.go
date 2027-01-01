@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/singleflight"
 )
 
 //go:embed schema.sql
@@ -68,6 +69,7 @@ type server struct {
 	podcastHTTP       *http.Client
 	podcastRoutes     podcastTransport
 	artworkJobs       chan string
+	artworkDownloads  singleflight.Group
 	providerTransport http.RoundTripper
 	providerPreviews  providerPreviewCache
 	agentTransport    http.RoundTripper

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -61,64 +62,87 @@ func (s *server) registerPodcastArtwork(ctx context.Context, raw string) (string
 	return key, nil
 }
 
-func (s *server) loadPodcastArtwork(ctx context.Context, key string) ([]byte, error) {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
+var podcastArtworkSlots = make(chan struct{}, 4)
+
+func (s *server) podcastArtworkSource(ctx context.Context, key string) (string, []byte, error) {
 	var raw string
 	var imageBytes []byte
-	err = tx.QueryRow(ctx, `SELECT url,image FROM podcast_artwork_sources WHERE key=$1 AND expires_at>now()
-		FOR UPDATE`, key).Scan(&raw, &imageBytes)
+	err := s.db.QueryRow(ctx, `SELECT url,image FROM podcast_artwork_sources
+		WHERE key=$1 AND expires_at>now()`, key).Scan(&raw, &imageBytes)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, failure(404, "podcast_artwork_not_found")
+		err = failure(404, "podcast_artwork_not_found")
 	}
+	return raw, imageBytes, err
+}
+
+func (s *server) loadPodcastArtwork(ctx context.Context, key string) ([]byte, error) {
+	_, imageBytes, err := s.podcastArtworkSource(ctx, key)
+	if err != nil || len(imageBytes) != 0 {
+		return imageBytes, err
+	}
+	result := s.artworkDownloads.DoChan(key, func() (any, error) {
+		// One request may disconnect while others still need this cover.
+		shared, cancel := context.WithTimeout(cmp.Or(s.baseCtx, ctx), 12*time.Second)
+		defer cancel()
+		select {
+		case podcastArtworkSlots <- struct{}{}:
+			defer func() { <-podcastArtworkSlots }()
+		case <-shared.Done():
+			return nil, failure(502, "podcast_cover_upstream_failed")
+		}
+		return s.downloadPodcastArtwork(shared, key)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-result:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.([]byte), nil
+	}
+}
+
+func (s *server) downloadPodcastArtwork(ctx context.Context, key string) ([]byte, error) {
+	// Another flight may have filled the cache since our first lookup.
+	raw, imageBytes, err := s.podcastArtworkSource(ctx, key)
+	if err != nil || len(imageBytes) != 0 {
+		return imageBytes, err
+	}
+	u, err := feedURL(raw)
+	if err != nil {
+		return nil, failure(422, "invalid_podcast_cover_url")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	if len(imageBytes) == 0 {
-		u, err := feedURL(raw)
-		if err != nil {
-			return nil, failure(422, "invalid_podcast_cover_url")
-		}
-		fetchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		defer cancel()
-		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "image/jpeg,image/png,image/webp")
-		res, err := s.podcastHTTP.Do(req)
-		if errors.Is(err, invalidPodcastURL) {
-			return nil, failure(422, "invalid_podcast_cover_url")
-		}
-		if err != nil {
-			return nil, failure(502, "podcast_cover_upstream_failed")
-		}
-		defer res.Body.Close()
-		if res.StatusCode != 200 {
-			return nil, failure(502, "podcast_cover_upstream_failed")
-		}
-		data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
-		if err != nil {
-			return nil, failure(502, "podcast_cover_upstream_failed")
-		}
-		if len(data) > 8<<20 {
-			return nil, failure(413, "podcast_cover_too_large")
-		}
-		imageBytes, err = normalizedPicture(data, 768, false)
-		if err != nil {
-			return nil, failure(502, "podcast_cover_invalid_image")
-		}
-		if _, err := tx.Exec(ctx, "UPDATE podcast_artwork_sources SET image=$2 WHERE key=$1", key, imageBytes); err != nil {
-			return nil, err
-		}
+	req.Header.Set("Accept", "image/jpeg,image/png,image/webp")
+	res, err := s.podcastHTTP.Do(req)
+	if errors.Is(err, invalidPodcastURL) {
+		return nil, failure(422, "invalid_podcast_cover_url")
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+	if err != nil {
+		return nil, failure(502, "podcast_cover_upstream_failed")
 	}
-	return imageBytes, nil
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, failure(502, "podcast_cover_upstream_failed")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	if err != nil {
+		return nil, failure(502, "podcast_cover_upstream_failed")
+	}
+	if len(data) > 8<<20 {
+		return nil, failure(413, "podcast_cover_too_large")
+	}
+	imageBytes, err = normalizedPicture(data, 768, false)
+	if err != nil {
+		return nil, failure(502, "podcast_cover_invalid_image")
+	}
+	_, err = s.db.Exec(ctx, `UPDATE podcast_artwork_sources SET image=$3
+		WHERE key=$1 AND url=$2 AND expires_at>now() AND coalesce(octet_length(image),0)=0`, key, raw, imageBytes)
+	return imageBytes, err
 }
 
 func privateJPEG(w http.ResponseWriter, r *http.Request, data []byte, cacheControl string) {
