@@ -1,0 +1,6 @@
+[submodule "third_party/zonos3"]
+	path = third_party/zonos3
+	url = https://github.com/Zyphra/ZONOS3-Mini.git
+[submodule "third_party/llama.cpp"]
+	path = third_party/llama.cpp
+	url = https://github.com/ggml-org/llama.cpp.git
