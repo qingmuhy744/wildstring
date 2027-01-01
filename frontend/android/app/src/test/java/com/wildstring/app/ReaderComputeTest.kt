@@ -4,6 +4,8 @@ import com.google.gson.JsonObject
 import com.wildstring.app.data.Api
 import com.wildstring.app.data.BookBlock
 import com.wildstring.app.data.ReaderCompute
+import com.wildstring.app.data.ReaderEngine
+import com.wildstring.app.data.compute
 import com.wildstring.app.data.ReaderVoice
 import com.wildstring.app.data.ReadingPreferences
 import com.wildstring.app.data.RequestOwner
@@ -48,6 +50,24 @@ class ReaderComputeTest {
         assertEquals("en", json["target_lang"].asString)
         assertFalse(json.has("engine_mode"))
         assertEquals(prefs, ReadingPreferences.parse(json))
+        assertEquals(json, prefs.copy(mode = ReaderEngine.Local).json())
+        json.addProperty("engine_mode", "worker")
+        assertEquals(ReaderEngine.Auto, ReadingPreferences.parse(json).mode)
+    }
+
+    @Test fun explicitModesDoNotCrossEnginesAndAutoOnlyFallsBackForAvailability() = runBlocking {
+        val offline: suspend () -> String = { throw IOException() }
+        val forbidden = httpError(403, "permission_denied")
+        assertEquals("local", ReaderEngine.Local.compute({ error("unexpected request") }, { "local" }))
+        assertEquals("worker", ReaderEngine.Worker.compute({ "worker" }, { error("unexpected inference") }))
+        assertEquals("worker", ReaderEngine.Auto.compute({ "worker" }, { error("unexpected inference") }))
+        assertEquals("local", ReaderEngine.Auto.compute(offline) { "local" })
+        assertEquals("local", ReaderEngine.Auto.compute({ throw httpError(503, "tts_worker_unavailable") }) { "local" })
+        assertEquals("local", ReaderEngine.Auto.compute({ throw httpError(503, "translation_provider_unavailable") }) { "local" })
+        val denied = runCatching { ReaderEngine.Auto.compute({ throw forbidden }) { error("viewer cache miss") } }.exceptionOrNull()
+        assertEquals(forbidden, denied)
+        assertEquals(R.string.narration_permission_denied, denied!!.paragraphError())
+        assertTrue(runCatching { ReaderEngine.Worker.compute(offline) { error("unexpected inference") } }.exceptionOrNull() is IOException)
     }
 
     @Test
@@ -75,6 +95,8 @@ class ReaderComputeTest {
             },
             book = "b1",
             owner = owner,
+            speech = { _, _ -> error("unexpected local speech") },
+            translate = { _, _ -> error("unexpected local translation") },
             maxWaitMs = 5_000L,
         )
         val audio = compute.audio(0, block, ReadingPreferences())
@@ -95,6 +117,8 @@ class ReaderComputeTest {
             },
             book = "b1",
             owner = owner,
+            speech = { _, _ -> error("unexpected local speech") },
+            translate = { _, _ -> error("unexpected local translation") },
             maxWaitMs = 100L,
         )
         assertThrows(IOException::class.java) {

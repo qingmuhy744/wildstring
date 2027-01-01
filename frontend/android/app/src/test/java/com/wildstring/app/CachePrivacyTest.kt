@@ -85,7 +85,18 @@ class CachePrivacyTest {
             assertNull(cache.read("catalog:late"))
             session.write("wildstring_session=refreshed; Path=/; Max-Age=3600")
             assertEquals("Cookie refresh must retain the cache owner", first, session.cacheScope())
+            val reader = File(context.cacheDir, "private-reader-v1/${session.storageScope()}")
+            for (type in listOf("speech", "translations")) {
+                File(reader, type).mkdirs()
+                File(reader, "$type/private").writeText("sensitive")
+            }
+            cache.clear(first)
+            assertFalse(reader.exists())
+            reader.mkdirs()
+            File(reader, "logout").writeText("sensitive")
             session.invalidate()
+            cache.clear()
+            assertFalse(reader.exists())
             assertNull(cache.read("catalog")); assertNull(cache.read("cover", true))
             session.write("wildstring_session=second; Path=/; Max-Age=3600")
             assertNotEquals(first, session.cacheScope())
@@ -96,10 +107,11 @@ class CachePrivacyTest {
             assertNull(cache.read("catalog"))
             assertEquals(0L to 0L, cache.usage())
             val readerPrefs = com.wildstring.app.data.AccountPreferences.forAccount(context, "reader", "srv1", "u1", emptySet())
-            readerPrefs.edit().putString("voice:b1", "{}").putBoolean("voice-pending:b1", true).putBoolean("dark", true).apply()
+            readerPrefs.edit().putString("voice:b1", "{}").putBoolean("voice-pending:b1", true).putString("engine:b2", "local").putBoolean("dark", true).apply()
             com.wildstring.app.data.clearBookVoicePrefs(context, "srv1", "u1")
             assertFalse(readerPrefs.contains("voice:b1"))
             assertFalse(readerPrefs.contains("voice-pending:b1"))
+            assertFalse(readerPrefs.contains("engine:b2"))
             assertTrue(readerPrefs.getBoolean("dark", false))
         } finally { session.invalidate(); cache.clear(); context.cacheDir.deleteCacheTree() }
     }

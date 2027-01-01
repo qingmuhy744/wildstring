@@ -34,6 +34,12 @@ internal data class SpokenBlock(val spine: Int, val block: BookBlock)
 
 internal fun Throwable.paragraphError(): Int = when (this) {
     is CancellationException -> throw this
+    is OnDeviceUnavailable -> when (reason) {
+        OnDeviceUnavailable.Reason.MissingModel -> R.string.narration_no_model
+        OnDeviceUnavailable.Reason.UnsupportedAbi -> R.string.narration_abi
+        OnDeviceUnavailable.Reason.Alignment -> R.string.narration_alignment
+        else -> R.string.narration_no_engine
+    }
     is HttpException -> {
         val code = parseAgentErrorCode(extractHttpErrorDetail(this))
         when {
@@ -52,16 +58,20 @@ internal class BookVoiceSettings(
     private val compute: ReaderCompute,
     private val store: SharedPreferences,
     book: String,
+    defaultMode: ReaderEngine,
     private val scope: CoroutineScope,
 ) {
     private val key = "voice:$book"
     private val pending = "voice-pending:$book"
+    private val engineKey = "engine:$book"
     private val writes = Mutex()
-    private val cached = runCatching {
+    private var synced by mutableStateOf(runCatching {
         store.getString(key, null)?.let { ReadingPreferences.parse(JsonParser.parseString(it).asJsonObject) }
-    }.getOrNull()
-    var value by mutableStateOf(cached ?: ReadingPreferences())
-        private set
+    }.getOrNull() ?: ReadingPreferences())
+    private var mode by mutableStateOf(
+        store.getString(engineKey, null)?.let { id -> ReaderEngine.entries.find { it.id == id } } ?: defaultMode,
+    )
+    val value get() = synced.copy(mode = mode)
     var syncFailed by mutableStateOf(false)
         private set
     var loaded by mutableStateOf(false)
@@ -72,10 +82,8 @@ internal class BookVoiceSettings(
             if (store.getBoolean(pending, false)) {
                 save(value)
             } else {
-                val remote = compute.preferences()
-                // A pristine book has no explicit target and all server defaults.
-                value = if (cached == null && remote == ReadingPreferences()) value else remote
-                if (remote != value) save(value) else store.edit { putString(key, value.json().toString()) }
+                synced = compute.preferences()
+                store.edit { putString(key, synced.json().toString()) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -86,15 +94,22 @@ internal class BookVoiceSettings(
         }
     }
 
-    fun save(next: ReadingPreferences) {
-        value = next
+    fun save(preferences: ReadingPreferences) {
+        // Device-only changes must neither send a PUT nor supersede a pending voice update.
+        val next = preferences.copy(mode = ReaderEngine.Auto)
+        if (preferences.mode != mode) {
+            mode = preferences.mode
+            store.edit { putString(engineKey, mode.id) }
+            if (next == synced) return
+        }
+        synced = next
         store.edit { putString(key, next.json().toString()); putBoolean(pending, true) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             writes.withLock {
-                if (next != value) return@withLock
+                if (next != synced) return@withLock
                 try {
                     compute.save(next)
-                    if (next == value) store.edit { remove(pending) }
+                    if (next == synced) store.edit { remove(pending) }
                     syncFailed = false
                 } catch (e: CancellationException) {
                     throw e
@@ -158,6 +173,7 @@ internal class ReaderNarration(
                             val factory = ProgressiveMediaSource.Factory { ByteArrayDataSource(audio.bytes) }
                             playback.setMediaSource(factory.createMediaSource(MediaItem.fromUri("memory://paragraph")))
                         }
+                        is ParagraphAudio.Local -> playback.setMediaItem(MediaItem.fromUri(Uri.fromFile(audio.file)))
                     }
                     playback.playbackParameters = PlaybackParameters(settings.value.speed)
                     playback.prepare()
@@ -183,10 +199,12 @@ internal class ReaderNarration(
 
     fun update(next: ReadingPreferences) {
         val previous = settings.value
+        if (next == previous) return
         settings.save(next)
         player?.playbackParameters = PlaybackParameters(next.speed)
         val active = current ?: return
-        if (previous.voice != next.voice) {
+        if (previous.voice != next.voice || previous.mode != next.mode) {
+            error = null
             if (playing || loading) start(active.spine, active.block.index)
             else player?.stop()
         }

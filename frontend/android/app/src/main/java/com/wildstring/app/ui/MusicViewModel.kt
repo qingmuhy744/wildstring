@@ -437,6 +437,7 @@ class MusicViewModel @Inject constructor(
     internal val runningScans = mutableStateSetOf<LibraryScan>()
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
     internal val handwritingModels = HandwritingModelManager(viewModelScope)
+    internal val readerModels by lazy { ReaderModelManager(viewModelScope, context, repository) }
     internal val readerFonts = ReaderFontManager(viewModelScope, context, repository)
     internal val inkRecognition = InkRecognitionCoordinator(viewModelScope, context, repository, handwritingModels, ::notify)
     private val externalEbookFlow = MutableStateFlow<ExternalEbookImport?>(null)
@@ -721,6 +722,7 @@ class MusicViewModel @Inject constructor(
         runCatching { manager.registerDefaultNetworkCallback(callback); agentNetworkCallback = callback }
     }
     private suspend fun stopForServerChange() {
+        readerModels.cancelDownloads()
         // A pending expiry must not cancel an explicit reconnect while its first IO is suspended.
         // A later expiry rotates the selection token and remains actionable.
         supersededInvalidationSelection = repository.session.requestState()?.selection.orEmpty()

@@ -40,9 +40,33 @@ private val ReaderVoice.label: Int
     }
 
 @Composable
+internal fun ReaderEnginePicker(mode: ReaderEngine, onChange: (ReaderEngine) -> Unit) {
+    val supported by produceState<Boolean?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) { readerNativeSupported() }
+    }
+    SegmentedControl(
+        listOf(
+            ReaderEngine.Auto to stringResource(R.string.narration_auto),
+            ReaderEngine.Local to stringResource(R.string.narration_local),
+            ReaderEngine.Worker to stringResource(R.string.narration_worker),
+        ),
+        mode, { "reader-engine-${it.id}" }, onChange,
+    )
+    if (mode == ReaderEngine.Auto) {
+        Text(stringResource(R.string.narration_auto_hint), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (supported == false && mode != ReaderEngine.Worker) {
+        Text(stringResource(R.string.narration_abi), style = MaterialTheme.typography.bodySmall,
+            color = if (mode == ReaderEngine.Local) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 internal fun ReaderVoiceOptions(
     settings: BookVoiceSettings,
     narration: ReaderNarration,
+    openModels: () -> Unit,
 ) {
     if (!settings.loaded) {
         Box(Modifier.fillMaxWidth().padding(vertical = WildStringSpacing.section), contentAlignment = Alignment.Center) {
@@ -57,6 +81,8 @@ internal fun ReaderVoiceOptions(
             Text(stringResource(R.string.narration_unsynced), color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { settings.save(prefs) }) { Text(stringResource(R.string.books_retry)) }
         }
+        Text(stringResource(R.string.reader_models_book_engine), style = MaterialTheme.typography.titleSmall)
+        ReaderEnginePicker(prefs.mode) { narration.update(prefs.copy(mode = it)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.narration_voice), Modifier.weight(1f))
             Box {
@@ -113,6 +139,9 @@ internal fun ReaderVoiceOptions(
                 )
             }
         }
+        SettingsButton(openModels, Modifier.testTag("reader-manage-models")) {
+            Text(stringResource(R.string.narration_models))
+        }
     }
 }
 
@@ -126,6 +155,7 @@ internal fun NaturalVoiceBar(
     onCompare: () -> Unit,
     toggle: () -> Unit,
     options: () -> Unit,
+    openModels: () -> Unit,
     audiobook: (() -> Unit)?,
     close: () -> Unit,
     modifier: Modifier = Modifier,
@@ -138,7 +168,7 @@ internal fun NaturalVoiceBar(
             .testTag("reader-narration").padding(horizontal = WildStringSpacing.related),
     ) {
         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.35f))
-        narration.error?.let { ParagraphProblem(it, options) }
+        narration.error?.let { ParagraphProblem(it, options, openModels) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!narration.following) IconButton(onClick = { narration.following = true }) {
                 Icon(Icons.Default.MyLocation, stringResource(R.string.narration_follow), tint = ink)
@@ -192,7 +222,7 @@ internal fun NaturalVoiceBar(
 }
 
 @Composable
-private fun ParagraphProblem(message: Int, options: () -> Unit) {
+private fun ParagraphProblem(message: Int, options: () -> Unit, openModels: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             stringResource(message),
@@ -200,7 +230,11 @@ private fun ParagraphProblem(message: Int, options: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )
-        IconButton(onClick = options) { Icon(Icons.Default.Tune, stringResource(R.string.narration_settings)) }
+        if (message == R.string.narration_no_model) {
+            SettingsButton(openModels) { Text(stringResource(R.string.narration_models)) }
+        } else {
+            IconButton(onClick = options) { Icon(Icons.Default.Tune, stringResource(R.string.narration_settings)) }
+        }
     }
 }
 
@@ -244,6 +278,7 @@ internal fun InlineTranslation(
     block: BookBlock,
     translations: ChapterTranslations,
     options: () -> Unit,
+    openModels: () -> Unit,
 ) {
     DisableSelection {
         val entry = translations.expanded[block.index]
@@ -260,7 +295,7 @@ internal fun InlineTranslation(
             ) {
                 Box(Modifier.padding(WildStringSpacing.group)) {
                     val failure = entry.failure
-                    if (failure != null) ParagraphProblem(failure, options)
+                    if (failure != null) ParagraphProblem(failure, options, openModels)
                     else Text(
                         entry.result ?: stringResource(R.string.preparing),
                         style = MaterialTheme.typography.bodyLarge,

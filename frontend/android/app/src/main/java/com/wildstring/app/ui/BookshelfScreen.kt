@@ -180,6 +180,7 @@ import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildMenuItem
 import com.wildstring.app.data.ReaderCompute
+import com.wildstring.app.data.OnDeviceReader
 import com.wildstring.app.data.ebookPickerTypes
 import com.wildstring.app.data.ebookUploadMimeType
 
@@ -2783,7 +2784,8 @@ private fun BookReading(
     var preferPages by rememberSaveable(book.id) { mutableStateOf(false) }
     var natural by remember(book.id, owner) { mutableStateOf(false) }
     var compare by rememberSaveable(book.id) { mutableStateOf(false) }
-    var voiceOptions by remember { mutableStateOf(false) }
+    var voiceOptions by rememberSaveable(book.id, owner) { mutableStateOf(false) }
+    var manageModels by rememberSaveable(book.id, owner) { mutableStateOf(false) }
     var bottomBarHeight by remember(book.id) { mutableStateOf(0.dp) }
     // Inline content can grow beyond a page. Restore the previous layout when leaving comparison or narration.
     val paged = preferPages && !compare && !natural
@@ -3134,17 +3136,18 @@ private fun BookReading(
 
     val order = remember(manifest) { manifest?.readingOrder().orEmpty() }
     val compute = remember(owner, book.id) {
-        ReaderCompute(repository::api, book.id, RequestOwner(repository.session.cacheScope()))
+        val device = OnDeviceReader(context.applicationContext, vm.readerModels, owner)
+        ReaderCompute(repository::api, book.id, RequestOwner(repository.session.cacheScope()), device::speech, device::translate)
     }
     val voiceSettings = remember(compute) {
-        BookVoiceSettings(compute, readerPrefs, book.id, scope)
+        BookVoiceSettings(compute, readerPrefs, book.id, vm.readerModels.defaultEngine.value, scope)
     }
     LaunchedEffect(voiceSettings) { voiceSettings.load() }
     val narration = remember(compute, recentChapters) {
         ReaderNarration(context.applicationContext, scope, compute, voiceSettings, order) { loadChapter(it).blocks }
     }
     DisposableEffect(narration) { onDispose { narration.close() } }
-    val translations = remember(compute, spine, voiceSettings.value.target) {
+    val translations = remember(compute, spine, voiceSettings.value.target, voiceSettings.value.mode) {
         ChapterTranslations(compute, spine, voiceSettings, scope)
     }
     DisposableEffect(translations) { onDispose { translations.clear() } }
@@ -3158,14 +3161,17 @@ private fun BookReading(
         natural = false
         narration.close()
     }
+    // D5A: starting or resuming narration must release the other players' audio focus.
+    fun pauseOtherAudio() {
+        vm.pausePlayback()
+        if (bookPlaybackState.loading) vm.bookPlayback.stopAndClose() else vm.bookPlayback.pause()
+    }
     fun startNatural(index: Int) {
         clearSelection()
         showTools = false
         showAudioBar = false
         natural = true
-        // D5A: single audio focus — pause music and audiobook before starting AI narration.
-        vm.pausePlayback()
-        if (bookPlaybackState.loading) vm.bookPlayback.stopAndClose() else vm.bookPlayback.pause()
+        pauseOtherAudio()
         narration.following = true
         narration.start(spine, index)
     }
@@ -3215,7 +3221,7 @@ private fun BookReading(
         panelMode = PanelMode.SEARCH
         showPanel = true
     }
-    val find = rememberBookFind(foreground && !showPanel && !showTypography && !voiceOptions && !editingZones && !hasSelection &&
+    val find = rememberBookFind(foreground && !showPanel && !showTypography && !voiceOptions && !manageModels && !editingZones && !hasSelection &&
         annotation == null && editingAnnotation == null && !syncConflict && !error, ::openSearch)
     val activeChapterTitle = chapterTitle(spine)
     val listening = book.listeningProgress
@@ -3664,7 +3670,7 @@ private fun BookReading(
                                                         BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
                                                     }
                                                     if (compare && block.text.isNotBlank() && voiceSettings.loaded) {
-                                                        InlineTranslation(block, translations) { voiceOptions = true }
+                                                        InlineTranslation(block, translations, { voiceOptions = true }, { manageModels = true })
                                                     }
                                                 }
                                             }
@@ -3998,8 +4004,12 @@ private fun BookReading(
                                         palette = barSurface,
                                         ink = readerColors.onSurface,
                                         onCompare = ::toggleCompare,
-                                        toggle = { narration.toggle(spine, anchor) },
+                                        toggle = {
+                                            if (!narration.playing && !narration.loading) pauseOtherAudio()
+                                            narration.toggle(spine, anchor)
+                                        },
                                         options = { voiceOptions = true },
+                                        openModels = { manageModels = true },
                                         audiobook = if (book.hasAudiobook) ::openAudio else null,
                                         close = ::stopNatural,
                                     ) else if (book.hasAudiobook) BookCompanionAudioBar(
@@ -4222,9 +4232,13 @@ private fun BookReading(
                 }
 
                 if (editingZones) ReaderTapEditor(tapSettings) { editingZones = false }
-                if (voiceOptions) {
+                if (manageModels) {
+                    ReaderModelsPage(vm.readerModels, voiceSettings.value.mode, {
+                        narration.update(voiceSettings.value.copy(mode = it))
+                    }) { manageModels = false }
+                } else if (voiceOptions) {
                     BookReaderDialog(stringResource(R.string.narration_settings), close = { voiceOptions = false }) {
-                        ReaderVoiceOptions(voiceSettings, narration)
+                        ReaderVoiceOptions(voiceSettings, narration) { manageModels = true }
                     }
                 }
                 if (showTypography) {

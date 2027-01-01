@@ -40,7 +40,11 @@ Kotlin / Compose / Media3 原生客户端，Android 8.0（API 26）起可安装�
 
 EPUB、TXT、PDF 与无 DRM 的 MOBI / AZW3 均支持上传或从系统「用撒野打开 / 分享到撒野」轻确认导入并直达阅读器。EPUB、TXT、MOBI 和 AZW3 共用正文阅读器。点顶栏耳机或工具菜单中的「AI 朗读」开始逐段朗读；配有真人有声书时可在伴读条点人声图标切换。朗读中保留正文翻页热区与显隐顶底栏，跳段通过段首播放键或无障碍操作触发；拖动正文暂停自动跟随，点定位图标回到朗读位置。开启对照翻译后可逐段展开或收起译文。朗读及对照使用滚动布局，关闭后恢复原有翻页偏好。
 
-「朗读与翻译」按书同步音色、语速和目标语言，算力模式为本机设置，当前版本（`v0.14.0`）仅使用服务端已授权的 Worker 节点与站内缓存；只读成员仅可播放既有缓存和阅读共享译文。睡眠定时在自然段结束时生效，启用后释放屏幕常亮。详见[书架契约](../../contracts/bookshelf.md#段落朗读和翻译)。
+「朗读与翻译」按书同步音色、语速和目标语言。算力默认值与每书覆盖仅存本机。自动模式优先请求服务器，断网或节点不可用时尝试本机模型。「仅走本机」不会向服务器请求段落朗读或翻译，「仅走算力节点」不会触发本机推理。服务端只读成员仅可播放既有缓存和阅读共享译文，权限错误不触发本机回退。睡眠定时在自然段结束时生效，启用后释放屏幕常亮。详见[书架契约](../../contracts/bookshelf.md#段落朗读和翻译)。
+
+在设置的「端侧朗读与翻译模型」或阅读器的「管理模型」中，可分别下载和移除 ZONOS3-Mini、Hy-MT3 1.8B。优先使用本服镜像，未缓存或旧服返回 404 时依次尝试固定版本的 ModelScope 和 Hugging Face。下载支持续传和 SHA-256 校验。切换账号会中止下载，已验证的公共模型和断点在设备上保留。退出登录会删除本账号的每书音色、算力偏好和私有音频、译文缓存。
+
+本机推理要求 64 位 ARM 进程和 i8mm 指令支持，按 CPU 执行。其他设备可使用算力节点。APK 随附八份声纹向量与[第三方声明](app/src/main/assets/licenses/reader-NOTICE.txt)，模型权重另行下载。
 
 ## JVM 视觉回归
 
@@ -56,15 +60,18 @@ EPUB、TXT、PDF 与无 DRM 的 MOBI / AZW3 均支持上传或从系统「用撒
 
 `src/test` 中的 `PodcastProgressNetworkTest` 使用 Robolectric、MockWebServer 与内存 Room 数据库，在 JVM 验证完成状态、续听模式、读写次数、冲突接管及离线补传，随 `make android-test` / `make android-ci` 执行，无需启动模拟器。Robolectric 与 Android 37 sandbox SDK 均由 Gradle 锁定并校验 SHA-256；SDK 复用 Gradle 缓存，测试期间禁用 Robolectric 自行下载。`PodcastResumeServiceTest`、`PodcastResumeUiTest` 保留设备上的真实 MediaSession／服务生命周期与交互、截图验证，JVM 通过不能替代这些验收。
 
-准备 JDK 21、Android SDK `platforms;android-37.2` 与 `build-tools;36.1.0`。在仓库根目录执行：
+准备 JDK 21、Android SDK `platforms;android-37.2`、`build-tools;36.1.0`、`ndk;30.0.16248370` 和 `cmake;4.1.2`。安装 rustup 后在仓库根目录初始化原生依赖。
 
 ```sh
+git submodule update --init --depth 1 third_party/zonos3 third_party/llama.cpp
+git -C third_party/zonos3 submodule update --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
 make android-ci                 # Android Lint、单元测试、debug APK 与校验和
 make android-connected-test     # 已启动的设备/模拟器上运行原生登录/播放/歌词测试
 make android-locks              # 修改依赖后刷新锁与 SHA-256 校验元数据
 ```
 
-`ANDROID_HOME` 指向本机 SDK，`JAVA_HOME` 指向 JDK；`local.properties` 只用于本机且不跟踪。Gradle Wrapper、版本目录与依赖校验资料入库，构建缓存、APK 和签名私钥不提交。
+`ANDROID_HOME` 指向本机 SDK，`JAVA_HOME` 指向 JDK；`local.properties` 只用于本机且不跟踪。Gradle Wrapper、版本目录与依赖校验资料入库，构建缓存、APK 和签名私钥不提交。只有 ARM64 和通用包包含两个推理库。`make android-codeql` 通过 `-Pwildstring.skipNativeBuild=true` 跳过 C++ 和 Rust 构建，产物仅用于 Kotlin 分析。
 
 `make android-ci` 的安装包位于 `artifacts/android/`，包含 `wildstring-<version>-debug.apk`与 `SHA256SUMS`。GitHub 的 **Android APK** 工作流通过后，在该次运行的 **Artifacts → wildstring-android-debug** 下载并解压 ZIP 后安装 APK。
 

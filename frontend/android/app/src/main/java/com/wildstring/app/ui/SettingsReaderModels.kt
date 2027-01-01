@@ -1,0 +1,169 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.wildstring.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wildstring.app.R
+import com.wildstring.app.data.ReaderEngine
+import com.wildstring.app.data.ReaderModelError
+import com.wildstring.app.data.ReaderModelInstall
+import com.wildstring.app.data.ReaderModelManager
+import com.wildstring.app.data.ReaderModelPack
+import com.wildstring.app.data.ReaderModelSource
+import com.wildstring.app.data.ReaderModelStatus
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildProgressBar
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildStringSpacing
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.formatBytes
+
+@Composable
+internal fun ReaderModelsPage(
+    manager: ReaderModelManager,
+    mode: ReaderEngine? = null,
+    onModeChange: ((ReaderEngine) -> Unit)? = null,
+    back: () -> Unit,
+) {
+    SettingsPage(back = back, section = SettingsSection.ReaderModels) {
+        ReaderModelSettings(manager, mode, onModeChange)
+    }
+}
+
+@Composable
+internal fun ReaderModelSettings(
+    manager: ReaderModelManager,
+    mode: ReaderEngine? = null,
+    onModeChange: ((ReaderEngine) -> Unit)? = null,
+) {
+    val default by manager.defaultEngine.collectAsStateWithLifecycle()
+    SettingsGroup(stringResource(if (mode == null) R.string.reader_models_engine else R.string.reader_models_book_engine)) {
+        Column(Modifier.padding(WildStringSpacing.group), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            ReaderEnginePicker(mode ?: default, onModeChange ?: manager::setDefaultEngine)
+        }
+    }
+    for (install in manager.installs.values) {
+        LaunchedEffect(install) {
+            if (install.state.value.status == ReaderModelStatus.Checking) install.readyDirectory()
+        }
+        SettingsGroup { ModelDownloadRow(install) }
+    }
+    val credit = stringResource(R.string.reader_models_credit)
+    val link = LinkAnnotation.Url("https://github.com/kyoro1123/baybook",
+        TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary)))
+    SettingsGroup {
+        Column(Modifier.padding(WildStringSpacing.group),
+            verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            Text(stringResource(R.string.reader_models_sources), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(buildAnnotatedString {
+                append(credit)
+                val project = "kyoro1123/baybook"
+                val start = credit.indexOf(project)
+                if (start >= 0) addLink(link, start, start + project.length)
+            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ModelDownloadRow(install: ReaderModelInstall) {
+    val state by install.state.collectAsStateWithLifecycle()
+    val speech = install.pack == ReaderModelPack.Speech
+    val tag = "reader-model-${install.pack.name.lowercase()}"
+    val status = when (state.status) {
+        ReaderModelStatus.Checking -> stringResource(R.string.reader_models_checking)
+        ReaderModelStatus.Missing -> stringResource(R.string.reader_models_missing)
+        ReaderModelStatus.Ready -> stringResource(R.string.reader_models_ready)
+        ReaderModelStatus.Paused -> stringResource(R.string.reader_models_paused)
+        ReaderModelStatus.Removing -> stringResource(R.string.reader_models_removing)
+        ReaderModelStatus.Downloading -> when (state.source) {
+            ReaderModelSource.Server -> stringResource(R.string.reader_models_server)
+            ReaderModelSource.ModelScope -> stringResource(R.string.reader_models_upstream, "ModelScope")
+            ReaderModelSource.HuggingFace -> stringResource(R.string.reader_models_upstream, "Hugging Face")
+            null -> stringResource(if (state.bytes > 0) R.string.reader_models_checking else R.string.reader_models_starting)
+        }
+        ReaderModelStatus.Failed -> stringResource(when (state.error) {
+            ReaderModelError.Catalog -> R.string.reader_models_error_manifest
+            ReaderModelError.Integrity -> R.string.reader_models_error_integrity
+            ReaderModelError.Storage -> R.string.reader_models_error_storage
+            else -> R.string.reader_models_error_network
+        })
+    }
+    val partial = state.status == ReaderModelStatus.Downloading || state.status == ReaderModelStatus.Paused ||
+        (state.status == ReaderModelStatus.Failed && state.bytes > 0)
+    val progress = state.bytes.toFloat() / state.total
+    val size = if (partial) {
+        stringResource(R.string.reader_models_amount, formatBytes(state.bytes, state.total), (progress * 100).toInt())
+    } else formatBytes(state.total)
+    Column(Modifier.fillMaxWidth().testTag(tag).padding(WildStringSpacing.section),
+        verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            Icon(if (speech) Icons.Default.RecordVoiceOver else Icons.Default.Translate, null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(if (speech) R.string.reader_models_speech else R.string.reader_models_translation),
+                style = WildStringType.numeric(MaterialTheme.typography.titleMedium))
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            Text(status, Modifier.testTag("$tag-${state.status.name.lowercase()}"),
+                style = MaterialTheme.typography.bodyMedium, color = if (state.status == ReaderModelStatus.Failed)
+                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(size, style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (partial) {
+            WildProgressBar(progress = { progress }, modifier = Modifier.testTag("$tag-progress"))
+        }
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+            verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+        ) {
+            when (state.status) {
+                ReaderModelStatus.Downloading -> SettingsButton(install::pause, Modifier.testTag("$tag-pause")) {
+                    Text(stringResource(R.string.pause))
+                }
+                ReaderModelStatus.Paused -> SettingsButton(install::start, Modifier.testTag("$tag-resume")) {
+                    Text(stringResource(R.string.download_continue))
+                }
+                ReaderModelStatus.Missing -> SettingsButton(install::start, Modifier.testTag("$tag-download")) {
+                    Text(stringResource(R.string.reader_fonts_download))
+                }
+                ReaderModelStatus.Ready -> SettingsButton(install::remove, Modifier.testTag("$tag-remove"), destructive = true) {
+                    Text(stringResource(R.string.reader_models_remove))
+                }
+                ReaderModelStatus.Failed -> SettingsButton(install::start, Modifier.testTag("$tag-retry")) {
+                    Text(stringResource(R.string.retry))
+                }
+                ReaderModelStatus.Checking, ReaderModelStatus.Removing -> WildSpinner(SpinnerSize.Md20)
+            }
+            if (partial) SettingsButton(install::remove, Modifier.testTag("$tag-cancel"), destructive = true) {
+                Text(stringResource(R.string.reader_models_cancel))
+            }
+        }
+    }
+}
