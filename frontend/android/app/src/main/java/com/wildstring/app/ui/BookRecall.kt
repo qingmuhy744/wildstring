@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,7 +66,7 @@ internal fun BookRecallContent(
                     OutlinedButton(onClick = { retry++ }) { Text(stringResource(R.string.books_retry)) }
                 }
             }
-            data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            data == null -> WildProgressBar()
             data.totalBefore == 0 -> Text(
                 stringResource(R.string.book_recall_empty),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -72,7 +74,7 @@ internal fun BookRecallContent(
             else -> {
                 Text(
                     stringResource(R.string.book_recall_count, data.totalBefore),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 data.firstMention?.let { first ->

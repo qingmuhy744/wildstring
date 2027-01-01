@@ -1,5 +1,9 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.FilterPill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -307,11 +312,9 @@ internal fun PdfUnifiedSearchPane(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PdfSearchScopes.forEach { item ->
-                    FilterChip(
-                        selected = scopeFilter == item,
-                        onClick = { scopeFilter = item },
-                        label = { Text(stringResource(item.label)) },
-                        modifier = Modifier.testTag("pdf-search-scope-${item.name.lowercase()}"),
+                    FilterPill(
+                        stringResource(item.label), scopeFilter == item, { scopeFilter = item },
+                        Modifier.testTag("pdf-search-scope-${item.name.lowercase()}"),
                     )
                 }
             }
@@ -319,7 +322,7 @@ internal fun PdfUnifiedSearchPane(
             // Honest handwriting recognition status strip so users never see silent "0 matches".
             if (recognizing) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    WildSpinner(SpinnerSize.Sm16)
                     Text(
                         stringResource(R.string.search_notes_recognizing, bookTask.processed, bookTask.total),
                         style = MaterialTheme.typography.bodySmall,
@@ -354,7 +357,7 @@ internal fun PdfUnifiedSearchPane(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (searching) WildProgressBar()
             semanticAvailable?.let { BookSearchStatus(it, scopeFilter) }
             if (searchedQuery.isNotEmpty() || searchError == R.string.books_read_denied) {
                 searchError?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
@@ -393,7 +396,7 @@ internal fun PdfUnifiedSearchPane(
                                 )
                                 Text(
                                     stringResource(R.string.pdf_page_number_label, hit.page + 1),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.labelSmall),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 if (hit.edited) {
@@ -513,10 +516,10 @@ internal fun EbookUnifiedSearchContent(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             UnifiedSearchScope.entries.forEach { item ->
-                FilterChip(filter == item, { filter = item }, { Text(stringResource(item.label)) })
+                FilterPill(stringResource(item.label), filter == item, { filter = item })
             }
         }
-        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (searching) WildProgressBar()
         searchError?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
         if (denied) return@Column
         val term = query.trim()

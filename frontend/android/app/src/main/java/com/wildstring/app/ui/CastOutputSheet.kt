@@ -2,6 +2,8 @@
 
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,14 +35,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speaker
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -72,6 +72,7 @@ import com.wildstring.app.data.CastDevice
 import com.wildstring.app.data.CastNode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.WildSlider
 import com.wildstring.app.ui.designsystem.WildStringShapes
 
 internal val CastDevicePillMinHeight = 48.dp
@@ -338,7 +339,7 @@ private fun CastDeviceList(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            WildSpinner(SpinnerSize.Sm16)
                             Text(
                                 stringResource(R.string.cast_searching_local),
                                 style = MaterialTheme.typography.bodySmall,
@@ -586,7 +587,7 @@ private fun RemoteVolumePanel(
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(if (muted) R.string.cast_unmute else R.string.cast_mute))
             }
-            if (volume != null) Slider(
+            if (volume != null) WildSlider(
                 value = draggingValue ?: volume.toFloat(),
                 onValueChange = { draggingValue = it },
                 onValueChangeFinished = {

@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -36,6 +38,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.WildSlider
 import java.io.File
 import java.io.InputStreamReader
 import java.nio.charset.CharacterCodingException
@@ -155,8 +158,8 @@ private fun SampleAudio(
             Icon(if (playing || buffering) Icons.Default.Pause else Icons.Default.PlayArrow, null)
             Text(stringResource(if (playing || buffering) R.string.pause else R.string.sharing_listen))
         }
-        if (buffering) LinearProgressIndicator(Modifier.weight(1f))
-        else if (duration > 0) Slider(
+        if (buffering) WildProgressBar(Modifier.weight(1f))
+        else if (duration > 0) WildSlider(
             value = position.toFloat(), valueRange = 0f..duration.toFloat(),
             onValueChange = { position = it.toLong(); player.seekTo(position) },
             modifier = Modifier.weight(1f),
@@ -204,13 +207,13 @@ private fun BookOriginal(
         IconButton({ page-- }, enabled = page > 0) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.sharing_previous))
         }
-        Text("${page + 1} / $count", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-        Slider(page.toFloat(), { page = it.toInt() }, Modifier.weight(1f), valueRange = 0f..(count - 1).toFloat())
+        Text("${page + 1} / $count", style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
+        WildSlider(page.toFloat(), { page = it.toInt() }, Modifier.weight(1f), valueRange = 0f..(count - 1).toFloat())
         IconButton({ page++ }, enabled = page + 1 < count) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.sharing_next))
         }
     }
-    if (text == null && pdf == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (text == null && pdf == null) WildProgressBar()
     text?.let { Text(it, Modifier.testTag("submission-text"), style = MaterialTheme.typography.bodyLarge) }
     pdf?.let { Image(it.asImageBitmap(), stringResource(R.string.sharing_page, page + 1),
         Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }

@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,7 +44,7 @@ internal fun MissingTracks(vm: MusicViewModel, playlist: Playlist?) {
     val error = action.message
     if (total > 0) {
         TextButton({ open = true }, Modifier.padding(horizontal = 8.dp).testTag("missing-tracks")) {
-            Text(stringResource(R.string.missing_count, total), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            Text(stringResource(R.string.missing_count, total), style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
         }
     } else if (!open && error != null && error != DONE_STATUS && !action.busy) {
         ErrorMessage(error) { scope.launch { action.run { load(0) } } }
@@ -91,7 +92,7 @@ internal fun MissingTracks(vm: MusicViewModel, playlist: Playlist?) {
                                 Text(listOfNotNull(item.artists.joinToString(" / "), item.album,
                                     stringResource(R.string.missing_stats, formatTime(item.durationMs), item.playCount, formatTime(item.listenedMs)))
                                     .filter(String::isNotBlank).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                                 Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton({ action.message = null; target = item }, Modifier.testTag("missing-${item.id}"), enabled = !action.busy) {
                                         Text(stringResource(R.string.replace_track))
@@ -146,7 +147,7 @@ internal fun MissingTracks(vm: MusicViewModel, playlist: Playlist?) {
                                 headlineContent = { Text(track.title) },
                                 supportingContent = {
                                     Text(listOfNotNull(track.artist, track.album, formatTime(track.durationMs)).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                                        style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                                 },
                                 trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.replace_track)) },
                                 modifier = Modifier.testTag("replacement-${track.id}").clickable(enabled = !action.busy) { choice = track },

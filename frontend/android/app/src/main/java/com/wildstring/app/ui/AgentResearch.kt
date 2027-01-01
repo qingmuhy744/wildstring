@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
@@ -71,7 +72,7 @@ import kotlinx.coroutines.launch
                     } else if (!access.enabled) {
                         Text(stringResource(R.string.ai_access_denied), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
-                        Text(aiUsage(access), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                        Text(aiUsage(access), style = WildStringType.numeric(MaterialTheme.typography.bodyLarge))
                         if (access.remaining == 0L) Text(stringResource(R.string.ai_limit_reached), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(stringResource(R.string.ai_usage_reset, access.timezone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (access.searchAvailable) {

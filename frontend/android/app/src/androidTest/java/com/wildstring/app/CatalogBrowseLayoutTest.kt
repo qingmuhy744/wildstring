@@ -527,7 +527,7 @@ class CatalogBrowseLayoutTest {
             compose.onNodeWithTag("setting-option-offline-quality-192").performScrollTo().performClick()
             assertEquals(192, downloads.bitrate)
             compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
-            compose.onNodeWithText(uiString(R.string.offline_usage, "0 MiB", 8)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.offline_usage, "0 B", 8)).assertIsDisplayed()
             downloads.enqueue(listOf(Track("sample", "示例歌曲", listOf("合成艺人"), "合成专辑", 10000, format = "mp3")))
             compose.onNodeWithText(uiString(R.string.download_pause_all)).assertDoesNotExist()
             compose.onNode(hasContentDescription(uiString(R.string.pause)) and hasAnyAncestor(hasTestTag("offline-track-sample"))).performClick()

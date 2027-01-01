@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
@@ -29,7 +30,7 @@ import androidx.compose.ui.unit.dp
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.settings_diagnostics)) }, text = {
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group)) {
             Text(stringResource(R.string.diagnostics_hint), style = MaterialTheme.typography.bodySmall)
-            SelectionContainer { Text(snapshot, Modifier.testTag("playback-diagnostics"), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
+            SelectionContainer { Text(snapshot, Modifier.testTag("playback-diagnostics"), style = WildStringType.numeric(MaterialTheme.typography.bodySmall)) }
         }
     }, confirmButton = {
         Button({ clipboard.setText(AnnotatedString(snapshot)); copied = true }, Modifier.testTag("copy-playback-diagnostics"),

@@ -1,5 +1,10 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -61,6 +66,7 @@ import com.wildstring.app.data.PodcastEpisode
 import kotlin.math.roundToInt
 import com.wildstring.app.data.friendlyError
 import kotlinx.coroutines.CancellationException
+import com.wildstring.app.ui.designsystem.WildSlider
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringMotion
 import com.wildstring.app.ui.designsystem.WildStringMotion.glyphChange
@@ -264,7 +270,7 @@ internal fun PodcastPlayerScreen(
                                         onSectionBounds = onSectionBounds,
                                         onSeek = vm::seek,
                                     )
-                                } else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
+                                } else if (loading) { WildProgressBar(); Text(stringResource(R.string.pod_player_loading_article)) }
                                 else if (error == null) Text(stringResource(R.string.pod_player_no_article), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 error?.let { message ->
                                     Text(if (episode != null) stringResource(R.string.pod_player_saved_article) else message, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -618,7 +624,7 @@ private fun PodcastReadingHeader(
         }
         if (pubDate.isNotBlank()) Text(
             formatShortPubDate(pubDate), Modifier.padding(start = 8.dp),
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
             color = colors.onSurfaceVariant,
         )
     }
@@ -695,7 +701,7 @@ private fun PodcastSeekSection(
         Text(
             formatPodcastTime(scrub?.toLong() ?: position),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(LocalTextStyle.current),
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
         )
@@ -703,7 +709,7 @@ private fun PodcastSeekSection(
         Text(
             formatPodcastTime(duration),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(LocalTextStyle.current),
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
         )
@@ -750,9 +756,9 @@ private fun PodcastPlayerControls(
                 Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
             }
             DropdownMenu(moreMenu, { moreMenu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.podcast_gain_title)) },
-                    trailingIcon = { Text(gainText, fontFamily = FontFamily.Monospace) },
+                WildMenuItem(
+                    label = stringResource(R.string.podcast_gain_title),
+                    detail = gainText,
                     modifier = Modifier.alpha(if (cast.isCasting) 0.68f else 1f),
                     enabled = podcastId != null,
                     onClick = tactile {
@@ -763,21 +769,20 @@ private fun PodcastPlayerControls(
                 )
                 if (compact) {
                     HorizontalDivider()
-                    DropdownMenuItem(text = { Text(stringResource(R.string.podcast_previous_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(-1) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.podcast_next_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(1) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.pod_player_queue_label)) }, onClick = tactile { moreMenu = false; onQueue() })
+                    WildMenuItem(label = stringResource(R.string.podcast_previous_episode), onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(-1) })
+                    WildMenuItem(label = stringResource(R.string.podcast_next_episode), onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(1) })
+                    WildMenuItem(label = stringResource(R.string.pod_player_queue_label), onClick = tactile { moreMenu = false; onQueue() })
                     if (cast.isCasting) {
-                        DropdownMenuItem(
-                            modifier = Modifier.alpha(0.68f),
-                            text = { Text("1×") },
+                        WildMenuItem(
+                            label = "1×", selected = true,
                             onClick = tactile {
                                 moreMenu = false
                                 android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
                             },
                         )
                     } else listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                        DropdownMenuItem(
-                            text = { Text(speedLabel(rate), color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
+                        WildMenuItem(
+                            label = speedLabel(rate), selected = rate == speed,
                             onClick = tactile { vm.controller?.setPlaybackSpeed(rate); speed = rate; moreMenu = false },
                         )
                     }
@@ -794,7 +799,7 @@ private fun PodcastPlayerControls(
                 Text(stringResource(R.string.podcast_gain_local), style = MaterialTheme.typography.bodySmall)
                 Text(gainText, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
                 val gainLabel = stringResource(R.string.podcast_gain_title)
-                Slider(
+                WildSlider(
                     value = gainDb.toFloat(),
                     onValueChange = { vm.settings.podcastGainDb(podcastId, it.roundToInt()) },
                     valueRange = 0f..12f,
@@ -851,8 +856,8 @@ private fun PodcastPlayerControls(
                         }
                         DropdownMenu(speedMenu, { speedMenu = false }) {
                             listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                                DropdownMenuItem(
-                                    text = { Text(speedLabel(rate)) },
+                                WildMenuItem(
+                                    label = speedLabel(rate), selected = rate == speed,
                                     onClick = tactile {
                                         vm.controller?.setPlaybackSpeed(rate)
                                         speed = rate
@@ -901,13 +906,7 @@ private fun PodcastPlayerControls(
                     }
                     val glyph: @Composable (PodcastTransportIcon) -> Unit = { icon ->
                         if (icon == PodcastTransportIcon.Buffering) {
-                            if (motionAllowed) CircularProgressIndicator(
-                                Modifier.size(playIcon * .8f), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            else CircularProgressIndicator(
-                                progress = { .75f }, modifier = Modifier.size(playIcon * .8f),
-                                strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary,
-                            )
+                            WildSpinner(SpinnerSize.Lg28, color = MaterialTheme.colorScheme.onPrimary, motionAllowed = motionAllowed)
                         } else {
                             Icon(if (icon == PodcastTransportIcon.Pause) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(playIcon).offset(x = if (icon == PodcastTransportIcon.Play) 1.dp else 0.dp))
                         }

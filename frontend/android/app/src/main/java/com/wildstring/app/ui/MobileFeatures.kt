@@ -1,6 +1,10 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.formatBytes
+import com.wildstring.app.ui.designsystem.ProgressBarSize
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
@@ -80,7 +84,7 @@ internal fun MobileShortcuts(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
                     val total = totals[route]
                     if (total != null) Text(total, textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                        style = WildStringType.numeric(MaterialTheme.typography.titleSmall))
                     else Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(title, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -248,7 +252,7 @@ internal fun SleepDialog(vm: MusicViewModel, dismiss: () -> Unit) {
                 timer.deadline != null -> stringResource(R.string.sleep_remaining, ((timer.deadline!! - now).coerceAtLeast(0) + 59_999) / 60_000)
                 else -> stringResource(R.string.not_enabled)
             }
-            Text(status, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+            Text(status, style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
             val target = Modifier.heightIn(min = WildStringSizes.touchTarget)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
                 verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
@@ -256,7 +260,7 @@ internal fun SleepDialog(vm: MusicViewModel, dismiss: () -> Unit) {
                     FilledTonalButton({ vm.sleep.minutes(minutes); dismiss() }, target, shape = WildStringShapes.pill,
                         contentPadding = PaddingValues(horizontal = WildStringSpacing.group)) {
                         Text(stringResource(R.string.minutes_value, minutes),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                     }
                 }
             }
@@ -264,7 +268,7 @@ internal fun SleepDialog(vm: MusicViewModel, dismiss: () -> Unit) {
             val minutes = custom.toIntOrNull()
             OutlinedTextField(custom, { custom = it.filter(Char::isDigit).take(3) },
                 label = { Text(stringResource(R.string.sleep_custom_minutes)) },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                textStyle = WildStringType.numeric(MaterialTheme.typography.bodyLarge),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
             Button({ minutes?.let { vm.sleep.minutes(it); dismiss() } },
                 target.fillMaxWidth(), enabled = minutes in 1..240, shape = WildStringShapes.pill) {
@@ -299,7 +303,7 @@ internal class FeatureAction {
     }
 }
 @Composable internal fun ActionStatus(action: FeatureAction) {
-    if (action.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (action.busy) WildProgressBar()
     // Loading surfaces already provide the visual progress cue. Keep transient
     // processing text from competing with skeletons and the wave indicator;
     // final messages and errors remain visible after the operation settles.
@@ -329,13 +333,6 @@ internal fun DiagnosticCopy(id: String) {
     }
 }
 
-internal fun offlineSize(bytes: Long): String = when {
-    bytes == 0L -> "0 MiB"
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KiB"
-    else -> "${bytes / 1024 / 1024} MiB"
-}
-
 @Composable
 private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, browse: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -357,7 +354,7 @@ private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, 
     val panel = MaterialTheme.colorScheme.surfaceContainer
     val shape = MaterialTheme.shapes.large
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val numbers = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val numbers = WildStringType.numeric(MaterialTheme.typography.bodySmall)
     LazyColumn(Modifier.fillMaxSize().testTag("offline-list"), state = list, contentPadding = PaddingValues(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "summary") {
@@ -372,29 +369,28 @@ private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, 
                         if (active > 0) stringResource(R.string.download_active_count, active) else null,
                     ).joinToString(" · ")
                     if (summary.isNotEmpty()) {
-                        Text(summary, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                        Text(summary, style = WildStringType.numeric(MaterialTheme.typography.titleMedium))
                     }
                     val used = entries.sumOf { it.bytes }
                     val saved = entries.count { it.state == "complete" }
                     if (phone) {
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(stringResource(R.string.offline_saved_count, saved), style = numbers, color = muted)
-                            Text(stringResource(R.string.offline_usage, offlineSize(used), capacity), style = numbers, color = muted)
+                            Text(stringResource(R.string.offline_usage, formatBytes(used), capacity), style = numbers, color = muted)
                         }
-                        LinearProgressIndicator(
+                        WildProgressBar(
                             progress = { (used / (capacity * 1024f * 1024 * 1024)).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            drawStopIndicator = {},
+                            modifier = Modifier.padding(top = 10.dp),
+                            size = ProgressBarSize.Inline,
                         )
                     } else {
-                        Text(stringResource(R.string.download_summary, saved, offlineSize(used), capacity), style = numbers, color = muted)
+                        Text(stringResource(R.string.download_summary, saved, formatBytes(used), capacity), style = numbers, color = muted)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.download_capacity), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             IconButton({ capacity = (capacity / 2).coerceAtLeast(1); downloads.capacityGb = capacity }, enabled = capacity > 1) {
                                 Icon(Icons.Default.Remove, stringResource(R.string.decrease))
                             }
-                            Text("$capacity GiB", Modifier.testTag("offline-capacity"), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            Text("$capacity GB", Modifier.testTag("offline-capacity"), style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                             IconButton({ capacity = (capacity * 2).coerceAtMost(64); downloads.capacityGb = capacity }, enabled = capacity < 64) {
                                 Icon(Icons.Default.Add, stringResource(R.string.increase))
                             }
@@ -466,15 +462,17 @@ private fun OfflinePanel(vm: MusicViewModel, phone: Boolean, settings: Boolean, 
                                 else -> R.string.download_waiting
                             }
                             if (phone) {
-                                val size = if (item.bytes > 0) offlineSize(item.bytes) else null
+                                val size = if (item.bytes > 0) formatBytes(item.bytes) else null
                                 Text(listOfNotNull(stringResource(state), quality, size).joinToString(" · "), style = numbers, color = muted)
                             } else {
                                 Text(quality, style = numbers, color = muted)
-                                Text("${stringResource(state)} · ${offlineSize(item.bytes)}", style = numbers, color = muted)
+                                Text("${stringResource(state)} · ${formatBytes(item.bytes)}", style = numbers, color = muted)
                             }
                             item.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                            if (item.state == "downloading" && item.total > 0) LinearProgressIndicator(
-                                progress = { (item.bytes.toFloat() / item.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                            if (item.state == "downloading" && item.total > 0) WildProgressBar(
+                                progress = { (item.bytes.toFloat() / item.total).coerceIn(0f, 1f) },
+                                size = ProgressBarSize.Inline,
+                            )
                         }
                         when (item.state) {
                             "complete" -> IconButton({ vm.play(listOf(item.track)) }) { Icon(Icons.Default.PlayArrow, stringResource(R.string.play)) }
@@ -574,7 +572,7 @@ private fun DevicesPanel(vm: MusicViewModel) {
                             Text(if (saved == null) stringResource(R.string.handoff_cloud)
                                 else if (saved.trackIds.isEmpty()) stringResource(R.string.handoff_empty)
                                 else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                                style = WildStringType.numeric(MaterialTheme.typography.bodyLarge))
                             if (saved != null && saved.deviceId == device && saved.trackIds.isNotEmpty()) {
                                 Text(stringResource(R.string.handoff_this_device), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

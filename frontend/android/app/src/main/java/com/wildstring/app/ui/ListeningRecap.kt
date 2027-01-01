@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,6 +42,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.FilterPill
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -112,7 +115,7 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
         return
     }
     if (current == null || submitting) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        WildProgressBar()
         return
     }
     val status = current.job?.status
@@ -175,8 +178,11 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
 
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(!showOriginal, { showOriginal = false }, { Text(stringResource(R.string.book_ref_transcript)) })
-                FilterChip(showOriginal, { showOriginal = true; correcting = false }, { Text(stringResource(R.string.book_ref_original)) })
+                FilterPill(stringResource(R.string.book_ref_transcript), !showOriginal, { showOriginal = false })
+                FilterPill(stringResource(R.string.book_ref_original), showOriginal, {
+                    showOriginal = true
+                    correcting = false
+                })
                 Spacer(Modifier.weight(1f))
                 TextButton({
                     pickRefBook = true
@@ -189,7 +195,7 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
             if (pendingDraftCount > 0 && !showOriginal) {
                 Text(
                     stringResource(R.string.book_review_pending_count, pendingDraftCount),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                     color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -256,7 +262,7 @@ internal fun ChapterTranscript(vm: MusicViewModel, id: String, state: BookPlayba
             } else {
                 val match = refMatch
                 if (match == null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    WildProgressBar()
                 } else {
                     when (match.status) {
                         "no_reference" -> Text(
@@ -496,13 +502,13 @@ internal fun OriginalTextFollowView(
         ) {
             Text(
                 stringResource(R.string.book_ref_coverage, matchedCount, visibleBlocks.size),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             multiSpan?.let { (start, end) ->
                 Text(
                     stringResource(R.string.book_ref_span, start + 1, end + 1),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                     color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.testTag("book-original-span"),
                 )
@@ -656,7 +662,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
                 else -> R.string.book_listen_recent
             }))
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) WildProgressBar()
         failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         result?.let { answer ->
             val lines = answer.objects("passages")
@@ -665,7 +671,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
                 TextButton(transcript) { Text(stringResource(R.string.pod_player_tab_transcript)) }
             } else {
                 Text(stringResource(R.string.book_until, state.index + 1, formatTime(cutoff ?: 0)),
-                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                    style = WildStringType.numeric(MaterialTheme.typography.titleSmall))
                 val summary = answer.text("summary")
                 if (summary.isNotBlank()) {
                     Text(summary, style = MaterialTheme.typography.bodyLarge)
@@ -684,7 +690,7 @@ internal fun ListeningRecap(vm: MusicViewModel, id: String, state: BookPlaybackS
                     }, Modifier.fillMaxWidth().testTag("recap-line-$i"), enabled = state.canSeek) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                             Text(stringResource(R.string.book_source_at, chapter + 1, formatTime(start)),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                                style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
                             Text(line.text("text"), style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface)
                         }

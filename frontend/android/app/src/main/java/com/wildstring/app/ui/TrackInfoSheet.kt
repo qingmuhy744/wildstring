@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -178,7 +179,7 @@ internal fun TrackInfoSheet(
             release.forEach { (label, value) ->
                 MetadataField(label) {
                     Text(value, Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                        style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
                 }
             }
             if (!track.label.isNullOrBlank()) {

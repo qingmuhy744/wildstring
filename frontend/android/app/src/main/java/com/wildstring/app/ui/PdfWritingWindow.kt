@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -114,7 +115,7 @@ internal fun ColumnScope.PdfWritingWindow(
                 ) {
                     Text(
                         "${lens.zoom}×",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
                     )
                 }
                 TextButton(

@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
@@ -32,6 +34,8 @@ import com.wildstring.app.R
 import com.wildstring.app.data.BookNoteSettings
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.ui.designsystem.FilterPill
+import com.wildstring.app.ui.designsystem.WildSlider
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import kotlin.math.roundToInt
 
@@ -45,9 +49,9 @@ internal fun PdfRange(
         if (default != null && value != default) IconButton({ change(default) }) {
             Icon(Icons.Default.Restore, stringResource(R.string.pdf_restore) + " · " + label, Modifier.size(18.dp))
         }
-        Text(display, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+        Text(display, style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
     }
-    Slider(value.toFloat(), { change(it.roundToInt()) },
+    WildSlider(value.toFloat(), { change(it.roundToInt()) },
         modifier = Modifier.semantics { contentDescription = label },
         valueRange = range.first.toFloat()..range.last.toFloat(),
         steps = (range.last - range.first) / step - 1)
@@ -123,7 +127,7 @@ internal fun BookNotePreferences(
         ) { save(current.copy(allowWorkerNoteProcessing = it), it) }
     } else if (failure == null) {
         Box(Modifier.fillMaxWidth().heightIn(min = WildStringSizes.formControl), contentAlignment = Alignment.Center) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            WildProgressBar()
         }
     }
     failure?.let { message ->
@@ -164,7 +168,7 @@ private fun PageTurns(pens: PdfPens) {
         Row(Modifier.padding(top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.pdf_centre_tap), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
             Text(stringResource(R.string.pdf_edge) + " " + prefs.edgePercent + "%",
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
+                style = WildStringType.numeric(MaterialTheme.typography.bodyMedium), color = colors.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).height(tapZonePreviewHeight)) {
             for (side in -1..1) {
@@ -186,7 +190,7 @@ private fun PageTurns(pens: PdfPens) {
             }
         }
         val area = stringResource(R.string.pdf_edge)
-        Slider(prefs.edgePercent.toFloat(), { pens.update(prefs.copy(edgePercent = it.roundToInt())) },
+        WildSlider(prefs.edgePercent.toFloat(), { pens.update(prefs.copy(edgePercent = it.roundToInt())) },
             modifier = Modifier.testTag("pdf-tap-range").semantics { contentDescription = area },
             valueRange = 10f..36f, steps = 12)
         PreferenceSwitch(R.string.pdf_screens, prefs.screens,
@@ -202,7 +206,7 @@ private fun PageTurns(pens: PdfPens) {
         val distance = stringResource(R.string.pdf_swipe_distance)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.pdf_short_swipe), style = MaterialTheme.typography.labelMedium)
-            Slider(prefs.swipeDp.toFloat(), { pens.update(prefs.copy(swipeDp = it.roundToInt())) },
+            WildSlider(prefs.swipeDp.toFloat(), { pens.update(prefs.copy(swipeDp = it.roundToInt())) },
                 Modifier.weight(1f).testTag("pdf-swipe-range").semantics { contentDescription = distance },
                 valueRange = 24f..120f, steps = 11)
             Text(stringResource(R.string.pdf_long_swipe), style = MaterialTheme.typography.labelMedium)
@@ -295,8 +299,10 @@ internal fun PdfGestureSettings(
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     for ((key, label) in listOf("auto" to R.string.pdf_auto, "wifi" to R.string.pdf_wifi,
                                         "off" to R.string.pdf_no_cache)) {
-                                        FilterChip(pens.cacheMode == key, { pens.cache(mode = key); cleared = false },
-                                            { Text(stringResource(label)) })
+                                        FilterPill(stringResource(label), pens.cacheMode == key, {
+                                            pens.cache(mode = key)
+                                            cleared = false
+                                        })
                                     }
                                 }
                                 if (pens.cacheMode != "off") PdfRange(R.string.pdf_limit, pens.cacheMb, 64..1024, 64, "${pens.cacheMb} MiB") {

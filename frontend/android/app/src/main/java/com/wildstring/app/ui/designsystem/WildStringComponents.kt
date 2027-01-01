@@ -11,11 +11,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -38,28 +41,38 @@ internal fun FilterPill(
     label: String,
     active: Boolean,
     click: () -> Unit,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
     trailing: ImageVector? = null,
     trailingDescription: String? = null,
+    fontFamily: FontFamily? = null,
+    role: Role = Role.Checkbox,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
+        selected = active,
         onClick = click,
-        modifier = modifier.widthIn(min = WildStringSizes.touchTarget, max = 200.dp).semantics {
-            selected = active
-        },
+        enabled = enabled,
+        modifier = modifier.widthIn(min = WildStringSizes.touchTarget, max = 200.dp)
+            .semantics { this.role = role }
+            .alpha(if (enabled) 1f else 0.38f),
         shape = WildStringShapes.pill,
-        color = if (!active) colors.surfaceContainerLow else colors.primaryContainer,
-        contentColor = if (!active) colors.onSurface else colors.onPrimaryContainer,
-        border = if (active) null else BorderStroke(1.dp, colors.outlineVariant),
+        color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
+        contentColor = if (active) colors.onPrimaryContainer else colors.onSurface,
+        border = if (active) null else BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
     ) {
         Row(
             Modifier.heightIn(min = WildStringSizes.filterChip).padding(horizontal = WildStringSpacing.group, vertical = WildStringSpacing.inline),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.inline, Alignment.CenterHorizontally),
         ) {
-            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (leadingIcon != null) Icon(leadingIcon, null, Modifier.size(16.dp))
+            Text(
+                label, Modifier.weight(1f, fill = false),
+                style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
+                fontFamily = fontFamily, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             if (trailing != null) Icon(trailing, trailingDescription, Modifier.size(16.dp))
         }
     }

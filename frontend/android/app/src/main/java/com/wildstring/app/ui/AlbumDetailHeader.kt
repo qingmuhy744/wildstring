@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.Info
@@ -84,7 +86,7 @@ internal fun AlbumDetailHeader(
             onClickLabel = info, onClick = open,
             onLongClickLabel = stringResource(R.string.info_copy_artist),
             onLongClick = if (artist.isEmpty()) null else copyMusicText(artist, R.string.info_copy_artist),
-        ), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+        ), style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         album?.metadataLine?.takeIf { it.isNotEmpty() }?.let {
             Text(it, Modifier.fillMaxWidth().testTag("album-meta").clickable(onClickLabel = info, onClick = open),
@@ -167,10 +169,10 @@ internal fun AlbumInfoSheet(
             CopyMusicButton(artist, R.string.info_copy_artist)
         }
         Text(listOfNotNull(album?.releaseDate, album?.label, album?.genres?.joinToString(" / "), count)
-            .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            .filter(String::isNotBlank).joinToString(" · "), style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         detail.error?.let { ErrorMessage(it) { detail.refresh++ } }
-        if (album == null && detail.error == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+        if (album == null && detail.error == null) WildProgressBar(Modifier.padding(top = 12.dp))
         if (description != null || editable) {
             HorizontalDivider(Modifier.padding(top = 14.dp))
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

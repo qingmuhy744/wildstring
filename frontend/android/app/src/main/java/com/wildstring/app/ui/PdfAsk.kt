@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.FilterPill
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,9 +40,11 @@ internal fun RowScope.PdfAskTools(ask: PdfAsk, cancel: () -> Unit) {
     IconButton(cancel) { Icon(Icons.Default.Close, stringResource(R.string.cancel)) }
     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (image in listOf(false, true)) {
-            FilterChip(ask.image == image, { ask.image = image }, {
-                Text(stringResource(if (image) R.string.pdf_box_image else R.string.pdf_box_text), maxLines = 1)
-            }, modifier = Modifier.testTag(if (image) "pdf-box-image" else "pdf-box-text"))
+            FilterPill(
+                stringResource(if (image) R.string.pdf_box_image else R.string.pdf_box_text),
+                ask.image == image, { ask.image = image },
+                Modifier.testTag(if (image) "pdf-box-image" else "pdf-box-text"),
+            )
         }
     }
     TextButton({ ask.area = Rect(0f, 0f, 1f, 1f) }, Modifier.testTag("pdf-ask-page")) {
@@ -85,7 +89,7 @@ internal fun PdfAskPanel(
             Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             if (!denied) TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
         }
-        excerpt == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        excerpt == null -> WildProgressBar()
         else -> ReadingCompanion(
             vm, ReadingQuestion(book, edition, page, 0, 0, null, excerpt), true,
             restart = { ask.area = null }, jump = { _, _, _ -> },

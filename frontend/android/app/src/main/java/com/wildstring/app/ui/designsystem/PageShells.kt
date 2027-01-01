@@ -95,7 +95,7 @@ internal fun SectionHeader(
         horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
         Text(title, Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (count != null) Text(count.toString(), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+        if (count != null) Text(count.toString(), style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.weight(1f))
         action()

@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,7 +63,7 @@ internal fun PodcastLibraryDialog(
                 if (libraries.size > 1) PodcastLibraryPicker(libraries, library, browsing = true) { selected = it }
                 when {
                     error != null -> ErrorMessage(error, retry)
-                    loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    loading -> WildProgressBar()
                     libraries.isEmpty() -> Text(stringResource(R.string.podcast_choose_display))
                     visible.isEmpty() -> Text(stringResource(R.string.podcast_library_empty))
                     else -> LazyColumn {

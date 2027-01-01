@@ -94,7 +94,7 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
                 }
             }
             if (scanning) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                WildProgressBar()
                 Text(stringResource(R.string.track_split_analyzing), Modifier.padding(WildStringSpacing.related),
                     style = MaterialTheme.typography.bodyMedium)
             }
@@ -209,7 +209,7 @@ private fun SplitOverview(
     Column(Modifier.fillMaxWidth().testTag("split-overview"), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
             Text(analysis.title, Modifier.weight(1f), style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(splitTime(duration), style = type.bodyMedium.copy(fontFeatureSettings = "tnum"), color = muted)
+            Text(splitTime(duration), style = WildStringType.numeric(type.bodyMedium), color = muted)
         }
         val waveform = analysis.waveform
         if (waveform.isNotEmpty() && duration > 0) {
@@ -287,7 +287,7 @@ private fun SplitCard(
         Column(Modifier.padding(WildStringSpacing.group), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(number ?: stringResource(R.string.track_split_segment, index + 1),
-                    Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                    Modifier.weight(1f).semantics { heading() }, style = WildStringType.numeric(MaterialTheme.typography.titleMedium))
                 TextButton(tactile {
                     val cut = segment.startMs + (segment.endMs - segment.startMs) / 2
                     edit {
@@ -349,7 +349,7 @@ private fun SplitTimeField(
     val side = if (start) "start" else "end"
     val inRange = time in 0..duration
     val largeText = LocalDensity.current.fontScale >= 1.3f
-    val numbers = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    val numbers = WildStringType.numeric(MaterialTheme.typography.bodyMedium)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
         OutlinedTextField(if (time < 0) "" else time.toString(), { value ->
@@ -380,7 +380,7 @@ private fun SplitTimeField(
                 enabled = enabled && time >= 0 && time + delta in 0..duration,
                 contentPadding = PaddingValues(WildStringSpacing.optical)) {
                 Icon(if (earlier) Icons.Default.Remove else Icons.Default.Add, null, Modifier.size(WildStringSpacing.section))
-                Text(stringResource(R.string.track_split_seconds, seconds), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                Text(stringResource(R.string.track_split_seconds, seconds), style = WildStringType.numeric(MaterialTheme.typography.labelMedium))
             }
         }
     }

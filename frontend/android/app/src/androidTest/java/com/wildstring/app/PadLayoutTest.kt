@@ -212,7 +212,7 @@ class PadLayoutTest {
             compose.onNodeWithText(uiString(R.string.books_align_return)).assertDoesNotExist()
             val stage = compose.onNodeWithTag("book-reader-stage")
             val initialWidth = stage.fetchSemanticsNode().size.width
-            compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+            compose.onNodeWithContentDescription(uiString(R.string.books_contents)).performClick()
             val pin = compose.onNodeWithTag("book-reader-pin")
             val panel = compose.onNodeWithTag("book-reader-panel")
             pin.assertIsOff().performClick()
@@ -230,8 +230,8 @@ class PadLayoutTest {
             compose.onNodeWithText(uiString(R.string.books_notes)).performClick()
             compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.books_no_notes)).isDisplayed() }
             pin.assertIsOn()
-            compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performTouchInput { click() }
-            compose.onNodeWithText(uiString(R.string.books_search)).performClick()
+            compose.onNodeWithTag("ebook-search").assertContentDescriptionEquals(uiString(R.string.books_search))
+                .performTouchInput { click() }
             compose.onNodeWithText(uiString(R.string.books_search_hint)).assertIsDisplayed()
             pin.assertIsOn().performClick()
             pin.assertIsOff()

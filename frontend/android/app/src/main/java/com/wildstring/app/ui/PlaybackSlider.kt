@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import android.view.KeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -203,7 +204,7 @@ import com.wildstring.app.ui.designsystem.WildStringSizes
                 contentColor = MaterialTheme.colorScheme.inverseOnSurface,
             ) {
                 Text(formatTime(currentValue.toLong()), Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                    style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
             }
         }
     }

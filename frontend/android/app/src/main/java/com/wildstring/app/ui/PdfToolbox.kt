@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import kotlin.math.roundToInt
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.ReaderColors
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringShapes
@@ -415,8 +416,10 @@ private fun PdfOptions(pens: PdfPens) {
         }
         if (pens.erasing) {
             for (partial in listOf(false, true)) {
-                FilterChip(pens.partial == partial, { pens.eraseParts(partial) },
-                    { Text(stringResource(if (partial) R.string.pdf_partial else R.string.pdf_whole)) })
+                FilterPill(
+                    stringResource(if (partial) R.string.pdf_partial else R.string.pdf_whole),
+                    pens.partial == partial, { pens.eraseParts(partial) },
+                )
             }
             return@Column
         }
@@ -459,7 +462,7 @@ private fun PdfOptions(pens: PdfPens) {
             FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((key, label) in listOf("raw" to R.string.pen_raw, "natural" to R.string.pen_natural,
                     "steady" to R.string.pen_steady, "ink" to R.string.pen_ink)) {
-                    FilterChip(brush.feel == key, {
+                    FilterPill(stringResource(label), brush.feel == key, {
                         val preset = when (key) {
                             "raw" -> brush.copy(smoothing = 0, pressure = false)
                             "steady" -> brush.copy(smoothing = 65, pressure = false)
@@ -467,7 +470,7 @@ private fun PdfOptions(pens: PdfPens) {
                             else -> brush.copy(smoothing = 25, pressure = defaults.pressure, response = 60)
                         }
                         pens.configure(preset.copy(feel = key))
-                    }, { Text(stringResource(label)) }, Modifier.weight(1f))
+                    }, Modifier.weight(1f))
                 }
             }
             OptionSwitch(R.string.pen_shape, brush.shapes) { pens.configure(brush.copy(shapes = it)) }
@@ -484,8 +487,10 @@ private fun PdfOptions(pens: PdfPens) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((mode, label) in listOf(MarkerMode.Hold to R.string.pdf_hold, MarkerMode.Auto to R.string.pdf_auto,
                     MarkerMode.Free to R.string.pdf_free)) {
-                    FilterChip(pens.mode == mode, { pens.configure(trigger = mode) },
-                        { Text(stringResource(label)) }, Modifier.testTag("pdf-mode-$mode"))
+                    FilterPill(
+                        stringResource(label), pens.mode == mode,
+                        { pens.configure(trigger = mode) }, Modifier.testTag("pdf-mode-$mode"),
+                    )
                 }
             }
             if (pens.mode == MarkerMode.Hold) {

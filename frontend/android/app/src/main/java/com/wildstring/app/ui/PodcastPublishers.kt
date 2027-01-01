@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -94,7 +95,7 @@ internal fun PodcastPublisherPage(vm: MusicViewModel, publisher: PodcastPublishe
         }
         if (detail != null) Text(stringResource(R.string.pod_pub_shows_server, shows.size), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading) WildProgressBar()
         error?.let { message ->
             Text(message, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
             TextButton({ reload++ }) { Text(stringResource(R.string.pod_pub_retry)) }

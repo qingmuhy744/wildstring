@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -186,7 +188,7 @@ internal fun DiscoveryPage(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (active) PlaybackIndicator(state.playing, state.buffering)
-                                else Text(formatTime(song.durationMs), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                else Text(formatTime(song.durationMs), style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -284,7 +286,7 @@ private fun DailyPreviewHeader(
             }
         }
         ActionStatus(action)
-        if (state?.busy != false) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state?.busy != false) WildProgressBar()
         else if (state.error != null) ErrorMessage(state.error) { vm.loadDaily() }
         else if (entries.isEmpty()) Text(stringResource(R.string.daily_empty), style = MaterialTheme.typography.bodySmall)
     }
@@ -308,7 +310,7 @@ private fun HomeCard(
             artwork()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(if (read) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.PlayArrow,

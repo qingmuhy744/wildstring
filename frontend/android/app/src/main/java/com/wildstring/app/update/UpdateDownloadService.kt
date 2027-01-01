@@ -1,5 +1,6 @@
 package com.wildstring.app.update
 
+import com.wildstring.app.ui.designsystem.formatBytes
 import android.Manifest
 import android.app.*
 import android.content.Intent
@@ -34,7 +35,7 @@ class UpdateDownloadService : Service() {
     }
     private fun notification(bytes: Long, total: Long): Notification = NotificationCompat.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_launcher_monochrome).setContentTitle(AppLanguage.string(R.string.upd_dl_notification_title))
-        .setContentText(if (total > 0) "${bytes / 1024} / ${total / 1024} KB" else AppLanguage.string(R.string.upd_dl_progress_fetching))
+        .setContentText(if (total > 0) AppLanguage.string(R.string.update_progress, formatBytes(bytes, total), bytes * 100 / total) else AppLanguage.string(R.string.upd_dl_progress_fetching))
         .setOngoing(true).setProgress(100, if (total > 0) (bytes * 100 / total).toInt() else 0, total <= 0)
         .setContentIntent(PendingIntent.getActivity(this, 61, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .addAction(0, AppLanguage.string(R.string.upd_dl_cancel_action), PendingIntent.getService(this, 62, Intent(this, UpdateDownloadService::class.java).setAction(CANCEL), PendingIntent.FLAG_IMMUTABLE)).build()

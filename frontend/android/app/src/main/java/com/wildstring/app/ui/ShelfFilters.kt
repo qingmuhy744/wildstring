@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -253,7 +254,10 @@ private fun <T> ShelfMenu(
                 }
             }
         } else {
-            FilterPill(selected.second, selected != choices.first(), { expanded = true }, modifier, trailing = Icons.Default.ArrowDropDown)
+            FilterPill(
+                selected.second, selected != choices.first(), { expanded = true }, modifier,
+                trailing = Icons.Default.ArrowDropDown, role = Role.Button,
+            )
         }
         // On a phone the whole row is tappable. Anchor the popup to its
         // trailing edge, not the label at the start of the row.
@@ -261,11 +265,8 @@ private fun <T> ShelfMenu(
         Box(anchor) {
             DropdownMenu(expanded, { expanded = false }) {
                 choices.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(item.second) },
-                        trailingIcon = if (item == selected) {
-                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                        } else null,
+                    WildMenuItem(
+                        label = item.second, selected = item == selected,
                         onClick = { expanded = false; select(item.first) },
                     )
                 }

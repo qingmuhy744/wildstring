@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -119,7 +120,9 @@ class BilingualLyricTest {
         captureLyrics("browse")
         resume.performClick()
         compose.onNodeWithTag("lyric-seek-preview").assertDoesNotExist()
-        compose.onNodeWithTag("lyric-romanization-toggle").performClick()
+        compose.onNodeWithTag("lyric-romanization-toggle")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsNotSelected().performClick().assertIsSelected()
         compose.runOnIdle { position.longValue = 16_000 }
         compose.onNodeWithTag("lyric-romanization-4").assertIsDisplayed()
         val active = compose.onNodeWithTag("lyric-row-4").assertIsSelected().fetchSemanticsNode().boundsInRoot

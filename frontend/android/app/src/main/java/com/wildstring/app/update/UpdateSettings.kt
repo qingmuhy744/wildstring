@@ -2,6 +2,10 @@
 
 package com.wildstring.app.update
 
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.formatBytes
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.R
 import androidx.compose.ui.res.stringResource
 import android.content.ClipData
@@ -16,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Code
@@ -29,8 +32,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -121,11 +122,11 @@ internal fun UpdateSettingsContent(
                 Icon(Icons.Default.ArrowDropDown, null)
                 DropdownMenu(expanded = choose && enabled, onDismissRequest = { choose = false }) {
                     for (channel in UpdateChannel.entries) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(channel.label)) },
+                        WildMenuItem(
+                            label = stringResource(channel.label),
+                            selected = channel == state.channel,
                             onClick = { choose = false; chooseChannel(channel) },
-                            trailingIcon = { if (channel == state.channel) Icon(Icons.Default.Check, null) },
-                            modifier = Modifier.testTag("app-update-channel-${channel.name}").semantics { selected = channel == state.channel },
+                            modifier = Modifier.testTag("app-update-channel-${channel.name}"),
                         )
                     }
                 }
@@ -137,7 +138,7 @@ internal fun UpdateSettingsContent(
         supportingContent = {
             val version = state.release?.let { stringResource(R.string.update_available_version, it.version, BuildConfig.VERSION_NAME) }
                 ?: stringResource(R.string.update_current_version, BuildConfig.VERSION_NAME)
-            Text(version, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
+            Text(version, style = WildStringType.numeric(LocalTextStyle.current))
         },
         leadingContent = { Icon(Icons.Default.Update, null) },
         modifier = Modifier.testTag("app-check-update").clickable(enabled, role = Role.Button, onClick = check),
@@ -148,10 +149,14 @@ internal fun UpdateSettingsContent(
     }
     if (state.phase == UpdatePhase.Downloading || state.phase == UpdatePhase.Verifying) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val status = if (state.phase == UpdatePhase.Verifying) stringResource(R.string.update_verifying)
-                else stringResource(R.string.update_progress, state.downloaded / 1024, state.total / 1024)
-            Text(status, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
-            LinearProgressIndicator(progress = { if (state.total > 0) state.downloaded.toFloat() / state.total else 0f }, modifier = Modifier.fillMaxWidth())
+            val status = when {
+                state.phase == UpdatePhase.Verifying -> stringResource(R.string.update_verifying)
+                state.total > 0 -> stringResource(R.string.update_progress, formatBytes(state.downloaded, state.total), state.downloaded * 100 / state.total)
+                else -> stringResource(R.string.upd_dl_progress_fetching)
+            }
+            Text(status, style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
+            if (state.total > 0) WildProgressBar(progress = { state.downloaded.toFloat() / state.total })
+            else WildProgressBar()
             SettingsButton(cancel, Modifier.testTag("app-cancel-update")) { Text(stringResource(R.string.update_cancel_download)) }
         }
     }
@@ -178,7 +183,7 @@ private val UpdateChannel.label: Int
     }
 
 @Composable
-internal fun UpdateSettingsDialog(updater: AppUpdater, dismiss: () -> Unit) {
+internal fun UpdateSettingsDialog(dismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         val dark = LocalDarkAppearance.current
@@ -207,7 +212,7 @@ internal fun UpdateSettingsDialog(updater: AppUpdater, dismiss: () -> Unit) {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    UpdateSettings(updater)
+                    content()
                 }
             }
         }
@@ -236,8 +241,8 @@ internal fun UpdatePrompt(updater: AppUpdater) {
                 if (release.notes.isBlank()) Text(stringResource(R.string.upd_pol_no_release_notes))
                 else AssistantMarkdown(release.notes)
                 Text(
-                    stringResource(R.string.update_download_hint, "%.1f".format(release.apk.size / 1048576.0)),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    stringResource(R.string.update_download_hint, formatBytes(release.apk.size)),
+                    style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (BuildConfig.DEBUG) {

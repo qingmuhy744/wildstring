@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import com.wildstring.app.ui.designsystem.WildStringMotion
@@ -8,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.getValue
@@ -19,19 +21,25 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -42,6 +50,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +58,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.diagnostics.DiagnosticLog
+import com.wildstring.app.ui.designsystem.WildStringShapes
+import com.wildstring.app.ui.designsystem.WildStringSizes
+import com.wildstring.app.ui.designsystem.WildStringSpacing
 
 @Composable
 internal fun ReaderJumpNotice(
@@ -65,7 +77,7 @@ internal fun ReaderJumpNotice(
         Column(Modifier.weight(1f)) {
             Text(
                 message,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -75,7 +87,7 @@ internal fun ReaderJumpNotice(
                 modifier = Modifier.semantics { if (previousTitle != null) stateDescription = previousTitle }
                     .testTag("book-reader-jump-action"),
             ) {
-                Text(action, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                Text(action, style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
             }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.testTag("book-reader-jump-close")) {
@@ -280,6 +292,73 @@ internal fun BoxScope.BookReaderToolbar(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReaderQuickSettings(
+    paged: Boolean,
+    dark: Boolean,
+    onPagedChange: (Boolean) -> Unit,
+    onDarkChange: (Boolean) -> Unit,
+) {
+    val gap = WildStringSpacing.related
+    val groupWidth = 148.dp * LocalDensity.current.fontScale
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = WildStringSpacing.group),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        val group = Modifier.weight(1f).widthIn(min = groupWidth)
+            .selectableGroup()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, WildStringShapes.pill)
+            .padding(horizontal = WildStringShapes.segmentInset)
+        Row(group) {
+            ReaderChoice(Icons.AutoMirrored.Filled.MenuBook, R.string.books_pages, paged) { onPagedChange(true) }
+            ReaderChoice(Icons.Default.SwapVert, R.string.books_scroll, !paged) { onPagedChange(false) }
+        }
+        Row(group) {
+            ReaderChoice(Icons.Default.LightMode, R.string.books_day, !dark) { onDarkChange(false) }
+            ReaderChoice(Icons.Default.DarkMode, R.string.books_night, dark) { onDarkChange(true) }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ReaderChoice(icon: ImageVector, label: Int, active: Boolean, choose: () -> Unit) {
+    val touch = LocalTactileFeedback.current
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (active) lightColors.onPrimaryContainer else colors.onSurface
+    val highlight = if (LocalDarkAppearance.current) lightColors.primaryContainer else lightColors.onPrimary
+    Row(
+        Modifier.weight(1f)
+            .clip(WildStringShapes.pill)
+            .selectable(active, role = Role.RadioButton) {
+                if (!active) {
+                    touch(TactileKind.Select)
+                    choose()
+                }
+            }
+            .heightIn(min = WildStringSizes.touchTarget)
+            .padding(vertical = WildStringShapes.segmentInset)
+            .background(if (active) highlight else Color.Transparent, WildStringShapes.pill)
+            .padding(horizontal = WildStringSpacing.inline),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.inline, Alignment.CenterHorizontally),
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = foreground)
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = foreground)
+    }
+}
+
+@Composable
+internal fun ReaderToolHeading(label: Int) {
+    Text(
+        stringResource(label),
+        Modifier.padding(start = WildStringSpacing.section, top = WildStringSpacing.group).semantics { heading() },
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

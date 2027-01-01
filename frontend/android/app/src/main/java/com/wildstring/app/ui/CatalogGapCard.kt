@@ -1,7 +1,8 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import com.wildstring.app.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,12 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringShapes
-import com.wildstring.app.ui.designsystem.WildStringSizes
 
 data class CatalogGapUiData(
     val artist: String,
@@ -101,25 +100,17 @@ fun CatalogGapCard(
                 }
             }
 
-            // Progress bar
-            LinearProgressIndicator(
-                progress = { data.coveragePercent / 100f },
-                modifier = Modifier.fillMaxWidth().height(WildStringSizes.taskProgress),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            )
+            WildProgressBar(progress = { data.coveragePercent / 100f })
 
             // Toggle Tabs: Missing vs Collected
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    label = { Text(stringResource(R.string.gap_card_tab_missing, data.missingCount), fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum")) },
+                FilterPill(
+                    stringResource(R.string.gap_card_tab_missing, data.missingCount),
+                    selectedTab == 1, { selectedTab = 1 },
                 )
-                FilterChip(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    label = { Text(stringResource(R.string.gap_card_tab_collected, data.matchedCount), fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum")) },
+                FilterPill(
+                    stringResource(R.string.gap_card_tab_collected, data.matchedCount),
+                    selectedTab == 0, { selectedTab = 0 },
                 )
             }
 
@@ -144,7 +135,7 @@ fun CatalogGapCard(
                                         Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                         Text(
                                             text = listOf(item.album, item.year).filter { it.isNotBlank() }.joinToString(" · "),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }

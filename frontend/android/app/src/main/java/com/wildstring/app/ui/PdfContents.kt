@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
@@ -70,7 +72,7 @@ internal fun PdfContents(
             failed -> TextButton({ retry++ }) {
                 Text(stringResource(R.string.books_contents_failed) + " · " + stringResource(R.string.books_retry))
             }
-            all == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            all == null -> WildProgressBar()
             all.isEmpty() -> {
                 Text(stringResource(R.string.pdf_no_outline), style = MaterialTheme.typography.bodyMedium)
                 var previews by remember { mutableStateOf(previewEmpty) }
@@ -134,7 +136,7 @@ internal fun PdfContents(
                                     color = if (chapter.index == current) MaterialTheme.colorScheme.tertiary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = if (chapter.index == current) FontWeight.SemiBold else FontWeight.Normal,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                                 )
                             }
                             if (index < filtered.lastIndex && !active && !nextActive) {

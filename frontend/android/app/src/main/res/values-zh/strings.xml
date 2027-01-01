@@ -165,7 +165,7 @@
     <string name="cache_summary">已缓存 %1$s。内容优先从本机显示，再联网刷新。短时断网可播放已缓存片段；缓存可能被系统回收。</string>
     <string name="cache_off">关闭</string>
     <string name="cache_mb">%1$d MB</string>
-    <string name="cache_limit_value">%1$s · 已用 %2$s MB</string>
+    <string name="cache_limit_value">%1$s · 已用 %2$s</string>
     <string name="settings_group_about">关于</string>
     <string name="brand_name">撒野</string>
     <string name="about_client">客户端</string>
@@ -294,9 +294,9 @@
     <string name="later">稍后</string>
     <string name="update_available_version">发现 %1$s · 当前 %2$s</string>
     <string name="update_current_version">当前版本 %1$s</string>
-    <string name="update_progress">下载更新：%1$d / %2$d KB</string>
+    <string name="update_progress">下载更新：%1$s · %2$d%%</string>
     <string name="update_release_title">发现新版本 %1$s</string>
-    <string name="update_download_hint">安装包约 %1$s MB，下载前请留意流量。完成 SHA-256、包名、签名和版本校验后，由你确认安装。</string>
+    <string name="update_download_hint">安装包约 %1$s，下载前请留意流量。完成 SHA-256、包名、签名和版本校验后，由你确认安装。</string>
     <string name="account">账号</string>
     <string name="play">播放</string>
     <string name="playlists">歌单</string>
@@ -505,8 +505,8 @@
     <string name="completed">已完成</string>
     <string name="sleep_remaining">剩余约 %1$d 分钟</string>
     <string name="offline_saved_count">已保存 %1$d 首</string>
-    <string name="offline_usage">%1$s / %2$d GiB</string>
-    <string name="download_summary">已保存 %1$d 首 · 已用 %2$s / %3$d GiB</string>
+    <string name="offline_usage">%1$s / %2$d GB</string>
+    <string name="download_summary">已保存 %1$d 首 · 已用 %2$s / %3$d GB</string>
     <string name="download_capacity">总容量限额</string>
     <string name="download_original_format">原音 · %1$s</string>
     <string name="statistics_total_listening">累计收听</string>
@@ -1729,7 +1729,10 @@
     <string name="books_audiobook">有声书</string>
     <string name="books_pages">分页</string>
     <string name="books_scroll">滚动</string>
-    <string name="books_dark">深色阅读</string>
+    <string name="books_day">日间</string>
+    <string name="books_night">夜间</string>
+    <string name="books_layout_notes">版式与笔记</string>
+    <string name="books_reading_extensions">阅读扩展</string>
     <string name="books_tools">阅读工具</string>
     <string name="books_contents">目录</string>
     <string name="books_no_marks">暂无书签</string>
@@ -1798,7 +1801,7 @@
     <string name="books_continue_reading">继续阅读《%1$s》</string>
     <string name="books_continue_listening">继续收听《%1$s》</string>
     <string name="books_notes">笔记</string>
-    <string name="books_typography">排版</string>
+    <string name="books_typography">排版与纸张</string>
     <string name="books_font">字体</string>
     <string name="books_size">字号</string>
     <string name="books_leading">行距</string>

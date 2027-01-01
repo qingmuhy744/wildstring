@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,7 +78,7 @@ internal fun SubmissionDialog(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (state.error != null) item { ErrorMessage(state.error, retry) }
-                                else if (state.data == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                                else if (state.data == null) item { WildProgressBar() }
                                 else if (items.isEmpty()) item { Text(stringResource(R.string.sharing_none), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 items(items, key = { it.id }) { item ->
                                     Surface(
@@ -129,7 +131,7 @@ private fun SubmissionDetail(
     }
     val item = detail
     if (item == null) {
-        failure?.let { ErrorMessage(it) { request++ } } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+        failure?.let { ErrorMessage(it) { request++ } } ?: WildProgressBar()
         return
     }
 
@@ -182,7 +184,7 @@ private fun SubmissionDetail(
                 Text(stringResource(R.string.sharing_item, item.libraryName, stringResource(item.statusLabel())),
                     fontWeight = FontWeight.Medium)
                 Text(stringResource(R.string.sharing_by, item.submitter, item.version),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 item.reason?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
                 if (item.status == "conflict" && !canResolve) Text(stringResource(R.string.sharing_conflict_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -202,7 +204,7 @@ private fun SubmissionDetail(
                 }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) WildProgressBar()
         failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (review) {

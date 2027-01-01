@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -88,7 +89,7 @@ internal fun QrLoginDialog(display: QrLoginDisplay, cancel: () -> Unit) {
 
 @Composable
 private fun VerificationCode(code: String) {
-    Text(stringResource(R.string.qr_code, code), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+    Text(stringResource(R.string.qr_code, code), style = WildStringType.numeric(MaterialTheme.typography.titleLarge))
 }
 
 private val loginQr = Regex("wildstring:login:([0-9a-f]{32})")

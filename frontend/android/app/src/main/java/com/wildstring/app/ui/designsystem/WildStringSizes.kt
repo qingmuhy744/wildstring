@@ -16,6 +16,11 @@ internal object WildStringSizes {
     val hairline = 1.dp
     val bookProgress = 3.5.dp
     val miniProgress = 2.dp
+    val inlineProgress = 4.dp
+    val loadingProgress = 2.dp
+    val spinnerStroke = 2.dp
+    val sliderTrack = 4.dp
+    val sliderThumb = 14.dp
     val episodeProgress = 3.dp
     val taskProgress = 6.dp
     val playerControlsGap = 10.dp

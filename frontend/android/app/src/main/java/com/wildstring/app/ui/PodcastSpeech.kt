@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -132,14 +134,14 @@ internal fun PodcastSpeechLayout(
                         }, enabled = canSeek, modifier = Modifier.widthIn(min = 88.dp).heightIn(min = 48.dp).testTag("speech-play-${hit.episodeId}-${hit.startMs}"),
                             contentPadding = PaddingValues(horizontal = 12.dp)) {
                             Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
-                            Text(formatTime(hit.startMs), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            Text(formatTime(hit.startMs), style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
                 item {
                     when {
-                        loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+                        loading -> WildProgressBar(Modifier.padding(vertical = 12.dp))
                         error != null -> {
                             Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                             TextButton(onClick = { submitted = true }) { Text(stringResource(R.string.retry)) }

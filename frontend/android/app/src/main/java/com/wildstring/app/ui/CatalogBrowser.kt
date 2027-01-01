@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import com.wildstring.app.R
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.res.stringResource
@@ -410,7 +411,7 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
         Text(
             stringResource(R.string.track_count, disc.trackCount),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
         )
         HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
     }

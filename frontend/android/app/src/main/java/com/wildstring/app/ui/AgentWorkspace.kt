@@ -1,6 +1,11 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.rememberDelayedLoading
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +62,7 @@ import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
@@ -150,7 +156,7 @@ internal fun SimpleNotificationsSheet(
     var refreshing by remember(owner) { mutableStateOf(false) }
     val refreshLabel = stringResource(R.string.agent_ws_refresh_notifications)
     val initialLoading = state.loading && !action.busy && (!valid || (state.supported == null && state.items.isEmpty()))
-    val showSkeleton = if (phone) delayed(initialLoading && !refreshing, 320) else delayedSkeleton(initialLoading)
+    val showSkeleton = if (phone) rememberDelayedLoading(initialLoading && !refreshing, 320) else delayedSkeleton(initialLoading)
     val canAct = !action.busy && !refreshing && (!state.loading || (phone && state.supported == true))
 
     LaunchedEffect(owner) {
@@ -193,7 +199,7 @@ internal fun SimpleNotificationsSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("unread" to stringResource(R.string.agent_ws_filter_unread), "read" to stringResource(R.string.agent_ws_filter_read), "all" to stringResource(R.string.agent_ws_filter_all)).forEach { (key, label) ->
-                        FilterChip(filter == key, { filter = key }, { Text(label) }, modifier = Modifier.testTag("notice-filter-$key"))
+                        FilterPill(label, filter == key, { filter = key }, Modifier.testTag("notice-filter-$key"))
                     }
                 }
                 if (phone) {
@@ -331,7 +337,7 @@ internal fun SimpleNotificationsSheet(
             Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_drafts_title), Modifier.weight(1f), fontWeight = FontWeight.Medium); IconButton({ scope.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_drafts)) } }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("pending" to stringResource(R.string.agent_ws_drafts_tab_pending, drafts.count(::isPending)), "history" to stringResource(R.string.agent_ws_drafts_tab_history, drafts.count { !isPending(it) }), "all" to stringResource(R.string.agent_ws_filter_all)).forEach { (key, label) ->
-                    FilterChip(filter == key, { filter = key }, { Text(label) }, modifier = Modifier.testTag("draft-filter-$key"))
+                    FilterPill(label, filter == key, { filter = key }, Modifier.testTag("draft-filter-$key"))
                 }
             }
             Text(stringResource(R.string.agent_ws_drafts_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -859,7 +865,7 @@ internal fun TranscriptReviewDraftBody(draft: JsonObject, modifier: Modifier = M
         if (header.isNotBlank()) Text(header, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Text(
             stringResource(R.string.book_review_summary_patches, patches.size),
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (refBookTitle.isNotBlank()) {
@@ -1018,7 +1024,7 @@ private fun ArchiveHitCard(hit: JsonObject, index: Int, open: () -> Unit) {
         ) {
             Icon(if (reading) Icons.AutoMirrored.Filled.MenuBook else Icons.Default.PlayArrow, null)
             Spacer(Modifier.width(WildStringSpacing.related))
-            Text(label, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            Text(label, style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
         }
     }
 }
@@ -1313,7 +1319,7 @@ private fun ArchiveHitCard(hit: JsonObject, index: Int, open: () -> Unit) {
 
                     // Do not clamp a restored scroll anchor against the temporary welcome page.
                     if (restoringConversation) Box(Modifier.weight(1f).fillMaxWidth()) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        WildProgressBar()
                     } else LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).testTag("agent-messages"), state = messagesScroll, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(top = 2.dp, bottom = 4.dp + handoffClearance)) {
                         conversation?.get("context_summary")?.takeIf { it.isJsonObject }?.asJsonObject?.let { summary -> item {
                             TextButton({ showSummary = !showSummary }) { Text(stringResource(R.string.agent_ws_context_summary_collapsed)) }
@@ -1359,7 +1365,7 @@ private fun ArchiveHitCard(hit: JsonObject, index: Int, open: () -> Unit) {
                             }
                         }
                         if (gapArtist != null && activeGapData == null && gapError == null) item {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            WildProgressBar()
                         }
                         activeGapData?.let { data -> item {
                             CatalogGapCard(
@@ -1495,7 +1501,7 @@ private fun ArchiveHitCard(hit: JsonObject, index: Int, open: () -> Unit) {
                                     enabled = canSend(),
                                     modifier = Modifier.testTag("agent-chat-send"),
                                 ) {
-                                    if (action.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    if (action.busy) WildSpinner(SpinnerSize.Md20)
                                     else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.agent_ws_chat_send))
                                 }
                             },
@@ -1576,7 +1582,7 @@ internal fun AgentConnectionChoice(
         }
         if (!compact && chosen != null) {
             LocalAiAccess.current?.let { access ->
-                Text(aiUsage(access), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                Text(aiUsage(access), Modifier.padding(horizontal = 16.dp), style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
             }
         }
     }

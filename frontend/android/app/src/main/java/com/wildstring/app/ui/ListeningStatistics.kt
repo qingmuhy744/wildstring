@@ -1,5 +1,7 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +22,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,7 +77,7 @@ internal fun StatisticsPanel(vm: MusicViewModel) {
                 if (summaryError != null) {
                     StatisticsRetry(summaryError, R.string.statistics_summary_unavailable) { summaryRequest++ }
                 } else if (summary == null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                    WildProgressBar(Modifier.padding(top = 8.dp))
                 }
             }
             item {
@@ -100,7 +101,7 @@ internal fun StatisticsPanel(vm: MusicViewModel) {
                 ) {
                     Text(
                         number.format(entry.rank),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Cover(vm, track, "", Modifier.size(48.dp))
@@ -114,7 +115,7 @@ internal fun StatisticsPanel(vm: MusicViewModel) {
                     }
                     Text(
                         stringResource(R.string.play_count_value, entry.playCount),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
@@ -125,7 +126,7 @@ internal fun StatisticsPanel(vm: MusicViewModel) {
                 when {
                     rankingError != null ->
                         StatisticsRetry(rankingError, R.string.statistics_rankings_unavailable) { rankingRequest++ }
-                    ranking == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    ranking == null -> WildProgressBar()
                     else -> Text(
                         stringResource(R.string.statistics_no_records),
                         Modifier.padding(vertical = 8.dp),
@@ -189,7 +190,7 @@ private fun ListeningTotals(summary: ListeningSummary?, number: NumberFormat) {
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(duration, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"))
+                    Text(duration, style = WildStringType.numeric(MaterialTheme.typography.headlineLarge))
                 }
                 Icon(
                     Icons.Default.Headphones, null, Modifier.size(32.dp),
@@ -202,7 +203,7 @@ private fun ListeningTotals(summary: ListeningSummary?, number: NumberFormat) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             value?.let(number::format) ?: "—",
-                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                            style = WildStringType.numeric(MaterialTheme.typography.titleLarge),
                         )
                         Text(
                             stringResource(label), style = MaterialTheme.typography.labelMedium,

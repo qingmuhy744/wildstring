@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import com.wildstring.app.AppLanguage
@@ -110,7 +111,7 @@ internal fun PlaylistAddDialog(vm: MusicViewModel, tracks: List<Track>, dismiss:
         title = { Text(stringResource(if (creating) R.string.playlist_create_add else R.string.playlist_add)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
-                Text(stringResource(R.string.pl_tools_selected_count, tracks.size), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                Text(stringResource(R.string.pl_tools_selected_count, tracks.size), style = WildStringType.numeric(MaterialTheme.typography.bodySmall))
                 if (creating) OutlinedTextField(
                     name, { name = it.take(100); action.message = null; recovery = null },
                     modifier = Modifier.testTag("playlist-create-name"),

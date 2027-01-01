@@ -1,5 +1,9 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.WildMenuItem
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -284,7 +288,7 @@ internal fun PdfReader(
                 val document = edition
                 if (document == null || pages == null || ink == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (error == null) CircularProgressIndicator()
+                        if (error == null) WildSpinner(SpinnerSize.Lg28)
                         else Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -402,7 +406,7 @@ internal fun PdfReader(
                                     ) {
                                         Text(
                                             "${page + 1} / $count",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            style = WildStringType.numeric(MaterialTheme.typography.labelMedium),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
@@ -464,7 +468,7 @@ internal fun PdfReader(
                             IconButton({ move(page - 1) }, enabled = page > 0) {
                                 Icon(Icons.Default.ChevronLeft, stringResource(R.string.pdf_previous))
                             }
-                            Text("${page + 1} / $count", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            Text("${page + 1} / $count", style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                             IconButton({ move(page + 1) }, enabled = page + 1 < count) {
                                 Icon(Icons.Default.ChevronRight, stringResource(R.string.pdf_next))
                             }
@@ -813,21 +817,20 @@ private fun PdfZoom(
         }
         DropdownMenu(menu, { menu = false }) {
             if (compact) {
-                if (addSticky != null) DropdownMenuItem(text = { Text(stringResource(R.string.pdf_sticky_add)) },
+                if (addSticky != null) WildMenuItem(label = stringResource(R.string.pdf_sticky_add),
                     modifier = Modifier.testTag("pdf-add-sticky"), onClick = { menu = false; addSticky() })
-                DropdownMenuItem(text = { Text(stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen)) },
+                WildMenuItem(label = stringResource(if (fullscreen) R.string.pdf_exit_fullscreen else R.string.pdf_fullscreen),
                     modifier = Modifier.testTag("pdf-fullscreen"), onClick = { menu = false; toggleFullscreen() })
-                DropdownMenuItem(text = { Text(stringResource(R.string.pdf_gestures)) },
+                WildMenuItem(label = stringResource(R.string.pdf_gestures),
                     modifier = Modifier.testTag("pdf-gestures"), onClick = { menu = false; settings() })
                 HorizontalDivider()
             }
             for ((factor, label) in listOf(0f to R.string.pdf_fit_width, 1f to R.string.pdf_whole_page, -1f to R.string.pdf_actual)) {
-                DropdownMenuItem(text = { Text(stringResource(label)) },
+                WildMenuItem(label = stringResource(label), selected = scale == factor,
                     modifier = Modifier.testTag(if (factor == 0f) "pdf-fit-width" else "pdf-scale-$factor"),
-                    trailingIcon = { if (scale == factor) Icon(Icons.Default.Check, null) },
                     onClick = { choose(factor); menu = false })
             }
-            DropdownMenuItem(text = { Text(stringResource(R.string.pdf_custom)) },
+            WildMenuItem(label = stringResource(R.string.pdf_custom),
                 onClick = { menu = false; custom = true })
         }
     }
@@ -952,7 +955,7 @@ private fun ColumnScope.PdfPage(
         contentAlignment = Alignment.Center,
     ) {
         if (sheet.failed) TextButton({ sheet.retry++ }) { Text(stringResource(R.string.pdf_failed)) }
-        else if (bitmap == null) CircularProgressIndicator()
+        else if (bitmap == null) WildSpinner(SpinnerSize.Lg28)
         else {
             val previous = stringResource(R.string.pdf_previous)
             val next = stringResource(R.string.pdf_next)
@@ -1016,7 +1019,7 @@ private fun ColumnScope.PdfPage(
                 Box(Modifier.align(edge).padding(top = chromeTopInset)) {
                     if (waiting.failed) {
                         FilledTonalButton({ waiting.retry++ }) { Text(stringResource(R.string.pdf_failed)) }
-                    } else CircularProgressIndicator()
+                    } else WildSpinner(SpinnerSize.Lg28)
                 }
             }
             if (sheet.refineError) FilledTonalButton({ sheet.refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {

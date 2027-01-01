@@ -1,5 +1,9 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.rememberDelayedLoading
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -87,7 +91,7 @@ internal fun rememberTranscription(vm: MusicViewModel, owner: String?, id: Strin
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (unavailable(e)) break
-                if (state.remote == null) state.error = failed
+                state.error = failed
             }
             if (state.remote?.status !in listOf("queued", "running")) break
             delay(5_000L)
@@ -145,6 +149,10 @@ internal fun PodcastTranscript(
     val scope = rememberCoroutineScope()
     val draft by vm.localTranscript.collectAsStateWithLifecycle()
     val localSegments = draft?.takeIf { it.owner == owner && it.episodeId == episodeId }?.segments
+    // The player owns the request across tabs. Recheck cached lines when the reader reopens.
+    LaunchedEffect(transcription) {
+        if (transcription.remote != null && !transcription.busy) transcription.reload++
+    }
     val remote = transcription.remote
     val remoteStatus = remote?.status ?: "none"
     val remoteActionError = transcription.error
@@ -182,7 +190,8 @@ internal fun PodcastTranscript(
     }
     val open = tactile { chooser.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
     Column(Modifier.fillMaxSize().testTag("podcast-transcript")) {
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val waiting = segments == null && owner != null && episodeId.startsWith("podcast_ep_") && remote == null && remoteActionError == null
+        if (busy && !waiting) WildProgressBar()
         error?.let { Text(stringResource(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         remoteActionError?.let { msg ->
             Row(
@@ -198,14 +207,13 @@ internal fun PodcastTranscript(
                 }
             }
         }
-        val waiting = segments == null && owner != null && episodeId.startsWith("podcast_ep_") && remote == null && remoteActionError == null
         if (waiting) {
             Box(Modifier.fillMaxSize().testTag("transcript-loading")) {
-                if (delayed(true, 160)) Column(
+                if (rememberDelayedLoading(true)) Column(
                     Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    WildSpinner(SpinnerSize.Lg28)
                     Text(stringResource(R.string.pod_transcript_loading), style = MaterialTheme.typography.bodyMedium)
                 }
             }

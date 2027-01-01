@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.WildStringShapes
 
 private val LyricLine.sourceText: String
@@ -196,9 +197,15 @@ internal class LyricTimeline(lyrics: Lyrics) {
             Box(Modifier.size(48.dp)) { if (browsing) resumeFollow() }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (hasTranslation)
-                    FilterChip(showTranslation, { showTranslation = !showTranslation }, { Text(stringResource(R.string.lyric_vp_translation)) }, modifier = Modifier.testTag("lyric-translation-toggle"))
+                    FilterPill(
+                        stringResource(R.string.lyric_vp_translation), showTranslation,
+                        { showTranslation = !showTranslation }, Modifier.testTag("lyric-translation-toggle"),
+                    )
                 if (hasRomanization)
-                    FilterChip(showRomanization, { showRomanization = !showRomanization }, { Text(stringResource(R.string.lyric_vp_romanization)) }, modifier = Modifier.testTag("lyric-romanization-toggle"))
+                    FilterPill(
+                        stringResource(R.string.lyric_vp_romanization), showRomanization,
+                        { showRomanization = !showRomanization }, Modifier.testTag("lyric-romanization-toggle"),
+                    )
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).testTag("lyric-content").pointerInput(onBlank, onArtwork) {

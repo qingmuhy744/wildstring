@@ -165,7 +165,7 @@
     <string name="cache_summary">%1$s cached. Content shows from this device first, then refreshes online. Short outages can play cached segments; the system may reclaim the cache.</string>
     <string name="cache_off">Off</string>
     <string name="cache_mb">%1$d MB</string>
-    <string name="cache_limit_value">%1$s · %2$s MB used</string>
+    <string name="cache_limit_value">%1$s · %2$s used</string>
     <string name="settings_group_about">About</string>
     <string name="brand_name">WildString</string>
     <string name="about_client">Client</string>
@@ -294,9 +294,9 @@
     <string name="later">Later</string>
     <string name="update_available_version">Available %1$s · Current %2$s</string>
     <string name="update_current_version">Current version %1$s</string>
-    <string name="update_progress">Downloading update: %1$d / %2$d KB</string>
+    <string name="update_progress">Downloading update: %1$s · %2$d%%</string>
     <string name="update_release_title">Update available: %1$s</string>
-    <string name="update_download_hint">Download size: about %1$s MB. The checksum, package, signature and version are verified before you confirm installation.</string>
+    <string name="update_download_hint">Download size: about %1$s. The checksum, package, signature and version are verified before you confirm installation.</string>
     <string name="account">Account</string>
     <string name="play">Play</string>
     <string name="playlists">Playlists</string>
@@ -505,8 +505,8 @@
     <string name="completed">Completed</string>
     <string name="sleep_remaining">About %1$d min remaining</string>
     <string name="offline_saved_count">%1$d saved</string>
-    <string name="offline_usage">%1$s / %2$d GiB</string>
-    <string name="download_summary">Saved %1$d · Used %2$s / %3$d GiB</string>
+    <string name="offline_usage">%1$s / %2$d GB</string>
+    <string name="download_summary">Saved %1$d · Used %2$s / %3$d GB</string>
     <string name="download_capacity">Total storage limit</string>
     <string name="download_original_format">Original · %1$s</string>
     <string name="statistics_total_listening">Total listening</string>
@@ -1729,7 +1729,10 @@
     <string name="books_audiobook">Audiobook</string>
     <string name="books_pages">Pages</string>
     <string name="books_scroll">Scroll</string>
-    <string name="books_dark">Dark reading mode</string>
+    <string name="books_day">Day</string>
+    <string name="books_night">Night</string>
+    <string name="books_layout_notes">Layout &amp; notes</string>
+    <string name="books_reading_extensions">Reading extras</string>
     <string name="books_tools">Reading tools</string>
     <string name="books_contents">Contents</string>
     <string name="books_no_marks">No bookmarks</string>
@@ -1798,7 +1801,7 @@
     <string name="books_continue_reading">Continue reading %1$s</string>
     <string name="books_continue_listening">Continue listening to %1$s</string>
     <string name="books_notes">Notes</string>
-    <string name="books_typography">Typography</string>
+    <string name="books_typography">Typography &amp; paper</string>
     <string name="books_font">Font</string>
     <string name="books_size">Font size</string>
     <string name="books_leading">Line spacing</string>

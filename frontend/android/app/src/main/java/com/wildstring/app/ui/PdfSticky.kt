@@ -1,5 +1,9 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
+import com.wildstring.app.ui.designsystem.SpinnerSize
+import com.wildstring.app.ui.designsystem.WildSpinner
+import com.wildstring.app.ui.designsystem.WildProgressBar
 import android.content.SharedPreferences
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
@@ -52,7 +56,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.ReaderColors
+import com.wildstring.app.ui.designsystem.WildSlider
 import com.wildstring.app.ui.designsystem.WildStringSizes
 import com.wildstring.app.ui.designsystem.WildStringSpacing
 import com.wildstring.app.ui.designsystem.PdfColors.penColors
@@ -296,7 +302,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                                     if (showPage) {
                                         Text(stringResource(R.string.pdf_page_number_label, pin.page + 1),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                                            style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
                                     }
                                 }
                             }
@@ -330,7 +336,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
                         }
                         Button({ commit(false) }, enabled = canSave, shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.testTag("sticky-save")) {
-                            if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            if (saving) WildSpinner(SpinnerSize.Md20)
                             else Text(stringResource(R.string.save), maxLines = 1)
                         }
                     }
@@ -342,7 +348,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
             }
             Spacer(Modifier.height(WildStringSpacing.related))
             if (initial == null) {
-                if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (error == null) WildProgressBar()
                 else TextButton({ retry++ }) { Text(stringResource(R.string.books_retry)) }
             } else {
                 if (handwriting) {
@@ -494,7 +500,7 @@ private fun StickyTools(
                 }
                 Text(stringResource(R.string.pdf_ink_width), Modifier.padding(start = 16.dp, top = 4.dp),
                     style = MaterialTheme.typography.labelLarge)
-                Slider(pen.width, { choose(pen.copy(width = it)) }, Modifier.width(256.dp).padding(horizontal = 16.dp),
+                WildSlider(pen.width, { choose(pen.copy(width = it)) }, Modifier.width(256.dp).padding(horizontal = 16.dp),
                     valueRange = .5f..if (pen.nib == Nib.Marker) 40f else 10f)
             }
         }
@@ -515,7 +521,7 @@ private fun StickyTools(
         }
         TextButton({ if (viewport.zoom == 1f) viewport.zoom = 2f else viewport.reset() },
             Modifier.testTag("sticky-fit"), contentPadding = PaddingValues(horizontal = 6.dp)) {
-            Text("${(viewport.zoom * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            Text("${(viewport.zoom * 100).roundToInt()}%", style = WildStringType.numeric(MaterialTheme.typography.labelLarge))
         }
     }
 }
@@ -545,10 +551,13 @@ private fun StickyRecognition(strokes: List<PdfStroke>, existing: String, close:
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((code, label) in listOf("zh-Hans" to R.string.ink_language_cn, "en-US" to R.string.ink_language_en)) {
-                        FilterChip(language == code, { language = code; error = null }, { Text(stringResource(label)) }, enabled = !running)
+                        FilterPill(stringResource(label), language == code, {
+                            language = code
+                            error = null
+                        }, enabled = !running)
                     }
                 }
-                if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (running) WildProgressBar()
                 else {
                     OutlinedTextField(result, { result = it }, minLines = 2, maxLines = 5,
                         label = { Text(stringResource(R.string.sticky_keywords)) })

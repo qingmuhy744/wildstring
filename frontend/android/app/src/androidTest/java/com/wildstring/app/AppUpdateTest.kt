@@ -3,7 +3,7 @@ package com.wildstring.app
 import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
-import androidx.compose.foundation.layout.Column
+import com.wildstring.app.ui.darkColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
@@ -59,9 +59,10 @@ class AppUpdateTest {
         var cancels = 0
         var installs = 0
         var repository = 0
+        val dark = InstrumentationRegistry.getArguments().getString("auditTheme") == "dark"
         compose.setContent {
-            MaterialTheme {
-                Column {
+            MaterialTheme(colorScheme = if (dark) darkColors else lightColors) {
+                UpdateSettingsDialog(dismiss = {}) {
                     UpdateSettingsContent(
                         state.value, check = { checks++ }, chooseChannel = { state.value = state.value.copy(channel = it) },
                         details = { details++ }, cancel = { cancels++ }, install = { installs++ }, repository = { repository++ },
@@ -101,12 +102,13 @@ class AppUpdateTest {
         compose.runOnIdle {
             assertEquals(1, details)
             assertEquals(1, repository)
-            state.value = state.value.copy(phase = UpdatePhase.Downloading, downloaded = 512, total = 1024)
+            state.value = state.value.copy(phase = UpdatePhase.Downloading, downloaded = 14_889_779, total = 22_859_571)
         }
         val cancel = compose.onNodeWithTag("app-cancel-update")
         channel.assertIsNotEnabled()
         check.assertIsNotEnabled()
-        compose.onNodeWithText(uiString(R.string.update_progress, 0, 1)).assertIsDisplayed()
+        compose.onNodeWithText(uiString(R.string.update_progress, "14.2 / 21.8 MB", 65)).assertIsDisplayed()
+        auditShot("update-progress", settle = true)
         cancel.performClick()
         compose.runOnIdle {
             assertEquals(1, cancels)

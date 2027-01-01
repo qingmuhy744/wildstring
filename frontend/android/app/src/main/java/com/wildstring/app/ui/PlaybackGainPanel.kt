@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.ui.res.stringResource
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
@@ -90,7 +91,7 @@ import kotlinx.coroutines.launch
         record?.let { data ->
             SettingsGroup {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.gain_panel_status_summary, data.get("requested_db").asFloat.toString(), data.get("applied_db").asFloat.toString()) + if (data.flag("limited")) stringResource(R.string.gain_panel_peak_limited_suffix) else "", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                    Text(stringResource(R.string.gain_panel_status_summary, data.get("requested_db").asFloat.toString(), data.get("applied_db").asFloat.toString()) + if (data.flag("limited")) stringResource(R.string.gain_panel_peak_limited_suffix) else "", style = WildStringType.numeric(MaterialTheme.typography.bodyMedium))
                     val manager = account.libraries.any { it.id == track.libraryId && it.role == com.wildstring.app.data.LibraryRole.Manager }
                     if (manager) FilledTonalButton({ scope.launch { action.run {
                         vm.repository.feature("manage/tracks/${track.id}/analyze-loudness", "POST",

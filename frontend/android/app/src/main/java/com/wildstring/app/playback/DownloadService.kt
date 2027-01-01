@@ -1,5 +1,6 @@
 package com.wildstring.app.playback
 
+import com.wildstring.app.ui.designsystem.formatBytes
 import android.app.*
 import android.Manifest
 import android.content.pm.PackageManager
@@ -38,7 +39,7 @@ class DownloadService : Service() {
         startForeground(ID, notification(AppLanguage.string(R.string.dl_svc_preparing)))
         if (job?.isActive != true) job = scope.launch {
             try { downloads.run { item -> if (android.os.Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this@DownloadService, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-                getSystemService(NotificationManager::class.java).notify(ID, notification("${item.track.title} · ${item.bytes / 1024 / 1024} MiB")) } }
+                getSystemService(NotificationManager::class.java).notify(ID, notification("${item.track.title} · ${formatBytes(item.bytes)}")) } }
             finally { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
         }
         return START_NOT_STICKY

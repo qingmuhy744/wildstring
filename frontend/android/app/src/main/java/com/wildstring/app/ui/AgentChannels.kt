@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.ui.designsystem.WildStringType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +30,7 @@ import com.google.gson.JsonObject
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.designsystem.FilterPill
 import com.wildstring.app.ui.designsystem.SegmentedControl
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import com.wildstring.app.ui.designsystem.WildStringSizes
@@ -281,7 +283,7 @@ private fun DeliveryRow(delivery: JsonObject, enabled: Boolean, retry: () -> Uni
     val time = delivery.text("created_at").ifBlank { delivery.text("updated_at") }
     val detail = listOf(channels[kind] ?: kind, label, localAgentTime(time), stringResource(R.string.agent_ws_delivery_attempts, delivery.number("attempt")))
     Text(delivery.text("target_name"), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Text(detail.filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+    Text(detail.filter(String::isNotBlank).joinToString(" · "), style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     delivery.text("error_code").takeIf { it.isNotBlank() }?.let {
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -398,8 +400,10 @@ private fun SubscriptionCard(initial: NotificationSubscription, action: FeatureA
             Text(stringResource(R.string.push_minimum), style = MaterialTheme.typography.labelLarge)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
                 levels.forEach { (level, label) ->
-                    FilterChip(severity == level, { severity = level }, label = { Text(stringResource(label)) },
-                        enabled = !action.busy, modifier = Modifier.testTag("channel-level-$level"))
+                    FilterPill(
+                        stringResource(label), severity == level, { severity = level },
+                        Modifier.testTag("channel-level-$level"), enabled = !action.busy,
+                    )
                 }
             }
             Text(stringResource(R.string.agent_ws_event_types_label), style = MaterialTheme.typography.labelLarge)
