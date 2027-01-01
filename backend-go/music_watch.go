@@ -41,6 +41,122 @@ func (s *server) runMusicWatches(ctx context.Context) {
 		}
 	}
 }
+
+const musicWatchBatchSize = 500
+
+type observedSourceFile struct {
+	size, mtime   int64
+	status, prior string
+	portable, cue string
+	observed      time.Time
+}
+
+type musicWatchChange struct {
+	path, signature, portable, cue string
+	size, mtime                    int64
+}
+
+func watchPathInGroup(path, group string) bool {
+	if group == "." {
+		return true
+	}
+	return strings.HasPrefix(path, group+"/")
+}
+
+func watchGroupHasMarker(markers map[string][]string, group string) bool {
+	for markerGroup, parts := range markers {
+		if len(parts) == 0 {
+			continue
+		}
+		if group == "." || markerGroup == group || strings.HasPrefix(markerGroup, group+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Promote a batch dispatch to the album folder only when every audio file
+// inside that folder is either ready now or already imported and unchanged,
+// and no partial download markers exist under it.
+func pickMusicWatchScope(ready []musicWatchFile, all []musicWatchFile, existing map[string]observedSourceFile, changed map[string]bool, readySet map[string]bool, markers map[string][]string) string {
+	first := ready[0]
+	group := first.group
+	readyInGroup := 0
+	for _, f := range ready {
+		if f.group == group {
+			readyInGroup++
+		}
+	}
+	if readyInGroup < 2 || watchGroupHasMarker(markers, group) {
+		return first.name
+	}
+	for _, f := range all {
+		if !watchPathInGroup(f.name, group) {
+			continue
+		}
+		if readySet[f.name] {
+			continue
+		}
+		old, found := existing[f.name]
+		if !found || changed[f.name] || old.status != "imported" {
+			return first.name
+		}
+	}
+	return group
+}
+
+func (s *server) loadObservedSourceFiles(ctx context.Context, sourceID string) (map[string]observedSourceFile, error) {
+	rows, err := s.db.Query(ctx, `SELECT path,size_bytes,mtime_ns,status,observation,observed_at,portable_observation,cue_observation
+		FROM music_source_files WHERE source_id=$1`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	existing := make(map[string]observedSourceFile)
+	for rows.Next() {
+		var path string
+		var obs observedSourceFile
+		if err := rows.Scan(&path, &obs.size, &obs.mtime, &obs.status, &obs.prior, &obs.observed, &obs.portable, &obs.cue); err != nil {
+			return nil, err
+		}
+		existing[path] = obs
+	}
+	return existing, rows.Err()
+}
+
+func (s *server) flushMusicWatchChanges(ctx context.Context, sourceID string, inserts, updates []musicWatchChange) error {
+	send := func(batch *pgx.Batch) error {
+		if batch.Len() == 0 {
+			return nil
+		}
+		return s.db.SendBatch(ctx, batch).Close()
+	}
+	batch := &pgx.Batch{}
+	for _, c := range inserts {
+		batch.Queue(`INSERT INTO music_source_files(source_id,path,size_bytes,mtime_ns,status,observation,portable_observation,cue_observation)
+			VALUES($1,$2,$3,$4,'waiting',$5,$6,$7) ON CONFLICT DO NOTHING`,
+			sourceID, c.path, c.size, c.mtime, c.signature, c.portable, c.cue)
+		if batch.Len() >= musicWatchBatchSize {
+			if err := send(batch); err != nil {
+				return err
+			}
+			batch = &pgx.Batch{}
+		}
+	}
+	for _, c := range updates {
+		batch.Queue(`UPDATE music_source_files SET size_bytes=$3,mtime_ns=$4,status='waiting',observation=$5,
+			portable_observation=$6,cue_observation=$7,observed_at=now(),version=version+1,error_code=NULL WHERE source_id=$1 AND path=$2`,
+			sourceID, c.path, c.size, c.mtime, c.signature, c.portable, c.cue)
+		if batch.Len() >= musicWatchBatchSize {
+			if err := send(batch); err != nil {
+				return err
+			}
+			batch = &pgx.Batch{}
+		}
+	}
+	return send(batch)
+}
+
 func (s *server) scanMusicWatches(ctx context.Context) error {
 	rows, err := s.db.Query(ctx, `SELECT ms.id,ms.library_id,ms.root,settings.stable_seconds,settings.download_policy FROM music_sources ms JOIN libraries l ON l.id=ms.library_id JOIN music_intake_settings settings ON settings.library_id=l.id WHERE ms.watch_enabled AND l.enabled AND settings.enabled AND (ms.watch_checked IS NULL OR ms.watch_checked<=now()-make_interval(secs=>settings.interval_seconds)) ORDER BY ms.id`)
 	if err != nil {
@@ -140,58 +256,65 @@ func (s *server) scanMusicWatches(ctx context.Context) error {
 			sort.Strings(parts)
 			cueSignatures[folder] = importID(parts...)
 		}
+		existing, err := s.loadObservedSourceFiles(ctx, item.id)
+		if err != nil {
+			return err
+		}
+		var inserts, updates []musicWatchChange
+		var ready []musicWatchFile
+		changed := make(map[string]bool)
+		readySet := make(map[string]bool)
 		for _, file := range files {
 			parts := markers[file.group]
 			sort.Strings(parts)
 			signature := importID(fmt.Sprint(file.size), fmt.Sprint(file.mtime), strings.Join(parts, "\x00"))
-			var oldSize, oldMtime int64
 			cueSignature := cueSignatures[filepath.Dir(file.name)]
-			var status, prior, previousPortable, previousCue string
-			var observed time.Time
-			err = s.db.QueryRow(ctx, `SELECT size_bytes,mtime_ns,status,observation,observed_at,portable_observation,cue_observation
-				FROM music_source_files WHERE source_id=$1 AND path=$2`, item.id, file.name).
-				Scan(&oldSize, &oldMtime, &status, &prior, &observed, &previousPortable, &previousCue)
-			if errors.Is(err, pgx.ErrNoRows) {
-				_, err = s.db.Exec(ctx, `INSERT INTO music_source_files(source_id,path,size_bytes,mtime_ns,status,observation,portable_observation,cue_observation)
-					VALUES($1,$2,$3,$4,'waiting',$5,$6,$7) ON CONFLICT DO NOTHING`, item.id, file.name, file.size, file.mtime, signature, portable[file.group], cueSignature)
-				if err != nil {
-					return err
-				}
+			old, found := existing[file.name]
+			if !found {
+				inserts = append(inserts, musicWatchChange{
+					path: file.name, size: file.size, mtime: file.mtime,
+					signature: signature, portable: portable[file.group], cue: cueSignature,
+				})
+				changed[file.name] = true
 				continue
 			}
-			if err != nil {
-				return err
-			}
-			if oldSize != file.size || oldMtime != file.mtime || (status == "waiting" && prior != signature) ||
-				(status != "ignored" && (previousPortable != portable[file.group] || previousCue != cueSignature)) {
-				_, err = s.db.Exec(ctx, `UPDATE music_source_files SET size_bytes=$3,mtime_ns=$4,status='waiting',observation=$5,
-					portable_observation=$6,cue_observation=$7,observed_at=now(),version=version+1,error_code=NULL WHERE source_id=$1 AND path=$2`,
-					item.id, file.name, file.size, file.mtime, signature, portable[file.group], cueSignature)
-				if err != nil {
-					return err
-				}
+			if old.size != file.size || old.mtime != file.mtime || (old.status == "waiting" && old.prior != signature) ||
+				(old.status != "ignored" && (old.portable != portable[file.group] || old.cue != cueSignature)) {
+				updates = append(updates, musicWatchChange{
+					path: file.name, size: file.size, mtime: file.mtime,
+					signature: signature, portable: portable[file.group], cue: cueSignature,
+				})
+				changed[file.name] = true
 				continue
 			}
-			if status != "waiting" || len(parts) > 0 && item.policy.WaitForAlbum || time.Since(observed) < time.Duration(item.stable)*time.Second {
+			if old.status != "waiting" || len(parts) > 0 && item.policy.WaitForAlbum || time.Since(old.observed) < time.Duration(item.stable)*time.Second {
 				continue
 			}
-			var owner string
-			err = s.db.QueryRow(ctx, "SELECT u.id FROM users u JOIN user_library_access g ON g.user_id=u.id WHERE g.role='manager' AND g.library_id=$1 AND u.enabled ORDER BY u.id LIMIT 1", item.library).Scan(&owner)
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			id := importID(item.id, file.name, time.Now().UTC().Format(time.RFC3339Nano))
-			created, err := s.db.Exec(ctx, `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path) VALUES($1,$2,$3,'import',false,$4,$5) ON CONFLICT DO NOTHING`, id, item.library, owner, item.id, file.name)
-			if err != nil {
-				return err
-			}
-			if created.RowsAffected() > 0 {
-				s.publishMusicJob(ctx, id)
-			}
-			break
+			ready = append(ready, file)
+			readySet[file.name] = true
+		}
+		if err = s.flushMusicWatchChanges(ctx, item.id, inserts, updates); err != nil {
+			return err
+		}
+		if len(ready) == 0 {
+			continue
+		}
+		var owner string
+		err = s.db.QueryRow(ctx, "SELECT u.id FROM users u JOIN user_library_access g ON g.user_id=u.id WHERE g.role='manager' AND g.library_id=$1 AND u.enabled ORDER BY u.id LIMIT 1", item.library).Scan(&owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		scope := pickMusicWatchScope(ready, files, existing, changed, readySet, markers)
+		id := importID(item.id, scope, time.Now().UTC().Format(time.RFC3339Nano))
+		created, err := s.db.Exec(ctx, `INSERT INTO music_jobs(id,library_id,user_id,kind,full_scan,source_id,source_path) VALUES($1,$2,$3,'import',false,$4,$5) ON CONFLICT DO NOTHING`, id, item.library, owner, item.id, scope)
+		if err != nil {
+			return err
+		}
+		if created.RowsAffected() > 0 {
+			s.publishMusicJob(ctx, id)
 		}
 	}
 	return nil
