@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { visibleInterval } from './visible-interval';
 import { type ReactNode, useEffect, useId, useState } from 'react';
@@ -463,7 +464,11 @@ export function LibraryStorage({
           <p className="storage-path">{job.target_root}</p>
           {moving && (
             <>
-              <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
+              <Progress
+                label={t('libraryStorage.migrationProgressAria')}
+                max={job.total_bytes}
+                value={job.copied_bytes}
+              />
               <p>
                 {t('libraryStorage.copiedFilesCount', {
                   copied: job.copied_files,

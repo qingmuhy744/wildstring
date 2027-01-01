@@ -165,11 +165,6 @@ dialog.book-stage[open] {
   font-size: var(--text-sm);
   color: var(--muted);
 }
-.book-stage-sheet progress {
-  display: block;
-  width: 100%;
-  accent-color: var(--accent);
-}
 .book-stage .book-follow {
   align-self: flex-start;
 }

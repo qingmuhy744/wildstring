@@ -1,3 +1,4 @@
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import {
   useCallback,
@@ -1253,8 +1254,11 @@ export function BookAudio({
     return null;
   }
   if (!current || !session.audioReady) {
+    if (session.error) return <p role="alert">{session.error}</p>;
     return (
-      <p role={session.error ? 'alert' : 'status'}>{session.error || t('bookshelf.loading')}</p>
+      <LoadingPlaceholder as="p" role="status">
+        {t('bookshelf.loading')}
+      </LoadingPlaceholder>
     );
   }
   let previous = session.index - 1;

@@ -78,6 +78,14 @@ test('默认询问，确认后暂停恢复，不回写；播放后暂停自动�
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const dialog = page.getByRole('region', { name: '跨设备接续', exact: true });
   await expect(dialog).toBeVisible();
+  if (info.project.name === 'desktop') {
+    const countdown = dialog.locator('.ws-progress > span');
+    await expect(countdown).toHaveCSS('animation-duration', '8s');
+    await dialog.hover();
+    await expect(countdown).toHaveCSS('animation-play-state', 'paused');
+    await page.mouse.move(0, 0);
+    await expect(countdown).toHaveCSS('animation-play-state', 'running');
+  }
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 390, height: 900 });
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {

@@ -1,4 +1,5 @@
 import { confirmAction, HoldButton } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Button, ControlRow, Input, Select, Switch } from './ui/controls';
 import { Icon } from './icons';
 import { useSpaces, hasRole } from './sharing';
@@ -273,7 +274,11 @@ export function AgentConnections() {
         </button>
       </div>
       <WorkspaceNotice error={error || list.error} notice={notice} />
-      {list.loading && !list.items.length && <p role="status">{t('settings.loadingAssistant')}</p>}
+      {list.loading && !list.items.length && (
+        <LoadingPlaceholder as="p" role="status">
+          {t('settings.loadingAssistant')}
+        </LoadingPlaceholder>
+      )}
       {!list.error && (
         <>
           <div>

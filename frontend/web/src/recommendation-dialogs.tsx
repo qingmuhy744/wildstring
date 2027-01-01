@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Lyrics, type Playlist, type Track } from './api';
@@ -157,7 +158,9 @@ export function RecommendationLyricsDialog({
         {error ? (
           <p role="alert">{error}</p>
         ) : !lyrics ? (
-          <p role="status">{t('discover.dialog.lyrics.loading')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('discover.dialog.lyrics.loading')}
+          </LoadingPlaceholder>
         ) : !lyrics.lines.length ? (
           <p>{t('discover.dialog.lyrics.empty')}</p>
         ) : (

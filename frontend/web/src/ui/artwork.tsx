@@ -1,3 +1,4 @@
+import { Progress } from './feedback';
 import { useRef, useState, type ReactNode } from 'react';
 
 const tones = ['clay', 'rose', 'moss', 'slate', 'sand', 'caramel'] as const;
@@ -140,11 +141,7 @@ export function BookCoverCard({
     <span className={`ws-book-cover ${className}`} aria-hidden="true">
       <Artwork portrait src={src} entityId={entityId} kind={audiobook ? 'audiobook' : 'book'} />
       {badge && <span className="ws-book-badge">{badge}</span>}
-      {progress != null && (
-        <span className="ws-book-progress">
-          <span style={{ width: `${Math.max(0, Math.min(1, progress)) * 100}%` }} />
-        </span>
-      )}
+      {progress != null && <Progress value={progress} max={1} />}
     </span>
   );
 }

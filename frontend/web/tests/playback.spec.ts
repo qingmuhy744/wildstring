@@ -326,7 +326,7 @@ test('播放页艺人入口和专辑加载反馈可用', async ({ page }) => {
   const skeleton = page.getByRole('status', { name: '正在加载专辑', exact: true });
   await expect(skeleton).toBeAttached();
   const reserved = await skeleton.boundingBox();
-  await page.clock.runFor(149);
+  await page.clock.runFor(249);
   await expect(skeleton).toHaveCSS('opacity', '0');
   await page.clock.runFor(1);
   await expect(skeleton).toHaveCSS('opacity', '1');

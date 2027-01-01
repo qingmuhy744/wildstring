@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useTranslation } from 'react-i18next';
 import { ApplicationPolicySettings } from './application-policy';
 import { api, type User } from './api';
@@ -108,7 +109,11 @@ function PersonalAiUsage() {
         </button>
       </div>
       <WorkspaceNotice error={error || saveError} />
-      {loading && !access && <p role="status">{t('common.loading')}</p>}
+      {loading && !access && (
+        <LoadingPlaceholder as="p" role="status">
+          {t('common.loading')}
+        </LoadingPlaceholder>
+      )}
       {access &&
         (access.enabled ? (
           <>

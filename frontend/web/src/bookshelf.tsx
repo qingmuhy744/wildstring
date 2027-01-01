@@ -1,5 +1,5 @@
 import { confirmAction } from './ui/confirmation';
-import { Feedback, LoadingPlaceholder, Tabs } from './ui/feedback';
+import { Feedback, LoadingPlaceholder, Progress, Tabs } from './ui/feedback';
 import {
   BookCoverCard,
   BrowseShell,
@@ -2217,15 +2217,23 @@ export function Bookshelf({
                 </ul>
               )}
               {selected.has_audiobook && total > 0 && (
-                <label className="book-total-progress tnum">
+                <div className="book-total-progress tnum">
                   <span>
                     {t('bookshelf.bookProgress')}
                     <span>
                       {time(elapsed / 1000)} / {time(total / 1000)}
                     </span>
                   </span>
-                  <progress aria-label={t('bookshelf.bookProgress')} max={total} value={elapsed} />
-                </label>
+                  <Progress
+                    label={t('bookshelf.bookProgress')}
+                    max={total}
+                    value={elapsed}
+                    aria-valuetext={t('playerPage.progressTimeAria', {
+                      elapsed: time(elapsed / 1000),
+                      total: time(total / 1000),
+                    })}
+                  />
+                </div>
               )}
               {audioReturn?.bookId === selected.id && isSelectedAudioLoaded && (
                 <BookJumpNotice
@@ -2276,7 +2284,9 @@ export function Bookshelf({
                   {seriesError ? (
                     <p role="alert">{seriesError}</p>
                   ) : seriesBooks === null ? (
-                    <p role="status">{t('bookshelf.loading')}</p>
+                    <LoadingPlaceholder as="p" role="status">
+                      {t('bookshelf.loading')}
+                    </LoadingPlaceholder>
                   ) : (
                     <ul className="book-series-list">
                       {seriesBooks.map((item) => (
@@ -2762,9 +2772,9 @@ export function Bookshelf({
                     </button>
                   </ControlRow>
                 ) : displayedAudioChapters === null ? (
-                  <p role="status" className="muted">
+                  <LoadingPlaceholder as="p" role="status" className="muted">
                     {t('bookshelf.loading')}
-                  </p>
+                  </LoadingPlaceholder>
                 ) : displayedAudioChapters.length === 0 ? (
                   <p role="status" className="muted">
                     {t('bookshelf.empty')}
@@ -2785,9 +2795,9 @@ export function Bookshelf({
                   />
                 )
               ) : ebookChapters === null ? (
-                <p role="status" className="muted">
+                <LoadingPlaceholder as="p" role="status" className="muted">
                   {t('bookshelf.loading')}
-                </p>
+                </LoadingPlaceholder>
               ) : ebookChapters.length === 0 ? (
                 <p role="status" className="muted">
                   {t('bookshelf.empty')}
@@ -3131,9 +3141,9 @@ export function Bookshelf({
           )}
           {searchMode === 'notes' ? (
             noteSearching || filter !== debouncedFilter ? (
-              <p role="status" className="muted">
+              <LoadingPlaceholder as="p" role="status" className="muted">
                 {t('bookshelf.loading')}
-              </p>
+              </LoadingPlaceholder>
             ) : noteSearchError ? (
               <p role="alert" className="workspace-empty">
                 {t('pdf.noteSearchError')}

@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { TwoPaneSplitShell } from './ui/presentation';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -898,7 +899,11 @@ export function Assistant({
                   </button>
                 </details>
               )}
-              {loadingChat && <p role="status">{t('common.loading')}</p>}
+              {loadingChat && (
+                <LoadingPlaceholder as="p" role="status">
+                  {t('common.loading')}
+                </LoadingPlaceholder>
+              )}
               {reader && ephemeral && !chatMessages.length && (
                 <p className="muted reader-ephemeral-hint">{t('companion.ephemeralEmpty')}</p>
               )}

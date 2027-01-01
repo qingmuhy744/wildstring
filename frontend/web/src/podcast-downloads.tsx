@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { useVisiblePoll } from './visible-interval';
 import { useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -271,21 +272,12 @@ export function PodcastDownloadManager({
                       <div className="queue-task-title">{task.episode_title}</div>
                       <div className="queue-task-sub">{task.podcast_title}</div>
                       <div className="queue-task-progress-box">
-                        <div
-                          className="queue-progress-bar-bg"
-                          role="progressbar"
-                          aria-label={t('podcastDownloads.progressAria', {
+                        <Progress
+                          label={t('podcastDownloads.progressAria', {
                             title: task.episode_title,
                           })}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={pct ?? undefined}
-                        >
-                          <div
-                            className={`queue-progress-bar-fill ${pct == null ? 'indeterminate' : ''}`}
-                            style={{ width: pct != null ? `${pct}%` : undefined }}
-                          />
-                        </div>
+                          value={pct ?? undefined}
+                        />
                         <div className="queue-task-metrics">
                           <span className="queue-task-speed">
                             {task.slow_mode ? t('podcastDownloads.slowModePrefix') : ''}

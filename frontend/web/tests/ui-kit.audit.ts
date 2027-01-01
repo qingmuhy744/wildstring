@@ -255,7 +255,7 @@ test('暖色页面在合成表面保持可读，真实图和默认封面使用�
     await expect(media.locator('.ws-art-square canvas')).toBeVisible();
     await expect(media.locator('.ws-art-square img')).toHaveCSS('object-fit', 'contain');
     await expect(media.locator('.ws-art-square .ws-book-badge svg')).toBeVisible();
-    await expect(media.locator('.ws-art-square + .ws-book-progress > span')).toHaveAttribute(
+    await expect(media.locator('.ws-art-square + .ws-progress > span')).toHaveAttribute(
       'style',
       /63%/,
     );
@@ -394,4 +394,62 @@ test('删除保护在提前松手、焦点丢失和无空格地址下保持可�
     await page.keyboard.press('Escape');
     await expect(remove).toBeFocused();
   }
+});
+
+test('任务反馈保留位置，未知总量不报百分比，减弱动效时静止', async ({ page }) => {
+  await page.goto('/__ui-kit/');
+  const task = page.getByRole('region', { name: '任务进度' });
+  const upload = task.getByRole('progressbar', { name: '音乐上传进度' });
+  await expect(upload).toHaveAttribute('aria-valuenow', '12');
+  await expect(upload).toHaveAttribute('aria-valuemax', '20');
+  await expect(upload).toHaveCSS('height', '4px');
+  const ratio = await upload.evaluate(
+    (track) =>
+      track.firstElementChild!.getBoundingClientRect().width / track.getBoundingClientRect().width,
+  );
+  expect(ratio).toBeCloseTo(0.6, 3);
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
+  await task.getByRole('button', { name: '重新查找' }).click();
+  const query = task.getByRole('progressbar', { name: '查找歌词' });
+  await expect(query).not.toHaveAttribute('aria-valuenow');
+  await expect(query).toHaveCSS('height', '2px');
+  const reserved = await query.boundingBox();
+  await page.clock.runFor(249);
+  await expect(query).toHaveCSS('opacity', '0');
+  await page.clock.runFor(1);
+  await expect(query).toHaveCSS('opacity', '1');
+  expect(await query.boundingBox()).toEqual(reserved);
+
+  const busy = page.getByRole('button', { name: '同步中' });
+  await expect(busy).toHaveAttribute('aria-busy', 'true');
+  await expect(busy.locator('svg path')).toHaveAttribute('stroke-width', '2');
+  const ring = task.locator('svg');
+  await expect(ring).toHaveAttribute('aria-hidden', 'true');
+  const line = query.locator('span');
+  for (const part of [ring, line]) await expect(part).not.toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const part of [ring, line]) await expect(part).toHaveCSS('animation-name', 'none');
+  const segment = (await line.boundingBox())!;
+  expect(segment.x).toBeGreaterThan(reserved!.x);
+  expect(segment.x + segment.width).toBeLessThan(reserved!.x + reserved!.width);
+});
+
+test('普通滑块与数字框保留键盘步进及边界', async ({ page }) => {
+  await page.goto('/__ui-kit/');
+  const slider = page.getByRole('slider', { name: '阅读字号' });
+  await expect(slider).toHaveCSS('--slider-fill', '50%');
+  for (const [key, value, filled] of [
+    ['Home', '12', '0%'],
+    ['ArrowRight', '13', '6.25%'],
+    ['End', '28', '100%'],
+  ]) {
+    await slider.press(key);
+    await expect(slider).toHaveValue(value);
+    await expect(slider).toHaveCSS('--slider-fill', filled);
+  }
+  const number = page.getByRole('spinbutton', { name: '每页条数' });
+  await expect(number).toHaveCSS('appearance', 'textfield');
+  await number.press('ArrowUp');
+  await expect(number).toHaveValue('21');
 });

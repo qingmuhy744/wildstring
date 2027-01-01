@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder, Progress } from './ui/feedback';
 import { ControlRow, Input, Select } from './ui/controls';
 import { InitialMember } from './sharing-access';
 import type { Role } from './sharing';
@@ -551,7 +552,9 @@ export function BookLibraryManager({
       {notice && <p role="status">{notice}</p>}
       {view === 'list' &&
         (loading && libraries.length === 0 ? (
-          <p role="status">{t('libraryLifecycle.loading')}</p>
+          <LoadingPlaceholder as="p" role="status">
+            {t('libraryLifecycle.loading')}
+          </LoadingPlaceholder>
         ) : libraries.length > 0 ? (
           <div className="music-library-list">
             {libraries.map((item) => (
@@ -1145,7 +1148,11 @@ export function BookLibraryManager({
                         <strong>{t(`bookshelf.job.${job.status}`)}</strong>
                         <p className="storage-path">{job.target_root}</p>
                         {(job.status === 'queued' || job.status === 'running') && (
-                          <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
+                          <Progress
+                            label={t('libraryStorage.migrationProgressAria')}
+                            max={job.total_bytes}
+                            value={job.copied_bytes}
+                          />
                         )}
                         <p>
                           {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}

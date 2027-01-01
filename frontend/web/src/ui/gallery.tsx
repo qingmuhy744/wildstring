@@ -28,6 +28,9 @@ import {
   ContextMenu,
   Drawer,
   ModalShell,
+  Progress,
+  Spinner,
+  Slider,
   Feedback,
   toast,
 } from './index';
@@ -62,6 +65,8 @@ export default function Gallery() {
   const [mode, setMode] = useState('books');
   const [library, choose] = useState('all');
   const [bookLibrary, chooseBookLibrary] = useState('all');
+  const [query, restartQuery] = useState(0);
+  const [fontSize, setFontSize] = useState(20);
   const [follow, toggle] = useState(true);
   const [view, activate] = useState('music');
   const [dialog, open] = useState(false);
@@ -180,6 +185,42 @@ export default function Gallery() {
             >
               撤销提示
             </Button>
+          </ControlRow>
+        </section>
+        <section aria-label="任务进度">
+          <h2>任务进度</h2>
+          <div className="flex items-center justify-between tnum">
+            <span>上传音乐</span>
+            <span>12 / 20</span>
+          </div>
+          <Progress label="音乐上传进度" value={12} max={20} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Spinner size={18} />
+              正在查找歌词
+            </span>
+            <Button size="sm" onClick={() => restartQuery(query + 1)}>
+              重新查找
+            </Button>
+          </div>
+          <Progress key={query} label="查找歌词" delayed />
+        </section>
+        <section aria-label="数值调整">
+          <h2>数值调整</h2>
+          <ControlRow>
+            阅读字号
+            <Slider
+              aria-label="阅读字号"
+              min={12}
+              max={28}
+              value={fontSize}
+              onChange={(event) => setFontSize(event.currentTarget.valueAsNumber)}
+            />
+            <span className="tnum">{fontSize} px</span>
+          </ControlRow>
+          <ControlRow>
+            <label htmlFor="kit-limit">每页条数</label>
+            <Input id="kit-limit" type="number" min={1} defaultValue={20} />
           </ControlRow>
         </section>
         <section className="ws-kit-states">

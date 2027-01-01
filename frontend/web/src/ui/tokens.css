@@ -29,6 +29,11 @@
   --radius-pill: 999px;
   --switch-thumb-size: 18px;
   --switch-track-size: 36px;
+  --track-sm: 2px;
+  --track-md: 4px;
+  --slider-thumb-size: 14px;
+  --dur-progress: 1600ms;
+  --dur-spin: 900ms;
   --icon-size: 16px;
   --control-sm: 32px;
   --control-md: 38px;
@@ -194,6 +199,7 @@
     --panel: var(--surface);
     --border-color: var(--border);
     --border-subtle: var(--border);
+    --track-bg: color-mix(in srgb, var(--border-strong) 35%, var(--border));
     --glass: color-mix(in srgb, var(--surface) 82%, transparent);
     --float-shadow:
       0 6px 28px rgb(0 0 0 / 10%), 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent);

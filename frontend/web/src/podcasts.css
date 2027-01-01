@@ -1263,42 +1263,6 @@
   gap: 0.3rem;
 }
 
-.queue-progress-bar-bg {
-  width: 100%;
-  height: calc(var(--spacing) * 1.5);
-  background: var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  position: relative;
-}
-
-.queue-progress-bar-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: var(--radius-sm);
-  position: relative;
-}
-
-.queue-progress-bar-fill.indeterminate {
-  width: 40% !important;
-  animation: indeterminateBar 1.8s infinite ease-in-out;
-}
-
-@keyframes indeterminateBar {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(300%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .queue-progress-bar-fill.indeterminate {
-    animation: none;
-  }
-}
-
 .queue-task-metrics {
   display: flex;
   justify-content: space-between;
@@ -1622,14 +1586,6 @@
 .podcast-download-content .queue-task-metrics {
   flex-wrap: wrap;
   gap: 4px 10px;
-}
-
-.podcast-download-content .queue-progress-bar-bg {
-  background: var(--podcast-line);
-}
-
-.podcast-download-content .queue-progress-bar-fill {
-  background: var(--accent);
 }
 
 .podcast-download-content .queue-task-status {
@@ -3057,11 +3013,7 @@
   font-size: var(--text-xs);
   color: var(--muted);
 }
-.batch-overview progress {
-  width: 100%;
-  display: block;
-  height: calc(var(--spacing) * 1.5);
-  accent-color: var(--accent);
+.batch-overview .ws-progress {
   margin-block: 8px;
 }
 .batch-controls {

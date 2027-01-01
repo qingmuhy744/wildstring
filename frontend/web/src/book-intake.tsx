@@ -1,4 +1,5 @@
 import { Button, ControlRow, Input, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -182,7 +183,9 @@ function SkippedFileRow({
                     {searchError}
                   </p>
                 ) : search && matches === null ? (
-                  <p role="status">{t('bookshelf.loading')}</p>
+                  <LoadingPlaceholder as="p" role="status">
+                    {t('bookshelf.loading')}
+                  </LoadingPlaceholder>
                 ) : search &&
                   !matches?.some((book) => action !== 'import_ebook' || !book.has_ebook) ? (
                   <p className="muted">{t('bookshelf.intake.noBooksFound')}</p>
@@ -434,7 +437,9 @@ export function BookIntakeQueue({
         </div>
       )}
       {loading && !page ? (
-        <p role="status">{t('bookshelf.loading')}</p>
+        <LoadingPlaceholder as="p" role="status">
+          {t('bookshelf.loading')}
+        </LoadingPlaceholder>
       ) : page && !page.items.length && !error ? (
         <p className="muted">{t('bookshelf.intake.empty')}</p>
       ) : null}

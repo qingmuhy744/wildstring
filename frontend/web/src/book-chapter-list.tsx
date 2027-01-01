@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { ControlRow } from './ui/controls';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -271,11 +272,7 @@ export function AudioChapterList({
                         title
                       )}
                     </span>
-                    {partial && (
-                      <span aria-hidden="true" className="book-chapter-track">
-                        <span style={{ width: `${(position / duration) * 100}%` }} />
-                      </span>
-                    )}
+                    {partial && <Progress aria-hidden="true" value={position} max={duration} />}
                   </span>
                   {status && <span className="book-chapter-status tnum">{status}</span>}
                   {chapter.hidden && (

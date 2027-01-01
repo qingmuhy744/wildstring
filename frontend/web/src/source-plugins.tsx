@@ -1,4 +1,5 @@
 import { HoldButton } from './ui/confirmation';
+import { LoadingPlaceholder, Progress } from './ui/feedback';
 import { Button, ControlRow, Input } from './ui/controls';
 import { LyricsAlignment } from './lyrics-alignment';
 import { useSingleTrackSources, type SourceOption } from './single-track-sources';
@@ -229,9 +230,9 @@ export function SourcePlugins() {
       </div>
       <div className="plugin-list" aria-busy={!apiVersion && !message}>
         {!apiVersion && !message && (
-          <p className="plugin-empty" role="status">
+          <LoadingPlaceholder as="p" className="plugin-empty" role="status">
             {t('sourcePlugins.loading')}
-          </p>
+          </LoadingPlaceholder>
         )}
         {apiVersion && !plugins.length && (
           <p className="plugin-empty">{t('sourcePlugins.empty')}</p>
@@ -987,15 +988,16 @@ export function OnlineLyrics({
           {t('sourcePlugins.retry')}
         </button>
       ) : null}
-      {running && <progress className="query-progress" />}
-      {(message || !result || running || (!notice && result.jobs[0]?.status === 'no_match')) && (
-        <p role="status">
-          {message ||
-            (running || !result
-              ? t('sourcePlugins.queryingLyrics')
-              : t('sourcePlugins.noLyricsFound'))}
-        </p>
-      )}
+      {running && <Progress delayed label={t('sourcePlugins.queryingLyrics')} />}
+      {message ? (
+        <p role="status">{message}</p>
+      ) : running || !result ? (
+        <LoadingPlaceholder as="p" role="status">
+          {t('sourcePlugins.queryingLyrics')}
+        </LoadingPlaceholder>
+      ) : !notice && result.jobs[0]?.status === 'no_match' ? (
+        <p role="status">{t('sourcePlugins.noLyricsFound')}</p>
+      ) : null}
       {result?.jobs[0]?.warnings?.map((value) => (
         <p className="muted" key={value}>
           {value}

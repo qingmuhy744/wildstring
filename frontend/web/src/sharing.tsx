@@ -1,4 +1,5 @@
 import { ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Artwork } from './ui/artwork';
@@ -99,7 +100,9 @@ export function useSharingResource<T>(path: string, update = 0) {
         <button onClick={refresh}>{t('bookshelf.retry')}</button>
       </div>
     ) : loading && !data ? (
-      <p role="status">{t('common.loading')}</p>
+      <LoadingPlaceholder as="p" role="status">
+        {t('common.loading')}
+      </LoadingPlaceholder>
     ) : null,
   };
 }

@@ -1,4 +1,5 @@
 import { readPreference, writePreference } from './user-preferences';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ContentDisplay } from './sharing-access';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -116,9 +117,9 @@ function AboutSettings({
         {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
         {server && details(t('settings.buildServer'), server.version, server.build)}
         {!server && !failed && (
-          <p role="status" className="about-status">
+          <LoadingPlaceholder as="p" role="status" className="about-status">
             {t('settings.buildLoading')}
-          </p>
+          </LoadingPlaceholder>
         )}
         {failed && (
           <p role="status" className="about-status">
@@ -233,14 +234,26 @@ export function PersonalSettings({
           </>
         )}
         {section === 'assistant' && (
-          <Suspense fallback={<p role="status">{t('settings.loadingAssistant')}</p>}>
+          <Suspense
+            fallback={
+              <LoadingPlaceholder as="p" role="status">
+                {t('settings.loadingAssistant')}
+              </LoadingPlaceholder>
+            }
+          >
             <AssistantSettings user={user} initialTab={initialAssistantTab} embedded />
           </Suspense>
         )}
         {section === 'display' && (
           <>
             {sharingFeedback ?? <ContentDisplay />}
-            <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+            <Suspense
+              fallback={
+                <LoadingPlaceholder as="p" role="status">
+                  {t('common.loading')}
+                </LoadingPlaceholder>
+              }
+            >
               <SharingSubmissions initialId={initialSubmission} />
             </Suspense>
           </>

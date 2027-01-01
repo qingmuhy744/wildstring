@@ -751,6 +751,10 @@ test('管理工作台上传切离页面不中断，侧栏显示迷你进度并�
   await uploader.getByRole('button', { name: '开始上传' }).click();
   await expect(uploader.locator('.upload-item-row .status-tag.uploading')).toHaveCount(2);
   await expect(uploader.getByText('上传中 0 / 2')).toBeVisible();
+  const progress = uploader.getByRole('progressbar', { name: '音乐上传进度' });
+  await expect(progress).toHaveAttribute('aria-valuemax', '100');
+  await expect(progress).toHaveAttribute('aria-valuenow', /^\d+$/);
+  await expect(progress).toHaveCSS('height', '4px');
   await expect(uploader.getByText(/可切换站内其他页面继续上传/)).toBeVisible();
   await expect.poll(() => started.length).toBeGreaterThanOrEqual(1);
 
@@ -764,6 +768,7 @@ test('管理工作台上传切离页面不中断，侧栏显示迷你进度并�
 
   release();
   await expect(uploader.getByText(/已导入 2/)).toBeVisible();
+  await expect(progress).toHaveCount(0);
   await expect(pill).toHaveCount(0);
 });
 

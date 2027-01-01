@@ -2053,30 +2053,9 @@ aside.book-recall-panel .book-recall-results {
   font-size: 0.8125rem;
   color: var(--muted);
 }
-.book-total-progress > span {
+.book-total-progress > span:first-child {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   justify-content: space-between;
-}
-.book-total-progress progress {
-  appearance: none;
-  display: block;
-  border: none;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  width: 100%;
-  height: calc(var(--spacing) * 1.5);
-  background: var(--border);
-  accent-color: var(--accent);
-}
-.book-total-progress progress::-webkit-progress-bar {
-  background: var(--border);
-}
-.book-total-progress progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: var(--radius-lg);
-}
-.book-total-progress progress::-moz-progress-bar {
-  background: var(--accent);
 }

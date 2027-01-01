@@ -11,7 +11,7 @@
   height: calc(var(--spacing) * 6.25);
 }
 /* The even-sized button needs an even-sized ring to avoid half-pixel raster offsets. */
-.fullscreen-controls .glyph-spinner {
+.fullscreen-controls .playback-glyph .ws-spinner {
   width: 24px;
   height: calc(var(--spacing) * 6);
 }
@@ -35,18 +35,13 @@
 }
 .playback-glyph[data-state='play'] .glyph-play,
 .playback-glyph[data-state='pause'] .glyph-pause,
-.playback-glyph[data-state='buffering'] .glyph-spinner {
+.playback-glyph[data-state='buffering'] .ws-spinner {
   opacity: 1;
   transform: rotateY(0deg) scale(1);
   filter: none;
 }
-.playback-glyph[data-state='buffering'] .glyph-spinner {
-  animation: transport-glyph-spin 900ms linear infinite;
-}
-@keyframes transport-glyph-spin {
-  to {
-    rotate: 360deg;
-  }
+.playback-glyph:not([data-state='buffering']) .ws-spinner {
+  --spinner-animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .playback-glyph svg {

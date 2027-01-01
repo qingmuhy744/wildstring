@@ -1,6 +1,6 @@
 import { HoldButton } from './ui/confirmation';
 import { ControlRow, Select } from './ui/controls';
-import { LoadingPlaceholder } from './ui/feedback';
+import { LoadingPlaceholder, Progress } from './ui/feedback';
 import { Icon } from './icons';
 import { ActionLabel } from './action-label';
 import { HelpLabel } from './desktop-help';
@@ -193,8 +193,8 @@ export function OfflinePanel({
               </p>
               {record.error && <p className="error">{offlineErrorMessage(record.error)}</p>}
               {record.total > 0 && record.state !== 'complete' && (
-                <progress
-                  aria-label={t('offlinePanel.trackProgressAria', { title: record.track.title })}
+                <Progress
+                  label={t('offlinePanel.trackProgressAria', { title: record.track.title })}
                   max={record.total}
                   value={record.bytes}
                 />

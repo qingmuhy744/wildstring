@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { confirmAction } from './ui/confirmation';
 import { Button, ControlRow, Select } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
@@ -528,9 +529,7 @@ export function MusicUploader({
           )}
           {uploading && (
             <div className="upload-progress-summary">
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${percent}%` }} />
-              </div>
+              <Progress label={t('musicUploader.progressAria')} value={percent} />
               <div className="upload-progress-meta tnum" role="status">
                 <span>
                   {t('musicUploader.byteProgress', {

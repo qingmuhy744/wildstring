@@ -314,16 +314,9 @@
   .ws-book-cover:has(.ws-art-square) > .ws-book-badge {
     display: none;
   }
-  .ws-book-progress {
+  .ws-book-cover > .ws-progress {
     position: absolute;
     inset: auto 0 0;
-    block-size: var(--spacing);
-    background: rgb(0 0 0 / 32%);
-  }
-  .ws-book-progress > span {
-    display: block;
-    block-size: 100%;
-    background: var(--accent);
   }
   .ws-book-badge {
     position: absolute;

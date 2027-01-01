@@ -551,10 +551,6 @@
   background: var(--surface-input);
   border-radius: var(--radius-md);
 }
-.library-migration-status progress {
-  width: 100%;
-  accent-color: var(--accent);
-}
 
 .book-library-storage {
   display: grid;

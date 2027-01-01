@@ -1,7 +1,7 @@
 import { confirmAction } from './ui/confirmation';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from './ui/feedback';
+import { LoadingPlaceholder, toast } from './ui/feedback';
 import { api, ApiError, time, listeningTime, type Track, type TrackPage } from './api';
 import { SharingDialog, useSharingResource } from './sharing';
 
@@ -239,7 +239,11 @@ function Replacement({
             </button>
           </form>
           {error && <p role="alert">{error}</p>}
-          {(searching || saving) && <p role="status">{t('common.loading')}</p>}
+          {(searching || saving) && (
+            <LoadingPlaceholder as="p" role="status">
+              {t('common.loading')}
+            </LoadingPlaceholder>
+          )}
           {result && !result.total && <p>{t('sharing.noMatches')}</p>}
           {result?.items.map((track) => (
             <div className="sharing-line sharing-row" key={track.id}>

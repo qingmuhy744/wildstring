@@ -457,6 +457,36 @@ test('下载管理可切换状态，昼夜配色可读且窄屏不溢出', async
     await leaveSettings(page);
     await expect(dialog).toHaveCount(0);
   }
+
+  // A known zero must stay determinate, even when the next task has no content length.
+  await page.route('**/api/v1/podcasts/downloads/queue*', (route) =>
+    route.fulfill({
+      json: {
+        active_count: 2,
+        total_pending: 2,
+        queued_count: 0,
+        failed_count: 0,
+        downloading: [0, null].map((progress_pct, index) => ({
+          episode_id: String(index),
+          episode_title: index ? '山风' : '海潮',
+          podcast_id: 'radio-test',
+          podcast_title: '午后广播测试',
+          status: 'downloading',
+          progress_pct,
+        })),
+        queued: [],
+        failed: [],
+        recent_completed: [],
+      },
+    }),
+  );
+  await manageTab(page, '下载管理');
+  const known = page.getByRole('progressbar', { name: '海潮下载进度' });
+  const unknown = page.getByRole('progressbar', { name: '山风下载进度' });
+  await expect(known).toHaveAttribute('aria-valuenow', '0');
+  await expect(known).toHaveCSS('height', '4px');
+  await expect(unknown).toHaveCSS('height', '2px');
+  await expect(unknown).not.toHaveAttribute('aria-valuenow');
 });
 
 test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界面后仍可续播', async ({ page }) => {
@@ -2150,7 +2180,9 @@ test('服务端逐字稿任务全链路：配置算力节点、提交任务、�
     },
   );
   expect(progress.ok()).toBeTruthy();
-  await expect(paper.getByRole('progressbar')).toHaveAttribute('value', '1', { timeout: 8000 });
+  const transcriptProgress = paper.getByRole('progressbar', { name: '转写中' });
+  await expect(transcriptProgress).toHaveAttribute('aria-valuenow', '1', { timeout: 8000 });
+  await expect(transcriptProgress).toHaveAttribute('aria-valuemax', '2');
   await expect(paper.getByRole('status').filter({ hasText: '50%' })).toBeVisible();
   await captureThemes(page, paper, info, 'transcript-progress');
 

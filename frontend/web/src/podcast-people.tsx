@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -453,7 +454,11 @@ function PeopleDialog({
         {profile && <h3 id="person-name">{profile.name}</h3>}
         <audio ref={audio} preload="none" onPause={() => setPlaying('')} />
         <fieldset disabled={pending || denied} aria-busy={pending}>
-          {!data && !error && <p role="status">{t('podcastPeople.loading')}</p>}
+          {!data && !error && (
+            <LoadingPlaceholder as="p" role="status">
+              {t('podcastPeople.loading')}
+            </LoadingPlaceholder>
+          )}
           {data && !profile && (
             <>
               <label className="people-choice">

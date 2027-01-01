@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -151,9 +152,9 @@ export function DriveAccounts() {
         <p role="status">{notice || t('drive.connected')}</p>
       )}
       {!loadError && accounts === null && (
-        <p role="status" className="muted drive-account-row">
+        <LoadingPlaceholder as="p" role="status" className="muted drive-account-row">
           {t('drive.loading')}
-        </p>
+        </LoadingPlaceholder>
       )}
       {accounts?.length === 0 && <p className="muted">{t('drive.empty')}</p>}
       {accounts?.map((account) => (
@@ -357,9 +358,9 @@ function DriveServerStorage({ accounts }: { accounts: DriveAccount[] }) {
         </button>
       </div>
     ) : (
-      <p role="status" className="muted">
+      <LoadingPlaceholder as="p" role="status" className="muted">
         {t('drive.loadingStorage')}
-      </p>
+      </LoadingPlaceholder>
     );
   const used = cache.cache_used_bytes / 1048576;
   const unavailable = target !== '' && !writable.some((a) => a.id === target);
@@ -568,9 +569,9 @@ export function DriveFields({
         </div>
       )}
       {!error && accounts === null && (
-        <p role="status" className="muted">
+        <LoadingPlaceholder as="p" role="status" className="muted">
           {t('drive.loading')}
-        </p>
+        </LoadingPlaceholder>
       )}
       {accounts !== null && connected.length === 0 && (
         <p className="muted">{t('drive.connectFirst')}</p>

@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder, Progress } from './ui/feedback';
 import { Button, ControlRow, Select } from './ui/controls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -529,8 +530,8 @@ export function PodcastTranscript({
                 total: chunks.total_chunks,
                 percent: Math.floor((100 * chunks.progress_chunk) / chunks.total_chunks),
               })}
-              <progress
-                aria-label={progressText}
+              <Progress
+                label={progressText}
                 value={chunks.progress_chunk}
                 max={chunks.total_chunks}
               />
@@ -546,22 +547,28 @@ export function PodcastTranscript({
           })}
         </p>
       )}
-      {!segments && !progressText && status !== 'failed' && !remoteError && (
-        <p className="transcript-help" role="status">
-          {!remote
-            ? t('podcastStage.loadingTranscript')
-            : position
+      {!segments &&
+        !progressText &&
+        status !== 'failed' &&
+        !remoteError &&
+        (!remote ? (
+          <LoadingPlaceholder as="p" className="transcript-help" role="status">
+            {t('podcastStage.loadingTranscript')}
+          </LoadingPlaceholder>
+        ) : (
+          <p className="transcript-help" role="status">
+            {position
               ? t('podcastStage.transcriptEmpty')
               : !remote.can_transcribe
                 ? t('podcastEpisodeDialog.transcriptRestricted')
                 : canStart
                   ? t('podcastEpisodeDialog.prepareTranscript')
                   : null}
-          {remote?.can_transcribe &&
-            !remote.transcription_available &&
-            ` ${t('podcastStage.transcriptNoWorkers')}`}
-        </p>
-      )}
+            {remote.can_transcribe &&
+              !remote.transcription_available &&
+              ` ${t('podcastStage.transcriptNoWorkers')}`}
+          </p>
+        ))}
       {segments && !position ? (
         <ol className="episode-reading-lines">
           {segments.map((segment, i) => (

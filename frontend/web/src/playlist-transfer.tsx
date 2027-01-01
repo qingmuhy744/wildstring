@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Playlist, type Track } from './api';
 import { useContinuousBrowse } from './continuous-browse';
@@ -116,7 +117,9 @@ export function PlaylistTransferDialog({
                 {results.error} <button onClick={results.retry}>{t('library.retryLoad')}</button>
               </p>
             ) : results.busy || results.loading ? (
-              <p role="status">{t('library.loadingMore')}</p>
+              <LoadingPlaceholder as="p" role="status">
+                {t('library.loadingMore')}
+              </LoadingPlaceholder>
             ) : !results.page?.items.length ? (
               <p role="status">{t('library.noMatchTracks')}</p>
             ) : (
@@ -160,7 +163,9 @@ export function PlaylistTransferDialog({
                   <button onClick={reload}>{t('library.retryLoad')}</button>
                 </p>
               ) : loading ? (
-                <p role="status">{t('library.loadingMore')}</p>
+                <LoadingPlaceholder as="p" role="status">
+                  {t('library.loadingMore')}
+                </LoadingPlaceholder>
               ) : (
                 playlists.map((list) => (
                   <button key={list.id} onClick={() => void save(list)} disabled={busy}>

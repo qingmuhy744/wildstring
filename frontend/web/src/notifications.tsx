@@ -1,4 +1,5 @@
 import { visibleInterval } from './visible-interval';
+import { LoadingPlaceholder } from './ui/feedback';
 import { Button, ControlRow } from './ui/controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
@@ -503,17 +504,20 @@ export function Notifications({
             </button>
           </ControlRow>
           <div className="notification-popover-body">
-            {!entries.length && (
-              <p className="workspace-empty" role="status">
-                {inbox.busy
-                  ? t('notificationsPage.loading')
-                  : filter === 'unread'
+            {!entries.length &&
+              (inbox.busy ? (
+                <LoadingPlaceholder as="p" className="workspace-empty" role="status">
+                  {t('notificationsPage.loading')}
+                </LoadingPlaceholder>
+              ) : (
+                <p className="workspace-empty" role="status">
+                  {filter === 'unread'
                     ? t('notificationsPage.emptyUnread')
                     : filter === 'read'
                       ? t('notificationsPage.emptyRead')
                       : t('notificationsPage.emptyAll')}
-              </p>
-            )}
+                </p>
+              ))}
             {entries.map((entry) => {
               if (entry.kind === 'group') {
                 const first = entry.items[0];

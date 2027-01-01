@@ -1,3 +1,4 @@
+import { Progress } from './ui/feedback';
 import { ControlRow, Select } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { hints } from './help-content';
@@ -267,8 +268,8 @@ export function MetadataRefreshDialog({
             className="metadata-batch-results"
             aria-label={t('metadataRefresh.batchResultsAria')}
           >
-            <progress
-              aria-label={t('metadataRefresh.batchProgressAria')}
+            <Progress
+              label={t('metadataRefresh.batchProgressAria')}
               max={batch.total || 1}
               value={finished}
             />

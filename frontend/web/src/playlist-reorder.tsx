@@ -1,4 +1,5 @@
 import { ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, artist, type Track, type TrackPage, type Playlist } from './api';
@@ -144,7 +145,11 @@ export function PlaylistReorder({
         </div>
       )}
       {!snapshot ? (
-        !error && <p role="status">{t('order.loading')}</p>
+        !error && (
+          <LoadingPlaceholder as="p" role="status">
+            {t('order.loading')}
+          </LoadingPlaceholder>
+        )
       ) : !tracks.length ? (
         <p role="status">{t('order.empty')}</p>
       ) : (

@@ -1,6 +1,6 @@
 import { Icon } from './icons';
 import { confirmAction } from './ui/confirmation';
-import { ControlRow } from './ui/controls';
+import { ControlRow, Slider } from './ui/controls';
 import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
 import { useSeekPreview } from './seek-preview';
@@ -396,8 +396,7 @@ export function LyricsEditor({
                 {time(mine ? position : 0)} /{' '}
                 {time(mine ? player.duration : track.duration_ms / 1000)}
               </span>
-              <input
-                type="range"
+              <Slider
                 aria-label={t('lyricsEditor.progressAria')}
                 min={0}
                 max={mine ? player.duration || 0 : 0}

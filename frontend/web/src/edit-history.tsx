@@ -1,4 +1,5 @@
 import { confirmAction } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -100,7 +101,12 @@ export function EditHistory(props: Props) {
         <button onClick={() => setRefresh(refresh + 1)}>{t('common.refresh')}</button>
       </div>
     );
-  if (!page || !selected) return <p role="status">{t('editHistory.loading')}</p>;
+  if (!page || !selected)
+    return (
+      <LoadingPlaceholder as="p" role="status">
+        {t('editHistory.loading')}
+      </LoadingPlaceholder>
+    );
   return (
     <section className="edit-history" aria-label={t('editHistory.title')}>
       {page.total > page.limit && (
@@ -220,7 +226,9 @@ function HistoryComparison({ entry, path, editor }: { entry: Entry; path: string
         <button onClick={() => setRetry(retry + 1)}>{t('common.refresh')}</button>
       </div>
     ) : (
-      <p role="status">{t('editHistory.loadingDetail')}</p>
+      <LoadingPlaceholder as="p" role="status">
+        {t('editHistory.loadingDetail')}
+      </LoadingPlaceholder>
     );
 
   const current = (target: Target) => {

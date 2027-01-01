@@ -1140,7 +1140,9 @@ test('规则巡检不调用模型，计划默认关闭并通过完整版本参�
   await expect.poll(() => submitted).toEqual({ scope: 'library', max_calls: 0, use_ai: false });
   const detail = page.getByRole('article', { name: '检查任务详情' });
   await expect(detail).toContainText('已检查 50 / 75 首');
-  await expect(detail.getByRole('progressbar')).toHaveAttribute('max', '75');
+  const inspection = detail.getByRole('progressbar', { name: '歌曲检查进度' });
+  await expect(inspection).toHaveAttribute('aria-valuemax', '75');
+  await expect(inspection).toHaveAttribute('aria-valuenow', '50');
   const missingCover = detail.getByRole('button', { name: '缺少封面 42 首', exact: true });
   await expect(missingCover).toHaveAttribute('aria-expanded', 'false');
   await missingCover.click();

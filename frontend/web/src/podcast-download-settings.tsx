@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import { ModalShell } from './ui/overlays';
@@ -118,7 +119,11 @@ export function PodcastDownloadDialog({
         <div className="podcast-storage-body">
           <p className="storage-podcast-name">{podcast.title}</p>
           <p className="podcast-settings-desc">{t('podcastDownloadSettings.settingsDesc')}</p>
-          {!value && !error && <p role="status">{t('podcastDownloadSettings.loading')}</p>}
+          {!value && !error && (
+            <LoadingPlaceholder as="p" role="status">
+              {t('podcastDownloadSettings.loading')}
+            </LoadingPlaceholder>
+          )}
           {value && (
             <>
               {!value.active && (

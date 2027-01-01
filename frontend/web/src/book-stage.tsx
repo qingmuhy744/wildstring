@@ -1,4 +1,5 @@
 import { ControlRow, Select } from './ui/controls';
+import { LoadingPlaceholder, Progress } from './ui/feedback';
 import { useModelConnections } from './model-connection';
 import {
   type CSSProperties,
@@ -346,7 +347,12 @@ const ChapterReading = memo(function ChapterReading({
         </button>
       </p>
     );
-  if (!data || (original && text === undefined)) return <p role="status">{t('common.loading')}</p>;
+  if (!data || (original && text === undefined))
+    return (
+      <LoadingPlaceholder as="p" role="status">
+        {t('common.loading')}
+      </LoadingPlaceholder>
+    );
   if (original && !text) return <p role="status">{t('bookStage.noMatch')}</p>;
   const available = session.chapters?.filter((c) => !c.hidden) ?? [];
   if (batch)
@@ -569,8 +575,8 @@ const ChapterReading = memo(function ChapterReading({
                 ? t('podcastStage.transcriptQueued')
                 : t('workerLoad.stages.' + job.stage, { defaultValue: t('workerLoad.processing') })}
               {job.total_chunks > 0 && (
-                <progress
-                  aria-label={t('podcastStage.transcript')}
+                <Progress
+                  label={t('podcastStage.transcript')}
                   max={job.total_chunks}
                   value={job.progress_chunk}
                 />
@@ -748,7 +754,9 @@ export default function BookStage({
                 </button>
               </div>
             ) : (
-              <p role="status">{t('common.loading')}</p>
+              <LoadingPlaceholder as="p" role="status">
+                {t('common.loading')}
+              </LoadingPlaceholder>
             )
           ) : tab === 'chapters' ? (
             <div className="book-stage-chapters">

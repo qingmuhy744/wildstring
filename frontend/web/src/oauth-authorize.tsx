@@ -1,4 +1,5 @@
 import { ControlRow } from './ui/controls';
+import { LoadingPlaceholder } from './ui/feedback';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
@@ -104,9 +105,9 @@ export function OAuthAuthorize({
           {loading ? (
             <>
               <h1 id="oauth-title">{t('oauth.loadingTitle')}</h1>
-              <p role="status" className="muted">
+              <LoadingPlaceholder as="p" role="status" className="muted">
                 {t('oauth.loading')}
-              </p>
+              </LoadingPlaceholder>
             </>
           ) : !context ? (
             <>

@@ -1,4 +1,5 @@
 import { HoldButton } from './ui/confirmation';
+import { LoadingPlaceholder } from './ui/feedback';
 import { ControlRow } from './ui/controls';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -194,9 +195,9 @@ export function ReaderFontsManager({
         </ControlRow>
       )}
       {loading && !data ? (
-        <p role="status" className="muted">
+        <LoadingPlaceholder as="p" role="status" className="muted">
           {t('common.loading')}
-        </p>
+        </LoadingPlaceholder>
       ) : data && !data.items.length ? (
         <p className="muted">{t('readerFonts.empty')}</p>
       ) : (

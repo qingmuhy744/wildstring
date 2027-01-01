@@ -2,8 +2,16 @@ import { Button as BaseButton } from '@base-ui/react/button';
 import { Input as BaseInput } from '@base-ui/react/input';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
-import { createContext, useContext, useRef, type AriaAttributes, type ComponentProps } from 'react';
+import {
+  createContext,
+  useContext,
+  useRef,
+  type AriaAttributes,
+  type ComponentProps,
+  type CSSProperties,
+} from 'react';
 import { Icon } from '../icons';
+import { Spinner } from './feedback';
 import './controls.css';
 
 export type ControlSize = 'sm' | 'md' | 'lg';
@@ -70,6 +78,7 @@ export function Button({
   children,
   ...props
 }: ButtonProps) {
+  const busy = loading || props['aria-busy'];
   return (
     <BaseButton
       {...props}
@@ -78,9 +87,10 @@ export function Button({
       data-variant={variant}
       data-icon-only={iconOnly || undefined}
       disabled={disabled || loading}
-      aria-busy={loading || props['aria-busy']}
+      aria-busy={busy}
     >
       <span className="ws-button-label">{children}</span>
+      {(busy === true || busy === 'true') && <Spinner />}
     </BaseButton>
   );
 }
@@ -89,6 +99,27 @@ type InputProps = Omit<ComponentProps<'input'>, 'size'> & ControlProps;
 
 export function Input({ size, className, ...props }: InputProps) {
   return <BaseInput {...props} {...useControl('input', size, className)} />;
+}
+
+type SliderProps = Omit<InputProps, 'type' | 'defaultValue' | 'min' | 'max' | 'value'> & {
+  min: number;
+  max: number;
+  value: number;
+};
+
+export function Slider({ size, className, min, max, value, style, ...props }: SliderProps) {
+  const fraction = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
+  return (
+    <input
+      {...props}
+      {...useControl('slider', size, className)}
+      type="range"
+      min={min}
+      max={max}
+      value={value}
+      style={{ ...style, '--slider-fill': fraction * 100 + '%' } as CSSProperties}
+    />
+  );
 }
 
 type SwitchProps = ControlProps &
