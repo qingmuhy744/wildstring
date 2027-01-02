@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonParser
@@ -191,6 +192,7 @@ class RecommendationExperienceTest {
                         bitmap.recycle()
                         return@synchronized MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes.toByteArray()))
                     }
+                    if (path.endsWith("/tracks/local-a/favorite") && request.method == "PUT") return@synchronized json("{}")
                     if (path.endsWith("/tracks/local-a/cover") || path.endsWith("/tracks/local-b/cover")) {
                         return@synchronized MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(directoryCover))
                     }
@@ -645,8 +647,24 @@ class RecommendationExperienceTest {
                 compose.waitUntil(5_000) { !vm.state.value.playing }
                 val entry = vm.state.value.entryId
                 val before = compose.runOnIdle { vm.controller!!.currentPosition }
-                compose.onNodeWithTag("daily-recommendations").performScrollToNode(hasTestTag("daily-track-local-a"))
-                compose.onNode(hasTestTag("daily-more-local-a") and hasClickAction(), useUnmergedTree = true).performScrollTo().performClick()
+                val list = compose.onNodeWithTag("daily-recommendations")
+                list.performScrollToNode(hasTestTag("daily-track-local-a"))
+                val more = compose.onNode(hasTestTag("daily-more-local-a") and hasClickAction(), useUnmergedTree = true)
+                val heart = compose.onNodeWithTag("daily-favorite-local-a")
+                val pad = compose.activity.resources.configuration.run { minOf(screenWidthDp, screenHeightDp) >= 600 }
+                val bounds = list.getBoundsInRoot()
+                if (pad && bounds.right - bounds.left >= 760.dp) {
+                    heart.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+                        .assertContentDescriptionEquals(uiString(R.string.favorite_add)).performClick()
+                } else {
+                    heart.assertDoesNotExist()
+                    more.performScrollTo().performClick()
+                    compose.onNodeWithText(uiString(R.string.favorite_add)).performClick()
+                }
+                compose.waitUntil(5_000) { vm.state.value.pendingFavorites.isEmpty() &&
+                    vm.state.value.current?.loved == true && vm.daily.value.batch?.items?.single()?.track?.loved == true }
+                more.performScrollTo().performClick()
+                compose.onNodeWithText(uiString(R.string.favorite_remove)).assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.lyrics_view), substring = false).performClick()
                 compose.onNodeWithTag("recommendation-lyrics").assertExists()
                 compose.onNodeWithText(uiString(R.string.lyrics_preview_close), substring = false).performClick()
@@ -657,6 +675,7 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("daily-recommendations").performScrollToNode(hasTestTag("daily-track-local-a"))
                 compose.onNodeWithTag("daily-track-local-a").performTouchInput { longClick() }
                 compose.onNodeWithTag("daily-select-local-a", useUnmergedTree = true).assertIsOn()
+                heart.assertDoesNotExist()
                 compose.onNodeWithTag("daily-selection-play-next").performClick()
                 compose.waitUntil(5_000) { vm.state.value.queue.size == 2 }
                 assertEquals(entry, vm.state.value.entryId)

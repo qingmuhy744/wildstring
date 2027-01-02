@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import com.wildstring.app.data.CatalogWindow
 import com.wildstring.app.data.Track
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import kotlin.math.abs
@@ -8,6 +9,23 @@ import kotlin.math.abs
 internal fun Track.activeEdition(editions: Map<String, String>): Track {
     val selected = editions[id] ?: return this
     return alternates.firstOrNull { it.id == selected } ?: this
+}
+
+/** Keep folded rows used by playback and the visible edition used by actions in sync. */
+internal fun MusicState.withCatalogTracks(value: CatalogWindow, favorite: (String) -> Boolean?): MusicState {
+    fun update(track: Track): Track {
+        val loved = favorite(track.id) ?: track.loved
+        if (track.alternates.isEmpty() && loved == track.loved) return track
+        return track.copy(loved = loved, alternates = track.alternates.map(::update))
+    }
+    val pages = value.pages.toSortedMap().mapValues { (_, page) ->
+        page.copy(tracks = page.tracks.map(::update), addedTracks = page.addedTracks?.map(::update))
+    }
+    return copy(
+        window = CatalogWindow(pages),
+        tracks = pages.values.flatMap { page -> page.tracks.map { it.activeEdition(albumEditions) } },
+        addedTracks = pages.values.flatMap { it.addedTracks.orEmpty() },
+    )
 }
 
 /** Keep some history in the direction we came from, using all spare slots at either end. */

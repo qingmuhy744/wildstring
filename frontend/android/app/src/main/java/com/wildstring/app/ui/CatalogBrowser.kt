@@ -98,7 +98,6 @@ internal data class TrackSelection(
     val scope = rememberCoroutineScope()
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val playlistFeedback = LocalTactileFeedback.current
-    val tracksById = remember(state.tracks) { state.tracks.associateBy { it.id } }
     val playlistsById = remember(state.playlists) { state.playlists.associateBy { it.id } }
     val groups = state.browseIndex?.groups.orEmpty()
     // The keyboard leaves too little height for 28 readable letter targets.
@@ -178,8 +177,9 @@ internal data class TrackSelection(
                             Text(stringResource(R.string.artists), Modifier.weight(1.4f).padding(start = 24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (state.collection != "albums" && state.albumFilter == null)
                                 Text(stringResource(R.string.agent_ws_field_album), Modifier.weight(1.7f).padding(start = 24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.sort_duration), Modifier.width(52.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.width(48.dp))
+                            Text(stringResource(R.string.sort_duration), Modifier.width(52.dp).testTag("track-duration-header"), textAlign = androidx.compose.ui.text.style.TextAlign.End, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (selection == null) Spacer(Modifier.width(WildStringSizes.touchTarget))
+                            Spacer(Modifier.width(WildStringSizes.touchTarget))
                         }
                     }
                 }
@@ -227,8 +227,7 @@ internal data class TrackSelection(
                             if (track == null) {
                                 CatalogPlaceholder(vm, state, index)
                             } else {
-                                val active = track.activeEdition(state.albumEditions)
-                                val display = tracksById[active.id] ?: active
+                                val display = track.activeEdition(state.albumEditions)
                                 if (state.discs.size > 1 && state.sort in listOf("title", "track_number")) {
                                     state.discs.firstOrNull { it.offset == index }?.let { disc ->
                                         DiscHeading(disc)

@@ -7,7 +7,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -15,15 +14,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
 
-@Composable internal fun FavoriteControl(loved: Boolean, pending: Boolean, click: () -> Unit) {
+@Composable internal fun FavoriteControl(
+    loved: Boolean,
+    pending: Boolean,
+    modifier: Modifier = Modifier,
+    unlovedTint: Color = MaterialTheme.colorScheme.onSurface,
+    click: () -> Unit,
+) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val motionAllowed = LocalWaveformMotion.current && playbackMotionAllowed()
-    val targetColor = if (loved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val targetColor = if (loved) MaterialTheme.colorScheme.primary else unlovedTint
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
@@ -46,7 +51,13 @@ import androidx.compose.ui.unit.dp
         }
     }
     Box(contentAlignment = Alignment.Center) {
-        IconButton(tactile(favoriteFeedback(loved), click), enabled = !pending, modifier = Modifier.semantics { stateDescription = if (pending) resources.getString(R.string.favorite_saving) else if (loved) resources.getString(R.string.favorite_saved) else resources.getString(R.string.favorite_not_saved) }) {
+        IconButton(tactile(favoriteFeedback(loved), click), enabled = !pending, modifier = modifier.semantics {
+            stateDescription = resources.getString(when {
+                pending -> R.string.favorite_saving
+                loved -> R.string.favorite_saved
+                else -> R.string.favorite_not_saved
+            })
+        }) {
             Icon(if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (loved) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add),
                 Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }, tint = color)
         }

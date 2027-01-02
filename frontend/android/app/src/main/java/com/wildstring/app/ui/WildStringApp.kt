@@ -1962,10 +1962,23 @@ internal fun TrackRow(vm: MusicViewModel, primary: Track, track: Track, state: M
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
                 style = WildStringType.numeric(MaterialTheme.typography.bodySmall), textAlign = TextAlign.End)
         }
-        if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
-        else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) {
-            Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (checked != null) {
+            Box(Modifier.size(WildStringSizes.touchTarget), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
+        } else {
+            if (columns) {
+                FavoriteControl(track.loved, track.id in state.pendingFavorites,
+                    modifier = Modifier.size(WildStringSizes.touchTarget).testTag("track-favorite-$index"),
+                    unlovedTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .55f),
+                ) { vm.favorite(track) }
+            } else if (track.loved) {
+                Icon(Icons.Default.Favorite, stringResource(R.string.favorite_saved),
+                    Modifier.size(WildStringSizes.trackFavoriteMark).testTag("track-favorite-mark-$index"),
+                    tint = MaterialTheme.colorScheme.primary)
+            }
+            IconButton(actions, Modifier.size(WildStringSizes.touchTarget).testTag("track-action-$index")) {
+                Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

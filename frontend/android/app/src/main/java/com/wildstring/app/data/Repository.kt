@@ -631,9 +631,14 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             if ((collection == "albums" && !collectionId.isNullOrBlank()) || !albumFilter.isNullOrBlank())
                 addQueryParameter("fold_editions", "1")
         }.build().toString()
-        return api().tracks(target, query, limit = limit, offset = offset,
+        val page = api().tracks(target, query, limit = limit, offset = offset,
             tag = tagFilter?.takeIf(String::isNotBlank), genre = genreFilter?.takeIf(String::isNotBlank),
-            label = labelFilter?.takeIf(String::isNotBlank), libraryId = libraryId).let { page -> requireProfile(profile); page.copy(items = page.items.map { rememberTrack(it, snapshot) }) }
+            label = labelFilter?.takeIf(String::isNotBlank), libraryId = libraryId)
+        requireProfile(profile)
+        return page.copy(items = page.items.map { row ->
+            val track = if (row.alternates.isEmpty()) row else row.copy(alternates = row.alternates.map { rememberTrack(it, snapshot) })
+            rememberTrack(track, snapshot)
+        })
     }
     private fun requireProfile(profile: String?) { if (profile == null || session.cacheScope() != profile) throw CancellationException(AppLanguage.string(R.string.repo_session_changed)) }
     private suspend fun <T> saved(key: String, type: Class<T>): T? {

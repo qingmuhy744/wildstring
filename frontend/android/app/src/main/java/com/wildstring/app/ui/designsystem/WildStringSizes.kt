@@ -12,6 +12,7 @@ internal object WildStringSizes {
     val phoneToolbar = 64.dp
     val toolDivider = 22.dp
     val trackRow = 64.dp
+    val trackFavoriteMark = 14.dp
     val discoveryArt = 64.dp
     val discoveryMaxWidth = 1040.dp
     val hairline = 1.dp
