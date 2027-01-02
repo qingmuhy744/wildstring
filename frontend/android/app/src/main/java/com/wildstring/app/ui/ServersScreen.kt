@@ -62,18 +62,7 @@ import kotlinx.coroutines.withContext
     var showRoutes by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ServerConfiguration?>(null) }
     Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val darkBars = LocalDarkAppearance.current
-        LaunchedEffect(view, darkBars) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars
-                    isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = true)
         val surface = MaterialTheme.colorScheme.surfaceContainerLow
         Surface(Modifier.secondaryWindow().testTag("server-manager"), color = surface) {
             Scaffold(
@@ -165,18 +154,7 @@ import kotlinx.coroutines.withContext
     var testing by remember { mutableStateOf(emptySet<String>()) }
     var probes by remember { mutableStateOf(emptyMap<String, RouteProbe>()) }
     Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val darkBars = LocalDarkAppearance.current
-        LaunchedEffect(view, darkBars) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars
-                    isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = true)
         val surface = MaterialTheme.colorScheme.surfaceContainerLow
         Surface(Modifier.secondaryWindow(), color = surface) {
             Scaffold(

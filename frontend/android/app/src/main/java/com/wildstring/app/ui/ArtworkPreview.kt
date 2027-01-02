@@ -57,6 +57,7 @@ import kotlinx.coroutines.withContext
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogSystemBars(edgeToEdge = true, dark = true)
         BoxWithConstraints(Modifier.fillMaxSize().background(darkColors.background).safeDrawingPadding()
             .testTag("artwork-preview").pointerInput(onClose) { detectTapGestures(onTap = { onClose() }) }, contentAlignment = Alignment.Center) {
             val density = androidx.compose.ui.platform.LocalDensity.current

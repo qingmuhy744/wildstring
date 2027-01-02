@@ -11,7 +11,6 @@ import androidx.compose.ui.res.stringResource
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,20 +28,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.BuildConfig
 import com.wildstring.app.ui.AssistantMarkdown
-import com.wildstring.app.ui.LocalDarkAppearance
+import com.wildstring.app.ui.DialogSystemBars
 import com.wildstring.app.ui.SettingsButton
 import com.wildstring.app.ui.designsystem.WildStringShapes
 import java.io.File
@@ -185,18 +181,7 @@ private val UpdateChannel.label: Int
 @Composable
 internal fun UpdateSettingsDialog(dismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = LocalView.current
-        val dark = LocalDarkAppearance.current
-        LaunchedEffect(view, dark) {
-            (view.parent as? DialogWindowProvider)?.window?.let { window ->
-                WindowCompat.enableEdgeToEdge(window)
-                if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = true)
         Scaffold(
             modifier = Modifier.fillMaxSize().testTag("app-update-screen"),
             topBar = {

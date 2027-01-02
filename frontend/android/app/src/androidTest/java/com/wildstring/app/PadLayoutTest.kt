@@ -231,8 +231,8 @@ class PadLayoutTest {
             compose.onNodeWithText(uiString(R.string.books_notes)).performClick()
             compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.books_no_notes)).isDisplayed() }
             pin.assertIsOn()
-            compose.onNodeWithTag("ebook-search").assertContentDescriptionEquals(uiString(R.string.books_search))
-                .performTouchInput { click() }
+            compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+            compose.onNodeWithText(uiString(R.string.books_search)).performScrollTo().performClick()
             compose.onNodeWithText(uiString(R.string.books_search_hint)).assertIsDisplayed()
             pin.assertIsOn().performClick()
             pin.assertIsOff()

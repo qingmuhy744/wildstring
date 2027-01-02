@@ -21,6 +21,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.data.OnDeviceReader
+import com.wildstring.app.data.ReaderEngine
+import com.wildstring.app.ui.ReadingSession
 import com.wildstring.app.data.AccountPreferences
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.Track
@@ -62,6 +65,7 @@ class BookReaderSelectionTest {
     private val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
 
     private fun inset() = (heading.getBoundsInRoot().top - stage.getBoundsInRoot().top).value
+    private fun barHeight() = topBar.getBoundsInRoot().let { (it.bottom - it.top).value }
 
     private fun tapReader(xFraction: Float, target: SemanticsNodeInteraction = stage, yFraction: Float = 0.5f) {
         target.performTouchInput {
@@ -74,7 +78,7 @@ class BookReaderSelectionTest {
     private fun checkFullscreen(vm: MusicViewModel, mode: String, animate: Boolean = true) {
         compose.runOnIdle { vm.settings.interfaceAnimations(animate) }
         compose.waitForIdle()
-        assertEquals(72f, inset(), 1f)
+        assertEquals(barHeight() + 12f, inset(), 1f)
         val pagerBounds = if (pager.isDisplayed()) pager.fetchSemanticsNode().boundsInRoot else null
         val page = pagerBounds?.let { indicator.fetchSemanticsNode().config[SemanticsProperties.Text].single().text }
         val motion = animate && android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -91,13 +95,13 @@ class BookReaderSelectionTest {
                     bodyY.add(body.fetchSemanticsNode().boundsInRoot.top)
                     if (page != null) {
                         indicator.assertTextEquals(page)
-                        assertEquals(pagerBounds, pager.fetchSemanticsNode().boundsInRoot)
+                        assertEquals(pagerBounds.size, pager.fetchSemanticsNode().boundsInRoot.size)
                     }
                 }
-                val issues = MotionAssertions.staysPut("$mode heading", headingY, tolerancePx = 0f) +
-                    MotionAssertions.staysPut("$mode body", bodyY, tolerancePx = 0f)
+                val issues = MotionAssertions.movesTogether("$mode heading and body", headingY, bodyY, tolerancePx = 1f) +
+                    if (motion) MotionAssertions.continuousCurve("$mode page origin", headingY) else emptyList()
                 assertTrue("$issues heading=$headingY body=$bodyY", issues.isEmpty())
-                assertEquals(72f, inset(), 1f)
+                assertEquals(12f + if (fullscreen) 0f else barHeight(), inset(), 1f)
                 if (fullscreen) {
                     topBar.assertDoesNotExist()
                     auditShot("reader-$mode-full", settle = true)
@@ -636,16 +640,41 @@ class BookReaderSelectionTest {
                     })
                 }
                 compose.waitUntil(15_000) { body.isDisplayed() }
+                // Both the old play slot and removing the spoken paragraph's indent reflowed the text.
+                val bounds = body.fetchSemanticsNode().boundsInRoot
+                val normal = body.layout()
+                fun assertSameMeasure() {
+                    val current = body.fetchSemanticsNode().boundsInRoot
+                    val layout = body.layout()
+                    assertEquals("Narration changed the left edge", bounds.left, current.left, 1f)
+                    assertEquals("Narration changed the right edge", bounds.right, current.right, 1f)
+                    assertEquals(normal.lineCount, layout.lineCount)
+                    assertEquals(normal.layoutInput.style, layout.layoutInput.style)
+                    for (i in 0 until normal.lineCount) {
+                        assertEquals(normal.getLineStart(i), layout.getLineStart(i))
+                        assertEquals(normal.getLineLeft(i), layout.getLineLeft(i), 1f)
+                    }
+                }
+                auditShot("reader-before-narration", settle = true)
                 compose.onNodeWithTag("book-reader-audio-toggle").assertIsDisplayed().performClick()
                 compose.waitUntil(5_000) { played.isNotEmpty() }
                 assertEquals(0, played.poll())
                 compose.onNodeWithTag("reader-narration").assertIsDisplayed()
                 compose.onNodeWithTag("book-reader-audio-toggle").assertDoesNotExist()
                 compose.onNodeWithTag("narration-compare").assertDoesNotExist()
-                // D10A: jump paragraphs using the leading play button instead of hijacking body taps.
-                compose.onNodeWithTag("narrate-block-2").performScrollTo().performClick()
+                assertSameMeasure()
+                heading.assertIsSelected()
+                val actions = body.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+                assertTrue(actions.any { it.label == uiString(R.string.narration_tap) })
+                selectWord()
+                compose.onNodeWithContentDescription(uiString(R.string.books_copy_selection)).assertIsDisplayed()
+                compose.onNodeWithTag("narrate-selection").assertTextEquals(uiString(R.string.narration_tap)).performClick()
+                toolbar.assertDoesNotExist()
                 compose.waitUntil(5_000) { played.isNotEmpty() }
                 assertEquals(2, played.poll())
+                body.assertIsSelected()
+                assertSameMeasure()
+                auditShot("reader-narrating", settle = true)
                 compose.onNodeWithTag("narration-options").performClick()
                 compose.onNodeWithTag("reader-sleep-0").performScrollTo().performClick().assertIsSelected()
                 compose.onNodeWithTag("reader-target-zh-CN").performScrollTo().assertIsSelected()
@@ -690,6 +719,7 @@ class BookReaderSelectionTest {
                 play.performClick()
                 val reason = if (readerNativeSupported()) R.string.narration_no_model else R.string.narration_abi
                 compose.waitUntil(5_000) { compose.onNodeWithText(uiString(reason)).isDisplayed() }
+                compose.onNodeWithTag("narration-error").assert(hasAnyAncestor(hasTestTag("reader-narration")))
                 assertTrue("Device-only mode requested worker audio", played.isEmpty())
                 auditShot("reader-local-error", settle = true)
                 compose.onNodeWithTag("narration-options").performClick()
@@ -750,6 +780,132 @@ class BookReaderSelectionTest {
                     vm.repository.session.invalidate()
                 }
             }
+        }
+    }
+
+    private fun awaitSystemBars(visible: Boolean) {
+        compose.waitUntil(5_000) {
+            val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView) ?: return@waitUntil false
+            insets.isVisible(WindowInsetsCompat.Type.statusBars()) == visible &&
+                insets.isVisible(WindowInsetsCompat.Type.navigationBars()) == visible
+        }
+    }
+
+    @Test fun readerOwnsImmersiveBarsAndRestoresThemOnExit() = withPagedReader { _, _ ->
+        awaitSystemBars(true)
+        tapReader(.5f)
+        topBar.assertDoesNotExist()
+        awaitSystemBars(false)
+        auditShot("reader-paged-full", settle = true)
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitUntil(5_000) { !stage.isDisplayed() }
+        awaitSystemBars(true)
+    }
+
+    @Test fun landscapePlayerKeepsTheBarsHiddenWhenLeavingImmersiveReading() = withPagedReader { vm, _ ->
+        tapReader(.5f)
+        awaitSystemBars(false)
+        compose.runOnIdle { vm.playerLandscape.value = true }
+        try {
+            compose.waitUntil(10_000) { stage.fetchSemanticsNode().boundsInRoot.let { it.width > it.height } }
+            androidx.test.espresso.Espresso.pressBack()
+            compose.waitUntil(5_000) { !stage.isDisplayed() }
+            awaitSystemBars(false)
+        } finally {
+            compose.runOnIdle { vm.playerLandscape.value = false }
+        }
+        awaitSystemBars(true)
+    }
+
+    @Test fun scrollViewportAndCustomPaperReachTheSystemBars() = withPagedReader { vm, theme ->
+        val tools = compose.onNodeWithContentDescription(uiString(R.string.books_tools))
+        tools.performClick()
+        compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
+        tools.performClick()
+        compose.waitUntil(5_000) { !pager.isDisplayed() }
+        checkFullscreen(vm, "scroll")
+        tapReader(.5f)
+        awaitSystemBars(false)
+        stage.performTouchInput { swipeUp(startY = height * .68f, endY = height * .27f, durationMillis = 650) }
+        val view = stage.fetchSemanticsNode().boundsInRoot
+        val text = compose.onAllNodes(hasText("", substring = true) and hasAnyAncestor(hasTestTag("book-reader-content")))
+            .fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.height > 0 }
+        assertTrue("Text should scroll into the toolbar area: $text", text.any { it.top < view.top + view.height * .06f })
+        auditShot("reader-scroll-midpage", settle = true)
+        tapReader(.5f)
+        awaitSystemBars(true)
+        tools.performClick()
+        compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
+        compose.onNodeWithText(uiString(R.string.reader_paper_custom)).performClick()
+        val rgb = if (theme == "dark") listOf(47, 56, 66) else listOf(238, 225, 202)
+        listOf(R.string.reader_paper_red, R.string.reader_paper_green, R.string.reader_paper_blue)
+            .zip(rgb).forEach { (channel, value) ->
+                compose.onNodeWithContentDescription(uiString(channel)).performSemanticsAction(SemanticsActions.SetProgress) { it(value.toFloat()) }
+            }
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitUntil(5_000) { topBar.isDisplayed() && !compose.onNodeWithText(uiString(R.string.reader_paper_custom)).isDisplayed() }
+        val inset = checkNotNull(ViewCompat.getRootWindowInsets(compose.activity.window.decorView))
+            .getInsets(WindowInsetsCompat.Type.statusBars()).top
+        val paper = android.graphics.Color.rgb(rgb[0], rgb[1], rgb[2])
+        // SystemUI can still be presenting the last frame of the dimmed dialog.
+        compose.waitUntil(5_000) {
+            val screenshot = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            val x = screenshot.width / 2
+            val matches = screenshot.getPixel(x, inset + 1) == paper &&
+                (inset == 0 || screenshot.getPixel(x, inset - 1) == paper)
+            screenshot.recycle()
+            matches
+        }
+        auditShot("reader-custom-paper-bars", settle = true)
+    }
+
+    // Exercise the actual reader and a supported device without installing a native model on x86.
+    @Test fun missingModelLivesInTheReaderCardAfterScrolling() = withPagedReader { vm, _ ->
+        val app = compose.activity.application as WildStringApplication
+        val book = compose.runOnIdle { vm.shelf.bookDetails.getValue("letters") }
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitUntil(5_000) { !stage.isDisplayed() }
+        val device = OnDeviceReader(cache = null, readyDirectory = { null }, supported = { true },
+            locked = { false }, voiceBytes = { error("Cannot load a voice without a model") })
+        val session = compose.runOnIdle {
+            ReadingSession(app, app.narration, vm.repository, book, vm.readerModels,
+                vm.repository.session.cacheScope(), device = device)
+        }
+        runBlocking { session.load(vm.repository.api().bookManifest(book.id)) }
+        try {
+            compose.runOnIdle {
+                session.settings.save(session.settings.value.copy(mode = ReaderEngine.Local))
+                session.narration.start(3, 1)
+                vm.openArchiveHit(JsonObject().apply {
+                    addProperty("kind", "ebook")
+                    addProperty("book_id", book.id)
+                    addProperty("spine_index", 3)
+                })
+            }
+            val manage = compose.onNodeWithTag("narration-manage-models")
+            compose.waitUntil(10_000) { manage.isDisplayed() && body.isDisplayed() }
+            val card = compose.onNodeWithTag("reader-narration")
+            val inside = hasAnyAncestor(hasTestTag("reader-narration"))
+            compose.onNodeWithText(uiString(R.string.narration_no_model)).assert(inside)
+            manage.assert(inside).assertIsEnabled()
+            compose.onNodeWithTag("narration-play").assertDoesNotExist()
+            val bounds = card.getBoundsInRoot()
+            val follow = compose.onNodeWithTag("narration-follow")
+            follow.assertDoesNotExist()
+            auditShot("reader-missing-model", settle = true)
+            stage.performTouchInput { swipeUp(startY = height * .58f, endY = height * .18f) }
+            compose.waitUntil(5_000) { follow.isDisplayed() && !body.isDisplayed() }
+            assertEquals(bounds, card.getBoundsInRoot())
+            assertTrue(follow.getBoundsInRoot().bottom <= bounds.top)
+            auditShot("reader-missing-model-follow", settle = true)
+            follow.performClick()
+            compose.waitUntil(5_000) { body.isDisplayed() && !follow.isDisplayed() }
+            manage.performClick()
+            compose.onNodeWithTag("reader-model-speech").assertExists()
+            compose.onNodeWithTag("settings-back").performClick()
+            manage.assertIsDisplayed()
+        } finally {
+            compose.runOnIdle { session.narration.close() }
         }
     }
 
@@ -935,7 +1091,7 @@ class BookReaderSelectionTest {
         val initial = pager.fetchSemanticsNode().boundsInRoot
         checkFullscreen(vm, "tap")
         val controls = listOf(
-            R.string.books_back, R.string.books_search, R.string.books_contents,
+            R.string.books_back, R.string.books_contents,
             R.string.books_companion_audio, R.string.books_tools,
         ).map {
             compose.onNode(hasContentDescription(uiString(it)) and hasAnyAncestor(hasTestTag("book-reader-top-bar")))
@@ -944,7 +1100,8 @@ class BookReaderSelectionTest {
         assertTrue(controls.zipWithNext().all { (a, b) -> a.right <= b.left && a.top == b.top })
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         val inTools = hasAnyAncestor(hasTestTag("book-reader-tools"))
-        for (label in listOf(R.string.books_search, R.string.books_listen, R.string.books_companion_audio)) {
+        compose.onNode(inTools and hasText(uiString(R.string.books_search))).assertHasClickAction()
+        for (label in listOf(R.string.books_listen, R.string.books_companion_audio)) {
             compose.onNode(inTools and (hasText(uiString(label)) or hasContentDescription(uiString(label)))).assertDoesNotExist()
         }
         compose.onNode(inTools and hasText(uiString(R.string.ask_assistant))).assertHasClickAction()
@@ -1200,7 +1357,7 @@ class BookReaderSelectionTest {
                 compose.onNodeWithText(uiString(R.string.books_type_reset)).performScrollTo().performClick()
                 warm.performScrollTo().assertIsSelected()
                 androidx.test.espresso.Espresso.pressBack()
-                assertEquals(72f, inset(), 1f)
+                assertEquals(barHeight() + 12f, inset(), 1f)
                 auditShot("reader-warm-paper")
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 val day = compose.onNodeWithText(uiString(R.string.books_day)).assertIsSelected()
@@ -1272,7 +1429,7 @@ class BookReaderSelectionTest {
                 auditShot("reader-selection-end")
                 androidx.test.espresso.Espresso.pressBack()
                 toolbar.assertDoesNotExist()
-                assertEquals(72f, inset(), 1f)
+                assertEquals(barHeight() + 12f, inset(), 1f)
 
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 val scroll = compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsSelected()
@@ -1445,8 +1602,11 @@ class BookReaderSelectionTest {
                         }
                         path.endsWith("/books/river") -> json("""{"id":"river","title":"沿河而行","language":"zh-CN","library_id":"fiction",
                             "authors":["林川"],"has_ebook":true,"has_audiobook":false,"ebook_summary":{"format":"txt"}}""")
+                        path.endsWith("/ebook/manifest") -> json("""{"sha256":"river","chapters":[
+                            {"spine_index":0,"title":"序言"},{"spine_index":1,"title":"卷一"},
+                            {"spine_index":2,"title":"第一章"},{"spine_index":3,"title":"第二章 五十年后"}]}""")
                         path.endsWith("/chapters/3") -> {
-                            val blocks = List(28) { i ->
+                            val blocks = List(52) { i ->
                                 val text = listOf("渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。", next,
                                     "白鸟忽然一起飞向上游，岸上有人喊起我的名字。", "河面吹来的风掀开了信纸，又轻轻把它放下。")[i % 4]
                                 """{"block_index":$i,"tag":"p","text":"$text"}"""
@@ -1473,8 +1633,13 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
                 open()
                 compose.waitUntil(10_000) { compose.onNode(hasTestTag("book-reader-audio-toggle") and isEnabled()).isDisplayed() }
+                val title = compose.onNode(hasText("第二章 五十年后") and hasAnyAncestor(hasTestTag("book-reader-top-bar")))
+                val titleOrigin = title.fetchSemanticsNode().boundsInRoot.topLeft
+                assertTrue(!title.layout().hasVisualOverflow)
                 compose.onNodeWithTag("book-reader-audio-toggle").performClick()
                 compose.waitUntil(10_000) { notification() != null && app.narration.session?.narration?.loading == true }
+                assertEquals(titleOrigin, title.fetchSemanticsNode().boundsInRoot.topLeft)
+                assertTrue(!title.layout().hasVisualOverflow)
                 val session = checkNotNull(app.narration.session)
                 val note = checkNotNull(notification())
                 assertTrue(note.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE != 0)
@@ -1496,6 +1661,26 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { !session.narration.active }
                 controls.play()
                 compose.waitUntil(5_000) { session.narration.playing }
+                val follow = compose.onNodeWithTag("narration-follow")
+                stage.performTouchInput { swipeUp(startY = height * .65f, endY = height * .25f) }
+                compose.waitUntil(5_000) { follow.isDisplayed() }
+                compose.onNodeWithTag("narration-next").assertIsEnabled().performClick()
+                compose.waitUntil(5_000) { session.narration.current?.block?.index == 1 && session.narration.playing }
+                follow.assertDoesNotExist()
+                compose.onNode(isSelected() and hasText(next)).assertIsDisplayed()
+                compose.onNodeWithTag("narration-previous").assertIsEnabled().performClick()
+                compose.waitUntil(5_000) { session.narration.current?.block?.index == 0 && session.narration.playing }
+                // D10A: the side zones still turn pages, and the centre restores the controls.
+                val first = compose.onNode(isSelected() and hasText("渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。"))
+                first.assertIsDisplayed()
+                tapReader(.85f)
+                compose.waitUntil(5_000) { !first.isDisplayed() }
+                tapReader(.15f)
+                compose.waitUntil(5_000) { first.isDisplayed() }
+                compose.onNodeWithTag("reader-narration").assertDoesNotExist()
+                tapReader(.5f)
+                compose.waitUntil(5_000) { compose.onNodeWithTag("reader-narration").isDisplayed() }
+                assertEquals(0, session.narration.current?.block?.index)
                 compose.onNodeWithTag("narration-settings").performClick()
                 compose.onNodeWithTag("reader-voice-picker").assertIsDisplayed()
                 auditShot("narration-settings", settle = true)
@@ -1510,13 +1695,20 @@ class BookReaderSelectionTest {
                 compose.onNodeWithTag("reader-voice-back").performClick()
                 compose.onNodeWithTag("reader-voice-close").performClick()
                 compose.waitUntil(5_000) { compose.onNodeWithTag("narration-play").isDisplayed() }
+                follow.assertDoesNotExist()
+                val card = compose.onNodeWithTag("reader-narration")
+                val originalCard = card.fetchSemanticsNode().boundsInRoot
                 auditShot("narration-bar", settle = true)
                 stage.performTouchInput { swipeUp(startY = height * .65f, endY = height * .25f) }
-                val follow = compose.onNodeWithTag("narration-follow")
                 compose.waitUntil(5_000) { follow.isDisplayed() }
+                assertEquals(originalCard, card.fetchSemanticsNode().boundsInRoot)
+                val chip = follow.fetchSemanticsNode().boundsInRoot
+                assertTrue(chip.bottom <= originalCard.top)
+                assertEquals(originalCard.right, chip.right, 1f)
                 auditShot("narration-follow", settle = true)
                 follow.performClick()
                 follow.assertDoesNotExist()
+                compose.waitUntil(5_000) { first.isDisplayed() && session.narration.following }
                 androidx.test.espresso.Espresso.pressBack()
                 compose.waitUntil(5_000) { !stage.isDisplayed() }
                 val scenario = compose.activityRule.scenario

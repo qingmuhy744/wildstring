@@ -1,21 +1,118 @@
 package com.wildstring.app
 
+import android.graphics.Color
+import android.os.Build
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso
 import com.google.gson.JsonParser
 import com.wildstring.app.data.BrowseGroup
 import com.wildstring.app.data.BrowseIndex
 import com.wildstring.app.data.Page
 import com.wildstring.app.data.Playlist
+import com.wildstring.app.ui.designsystem.WildStringColors
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
 class TrackFavoritesTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    // A clipped page leaves a flat band above its glow. A missing dock fade exposes the title below.
+    @Test fun systemBarsContinueTheCatalogAndHideTracksBelowTheDock() {
+        AlbumFixture().use { fixture ->
+            val first = fixture.tracks.single()
+            fixture.tracks = List(48) { first.copy(id = "track-$it", title = "回望海岸线 $it") }
+            val vm = fixture.open(compose)
+            try {
+                compose.runOnIdle {
+                    vm.play(fixture.tracks.take(1), autoplay = false)
+                    vm.back()
+                }
+                compose.waitUntil(10_000) { compose.onNodeWithTag("catalog-tracks").isDisplayed() }
+                compose.onNodeWithTag("catalog-tracks").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onNodeWithTag("playback-slot").isDisplayed() && compose.onNodeWithTag("track-cover-0", true).isDisplayed()
+                }
+                val insets = compose.runOnIdle {
+                    checkNotNull(ViewCompat.getRootWindowInsets(compose.activity.window.decorView))
+                        .getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                }
+                fun bounds(tag: String) = compose.onNodeWithTag(tag, true).fetchSemanticsNode().boundsInRoot
+                val rail = if (compose.onNodeWithTag("navigation-rail").isDisplayed()) bounds("navigation-rail") else null
+                val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+                assertTrue(bounds("music-open-search").top >= insets.top)
+                assertTrue(bounds("playback-slot").bottom <= root.bottom - insets.bottom)
+                if (rail != null) {
+                    assertEquals(0f, rail.top, 1f)
+                    assertTrue(bounds("nav-search").top >= insets.top)
+                    assertTrue(bounds("rail-settings").bottom <= root.bottom - insets.bottom)
+                } else assertTrue(bounds("bottom-navigation").bottom <= root.bottom - insets.bottom)
+
+                // Move a known title under the gesture area so a blank list cannot pass the pixel check.
+                val list = compose.onNodeWithTag("catalog-list").performScrollToIndex(25)
+                val y = root.bottom.toInt() - maxOf(1, insets.bottom / 2)
+                val scroll = bounds("track-title-24").center.y - y
+                list.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, scroll)) }
+                compose.waitForIdle()
+                fun delta(a: Int, b: Int) = maxOf(abs(Color.red(a) - Color.red(b)),
+                    abs(Color.green(a) - Color.green(b)), abs(Color.blue(a) - Color.blue(b)))
+                for (theme in listOf("light", "dark")) {
+                    val dark = theme == "dark"
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    compose.onNodeWithTag("appearance-$theme").assertIsDisplayed()
+                    compose.runOnIdle {
+                        val window = compose.activity.window
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            assertFalse(window.isNavigationBarContrastEnforced)
+                            assertFalse(window.isStatusBarContrastEnforced)
+                        }
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        assertEquals(!dark, controller.isAppearanceLightStatusBars)
+                        assertEquals(!dark, controller.isAppearanceLightNavigationBars)
+                    }
+                    val colors = WildStringColors.materialScheme(dark)
+                    val paper = colors.background.toArgb()
+                    val image = compose.onRoot().captureToImage().asAndroidBitmap()
+                    if (insets.top > 0) {
+                        val left = rail?.right?.toInt() ?: insets.left
+                        val x = left + (image.width - left) / 5
+                        val above = image.getPixel(x, insets.top - 1)
+                        assertTrue("Missing $theme glow behind status bar", delta(above, paper) > 2)
+                        assertTrue("Seam below $theme status bar", delta(above, image.getPixel(x, insets.top)) <= 1)
+                        if (rail != null) assertEquals(colors.surfaceContainerLow.toArgb(),
+                            image.getPixel(rail.center.x.toInt(), insets.top - 1))
+                    }
+                    val title = bounds("track-title-24")
+                    assertTrue("Expected title behind the dock at $y, got $title", title.top <= y && title.bottom > y)
+                    val contrast = (title.left.toInt() until title.right.toInt()).maxOf { delta(image.getPixel(it, y), paper) }
+                    assertTrue("Title visible under the $theme dock, channel difference $contrast", contrast <= 2)
+                    image.recycle()
+                }
+                list.performScrollToIndex(fixture.tracks.size)
+                assertTrue(bounds("track-action-47").bottom <= bounds("playback-slot").top)
+                compose.onNodeWithTag("nav-search").performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithTag("catalog-search").isDisplayed() }
+                assertTrue(bounds("catalog-search").top >= insets.top)
+            } finally {
+                compose.runOnIdle {
+                    vm.controller?.stop()
+                    vm.controller?.clearMediaItems()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
 
     @Test fun albumAndIndexedSongsShareFavoritesWithThePlayer() {
         AlbumFixture().use { fixture ->

@@ -1,6 +1,7 @@
 package com.wildstring.app.ui.designsystem
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.snap
@@ -45,6 +46,7 @@ internal object WildStringMotion {
     val seekPress = tween<Float>(150, easing = FastOutSlowInEasing)
     val transport = tween<Float>(160, easing = FastOutSlowInEasing)
     val stage = tween<Float>(StageMs, easing = FastOutSlowInEasing)
+    val readerChrome = tween<Float>(StageMs, easing = EaseInOut)
     val readerPageTurn = tween<Float>(220, easing = FastOutSlowInEasing)
     val readingPaneEnter = tween<Float>(StageMs, delayMillis = StageMs / 4, easing = FastOutSlowInEasing)
     val overlayEnter = tween<Float>(200)

@@ -17,7 +17,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.view.WindowCompat
+import com.wildstring.app.MainActivity
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -2362,17 +2363,7 @@ private fun BookEditDialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val view = LocalView.current
-        val darkBars = LocalDarkAppearance.current
-        LaunchedEffect(view, darkBars, isPad) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                WindowCompat.enableEdgeToEdge(window)
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars
-                    isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = true)
         val shape = if (isPad) WildStringShapes.floatingPanel else androidx.compose.ui.graphics.RectangleShape
         Surface(
             modifier = Modifier.then(
@@ -2809,10 +2800,14 @@ private fun BookReading(
     var charOffset by rememberSaveable(book.id) { mutableIntStateOf(0) }
     var error by reading::saveFailed
     var syncConflict by reading::conflict
-    val topInset = 56.dp
+    // Stable bounds keep transient system-bar animations out of page measurement.
+    val systemInsets = WindowInsets.systemBarsIgnoringVisibility.exclude(WindowInsets.displayCutout).asPaddingValues()
+    val statusInset = systemInsets.calculateTopPadding()
+    val navigationInset = systemInsets.calculateBottomPadding()
+    val topInset = statusInset + WildStringSizes.formControl
     var showTools by remember(book.id) { mutableStateOf(false) }
     var immersive by rememberSaveable(book.id) { mutableStateOf(false) }
-    val topProgress = readerRevealProgress(!immersive, animateReaderUi, "book-reader-chrome")
+    val topProgress = readerChromeProgress(!immersive, animateReaderUi, "book-reader-chrome")
     var showPanel by rememberSaveable(book.id) { mutableStateOf(false) }
     var pinPanel by rememberSaveable(book.id) { mutableStateOf(false) }
     var previousJump by remember(book.id) { mutableStateOf<ReaderJump?>(null) }
@@ -3165,7 +3160,8 @@ private fun BookReading(
             manifest?.alignReading(listening)
         } else null
     }
-    val window = LocalActivity.current?.window
+    val activity = LocalActivity.current as? MainActivity
+    val window = activity?.window
     val view = LocalView.current
 
     val keepAwake = foreground && narration.playing && narration.sleep == null
@@ -3174,22 +3170,15 @@ private fun BookReading(
         onDispose { if (keepAwake) view.keepScreenOn = false }
     }
 
-    DisposableEffect(window, view, dark, appDark, suppressSystemBars) {
-        val lightBars = if (suppressSystemBars) !appDark else !dark
-        window?.let {
-            WindowCompat.getInsetsController(it, view).apply {
-                isAppearanceLightStatusBars = lightBars
-                isAppearanceLightNavigationBars = lightBars
-            }
+    if (foreground && immersive && !suppressSystemBars) {
+        DisposableEffect(activity) {
+            activity?.readerImmersive = true
+            onDispose { activity?.readerImmersive = false }
         }
-        onDispose {
-            window?.let {
-                WindowCompat.getInsetsController(it, view).apply {
-                    isAppearanceLightStatusBars = !appDark
-                    isAppearanceLightNavigationBars = !appDark
-                }
-            }
-        }
+    }
+    DisposableEffect(window, dark, appDark, suppressSystemBars, foreground) {
+        window?.applySystemBarAppearance(if (foreground && !suppressSystemBars) dark else appDark)
+        onDispose { window?.applySystemBarAppearance(appDark) }
     }
 
     CompositionLocalProvider(LocalDarkAppearance provides dark) {
@@ -3198,7 +3187,8 @@ private fun BookReading(
                 Modifier
                     .fillMaxSize()
                     .background(palette)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Horizontal))
+                    .displayCutoutPadding().imePadding()
                     .onGloballyPositioned { readerCoordinates = it },
             ) {
                 val readerFocus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -3225,7 +3215,13 @@ private fun BookReading(
                     val readingWidth = if (canPin) minOf(760.dp, maxWidth - pinnedPanelWidth) else 760.dp
                     val margin = typography.margin.dp
                     val audioBarOpen = natural || (book.hasAudiobook && showAudioBar)
-                    val bottomReserve = if (audioBarOpen) maxOf(bottomBarHeight + 16.dp, 88.dp) else 28.dp
+                    val bottomReserve = navigationInset + if (audioBarOpen) {
+                        maxOf(bottomBarHeight + WildStringSpacing.section, 88.dp)
+                    } else WildStringSpacing.page + WildStringSpacing.group
+                    val back = previousJump
+                    val notice = syncConflict || error || (!natural && audioBarOpen && isThisBookAudio && bookPlaybackState.syncConflict) ||
+                        (back != null && !back.recall) || (blocks != null && alignment != null && listening != null)
+                    val headerSpace = if (notice) 0.dp else topInset
                     LaunchedEffect(audioBarOpen) { if (!audioBarOpen) bottomBarHeight = 0.dp }
 
                     Box(Modifier.fillMaxSize().padding(end = if (pinned && showPanel) pinnedPanelWidth else 0.dp)) {
@@ -3242,8 +3238,7 @@ private fun BookReading(
                                 )
                             }
                             .testTag("book-reader-stage")
-                            // The toolbar animates in the margin without changing the reading viewport.
-                            .padding(top = 16.dp + topInset),
+                            .padding(top = if (notice) topInset else 0.dp),
                     ) {
                         if (syncConflict) {
                             Row(
@@ -3290,7 +3285,6 @@ private fun BookReading(
                         }
 
                         val chapter = blocks
-                        val back = previousJump
                         if (back != null && !back.recall) {
                             ReaderJumpNotice(
                                 message = stringResource(R.string.books_jump_destination, back.destination),
@@ -3352,7 +3346,10 @@ private fun BookReading(
                                             2 * 4.dp.roundToPx() + 1.dp.roundToPx()
                                         10.dp.roundToPx() + 2 * 6.dp.roundToPx() + maxOf(48.dp.roundToPx(), textHeight)
                                     }
-                                    val pageHeight = (height - footerSpacePx).coerceAtLeast(1)
+                                    val pageTop = headerSpace + WildStringSpacing.group
+                                    val pageHeight = with(density) {
+                                        height - footerSpacePx - pageTop.roundToPx() - navigationInset.roundToPx()
+                                    }.coerceAtLeast(1)
                                     val pages = remember(chapter, typography, customFont, width, pageHeight, gap, measurer, imageSizes, density.density) {
                                         measurePages(chapter, measurer, typography, width, pageHeight, gap, imageSizes, density.density, customFont)
                                     }
@@ -3436,12 +3433,15 @@ private fun BookReading(
                                     }
                                     ReaderTextArea(selectionState, selectionMenuProvider, keysEnabled, turn = turnPage,
                                         onTap = stageTap(turnPage)) {
-                                        Column(textColumn) {
+                                        Column(textColumn.padding(bottom = navigationInset)) {
+                                            // The page and its line breaks stay intact. Only the origin moves with the chrome.
+                                            Spacer(Modifier.height(pageTop))
                                             HorizontalPager(
                                                 pager,
                                                 Modifier
                                                     .fillMaxWidth()
                                                     .weight(1f)
+                                                    .offset { IntOffset(0, (headerSpace * (topProgress.value - 1f)).roundToPx()) }
                                                     .nestedScroll(chapterBoundaryConnection)
                                                     .testTag("book-reader-pager"),
                                                 // During a programmatic turn Pager would consume the next down to stop the scroll.
@@ -3461,7 +3461,9 @@ private fun BookReading(
                                                                         .height(with(density) { piece.imageHeight.toDp() }),
                                                                 )
                                                             } else {
-                                                                BookParagraph(piece, typography, ink, highlights, customFont)
+                                                                BookParagraph(piece, typography, ink, highlights, customFont) {
+                                                                    startNatural(piece.block.index)
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -3488,21 +3490,13 @@ private fun BookReading(
                                     }
                                 } else {
                                     val list = scrollList
-                                    val inset = if (natural) with(density) { WildStringSpacing.related.roundToPx() } else 0
-                                    val textWidth = if (natural) {
-                                        (width - with(density) { WildStringSizes.touchTarget.roundToPx() } - 2 * inset).coerceAtLeast(1)
-                                    } else width
-                                    fun isSpoken(block: BookBlock) = narration.current?.let {
-                                        it.spine == spine && it.block.index == block.index
-                                    } == true
-                                    val spokenType = remember(typography) { typography.copy(indent = 0) }
                                     fun textLayout(block: BookBlock) = measurer.measure(
                                         block.readerText(),
-                                        (if (isSpoken(block)) spokenType else typography).style(block, customFont = customFont),
-                                        constraints = Constraints(maxWidth = textWidth),
+                                        typography.style(block, customFont = customFont),
+                                        constraints = Constraints(maxWidth = width),
                                     )
                                     // A height-only change must keep the exact scroll offset, including a partial line.
-                                    LaunchedEffect(list, chapter, typography, customFont, textWidth, jump) {
+                                    LaunchedEffect(list, chapter, typography, customFont, width, jump) {
                                         val index = anchor.coerceIn(chapter.indices)
                                         val block = chapter[index]
                                         val top = if (charOffset > 0 && block.text.isNotEmpty()) {
@@ -3511,7 +3505,7 @@ private fun BookReading(
                                                 charOffset.coerceAtMost(block.text.codePointCount(0, block.text.length)),
                                             )
                                             val layout = textLayout(block)
-                                            layout.getLineTop(layout.getLineForOffset(position)).toInt() + inset
+                                            layout.getLineTop(layout.getLineForOffset(position)).toInt()
                                         } else 0
                                         // Preserve a partial line when returning at the same width. Reflow uses the text anchor.
                                         val viewport = restoreViewport?.takeIf { it.width == width }
@@ -3529,7 +3523,7 @@ private fun BookReading(
                                             val first = chapter[item]
                                             val chars = if (list.firstVisibleItemIndex < chapter.size && offset > 0 && first.text.isNotEmpty()) {
                                                 val layout = textLayout(first)
-                                                first.text.codePointCount(0, layout.getLineStart(layout.getLineForVerticalPosition((offset - inset).toFloat())))
+                                                first.text.codePointCount(0, layout.getLineStart(layout.getLineForVerticalPosition(offset.toFloat())))
                                             } else 0
                                             if (atBottom) {
                                                 val last = chapter.last()
@@ -3552,7 +3546,10 @@ private fun BookReading(
                                         LazyColumn(
                                             textColumn,
                                             state = list,
-                                            contentPadding = PaddingValues(bottom = bottomReserve),
+                                            contentPadding = PaddingValues(
+                                                top = WildStringSpacing.group + headerSpace * topProgress.value,
+                                                bottom = bottomReserve,
+                                            ),
                                             verticalArrangement = Arrangement.spacedBy(spacing),
                                         ) {
                                             items(chapter, key = { it.index }) { block ->
@@ -3571,16 +3568,10 @@ private fun BookReading(
                                                             },
                                                     )
                                                 } else {
-                                                    // D10A: keep body tap zones intact; jump to a paragraph via leading play or accessibility action.
-                                                    if (natural && block.text.isNotBlank()) {
-                                                        val active = isSpoken(block)
-                                                        NarrationParagraph(block.index, active, narration.playing, ink, { startNatural(block.index) }) {
-                                                            BookParagraph(PagePiece(block, 0), if (active) spokenType else typography,
-                                                                ink, highlights, customFont)
-                                                        }
-                                                    } else {
-                                                        BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
-                                                    }
+                                                    BookParagraph(
+                                                        PagePiece(block, 0), typography, ink, highlights, customFont,
+                                                        active = spoken?.spine == spine && spoken.block.index == block.index,
+                                                    ) { startNatural(block.index) }
                                                     if (compare && block.text.isNotBlank() && voiceSettings.loaded) {
                                                         InlineTranslation(block, translations, { voiceOptions = true }, { manageModels = true })
                                                     }
@@ -3659,6 +3650,12 @@ private fun BookReading(
                                             }
                                         }
                                     }
+                                    // Draw over the viewport, outside the selection and scroll hit targets.
+                                    val fade = remember(palette) { Brush.verticalGradient(listOf(palette.copy(alpha = 0f), palette)) }
+                                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.page).background(fade))
+                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.group + navigationInset * topProgress.value).background(palette))
+                                    }
                                 }
                             }
                         }
@@ -3692,7 +3689,7 @@ private fun BookReading(
                             start = WildStringSpacing.group,
                             end = WildStringSpacing.group,
                             top = topInset,
-                            bottom = if (audioBarOpen) bottomReserve else WildStringSpacing.group,
+                            bottom = if (audioBarOpen) bottomReserve else navigationInset + WildStringSpacing.group,
                         ),
                     ) {
                         Column(
@@ -3716,7 +3713,7 @@ private fun BookReading(
                                 onDarkChange = { changePaper(ReaderPaper.load(readerPrefs, it)) },
                             )
                             ReaderToolHeading(R.string.books_layout_notes)
-                            if (natural) WildMenuItem(stringResource(R.string.books_search), icon = Icons.Default.Search, onClick = ::openSearch)
+                            WildMenuItem(stringResource(R.string.books_search), icon = Icons.Default.Search, onClick = ::openSearch)
                             WildMenuItem(stringResource(R.string.books_typography), icon = Icons.Default.FormatSize) {
                                 clearSelection()
                                 showTools = false
@@ -3804,7 +3801,7 @@ private fun BookReading(
                         showBottomBar = audioBarOpen,
                         onTopBarTap = { if (hasSelection) clearSelection() else showTools = false },
                         topBar = {
-                            Column(Modifier.fillMaxWidth().height(topInset).background(if (paper.custom) readerColors.surface else palette)) {
+                            Column(Modifier.fillMaxWidth().height(topInset).background(palette).padding(top = statusInset)) {
                                 Row(
                                     Modifier
                                         .widthIn(max = readingWidth)
@@ -3825,16 +3822,10 @@ private fun BookReading(
                                         activeChapterTitle,
                                         color = ink,
                                         style = MaterialTheme.typography.titleSmall,
-                                        maxLines = if (natural) 2 else 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f).padding(end = 4.dp),
                                     )
-                                    if (!natural) IconButton(
-                                        onClick = ::openSearch,
-                                        modifier = Modifier.size(48.dp).focusProperties { canFocus = false }.testTag("ebook-search"),
-                                    ) {
-                                        Icon(Icons.Default.Search, stringResource(R.string.books_search), tint = ink)
-                                    }
                                     IconButton(
                                         onClick = {
                                             clearSelection()
@@ -3901,15 +3892,18 @@ private fun BookReading(
                                 val barSurface = if (paper.custom) readerColors.surface else palette
                                 val barDensity = LocalDensity.current
                                 Box(
-                                    Modifier.fillMaxWidth().background(if (natural) Color.Transparent else palette).onSizeChanged {
-                                        bottomBarHeight = with(barDensity) { it.height.toDp() }
-                                    },
+                                    Modifier.fillMaxWidth().padding(bottom = navigationInset)
+                                        .background(if (natural) Color.Transparent else palette).onSizeChanged {
+                                            bottomBarHeight = with(barDensity) { it.height.toDp() }
+                                        },
                                     contentAlignment = Alignment.BottomCenter,
                                 ) {
                                     if (natural) NaturalVoiceBar(
                                         narration = narration,
                                         prefs = voiceSettings.value,
                                         palette = palette,
+                                        speechModelReady = narration.error == R.string.narration_no_model &&
+                                            vm.readerModels.installs.getValue(ReaderModelPack.Speech).observeModelState().status == ReaderModelStatus.Ready,
                                         toggle = {
                                             if (!narration.playing && !narration.loading) pauseOtherAudio()
                                             narration.toggle(spine, anchor)
@@ -4136,11 +4130,15 @@ private fun BookReading(
                     }
                 }
 
-                if (editingZones) ReaderTapEditor(tapSettings) { editingZones = false }
+                if (editingZones) Box(Modifier.fillMaxSize().systemBarsPadding()) {
+                    ReaderTapEditor(tapSettings) { editingZones = false }
+                }
                 if (manageModels) {
-                    ReaderModelsPage(vm.readerModels, voiceSettings.value.mode, {
-                        narration.update(voiceSettings.value.copy(mode = it))
-                    }) { manageModels = false }
+                    Box(Modifier.fillMaxSize().background(readerColors.background).systemBarsPadding()) {
+                        ReaderModelsPage(vm.readerModels, voiceSettings.value.mode, {
+                            narration.update(voiceSettings.value.copy(mode = it))
+                        }) { manageModels = false }
+                    }
                 } else if (voiceOptions) {
                     ReaderVoiceOptions(
                         settings = voiceSettings,
@@ -4239,6 +4237,11 @@ private fun BookReading(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
                             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                                // D10A: SelectionContainer owns long presses, leaving all tap zones intact.
+                                TextButton(
+                                    onClick = tactile { startNatural(selectedRange.block) },
+                                    modifier = Modifier.testTag("narrate-selection"),
+                                ) { Text(stringResource(R.string.narration_tap)) }
                                 IconButton(onClick = {
                                     context.getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText(book.title, selectedRange.text))
@@ -4856,7 +4859,9 @@ private fun BookParagraph(
     typography: ReaderTypography,
     ink: Color,
     highlights: List<BookAnnotation>,
-    customFont: FontFamily? = null,
+    customFont: FontFamily?,
+    active: Boolean = false,
+    onNarrate: () -> Unit,
 ) {
     val block = piece.block
     val text = block.text
@@ -4887,7 +4892,7 @@ private fun BookParagraph(
     }
     BasicText(
         text = styled,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().narrationParagraph(active, onNarrate),
         style = typography.style(block, piece.offset, customFont = customFont).copy(color = ink),
     )
 }

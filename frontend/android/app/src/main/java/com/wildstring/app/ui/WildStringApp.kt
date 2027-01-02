@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.LocalActivity
 import androidx.core.graphics.drawable.toDrawable
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -274,19 +273,10 @@ fun WildStringApp(model: MusicViewModel, updater: AppUpdater = AppUpdater.get(Lo
     val systemDark = isSystemInDarkTheme()
     val dark = when (preferences.appearance) { "light" -> false; "dark" -> true; else -> systemDark }
     val window = LocalActivity.current?.window
-    val view = androidx.compose.ui.platform.LocalView.current
-    var appliedWindowBgDark by remember { mutableStateOf<Boolean?>(null) }
-    SideEffect {
-        if (appliedWindowBgDark != dark) {
-            appliedWindowBgDark = dark
-            window?.setBackgroundDrawable((if (dark) darkColors else lightColors).background.toArgb().toDrawable())
-        }
-        if (!(state.tab == "books" && state.readingBook)) {
-            window?.let { WindowCompat.getInsetsController(it, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            } }
-        }
+    val reading = state.tab == "books" && state.readingBook
+    LaunchedEffect(window, dark, reading) {
+        window?.setBackgroundDrawable((if (dark) darkColors else lightColors).background.toArgb().toDrawable())
+        if (!reading) window?.applySystemBarAppearance(dark)
     }
     val systemMotion = playbackMotionAllowed()
     val motion = systemMotion && preferences.interfaceAnimations
@@ -396,26 +386,29 @@ private fun PlaybackDock(
     hasPlayer: Boolean,
     modifier: Modifier,
     navigation: (@Composable () -> Unit)? = null,
+    overContent: Boolean = true,
     player: @Composable () -> Unit,
 ) {
     val dark = LocalDarkAppearance.current
     val paper = MaterialTheme.colorScheme.background
     val showSlot = hasPlayer || offer != null
+    val navigationInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     Column(
         modifier.fillMaxWidth().drawWithCache {
-            // Feather above the first control without increasing the measured dock height.
-            val feather = 24.dp.toPx()
+            // Start above the controls and reach solid paper at the system navigation edge.
+            val feather = if (overContent) WildStringSpacing.page.toPx() else 0f
             val fade = Brush.verticalGradient(
                 0f to paper.copy(alpha = 0f),
                 .55f to paper.copy(alpha = .76f),
                 .82f to paper.copy(alpha = .96f),
                 1f to paper,
                 startY = -feather,
+                endY = size.height - navigationInset.getBottom(this),
             )
             onDrawBehind {
-                if (navigation != null) drawRect(fade, Offset(0f, -feather), size.copy(height = size.height + feather))
+                if (showSlot || navigation != null) drawRect(fade, Offset(0f, -feather), size.copy(height = size.height + feather))
             }
-        }.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+        }.windowInsetsPadding(navigationInset),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (showSlot) {
@@ -990,29 +983,35 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
             val assistant = screen == LibraryLayer.Assistant
             val workbench = screen == LibraryLayer.Workbench
             val readingBook = screen == LibraryLayer.Browser && state.tab == "books" && state.readingBook
-            Box(
-                Modifier.fillMaxSize().then(
-                    if (readingBook) Modifier
-                    else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
-                ),
-            ) {
-                val showLocal = if (showBookMini) !assistant || bookActive
-                    else remoteTrackId != null || (state.current != null && (!assistant || state.playing || state.buffering))
-                Scaffold(
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    bottomBar = {
-                        if (!readingBook) PlaybackDock(
-                            vm, offer, showLocal,
-                            Modifier.padding(start = if (rail) CatalogRailWidth else 0.dp).onSizeChanged {
+            val showRail = rail && !readingBook
+            val showLocal = if (showBookMini) !assistant || bookActive
+                else remoteTrackId != null || (state.current != null && (!assistant || state.playing || state.buffering))
+            val safe = WindowInsets.safeDrawing
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (!readingBook) PlaybackDock(
+                        vm, offer, showLocal,
+                        Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal))
+                            .padding(start = if (rail) CatalogRailWidth else 0.dp).onSizeChanged {
                                 if (assistant) assistantBottomPx = it.height else catalogBottomPx = it.height
                             },
-                            navigation = if (rail || assistant) null else ({ BottomItems(state.tab, ::selectTab) }),
-                            player = playerBar,
-                        )
-                    },
-                ) { padding ->
-                    Row(Modifier.fillMaxSize()) {
-                        if (rail && !readingBook) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, windowInsets = WindowInsets(0, 0, 0, 0), modifier = Modifier.width(CatalogRailWidth).testTag("navigation-rail")) {
+                        navigation = if (rail || assistant) null else ({ BottomItems(state.tab, ::selectTab) }),
+                        // The workbench and assistant already reserve the dock's full height.
+                        overContent = !workbench && !assistant,
+                        player = playerBar,
+                    )
+                },
+            ) { padding ->
+                Row(Modifier.fillMaxSize()) {
+                    if (showRail) {
+                        val railColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        NavigationRail(
+                            containerColor = railColor,
+                            windowInsets = safe.only(WindowInsetsSides.Top),
+                            modifier = Modifier.background(railColor).windowInsetsPadding(safe.only(WindowInsetsSides.Start))
+                                .width(CatalogRailWidth).testTag("navigation-rail"),
+                        ) {
                             Column(Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                                 .verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.padding(top = 20.dp, bottom = 16.dp).size(36.dp), tint = Color.Unspecified)
@@ -1051,22 +1050,26 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                 }
                             }
                         }
-                        val fixedInsets = when {
-                            workbench -> Modifier.padding(padding).consumeWindowInsets(padding).imePadding()
-                            assistant -> Modifier.padding(padding)
-                            else -> Modifier
-                        }
-                        Box(Modifier.weight(1f).fillMaxHeight().then(fixedInsets)) {
-                            if (workbench) {
-                                if (canUseWorkbench) PadWorkbench(vm)
-                            } else if (assistant) {
-                                MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
-                                    onNotifications = if (rail) null else ({ feature = "notifications" }),
-                                    onSettings = if (rail) null else ::openSettings,
-                                    onBack = if (rail) null else vm::back) {
-                                    navigation.openPlayer()
-                                }
-                            } else CompositionLocalProvider(LocalCatalogBottomPadding provides padding.calculateBottomPadding()) {
+                    }
+                    // The rail has already moved the content past any cutout on its side.
+                    val content = if (showRail) Modifier.consumeWindowInsets(safe.only(WindowInsetsSides.Start)) else Modifier
+                    val fixedInsets = when {
+                        workbench || assistant -> Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(padding).then(if (workbench) Modifier.consumeWindowInsets(padding).imePadding() else Modifier)
+                        else -> Modifier
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight().then(content).then(fixedInsets)) {
+                        if (workbench) {
+                            if (canUseWorkbench) PadWorkbench(vm)
+                        } else if (assistant) {
+                            MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
+                                onNotifications = if (rail) null else ({ feature = "notifications" }),
+                                onSettings = if (rail) null else ::openSettings,
+                                onBack = if (rail) null else vm::back) {
+                                navigation.openPlayer()
+                            }
+                        } else {
+                            CompositionLocalProvider(LocalCatalogBottomPadding provides padding.calculateBottomPadding()) {
                                 val catalogHeader: @Composable (MusicState) -> Unit = { state ->
                                     if (!assistant && !readingBook && (!rail || state.canGoBack || state.tab in setOf("search", "library", "podcast")) &&
                                         (state.tab != "podcast" || vm.navigation.podcastPage.panes.size == 1)
@@ -1425,11 +1428,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
         // Overlay keeps PdfReader alive underneath so page, zoom, and ink.selection survive returning from Settings.
         readerModelsLanguage?.let { lang ->
             BackHandler(enabled = true) { readerModelsLanguage = null }
-            Surface(
-                Modifier.fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                 SettingsScreen(
                     vm = vm,
                     updater = updater,
@@ -1490,7 +1490,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
             dismissButton = { TextButton({ vm.respondToOfflineConfirmation(request, false) }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    playlistActions?.let { playlist -> ModalBottomSheet(onDismissRequest = { playlistActions = null }) {
+    playlistActions?.let { playlist -> ModalBottomSheet(
+        onDismissRequest = { playlistActions = null },
+        properties = systemBarSheetProperties(),
+    ) {
+        DialogSystemBars()
         CatalogSheetEscape { playlistActions = null }
         val followed by produceState<Boolean?>(null, playlist.id, state.serverSelection) {
             value = withContext(Dispatchers.IO) { playlist.id in vm.repository.downloads.followedPlaylists() }
@@ -1604,16 +1608,16 @@ private fun AlbumActionsSheet(
     fun albumAction(apply: suspend () -> Boolean) {
         scope.launch { action.run { if (apply()) onDismiss() } }
     }
-    val dark = LocalDarkAppearance.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("album-actions-sheet"),
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         sheetGesturesEnabled = false,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
+        properties = systemBarSheetProperties(),
         dragHandle = null,
     ) {
+        DialogSystemBars()
         CatalogSheetEscape(onDismiss)
         MusicSheetHeader(vm, album.id, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
             val artist = album.artists.joinToString(" / ")

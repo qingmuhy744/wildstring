@@ -65,17 +65,17 @@ internal class ReadingSession(
     book: BookSummary,
     models: ReaderModelManager,
     val profile: String?,
+    private val owner: String? = repository.session.storageScope(),
+    device: OnDeviceReader = OnDeviceReader(context, models, owner),
 ) {
     val id = book.id
     val title = book.title
-    private val owner = repository.session.storageScope()
     private val gson = Gson()
     private val sync = BookSync(repository, id, "reading",
         initialIntent = if (book.readingProgress?.completed == true) "restart" else "resume")
     val preferences = AccountPreferences.forAccount(
         context, "reader", repository.session.activeServerId, repository.session.account?.id, emptySet(),
     )
-    private val device = OnDeviceReader(context, models, owner)
     val compute = ReaderCompute(repository::api, id, RequestOwner(profile), device::speech, device::translate)
     val settings = BookVoiceSettings(compute, preferences, id, models.defaultEngine.value, host.scope)
     var manifest by mutableStateOf<BookManifest?>(null)

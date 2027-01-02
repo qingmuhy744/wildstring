@@ -105,18 +105,7 @@ import com.wildstring.app.ui.designsystem.searchFieldColors
         finally { previewing = false }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val darkBars = LocalDarkAppearance.current
-        LaunchedEffect(view, darkBars) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars
-                    isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = true)
         Surface(Modifier.fillMaxSize().testTag("podcast-explore")) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp)) {
                 val wide = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad && maxWidth >= 760.dp

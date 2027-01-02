@@ -5,6 +5,7 @@ import com.wildstring.app.diagnostics.DiagnosticLog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -30,10 +31,12 @@ import com.wildstring.app.ui.MusicViewModel
 import com.wildstring.app.ui.WildStringApp
 import com.wildstring.app.ui.AndroidLayoutMode
 import com.wildstring.app.ui.androidLayoutMode
+import com.wildstring.app.ui.applySystemBarAppearance
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val model: MusicViewModel by viewModels()
+    internal var readerImmersive by mutableStateOf(false)
     internal var onBookFind: (() -> Unit)? = null
     internal var onFind: (() -> Unit)? = null
     internal var onTogglePlayback: (() -> Unit)? = null
@@ -64,6 +67,9 @@ class MainActivity : ComponentActivity() {
         com.wildstring.app.update.AppUpdater.get(this).checkAutomatically()
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        window.applySystemBarAppearance(
+            dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
+        )
         setContent {
             val preferences by model.settings.state.collectAsStateWithLifecycle()
             val playerLandscape by model.playerLandscape.collectAsStateWithLifecycle()
@@ -85,10 +91,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            // Manual landscape is a docked listening mode: hide the system bars, and swipe from an edge to bring them back.
-            LaunchedEffect(playerLandscape) {
+            // Either foreground surface can own immersive mode independently.
+            val hideBars = playerLandscape || readerImmersive
+            LaunchedEffect(hideBars) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
-                if (playerLandscape) {
+                if (hideBars) {
                     controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                 } else controller.show(WindowInsetsCompat.Type.systemBars())

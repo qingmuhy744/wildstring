@@ -101,6 +101,7 @@ internal fun PdfNotebook(
         onDismissRequest = ::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        DialogSystemBars(edgeToEdge = true)
         Surface(
             Modifier.safeDrawingPadding().imePadding().padding(16.dp)
                 .widthIn(max = 600.dp).heightIn(max = 640.dp).fillMaxWidth().fillMaxHeight()
