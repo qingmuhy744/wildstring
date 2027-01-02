@@ -731,8 +731,9 @@ internal fun BookTabs(labels: List<String>, tab: Int, onSelect: (Int) -> Unit, m
                         .padding(horizontal = 3.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, Modifier.fillMaxWidth(), style = style,
-                        color = if (active) colors.onPrimaryContainer else colors.onSurface.copy(alpha = .76f))
+                    Text(label, Modifier.fillMaxWidth(),
+                        style = style.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (active) colors.onSurface else colors.onSurfaceVariant)
                 }
             }
         }

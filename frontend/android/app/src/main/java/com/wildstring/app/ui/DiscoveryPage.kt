@@ -130,7 +130,7 @@ internal fun DiscoveryPage(
                         if (track != null) item("music") {
                             val local = track.id == state.current?.id
                             HomeCard("home-resume-music", width, track.title,
-                                if (local) track.artist else "${formatTime(home?.positionMs ?: 0L)} · ${track.artist}",
+                                if (local) track.artist else "${stringResource(R.string.home_resume_at, formatTime(home?.positionMs ?: 0L))} · ${track.artist}",
                                 onClick = {
                                     if (!local) vm.play(listOf(track), positionMs = home?.positionMs)
                                     else if (!state.playing && !state.buffering) {
@@ -143,7 +143,7 @@ internal fun DiscoveryPage(
                         }
                         if (episode != null) item("podcast") {
                             HomeCard("home-resume-podcast", width, episode.title ?: episode.podcastTitle,
-                                "${formatTime(episode.positionSeconds * 1000L)} · ${episode.podcastTitle}",
+                                "${stringResource(R.string.home_resume_at, formatTime(episode.positionSeconds * 1000L))} · ${episode.podcastTitle}",
                                 onClick = { playEpisode(episode) }) { EpisodeArt(vm, episode) }
                         }
                         if (book != null) item("book") {

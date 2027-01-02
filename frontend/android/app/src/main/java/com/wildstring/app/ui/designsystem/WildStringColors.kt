@@ -104,7 +104,7 @@ internal object WildStringColors {
 
 /** Paper and annotation colours belong to the document, independent of the app theme. */
 internal object ReaderColors {
-    val night = Color(0xFF222424)
+    val night = Color(0xFF1F1D1B)
     val warm = Color(0xFFF5ECD9)
     val sage = Color(0xFFE2EBE6)
     val customPaperDefault = Color(0xFFEDE4D9)

@@ -3547,7 +3547,11 @@ private fun BookReading(
                                             textColumn,
                                             state = list,
                                             contentPadding = PaddingValues(
-                                                top = WildStringSpacing.group + headerSpace * topProgress.value,
+                                                top = androidx.compose.ui.unit.lerp(
+                                                    WildStringSpacing.page,
+                                                    WildStringSpacing.group,
+                                                    topProgress.value,
+                                                ) + headerSpace * topProgress.value,
                                                 bottom = bottomReserve,
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(spacing),
@@ -3651,10 +3655,17 @@ private fun BookReading(
                                         }
                                     }
                                     // Draw over the viewport, outside the selection and scroll hit targets.
-                                    val fade = remember(palette) { Brush.verticalGradient(listOf(palette.copy(alpha = 0f), palette)) }
-                                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.page).background(fade))
-                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.group + navigationInset * topProgress.value).background(palette))
+                                    val topFade = remember(palette) { Brush.verticalGradient(listOf(palette, palette.copy(alpha = 0f))) }
+                                    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                                        Spacer(Modifier.fillMaxWidth().height(headerSpace * topProgress.value + WildStringSpacing.inline * (1f - topProgress.value)).background(palette))
+                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.section).background(topFade))
+                                    }
+                                    if (!natural) {
+                                        val fade = remember(palette) { Brush.verticalGradient(listOf(palette.copy(alpha = 0f), palette)) }
+                                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                            Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.page).background(fade))
+                                            Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.group + navigationInset * topProgress.value).background(palette))
+                                        }
                                     }
                                 }
                             }
@@ -3892,8 +3903,9 @@ private fun BookReading(
                                 val barSurface = if (paper.custom) readerColors.surface else palette
                                 val barDensity = LocalDensity.current
                                 Box(
-                                    Modifier.fillMaxWidth().padding(bottom = navigationInset)
-                                        .background(if (natural) Color.Transparent else palette).onSizeChanged {
+                                    Modifier.fillMaxWidth()
+                                        .then(if (natural) Modifier else Modifier.padding(bottom = navigationInset).background(palette))
+                                        .onSizeChanged {
                                             bottomBarHeight = with(barDensity) { it.height.toDp() }
                                         },
                                     contentAlignment = Alignment.BottomCenter,
@@ -3911,6 +3923,7 @@ private fun BookReading(
                                         options = { voiceOptions = true },
                                         openModels = { manageModels = true },
                                         close = ::stopNatural,
+                                        bottomInset = navigationInset,
                                     ) else if (book.hasAudiobook) BookCompanionAudioBar(
                                         vm = vm,
                                         book = book,

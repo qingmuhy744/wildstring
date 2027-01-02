@@ -1051,25 +1051,28 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                     // The rail has already moved the content past any cutout on its side.
                     val content = if (showRail) Modifier.consumeWindowInsets(safe.only(WindowInsetsSides.Start)) else Modifier
                     val fixedInsets = when {
-                        workbench || assistant -> Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .padding(padding).then(if (workbench) Modifier.consumeWindowInsets(padding).imePadding() else Modifier)
+                        workbench -> Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(padding).consumeWindowInsets(padding).imePadding()
+                        assistant -> Modifier.windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         else -> Modifier
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().then(content).then(fixedInsets)) {
                         if (workbench) {
                             if (canUseWorkbench) PadWorkbench(vm)
                         } else if (assistant) {
-                            MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
-                                onNotifications = if (rail) null else ({ feature = "notifications" }),
-                                onSettings = if (rail) null else ::openSettings,
-                                onBack = if (rail) null else vm::back) {
-                                navigation.openPlayer()
+                            CompositionLocalProvider(LocalCatalogBottomPadding provides padding.calculateBottomPadding()) {
+                                MobileAssistantPage(vm, assistantEntry, { assistantEntry = null }, unread,
+                                    onNotifications = if (rail) null else ({ feature = "notifications" }),
+                                    onSettings = if (rail) null else ::openSettings,
+                                    onBack = if (rail) null else vm::back) {
+                                    navigation.openPlayer()
+                                }
                             }
                         } else {
                             CompositionLocalProvider(LocalCatalogBottomPadding provides padding.calculateBottomPadding()) {
                                 val catalogHeader: @Composable (MusicState) -> Unit = { state ->
                                     if (!assistant && !readingBook && (!rail || state.canGoBack || state.tab in setOf("search", "library", "podcast")) &&
-                                        (state.tab != "podcast" || vm.navigation.podcastPage.panes.size == 1)
+                                        (state.tab != "podcast" || rail || vm.navigation.podcastPage.panes.size == 1)
                                     ) {
                                         CatalogTopBar(
                                             vm = vm,
@@ -1089,7 +1092,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState, updater: AppUpdate
                                     }
                                 }
                                 LibraryNavDisplay(navigation, motionAllowed, vm::back, podcastPage = {
-                                    BrowseShell(header = { catalogHeader(state) }) {
+                                    BrowseShell(showGlow = !rail && vm.navigation.podcastPage.panes.size == 1, header = { catalogHeader(state) }) {
                                         PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize(),
                                             foreground = it == page && destination == LibraryLayer.Browser)
                                     }
@@ -1936,8 +1939,8 @@ internal fun TrackRow(vm: MusicViewModel, primary: Track, track: Track, state: M
         } else Box(Modifier.size(size.coverDp.dp).clip(WildStringShapes.cover).testTag("track-cover-$index"), contentAlignment = Alignment.Center) {
             Cover(vm, track, track.title, Modifier.fillMaxSize())
             if (preparing) preparingIndicator() else if (current) {
-                // Preserve contrast over artwork and the similarly coloured fallback logo.
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .94f)),
+                // Keep artwork legible while maintaining contrast for the active indicator.
+                Box(Modifier.size(26.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = .90f), CircleShape),
                     contentAlignment = Alignment.Center) {
                     PlaybackIndicator(state.playing, state.buffering)
                 }

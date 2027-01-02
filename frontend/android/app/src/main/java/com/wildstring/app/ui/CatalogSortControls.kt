@@ -33,7 +33,7 @@ internal fun CatalogSortControls(
         val height = if (state.kind == "tracks") WildStringSizes.touchTarget else 40.dp
         FilledTonalButton({ expanded = true }, Modifier.heightIn(min = height).testTag("catalog-sort").semantics {
             stateDescription = if (state.order == "asc") resources.getString(R.string.sort_ascending) else resources.getString(R.string.sort_descending)
-        }, colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = if (leading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary),
+        }, colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
             contentPadding = PaddingValues(horizontal = 8.dp)) {
             if (leading) {
                 Icon(Icons.Default.SwapVert, null, Modifier.size(18.dp))

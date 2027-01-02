@@ -597,6 +597,7 @@
     <string name="recommendation_source_personal">我常听</string>
     <string name="recommendation_source_community">大家常听</string>
     <string name="home_continue">继续体验</string>
+    <string name="home_resume_at">听到 %1$s</string>
     <string name="home_find_music">找歌</string>
     <string name="home_episodes">关注的播客更新</string>
     <string name="home_books">最近加入的书籍</string>
