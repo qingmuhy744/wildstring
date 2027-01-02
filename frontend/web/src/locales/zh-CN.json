@@ -3994,15 +3994,37 @@
       "quota": "翻译额度已用完",
       "empty": "此处没有可朗读的正文",
       "unsynced": "偏好同步失败，正在使用本机设置",
+      "voiceGroups": {
+        "zh": "中文音色（{{count}}）",
+        "en": "英文音色（{{count}}）"
+      },
       "voices": {
+        "zh_male_1": "文学男声",
+        "zh_female_1": "文学女声",
+        "zh_male_2": "播报男声",
+        "zh_female_2": "播报女声",
         "warm_narrator": "温暖旁白",
-        "calm_narrator": "沉静旁白",
         "bright_narrator": "明亮旁白",
+        "calm_narrator": "沉静旁白",
         "deep_narrator": "低沉旁白",
         "gentle_storyteller": "温柔讲述",
-        "lively_storyteller": "生动讲述",
         "clear_reader": "清晰朗读",
+        "lively_storyteller": "生动讲述",
         "soft_reader": "轻声朗读"
+      },
+      "voiceDescriptions": {
+        "zh_male_1": "普通话 · 文学朗读 · CSEMOTIONS male005",
+        "zh_female_1": "普通话 · 细腻叙事 · CSEMOTIONS female005",
+        "zh_male_2": "普通话 · 日常播报 · CSEMOTIONS male004",
+        "zh_female_2": "普通话 · 日常播报 · CSEMOTIONS female004",
+        "warm_narrator": "Haoran · 活力男声",
+        "bright_narrator": "Meilin · 活力女声",
+        "calm_narrator": "Rupert · 英式男声",
+        "deep_narrator": "Wyatt · 美式男声",
+        "gentle_storyteller": "Savannah · 美式女声",
+        "clear_reader": "Imogen · 英式女声",
+        "lively_storyteller": "Jett · 活力男声",
+        "soft_reader": "Willow · 轻声女声"
       }
     },
     "speed": "播放倍速",

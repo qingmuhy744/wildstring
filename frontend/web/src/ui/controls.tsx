@@ -147,7 +147,14 @@ export function Switch({ size, className, ...props }: SwitchProps) {
   );
 }
 
-export type SelectItem = { value: string; label: string; disabled?: boolean; lang?: string };
+export type SelectItem = {
+  value: string;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+  lang?: string;
+};
+export type SelectGroup = { label: string; items: readonly SelectItem[] };
 
 type SelectProps = ControlProps &
   AriaAttributes &
@@ -155,7 +162,7 @@ type SelectProps = ControlProps &
     BaseSelect.Root.Props<string>,
     'id' | 'name' | 'form' | 'disabled' | 'required' | 'readOnly'
   > & {
-    items: readonly SelectItem[];
+    items: readonly SelectItem[] | readonly SelectGroup[];
     title?: string;
     tabIndex?: number;
     value?: string | null;
@@ -185,12 +192,49 @@ export function Select({
   const selected = value;
   // A portal outside a native modal is inert, regardless of its stacking order.
   const container = useRef<HTMLElement | null>(null);
+
+  function renderItem({ value, label, description, disabled, lang }: SelectItem) {
+    return (
+      <BaseSelect.Item
+        key={value}
+        data-value={value}
+        lang={lang}
+        value={value}
+        label={label}
+        disabled={disabled}
+        onClick={
+          onReselect && value === selected && !disabled ? () => onReselect(value) : undefined
+        }
+        className="ws-select-item"
+      >
+        <BaseSelect.ItemText>
+          {label}
+          {description && <span className="ws-select-description">{description}</span>}
+        </BaseSelect.ItemText>
+        <BaseSelect.ItemIndicator aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M3 8.5 6.5 12 13 4" />
+          </svg>
+        </BaseSelect.ItemIndicator>
+      </BaseSelect.Item>
+    );
+  }
+
   return (
     <BaseSelect.Root<string>
       id={id}
       name={name}
       form={form}
-      disabled={disabled || items.length === 0}
+      disabled={disabled || items.every((item) => 'items' in item && item.items.length === 0)}
       required={required}
       readOnly={readOnly}
       items={items}
@@ -231,37 +275,18 @@ export function Select({
             aria-label={aria['aria-label']}
             aria-labelledby={aria['aria-labelledby']}
           >
-            {items.map(({ value, label, disabled, lang }) => (
-              <BaseSelect.Item
-                key={value}
-                data-value={value}
-                lang={lang}
-                value={value}
-                disabled={disabled}
-                onClick={
-                  onReselect && value === selected && !disabled
-                    ? () => onReselect(value)
-                    : undefined
-                }
-                className="ws-select-item"
-              >
-                <BaseSelect.ItemText>{label}</BaseSelect.ItemText>
-                <BaseSelect.ItemIndicator aria-hidden="true">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M3 8.5 6.5 12 13 4" />
-                  </svg>
-                </BaseSelect.ItemIndicator>
-              </BaseSelect.Item>
-            ))}
+            {items.map((item) =>
+              'items' in item ? (
+                <BaseSelect.Group key={item.label}>
+                  <BaseSelect.GroupLabel className="ws-select-group-label">
+                    {item.label}
+                  </BaseSelect.GroupLabel>
+                  {item.items.map(renderItem)}
+                </BaseSelect.Group>
+              ) : (
+                renderItem(item)
+              ),
+            )}
           </BaseSelect.Popup>
         </BaseSelect.Positioner>
       </BaseSelect.Portal>

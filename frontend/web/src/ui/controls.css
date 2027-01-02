@@ -292,6 +292,27 @@
     transform-origin: var(--transform-origin);
   }
 
+  .ws-select-popup:has(.ws-select-group-label) {
+    max-height: var(--available-height);
+  }
+
+  .ws-select-group-label,
+  .ws-select-description {
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .ws-select-group-label {
+    padding: 8px 10px 4px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .ws-select-description {
+    display: block;
+    font-weight: 400;
+  }
+
   .ws-select-item {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 1em;

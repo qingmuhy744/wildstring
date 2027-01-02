@@ -45,7 +45,7 @@ import {
 } from './reader-fonts';
 import { readPreference, writePreference } from './user-preferences';
 import { usePageZones } from './reader-page-zones';
-import { EBOOK_VOICE_IDS, type EbookTargetLang, type EbookVoiceId } from './book-narration';
+import { ebookVoiceGroups, type EbookTargetLang, type EbookVoiceId } from './book-narration';
 import { useBookNarration } from './use-book-narration';
 
 function chapterKey(title: string | null) {
@@ -2689,9 +2689,13 @@ export function BookReader({
               aria-label={t('bookshelf.narration.voice')}
               value={narration.prefs.voice_id}
               onValueChange={(value) => narration.setVoice(value as EbookVoiceId)}
-              items={EBOOK_VOICE_IDS.map((voiceId) => ({
-                value: voiceId,
-                label: t(`bookshelf.narration.voices.${voiceId}`),
+              items={ebookVoiceGroups(blocks, book.title).map(({ language, ids }) => ({
+                label: t(`bookshelf.narration.voiceGroups.${language}`, { count: ids.length }),
+                items: ids.map((voiceId) => ({
+                  value: voiceId,
+                  label: t(`bookshelf.narration.voices.${voiceId}`),
+                  description: t(`bookshelf.narration.voiceDescriptions.${voiceId}`),
+                })),
               }))}
             />
             <Select

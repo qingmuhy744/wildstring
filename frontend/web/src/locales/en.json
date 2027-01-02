@@ -3994,15 +3994,37 @@
       "quota": "Translation quota reached.",
       "empty": "No readable text here.",
       "unsynced": "Preferences could not sync. Using device settings.",
+      "voiceGroups": {
+        "zh": "Chinese voices ({{count}})",
+        "en": "English voices ({{count}})"
+      },
       "voices": {
-        "warm_narrator": "Warm narrator",
-        "calm_narrator": "Calm narrator",
-        "bright_narrator": "Bright narrator",
-        "deep_narrator": "Deep narrator",
-        "gentle_storyteller": "Gentle storyteller",
-        "lively_storyteller": "Lively storyteller",
-        "clear_reader": "Clear reader",
-        "soft_reader": "Soft reader"
+        "zh_male_1": "Literary Male",
+        "zh_female_1": "Literary Female",
+        "zh_male_2": "Broadcast Male",
+        "zh_female_2": "Broadcast Female",
+        "warm_narrator": "Warm Narrator",
+        "bright_narrator": "Bright Narrator",
+        "calm_narrator": "Calm Narrator",
+        "deep_narrator": "Deep Narrator",
+        "gentle_storyteller": "Gentle Storyteller",
+        "clear_reader": "Clear Reader",
+        "lively_storyteller": "Lively Storyteller",
+        "soft_reader": "Soft Reader"
+      },
+      "voiceDescriptions": {
+        "zh_male_1": "Mandarin · Literary reading · CSEMOTIONS male005",
+        "zh_female_1": "Mandarin · Nuanced storytelling · CSEMOTIONS female005",
+        "zh_male_2": "Mandarin · Everyday broadcast · CSEMOTIONS male004",
+        "zh_female_2": "Mandarin · Everyday broadcast · CSEMOTIONS female004",
+        "warm_narrator": "Haoran · Energetic male",
+        "bright_narrator": "Meilin · Energetic female",
+        "calm_narrator": "Rupert · British male",
+        "deep_narrator": "Wyatt · American male",
+        "gentle_storyteller": "Savannah · American female",
+        "clear_reader": "Imogen · British female",
+        "lively_storyteller": "Jett · Energetic male",
+        "soft_reader": "Willow · Soft-spoken female"
       }
     },
     "speed": "Playback speed",
