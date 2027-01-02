@@ -63,9 +63,13 @@ class OnDeviceReaderTest {
         assertEquals(reason, (error as? OnDeviceUnavailable)?.reason)
     }
 
-    @Test fun packagedVoicesMatchWorkerEmbeddingsAndNumpyFormat() {
-        // Digests of the eight official files at ZONOS3-Mini 77a3baf, in Worker v0.1.5 order.
+    @Test fun packagedVoicesMatchUpstreamEmbeddingsAndNumpyFormat() {
+        // Baybook 08f3acb (CSEMOTIONS) and the original eight ZONOS3-Mini 77a3baf presets.
         val hashes = mapOf(
+            ReaderVoice.LiteraryMale to "5f12f91a183611f00af0539cc7862da5f2f4cd06e57c95e593bf88cea1834d14",
+            ReaderVoice.LiteraryFemale to "293a8f332710afb6009349d88afb58723dd48ab613e66a9957cacebcf07a4a68",
+            ReaderVoice.BroadcastMale to "4ce3c7fbeb5056c34ae838836affb407cbd5acc8dd37ac7e2f3f1c3221fd5f07",
+            ReaderVoice.BroadcastFemale to "2b8c5311bcf5e1798676c3063953130159d9cd873d15974e3c13465b2c5b40c1",
             ReaderVoice.Warm to "b056f91bcbf4ffda432459f8c6a80b37cdc98cd82fd296e29cf2584325809c6c",
             ReaderVoice.Calm to "0c68e699376dbafdc1ab0fadc133f48e7df9cb33b3a7b80b05f42c5c0aad8fa7",
             ReaderVoice.Bright to "8430a2852291d874f327666d05bd15ee854a009cc54b9d3cdba9005d6bc7f59b",
@@ -83,9 +87,12 @@ class OnDeviceReaderTest {
             assertArrayEquals("934e554d50590100".hexToByteArray(), bytes.copyOf(8))
             val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val start = 10 + data.getShort(8)
+            assertEquals(128, start)
             assertEquals("{'descr': '<f4', 'fortran_order': False, 'shape': (192,), }", bytes.decodeToString(10, start).trim())
             data.position(start)
-            repeat(192) { assertTrue(data.float.isFinite()) }
+            val vector = FloatArray(192) { data.float }
+            assertTrue(vector.all { it.isFinite() })
+            assertTrue(vector.any { it != 0f })
             assertFalse(data.hasRemaining())
         }
     }
@@ -123,11 +130,14 @@ class OnDeviceReaderTest {
         }, { true }, { false }, engine::voice, { engine })
         val files = ReaderVoice.entries.map { reader.speech("海边……", it) }
         assertEquals(
-            listOf("warm_narrator", "calm_narrator", "bright_narrator", "deep_narrator",
-                "gentle_storyteller", "lively_storyteller", "clear_reader", "soft_reader"),
+            listOf(
+                "zh_male_1", "zh_female_1", "zh_male_2", "zh_female_2", "warm_narrator", "bright_narrator",
+                "calm_narrator", "deep_narrator", "gentle_storyteller", "clear_reader", "lively_storyteller", "soft_reader",
+            ),
             engine.ids,
         )
-        assertEquals(8, files.distinct().size)
+        assertEquals(List(6) { "zh" } + List(6) { "en" }, ReaderVoice.entries.map { it.language })
+        assertEquals(12, files.distinct().size)
         assertTrue(files.all { it.isFile && it.extension == "wav" && !it.name.contains("海边") })
     }
 

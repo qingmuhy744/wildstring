@@ -142,9 +142,7 @@ import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import com.wildstring.app.diagnostics.DiagnosticLog
-import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -179,8 +177,6 @@ import com.wildstring.app.ui.designsystem.DetailHeroShell
 import com.wildstring.app.ui.designsystem.SkeletonBlock
 import com.wildstring.app.ui.designsystem.SkeletonLine
 import com.wildstring.app.ui.designsystem.WildMenuItem
-import com.wildstring.app.data.ReaderCompute
-import com.wildstring.app.data.OnDeviceReader
 import com.wildstring.app.data.ebookPickerTypes
 import com.wildstring.app.data.ebookUploadMimeType
 
@@ -2753,7 +2749,6 @@ private fun BookReading(
     val touch = LocalTactileFeedback.current
     val repository = vm.repository
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
-    val musicState by vm.state.collectAsStateWithLifecycle()
     val bookPlaybackState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val isThisBookAudio = book.hasAudiobook && bookPlaybackState.book?.id == book.id
     var showAudioBar by rememberSaveable(book.id) {
@@ -2767,31 +2762,26 @@ private fun BookReading(
     val context = LocalContext.current
     val owner = repository.session.storageScope()
     val gson = remember { Gson() }
-    val sync = remember(book.id, owner) {
-        BookSync(repository, book.id, "reading", initialIntent = if (book.readingProgress?.completed == true) "restart" else "resume")
-    }
+    val host = (context.applicationContext as com.wildstring.app.WildStringApplication).narration
+    val reading = remember(book.id, owner) { host.open(repository, book, vm.readerModels) }
+    val narration = reading.narration
+    val natural = host.session === reading
     val scope = rememberCoroutineScope()
-    var manifest by remember(book.id) { mutableStateOf<BookManifest?>(null) }
+    val manifest = reading.manifest
     var spine by rememberSaveable(book.id) { mutableIntStateOf(initialAnchor?.spine ?: 0) }
     var recordOpening by remember(book.id) { mutableStateOf(false) }
     var pendingInitialAnchor by remember(book.id) { mutableStateOf(initialAnchor) }
     var reloadReader by remember(book.id) { mutableIntStateOf(0) }
-    val recentChapters = remember(owner, book.id, manifest?.cacheKey, reloadReader) {
-        android.util.LruCache<Int, BookChapterContent>(3)
-    }
-    var blocks by remember(recentChapters, spine) { mutableStateOf(recentChapters[spine]?.blocks) }
+    var blocks by remember(reading, manifest, reloadReader, spine) { mutableStateOf(reading.chapters[spine]?.blocks) }
     var imageSizes by remember(book.id) { mutableStateOf<Map<String, BookImageSize>>(emptyMap()) }
-    var preferPages by rememberSaveable(book.id) { mutableStateOf(false) }
-    var natural by remember(book.id, owner) { mutableStateOf(false) }
+    var preferPages by reading::preferPages
     var compare by rememberSaveable(book.id) { mutableStateOf(false) }
     var voiceOptions by rememberSaveable(book.id, owner) { mutableStateOf(false) }
     var manageModels by rememberSaveable(book.id, owner) { mutableStateOf(false) }
     var bottomBarHeight by remember(book.id) { mutableStateOf(0.dp) }
     // Inline content can grow beyond a page. Restore the previous layout when leaving comparison or narration.
     val paged = preferPages && !compare && !natural
-    val readerPrefs = remember(owner) {
-        AccountPreferences.forAccount(context, "reader", repository.session.activeServerId, repository.session.account?.id, emptySet())
-    }
+    val readerPrefs = reading.preferences
     var typography by remember(readerPrefs) { mutableStateOf(ReaderTypography.load(readerPrefs)) }
     val fontUi by vm.readerFonts.state.collectAsStateWithLifecycle()
     val customFont = typography.fontId?.let { fontUi.loadedFamilies[it] }
@@ -2817,8 +2807,8 @@ private fun BookReading(
     var showTypography by remember(book.id) { mutableStateOf(false) }
     var anchor by rememberSaveable(book.id) { mutableIntStateOf(0) }
     var charOffset by rememberSaveable(book.id) { mutableIntStateOf(0) }
-    var error by remember(book.id) { mutableStateOf(false) }
-    var syncConflict by remember(book.id) { mutableStateOf(false) }
+    var error by reading::saveFailed
+    var syncConflict by reading::conflict
     val topInset = 56.dp
     var showTools by remember(book.id) { mutableStateOf(false) }
     var immersive by rememberSaveable(book.id) { mutableStateOf(false) }
@@ -2868,19 +2858,7 @@ private fun BookReading(
     fun savePosition(index: Int, offset: Int = 0, completed: Boolean = false) {
         anchor = index
         charOffset = offset
-        val payload = JsonObject().apply {
-            addProperty("spine_index", spine)
-            addProperty("block_index", index)
-            addProperty("char_offset", offset)
-            addProperty("reading_mode", if (preferPages) "paginated" else "scroll")
-            addProperty("completed", completed)
-        }
-        scope.launch {
-            try { sync.save(payload) } catch (cause: CancellationException) { throw cause }
-            catch (cause: HttpException) {
-                if (cause.code() == 409) syncConflict = true else error = true
-            } catch (cause: Exception) { if (cause !is IOException) error = true }
-        }
+        if (!natural || !narration.following) reading.save(spine, index, offset, completed)
     }
 
     fun clearSelection() {
@@ -2927,6 +2905,7 @@ private fun BookReading(
     fun chapterTitle(index: Int) = manifest?.chapters?.getOrNull(index)?.title ?: book.title
 
     fun moveTo(target: Int, block: Int = 0, offset: Int = 0, viewport: ReaderViewport? = null) {
+        if (natural && (target != narration.current?.spine || block != narration.current?.block?.index)) narration.following = false
         clearSelection()
         restoreViewport = if (paged) null else viewport
         pendingAlignment = null
@@ -2982,7 +2961,12 @@ private fun BookReading(
         }
     }
 
-    LaunchedEffect(book.id, owner, reloadReader) {
+    LaunchedEffect(reading, reloadReader) {
+        if (natural && reloadReader == 0) {
+            narration.following = true
+            pendingInitialAnchor = null
+            return@LaunchedEffect
+        }
         error = false
         syncConflict = false
         try {
@@ -2998,10 +2982,7 @@ private fun BookReading(
                 if (cache.isEmpty()) throw cause
                 cache.cachedManifest(gson)
             }
-            val progress = sync.load()
-            if (progress.version > 0) {
-                preferPages = progress.mode == "paginated"
-            }
+            val progress = reading.load(data)
             val explicitTarget = pendingInitialAnchor
             if (explicitTarget != null) {
                 pendingInitialAnchor = null
@@ -3019,7 +3000,6 @@ private fun BookReading(
                 charOffset = 0
                 recordOpening = true
             }
-            manifest = data
         } catch (cause: CancellationException) {
             throw cause
         } catch (_: Exception) {
@@ -3059,40 +3039,12 @@ private fun BookReading(
         notesLoading = false
     }
 
-    suspend fun loadChapter(index: Int): BookChapterContent {
-        recentChapters[index]?.let { return it }
-        val data = checkNotNull(manifest)
-        val cacheKey = MessageDigest.getInstance("SHA-256")
-            .digest("${owner.orEmpty()}/${book.id}/${data.cacheKey}/$index".toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        val file = File(File(context.filesDir, "book_cache"), cacheKey)
-        val content = try {
-            repository.api().bookChapter(book.id, index)
-        } catch (_: IOException) {
-            return withContext(Dispatchers.IO) {
-                gson.fromJson(file.readText(), BookChapterContent::class.java)
-            }.also { recentChapters.put(index, it) }
-        }
-        recentChapters.put(index, content)
-        scope.launch(Dispatchers.IO) {
-            try {
-                file.parentFile?.mkdirs()
-                file.writeText(gson.toJson(content))
-                file.parentFile?.listFiles()?.filter(File::isFile)?.sortedByDescending(File::lastModified)
-                    ?.drop(96)?.forEach { it.delete() }
-            } catch (_: IOException) {
-                // The downloaded chapter remains readable even if storage is full.
-            }
-        }
-        return content
-    }
-
-    LaunchedEffect(recentChapters, spine) {
+    LaunchedEffect(reading, manifest, reloadReader, spine) {
         val data = manifest ?: return@LaunchedEffect
         val index = spine
         imageSizes = emptyMap()
         try {
-            val content = loadChapter(index)
+            val content = reading.loadChapter(index)
             if (!paged) blocks = content.blocks
             val assetKeys = content.blocks.mapNotNull { it.imageKey }.distinct()
             if (assetKeys.isNotEmpty()) {
@@ -3134,19 +3086,10 @@ private fun BookReading(
         }
     }
 
-    val order = remember(manifest) { manifest?.readingOrder().orEmpty() }
-    val compute = remember(owner, book.id) {
-        val device = OnDeviceReader(context.applicationContext, vm.readerModels, owner)
-        ReaderCompute(repository::api, book.id, RequestOwner(repository.session.cacheScope()), device::speech, device::translate)
-    }
-    val voiceSettings = remember(compute) {
-        BookVoiceSettings(compute, readerPrefs, book.id, vm.readerModels.defaultEngine.value, scope)
-    }
-    LaunchedEffect(voiceSettings) { voiceSettings.load() }
-    val narration = remember(compute, recentChapters) {
-        ReaderNarration(context.applicationContext, scope, compute, voiceSettings, order) { loadChapter(it).blocks }
-    }
-    DisposableEffect(narration) { onDispose { narration.close() } }
+    val order = narration.order
+    val compute = reading.compute
+    val voiceSettings = reading.settings
+    LaunchedEffect(voiceSettings) { if (!voiceSettings.loaded) voiceSettings.load() }
     val translations = remember(compute, spine, voiceSettings.value.target, voiceSettings.value.mode) {
         ChapterTranslations(compute, spine, voiceSettings, scope)
     }
@@ -3158,7 +3101,6 @@ private fun BookReading(
         if (!compare) translations.clear()
     }
     fun stopNatural() {
-        natural = false
         narration.close()
     }
     // D5A: starting or resuming narration must release the other players' audio focus.
@@ -3170,7 +3112,6 @@ private fun BookReading(
         clearSelection()
         showTools = false
         showAudioBar = false
-        natural = true
         pauseOtherAudio()
         narration.following = true
         narration.start(spine, index)
@@ -3189,12 +3130,6 @@ private fun BookReading(
         } else null
         vm.bookPlayback.open(book, autoplay = true, targetChapterIndex = alignedChapter)
     }
-    // D5A: if music or audiobook begins playing externally, pause AI narration immediately.
-    LaunchedEffect(musicState.playing, bookPlaybackState.playing) {
-        if ((musicState.playing || bookPlaybackState.playing) && (narration.playing || narration.loading)) {
-            narration.pause()
-        }
-    }
     val spoken = narration.current
     LaunchedEffect(spoken, narration.following) {
         if (spoken != null && narration.following) {
@@ -3208,8 +3143,8 @@ private fun BookReading(
             if (it is DragInteraction.Start) narration.following = false
         }
     }
-    LaunchedEffect(spine, hasSelection) {
-        if (hasSelection || (spoken != null && spoken.spine != spine)) narration.following = false
+    LaunchedEffect(hasSelection) {
+        if (hasSelection) narration.following = false
     }
     val position = order.indexOf(spine)
     val previousSpine = remember(order, spine) { order.lastOrNull { it < spine } }
@@ -3553,13 +3488,21 @@ private fun BookReading(
                                     }
                                 } else {
                                     val list = scrollList
+                                    val inset = if (natural) with(density) { WildStringSpacing.related.roundToPx() } else 0
+                                    val textWidth = if (natural) {
+                                        (width - with(density) { WildStringSizes.touchTarget.roundToPx() } - 2 * inset).coerceAtLeast(1)
+                                    } else width
+                                    fun isSpoken(block: BookBlock) = narration.current?.let {
+                                        it.spine == spine && it.block.index == block.index
+                                    } == true
+                                    val spokenType = remember(typography) { typography.copy(indent = 0) }
                                     fun textLayout(block: BookBlock) = measurer.measure(
                                         block.readerText(),
-                                        typography.style(block, customFont = customFont),
-                                        constraints = Constraints(maxWidth = width),
+                                        (if (isSpoken(block)) spokenType else typography).style(block, customFont = customFont),
+                                        constraints = Constraints(maxWidth = textWidth),
                                     )
                                     // A height-only change must keep the exact scroll offset, including a partial line.
-                                    LaunchedEffect(list, chapter, typography, customFont, width, jump) {
+                                    LaunchedEffect(list, chapter, typography, customFont, textWidth, jump) {
                                         val index = anchor.coerceIn(chapter.indices)
                                         val block = chapter[index]
                                         val top = if (charOffset > 0 && block.text.isNotEmpty()) {
@@ -3568,7 +3511,7 @@ private fun BookReading(
                                                 charOffset.coerceAtMost(block.text.codePointCount(0, block.text.length)),
                                             )
                                             val layout = textLayout(block)
-                                            layout.getLineTop(layout.getLineForOffset(position)).toInt()
+                                            layout.getLineTop(layout.getLineForOffset(position)).toInt() + inset
                                         } else 0
                                         // Preserve a partial line when returning at the same width. Reflow uses the text anchor.
                                         val viewport = restoreViewport?.takeIf { it.width == width }
@@ -3586,7 +3529,7 @@ private fun BookReading(
                                             val first = chapter[item]
                                             val chars = if (list.firstVisibleItemIndex < chapter.size && offset > 0 && first.text.isNotEmpty()) {
                                                 val layout = textLayout(first)
-                                                first.text.codePointCount(0, layout.getLineStart(layout.getLineForVerticalPosition(offset.toFloat())))
+                                                first.text.codePointCount(0, layout.getLineStart(layout.getLineForVerticalPosition((offset - inset).toFloat())))
                                             } else 0
                                             if (atBottom) {
                                                 val last = chapter.last()
@@ -3629,42 +3572,11 @@ private fun BookReading(
                                                     )
                                                 } else {
                                                     // D10A: keep body tap zones intact; jump to a paragraph via leading play or accessibility action.
-                                                    val active = spoken?.spine == spine && spoken.block.index == block.index
-                                                    val canNarrateBlock = natural && block.text.isNotBlank()
-                                                    val highlightMod = if (!canNarrateBlock) Modifier else {
-                                                        val label = stringResource(R.string.narration_tap)
-                                                        Modifier
-                                                            .background(
-                                                                if (active) readerColors.primary.copy(alpha = 0.14f) else Color.Transparent,
-                                                                WildStringShapes.row,
-                                                            )
-                                                            .semantics {
-                                                                selected = active
-                                                                customActions = listOf(CustomAccessibilityAction(label) { startNatural(block.index); true })
-                                                            }
-                                                    }
-                                                    if (canNarrateBlock) {
-                                                        Row(
-                                                            highlightMod.fillMaxWidth(),
-                                                            verticalAlignment = Alignment.Top,
-                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        ) {
-                                                            DisableSelection {
-                                                                IconButton(
-                                                                    onClick = { startNatural(block.index) },
-                                                                    modifier = Modifier.size(32.dp).testTag("narrate-block-${block.index}"),
-                                                                ) {
-                                                                    Icon(
-                                                                        if (active && narration.playing) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
-                                                                        stringResource(R.string.narration_tap),
-                                                                        Modifier.size(18.dp),
-                                                                        tint = if (active) readerColors.primary else ink.copy(alpha = 0.6f),
-                                                                    )
-                                                                }
-                                                            }
-                                                            Box(Modifier.weight(1f)) {
-                                                                BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
-                                                            }
+                                                    if (natural && block.text.isNotBlank()) {
+                                                        val active = isSpoken(block)
+                                                        NarrationParagraph(block.index, active, narration.playing, ink, { startNatural(block.index) }) {
+                                                            BookParagraph(PagePiece(block, 0), if (active) spokenType else typography,
+                                                                ink, highlights, customFont)
                                                         }
                                                     } else {
                                                         BookParagraph(PagePiece(block, 0), typography, ink, highlights, customFont)
@@ -3804,6 +3716,7 @@ private fun BookReading(
                                 onDarkChange = { changePaper(ReaderPaper.load(readerPrefs, it)) },
                             )
                             ReaderToolHeading(R.string.books_layout_notes)
+                            if (natural) WildMenuItem(stringResource(R.string.books_search), icon = Icons.Default.Search, onClick = ::openSearch)
                             WildMenuItem(stringResource(R.string.books_typography), icon = Icons.Default.FormatSize) {
                                 clearSelection()
                                 showTools = false
@@ -3863,12 +3776,9 @@ private fun BookReading(
                                     if (natural) stopNatural() else startNatural(anchor)
                                 },
                             )
-                            WildMenuItem(
-                                stringResource(R.string.narration_compare),
-                                icon = Icons.Default.Translate,
-                                selected = compare,
-                                onClick = ::toggleCompare,
-                            )
+                            if (natural && book.hasAudiobook) {
+                                WildMenuItem(stringResource(R.string.narration_human), icon = Icons.Default.Headphones, onClick = ::openAudio)
+                            }
                             WildMenuItem(
                                 stringResource(R.string.narration_settings),
                                 icon = Icons.Default.Tune,
@@ -3915,11 +3825,11 @@ private fun BookReading(
                                         activeChapterTitle,
                                         color = ink,
                                         style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
+                                        maxLines = if (natural) 2 else 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f).padding(end = 4.dp),
                                     )
-                                    IconButton(
+                                    if (!natural) IconButton(
                                         onClick = ::openSearch,
                                         modifier = Modifier.size(48.dp).focusProperties { canFocus = false }.testTag("ebook-search"),
                                     ) {
@@ -3936,14 +3846,14 @@ private fun BookReading(
                                     ) {
                                         Icon(Icons.AutoMirrored.Filled.Toc, stringResource(R.string.books_contents), tint = ink)
                                     }
-                                    if (book.hasEbook) {
+                                    if (book.hasEbook && !natural) {
                                         val audioHighlighted = audioBarOpen || (isThisBookAudio && bookPlaybackState.playing)
                                         IconButton(
+                                            enabled = book.hasAudiobook || !blocks.isNullOrEmpty(),
                                             onClick = {
                                                 showTools = false
                                                 clearSelection()
-                                                if (natural) stopNatural()
-                                                else if (!book.hasAudiobook) startNatural(anchor)
+                                                if (!book.hasAudiobook) startNatural(anchor)
                                                 else if (!showAudioBar) {
                                                     showAudioBar = true
                                                     if (!isThisBookAudio) {
@@ -3988,11 +3898,10 @@ private fun BookReading(
                         },
                         bottomBar = if (book.hasEbook) {
                             {
-                                // Mask scrolled lines on both sides of the capsule without moving the reading anchor.
                                 val barSurface = if (paper.custom) readerColors.surface else palette
                                 val barDensity = LocalDensity.current
                                 Box(
-                                    Modifier.fillMaxWidth().background(palette).onSizeChanged {
+                                    Modifier.fillMaxWidth().background(if (natural) Color.Transparent else palette).onSizeChanged {
                                         bottomBarHeight = with(barDensity) { it.height.toDp() }
                                     },
                                     contentAlignment = Alignment.BottomCenter,
@@ -4000,17 +3909,13 @@ private fun BookReading(
                                     if (natural) NaturalVoiceBar(
                                         narration = narration,
                                         prefs = voiceSettings.value,
-                                        compare = compare,
-                                        palette = barSurface,
-                                        ink = readerColors.onSurface,
-                                        onCompare = ::toggleCompare,
+                                        palette = palette,
                                         toggle = {
                                             if (!narration.playing && !narration.loading) pauseOtherAudio()
                                             narration.toggle(spine, anchor)
                                         },
                                         options = { voiceOptions = true },
                                         openModels = { manageModels = true },
-                                        audiobook = if (book.hasAudiobook) ::openAudio else null,
                                         close = ::stopNatural,
                                     ) else if (book.hasAudiobook) BookCompanionAudioBar(
                                         vm = vm,
@@ -4237,9 +4142,17 @@ private fun BookReading(
                         narration.update(voiceSettings.value.copy(mode = it))
                     }) { manageModels = false }
                 } else if (voiceOptions) {
-                    BookReaderDialog(stringResource(R.string.narration_settings), close = { voiceOptions = false }) {
-                        ReaderVoiceOptions(voiceSettings, narration) { manageModels = true }
-                    }
+                    ReaderVoiceOptions(
+                        settings = voiceSettings,
+                        narration = narration,
+                        models = vm.readerModels,
+                        language = remember(book.language, blocks) { firstVoiceLanguage(book.language, blocks) },
+                        compare = compare,
+                        onCompare = ::toggleCompare,
+                        animate = animateReaderUi,
+                        openModels = { manageModels = true },
+                        close = { voiceOptions = false },
+                    )
                 }
                 if (showTypography) {
                     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

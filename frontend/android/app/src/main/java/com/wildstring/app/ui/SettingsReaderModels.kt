@@ -30,6 +30,7 @@ import com.wildstring.app.data.ReaderModelInstall
 import com.wildstring.app.data.ReaderModelManager
 import com.wildstring.app.data.ReaderModelPack
 import com.wildstring.app.data.ReaderModelSource
+import com.wildstring.app.data.ReaderModelState
 import com.wildstring.app.data.ReaderModelStatus
 import com.wildstring.app.ui.designsystem.SegmentedControl
 import com.wildstring.app.ui.designsystem.SpinnerSize
@@ -97,31 +98,33 @@ internal fun ReaderModelSettings(
         }
     }
     for (install in manager.installs.values) {
-        LaunchedEffect(install) {
-            if (install.state.value.status == ReaderModelStatus.Checking) install.readyDirectory()
-        }
         SettingsGroup { ModelDownloadRow(install) }
     }
 }
 
 @Composable
-private fun ModelDownloadRow(install: ReaderModelInstall) {
-    val state by install.state.collectAsStateWithLifecycle()
-    val speech = install.pack == ReaderModelPack.Speech
-    val tag = "reader-model-${install.pack.name.lowercase()}"
-    val status = when (state.status) {
+internal fun ReaderModelInstall.observeModelState(): ReaderModelState {
+    LaunchedEffect(this) {
+        if (state.value.status == ReaderModelStatus.Checking) readyDirectory()
+    }
+    return state.collectAsStateWithLifecycle().value
+}
+
+@Composable
+internal fun ReaderModelState.statusLabel(): String =
+    when (status) {
         ReaderModelStatus.Checking -> stringResource(R.string.reader_models_checking)
         ReaderModelStatus.Missing -> stringResource(R.string.reader_models_missing)
         ReaderModelStatus.Ready -> stringResource(R.string.reader_models_ready)
         ReaderModelStatus.Paused -> stringResource(R.string.reader_models_paused)
         ReaderModelStatus.Removing -> stringResource(R.string.reader_models_removing)
-        ReaderModelStatus.Downloading -> when (state.source) {
+        ReaderModelStatus.Downloading -> when (source) {
             ReaderModelSource.Server -> stringResource(R.string.reader_models_server)
             ReaderModelSource.ModelScope -> stringResource(R.string.reader_models_upstream, "ModelScope")
             ReaderModelSource.HuggingFace -> stringResource(R.string.reader_models_upstream, "Hugging Face")
-            null -> stringResource(if (state.bytes > 0) R.string.reader_models_checking else R.string.reader_models_starting)
+            null -> stringResource(if (bytes > 0) R.string.reader_models_checking else R.string.reader_models_starting)
         }
-        ReaderModelStatus.Failed -> stringResource(when (state.error) {
+        ReaderModelStatus.Failed -> stringResource(when (error) {
             ReaderModelError.Catalog -> R.string.reader_models_error_manifest
             ReaderModelError.Integrity -> R.string.reader_models_error_integrity
             ReaderModelError.Storage -> R.string.reader_models_error_storage
@@ -129,6 +132,12 @@ private fun ModelDownloadRow(install: ReaderModelInstall) {
             else -> R.string.reader_models_error_network
         })
     }
+
+@Composable
+private fun ModelDownloadRow(install: ReaderModelInstall) {
+    val state = install.observeModelState()
+    val speech = install.pack == ReaderModelPack.Speech
+    val tag = "reader-model-${install.pack.name.lowercase()}"
     val partial = state.status == ReaderModelStatus.Downloading || state.status == ReaderModelStatus.Paused ||
         (state.status == ReaderModelStatus.Failed && state.bytes > 0)
     val progress = state.bytes.toFloat() / state.total
@@ -145,7 +154,7 @@ private fun ModelDownloadRow(install: ReaderModelInstall) {
                 style = WildStringType.numeric(MaterialTheme.typography.titleMedium))
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
-            Text(status, Modifier.testTag("$tag-${state.status.name.lowercase()}"),
+            Text(state.statusLabel(), Modifier.testTag("$tag-${state.status.name.lowercase()}"),
                 style = MaterialTheme.typography.bodyMedium, color = if (state.status == ReaderModelStatus.Failed)
                     MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             Text(size, style = WildStringType.numeric(MaterialTheme.typography.bodyMedium),

@@ -17,6 +17,7 @@ import com.wildstring.app.ui.PagePiece
 import com.wildstring.app.ui.ReaderPaper
 import com.wildstring.app.ui.ReaderTypography
 import com.wildstring.app.ui.bookSelection
+import com.wildstring.app.ui.firstVoiceLanguage
 import com.wildstring.app.ui.markBookPositions
 import com.wildstring.app.ui.readerText
 import okhttp3.MediaType.Companion.toMediaType
@@ -31,6 +32,15 @@ import retrofit2.Response
 
 class BookReaderTextTest {
     private val block = BookBlock(4, "p", "河灯📚河灯", imageKey = null)
+
+    @Test fun bookLanguageOrdersVoicesEvenWhenTheChapterBeginsInAnotherLanguage() {
+        val english = listOf(block.copy(text = "A lamp on the river"))
+        assertEquals("zh", firstVoiceLanguage("zh-Hans", english))
+        assertEquals("en", firstVoiceLanguage("EN_us", listOf(block)))
+        assertEquals("en", firstVoiceLanguage(null, english))
+        assertEquals("zh", firstVoiceLanguage(null, listOf(block)))
+        assertEquals("zh", firstVoiceLanguage(null, null))
+    }
 
     @Test fun customPaperKeepsBodyContrastAcrossMidTonesAndSaturatedColors() {
         val greys = (0..255).map { Color(it, it, it) }

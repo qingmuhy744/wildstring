@@ -176,7 +176,7 @@ internal fun ReaderSettings(
 }
 
 @Composable
-private fun ReaderSettingsCard(title: Int, content: @Composable () -> Unit) {
+internal fun ReaderSettingsCard(title: Int, content: @Composable () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = WildStringShapes.card,

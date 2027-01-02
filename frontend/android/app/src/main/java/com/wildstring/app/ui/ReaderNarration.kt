@@ -16,6 +16,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.google.gson.JsonParser
@@ -114,8 +115,9 @@ internal class BookVoiceSettings(
                     syncFailed = false
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    syncFailed = true
+                } catch (e: Exception) {
+                    // Keep the local choice pending so reopening cannot replace it with an older server preset.
+                    syncFailed = e !is HttpException || !e.rejectsReaderVoice(next.voice)
                 }
             }
         }
@@ -139,7 +141,11 @@ private class ExoNarrationPlayer(context: Context, listener: Player.Listener) : 
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
             true,
-        ).setHandleAudioBecomingNoisy(true).build().also { it.addListener(listener) }
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_LOCAL)
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 5_000, 150, 500).build())
+        .build().also { it.addListener(listener) }
 
     override val playbackState: Int get() = player.playbackState
 
@@ -170,8 +176,11 @@ internal class ReaderNarration(
     private val scope: CoroutineScope,
     private val compute: ReaderCompute,
     private val settings: BookVoiceSettings,
-    private val order: List<Int>,
+    var order: List<Int>,
     private val playerFactory: (Player.Listener) -> NarrationPlayer = { ExoNarrationPlayer(context, it) },
+    private val onStart: () -> Unit = {},
+    private val onClose: () -> Unit = {},
+    private val onSpoken: (SpokenBlock) -> Unit = {},
     private val chapter: suspend (Int) -> List<BookBlock>,
 ) : Player.Listener {
     private companion object {
@@ -194,6 +203,9 @@ internal class ReaderNarration(
     var playing by mutableStateOf(false)
         private set
     var loading by mutableStateOf(false)
+        private set
+    val active get() = loading || playing
+    var buffering by mutableStateOf(false)
         private set
     var error by mutableStateOf<Int?>(null)
         private set
@@ -370,7 +382,29 @@ internal class ReaderNarration(
         }
     }
 
-    fun start(spine: Int, index: Int) {
+    fun skip(previous: Boolean) {
+        val position = current ?: return
+        val index = position.block.index
+        start(position.spine, if (previous) index - 1 else index + 1, previous)
+    }
+
+    private suspend fun findParagraph(spine: Int, index: Int, previous: Boolean): SpokenBlock? {
+        val rest = if (previous) order.asReversed().asSequence().filter { it < spine }
+            else order.asSequence().filter { it > spine }
+        for (page in sequenceOf(spine) + rest) {
+            val blocks = chapter(page)
+            val candidates = if (previous) blocks.asReversed() else blocks
+            for (block in candidates) {
+                if (page == spine && (if (previous) block.index > index else block.index < index)) continue
+                if (block.imageKey == null && block.text.isNotBlank()) return SpokenBlock(page, block)
+            }
+        }
+        // Previous at the start of the book replays the first paragraph.
+        return if (previous) current else null
+    }
+
+    fun start(spine: Int, index: Int, previous: Boolean = false) {
+        onStart()
         job?.cancel()
         player?.pause()
         player?.stop()
@@ -379,41 +413,40 @@ internal class ReaderNarration(
         loading = true
         job = scope.launch {
             try {
-                for (page in sequenceOf(spine) + order.asSequence().filter { it > spine }) {
-                    val block = chapter(page).firstOrNull {
-                        (page != spine || it.index >= index) && it.imageKey == null && it.text.isNotBlank()
-                    } ?: continue
-                    val target = SpokenBlock(page, block)
-                    current = target
-                    val prefs = settings.value
-                    val key = LocalPrefetchKey(page, block.index, prefs.voice)
-                    val joined = if (prefs.mode == ReaderEngine.Local) takeInFlightPrefetch(key) else null
-                    val audio = when {
-                        joined != null -> ParagraphAudio.Local(joined.await().getOrThrow())
-                        else -> {
-                            if (prefs.mode != ReaderEngine.Local || !canPreservePrefetch(key)) {
-                                cancelPrefetch()
-                            }
-                            compute.audio(page, block, prefs)
-                        }
-                    }
-                    ensureActive()
-                    val playback = player ?: playerFactory(this@ReaderNarration).also { player = it }
-                    playback.setMedia(audio)
-                    playback.setSpeed(settings.value.speed)
-                    playback.prepare()
-                    playback.play()
-                    if (audio is ParagraphAudio.Local) {
-                        scheduleLocalPrefetch(target, settings.value)
-                    } else {
-                        cancelPrefetch()
-                    }
+                val target = findParagraph(spine, index, previous)
+                if (target == null) {
+                    finished = true
+                    sleep = null
+                    cancelPrefetch()
+                    if (current == null) error = R.string.narration_empty
                     return@launch
                 }
-                finished = true
-                sleep = null
-                cancelPrefetch()
-                if (current == null) error = R.string.narration_empty
+                val (page, block) = target
+                current = target
+                val prefs = settings.value
+                val key = LocalPrefetchKey(page, block.index, prefs.voice)
+                val joined = if (prefs.mode == ReaderEngine.Local) takeInFlightPrefetch(key) else null
+                val audio = when {
+                    joined != null -> ParagraphAudio.Local(joined.await().getOrThrow())
+                    else -> {
+                        if (prefs.mode != ReaderEngine.Local || !canPreservePrefetch(key)) {
+                            cancelPrefetch()
+                        }
+                        compute.audio(page, block, prefs)
+                    }
+                }
+                ensureActive()
+                val playback = player ?: playerFactory(this@ReaderNarration).also { player = it }
+                playback.setMedia(audio)
+                playback.setSpeed(settings.value.speed)
+                playback.prepare()
+                playback.play()
+                onSpoken(target)
+                if (audio is ParagraphAudio.Local) {
+                    scheduleLocalPrefetch(target, settings.value)
+                } else {
+                    cancelPrefetch()
+                }
             } catch (e: Exception) {
                 error = e.paragraphError()
             } finally {
@@ -447,25 +480,21 @@ internal class ReaderNarration(
         val active = current
         val playback = player
         when {
-            loading -> {
-                job?.cancel()
-                cancelPrefetch()
-                loading = false
-            }
-            playing -> {
-                cancelPrefetch()
-                playback?.pause()
-            }
+            loading || playing -> pause()
             active == null || finished -> start(spine, index)
             playback == null || playback.playbackState == Player.STATE_IDLE || error != null ->
                 start(active.spine, active.block.index)
             playback.playbackState == Player.STATE_ENDED -> start(active.spine, active.block.index + 1)
-            else -> playback.play()
+            else -> {
+                onStart()
+                playback.play()
+            }
         }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         playing = playWhenReady
+        if (!playing && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) cancelPrefetch()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -475,6 +504,7 @@ internal class ReaderNarration(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        buffering = playbackState == Player.STATE_BUFFERING
         if (playbackState != Player.STATE_ENDED) return
         player?.pause()
         if (sleep?.stopAtEnd(SystemClock.elapsedRealtime()) == true) {
@@ -496,5 +526,7 @@ internal class ReaderNarration(
         error = null
         sleep = null
         following = true
+        buffering = false
+        onClose()
     }
 }

@@ -3,13 +3,16 @@ package com.wildstring.app
 import com.google.gson.JsonObject
 import com.wildstring.app.data.Api
 import com.wildstring.app.data.BookBlock
+import com.wildstring.app.data.ParagraphAudio
 import com.wildstring.app.data.ReaderCompute
 import com.wildstring.app.data.ReaderEngine
 import com.wildstring.app.data.compute
 import com.wildstring.app.data.ReaderVoice
 import com.wildstring.app.data.ReadingPreferences
 import com.wildstring.app.data.RequestOwner
+import com.wildstring.app.data.SpeechRequest
 import com.wildstring.app.ui.paragraphError
+import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
@@ -55,12 +58,20 @@ class ReaderComputeTest {
         assertEquals(ReaderEngine.Auto, ReadingPreferences.parse(json).mode)
     }
 
+    @Test fun unknownVoiceKeepsTheBooksSpeedAndTranslationTarget() {
+        val prefs = ReadingPreferences(speed = 1.25f, target = "en")
+        val json = prefs.json().apply { addProperty("voice_id", "future_voice") }
+        assertEquals(prefs, ReadingPreferences.parse(json))
+        json.remove("voice_id")
+        assertEquals(prefs, ReadingPreferences.parse(json))
+    }
+
     @Test fun explicitModesDoNotCrossEnginesAndAutoOnlyFallsBackForAvailability() = runBlocking {
         val offline: suspend () -> String = { throw IOException() }
         val forbidden = httpError(403, "permission_denied")
-        assertEquals("local", ReaderEngine.Local.compute({ error("unexpected request") }, { "local" }))
-        assertEquals("worker", ReaderEngine.Worker.compute({ "worker" }, { error("unexpected inference") }))
-        assertEquals("worker", ReaderEngine.Auto.compute({ "worker" }, { error("unexpected inference") }))
+        assertEquals("local", ReaderEngine.Local.compute({ error("unexpected request") }) { "local" })
+        assertEquals("worker", ReaderEngine.Worker.compute({ "worker" }) { error("unexpected inference") })
+        assertEquals("worker", ReaderEngine.Auto.compute({ "worker" }) { error("unexpected inference") })
         assertEquals("local", ReaderEngine.Auto.compute(offline) { "local" })
         assertEquals("local", ReaderEngine.Auto.compute({ throw httpError(503, "tts_worker_unavailable") }) { "local" })
         assertEquals("local", ReaderEngine.Auto.compute({ throw httpError(503, "translation_provider_unavailable") }) { "local" })
@@ -68,6 +79,29 @@ class ReaderComputeTest {
         assertEquals(forbidden, denied)
         assertEquals(R.string.narration_permission_denied, denied!!.paragraphError())
         assertTrue(runCatching { ReaderEngine.Worker.compute(offline) { error("unexpected inference") } }.exceptionOrNull() is IOException)
+    }
+
+    @Test fun autoUsesTheSelectedLocalVoiceOnlyForLegacyVoiceRejections() = runBlocking {
+        var failure = httpError(422, "invalid_request")
+        val api = apiProxy { method, args ->
+            assertEquals("paragraphSpeech", method)
+            assertEquals("zh_female_2", (args[2] as SpeechRequest).voice)
+            throw failure
+        }
+        val compute = ReaderCompute(
+            { api }, "b1", owner,
+            speech = { _, voice -> File("${voice.id}.wav") },
+            translate = { _, _ -> error("unexpected translation") },
+        )
+        val prefs = ReadingPreferences(voice = ReaderVoice.BroadcastFemale)
+        val local = compute.audio(0, block, prefs) as ParagraphAudio.Local
+        assertEquals("zh_female_2.wav", local.file.name)
+        val worker = prefs.copy(mode = ReaderEngine.Worker)
+        assertEquals(failure, runCatching { compute.audio(0, block, worker) }.exceptionOrNull())
+        failure = httpError(422, "ebook_block_too_large")
+        val error = runCatching { compute.audio(0, block, prefs) }.exceptionOrNull()
+        assertEquals(failure, error)
+        assertEquals(R.string.narration_block_too_large, error!!.paragraphError())
     }
 
     @Test
@@ -101,7 +135,7 @@ class ReaderComputeTest {
         )
         val audio = compute.audio(0, block, ReadingPreferences())
         assertEquals(2, calls)
-        assertArrayEquals(sample, (audio as com.wildstring.app.data.ParagraphAudio.Original).bytes)
+        assertArrayEquals(sample, (audio as ParagraphAudio.Original).bytes)
     }
 
     @Test
