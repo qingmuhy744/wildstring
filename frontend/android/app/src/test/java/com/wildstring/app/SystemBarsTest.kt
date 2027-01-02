@@ -13,16 +13,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
 class SystemBarsTest {
-    @Suppress("DEPRECATION")
-    @Test fun themeChangesClearBothPlatformScrims() {
+    @Test fun themeChangesClearNavigationBarScrim() {
         Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
             val window = activity.get().window
             for (dark in listOf(false, true, false)) {
                 window.isNavigationBarContrastEnforced = true
-                window.isStatusBarContrastEnforced = true
                 window.applySystemBarAppearance(dark)
                 assertFalse(window.isNavigationBarContrastEnforced)
-                assertFalse(window.isStatusBarContrastEnforced)
             }
         }
     }

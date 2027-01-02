@@ -10,11 +10,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
-@Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
     if (Build.VERSION.SDK_INT >= 29) {
         isNavigationBarContrastEnforced = false
-        isStatusBarContrastEnforced = false
     }
     WindowCompat.getInsetsController(this, decorView).apply {
         isAppearanceLightStatusBars = !dark
