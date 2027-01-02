@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [0.14.4] - 2027-01-03
+
+> `v0.14.3` 标签因发布前 Android 四分片模拟器门禁未通过而未发布，已前向替代为 `v0.14.4`；本版本包含全部 0.14.3 变更以及本批前向修复。
+
+- **Android 模拟器门禁拦截项前向修复（v0.14.4）**：滚动阅读模式沉浸顶部 `contentPadding` 恢复为 `WildStringSpacing.group`（`12.dp`）并将顶缘渐隐高度收紧为 `WildStringSpacing.related`（`8.dp`），消除 `BookshelfRealBackendTest` 与 `BookReaderSelectionTest` 顶边距回归；紧凑专辑头图非分栏纵向内边距恢复为 `8.dp`，满足 `ContinuousCatalogTest` 行数高度预算；手机端选词工具栏 `book-selection-toolbar` 改为 `FlowRow` 自动换行并将「问 AI」「写批注」移至四色高亮圆点前（窄屏完整展示两行零横向滚动、宽屏保持单行），测试在点击「写批注」前补齐 `toolbar.isDisplayed()` 等待；`BookReaderSelectionTest` 音频互斥用例等待朗读进入稳定播放态（`!loading && playing && !buffering`）且音乐 `playWhenReady == false` 后再恢复音乐，消除异步 `AUDIOFOCUS_LOSS` 竞态。
+- **汇集 0.14.3 全部功能与视觉收口**：12 款中英文朗读声纹全端对齐与按书语言分组（PR #439 / PR #440 / Worker PR #17）、Android 独立后台朗读服务与单页抽屉/真全屏零重排阅读/喜欢态同步（PR #440）、开启动画播放页 1:1 封面修复（PR #441）及 Phone / Pad 全站 92 图盲审视觉收口。
+- **升级说明**：**请先升级 WildString 服务端至 `v0.14.4`，再将算力节点升级至 Worker `v0.1.6`**；无需数据库迁移。详情见[发布说明](docs/releases/v0.14.4.md)。
+
 ## [0.14.3] - 2027-01-02
 
 - **12 款中英文朗读声纹全端对齐与按书语言分组（PR #439 / PR #440 / Worker PR #17）**：在原 8 款声纹基础上追加 4 款 Apache-2.0 `ATH-MaaS/CSEMOTIONS` 中文声纹（`zh_male_1`、`zh_male_2`、`zh_female_1`、`zh_female_2`，各 `896 B`，Android 与 Worker 比特级一致），Go 白名单与契约、Web 及 Android 阅读器按当前书籍语言将中文/英文两组（各 6 款）置顶展示；Android 兼容旧版 `v0.14.1` / `v0.14.2` 服务端（未知音色回退、HTTP `422` 保留本机偏好）。

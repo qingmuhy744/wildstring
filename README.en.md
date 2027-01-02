@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.14.3](docs/releases/v0.14.3.md)?** Unifies 12 Chinese and English narration voices across Go, Web, Android, and Worker (adding 4 Apache-2.0 `CSEMOTIONS` Mandarin voices grouped by book language). On Android, adds the background `NarrationPlaybackService`, single-page settings drawer with in-sheet voice picker, true fullscreen zero-reflow reading, track favorite sync across lists and mini-player, the animated 1:1 cover aspect fix, and full-site 92-screenshot visual audit polish. **Compatibility**: No database migrations; **upgrade the server to `v0.14.3` first, then upgrade compute nodes to Worker `v0.1.6`** to use the new Mandarin voices.
+**Upgrading to [v0.14.4](docs/releases/v0.14.4.md)?** Unifies 12 Chinese and English narration voices across Go, Web, Android, and Worker (adding 4 Apache-2.0 `CSEMOTIONS` Mandarin voices grouped by book language). On Android, adds the background `NarrationPlaybackService`, single-page settings drawer with in-sheet voice picker, true fullscreen zero-reflow reading, track favorite sync across lists and mini-player, the animated 1:1 cover aspect fix, full-site 92-screenshot visual audit polish, and Android emulator gate forward fixes (including two-row `FlowRow` wrapping on the Phone selection toolbar). **Compatibility**: No database migrations; **upgrade the server to `v0.14.4` first, then upgrade compute nodes to Worker `v0.1.6`** to use the new Mandarin voices.
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.3` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.4` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -74,7 +74,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
-- **Stable [v0.14.3](docs/releases/v0.14.3.md)** · 12 narration voices aligned across Go, Web, Android, and Worker `v0.1.6` (4 Mandarin `CSEMOTIONS` voices grouped by book language), Android background narration service and single-page drawer, true fullscreen zero-reflow reading, track favorite sync, 1:1 animated cover fix, and 92-screenshot visual polish. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
+- **Stable [v0.14.4](docs/releases/v0.14.4.md)** · 12 narration voices aligned across Go, Web, Android, and Worker `v0.1.6` (4 Mandarin `CSEMOTIONS` voices grouped by book language), Android background narration service and single-page drawer, true fullscreen zero-reflow reading, track favorite sync, 1:1 animated cover fix, 92-screenshot visual polish, and Android emulator gate forward fixes (including Phone selection toolbar `FlowRow` wrapping). See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 - **Stable [v0.14.2](docs/releases/v0.14.2.md)** · Android on-device reading hotfix: resident `ZONOS3-Mini`/`Hy-MT3` engines, race-free cancellation, performance-core scheduling, cross-chapter lookahead prefetch, 4-way selectable download source, and cleaner model manager UI. No backend or Worker changes. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 - **Stable [v0.14.1](docs/releases/v0.14.1.md)** · Android `arm64-v8a` native `ZONOS3-Mini` + `Hy-MT3 1.8B` dual `.so` offline narration/translation and model manager (`0 B` native bloat on the other 3 ABI splits), async-verified server GGUF model mirror with owner-only Web management card, and backend `P1-11` streaming ebooks/batched PDF bbox + `P1-9` `pg_trgm` GIN archive search index. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 

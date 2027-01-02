@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.14.3](docs/releases/v0.14.3.md)** · 全端统一 12 款中英文朗读声纹（新增 4 款 `CSEMOTIONS` 中文声纹，按书语言分组置顶）；Android 新增独立后台朗读服务、单页朗读抽屉、真全屏零重排阅读、列表喜欢态同步，修复播放页 1:1 封面比例并完成全站 92 图盲审视觉收口。**兼容性**：无数据库迁移；**请先升级服务端至 `v0.14.3`，再将算力节点升至 Worker `v0.1.6`** 以启用新增中文声纹。
+**升级到 [v0.14.4](docs/releases/v0.14.4.md)** · 全端统一 12 款中英文朗读声纹（新增 4 款 `CSEMOTIONS` 中文声纹，按书语言分组置顶）；Android 新增独立后台朗读服务、单页朗读抽屉、真全屏零重排阅读、列表喜欢态同步，修复播放页 1:1 封面比例、完成全站 92 图盲审视觉收口并修复手机端选词工具栏换行与模拟器门禁拦截项。**兼容性**：无数据库迁移；**请先升级服务端至 `v0.14.4`，再将算力节点升至 Worker `v0.1.6`** 以启用新增中文声纹。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.14.3`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.14.4`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -78,7 +78,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
-- **稳定版本 [v0.14.3](docs/releases/v0.14.3.md)** · 12 款中英文朗读声纹全端对齐（含 4 款中文 `CSEMOTIONS` 声纹与按书语言分组）、Android 后台朗读服务与单页抽屉、真全屏零重排阅读、曲目喜欢态同步、1:1 播放封面修复与全站 92 图盲审视觉收口；先升服务端再升 Worker `v0.1.6`。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
+- **稳定版本 [v0.14.4](docs/releases/v0.14.4.md)** · 12 款中英文朗读声纹全端对齐（含 4 款中文 `CSEMOTIONS` 声纹与按书语言分组）、Android 后台朗读服务与单页抽屉、真全屏零重排阅读、曲目喜欢态同步、1:1 播放封面修复、全站 92 图盲审视觉收口及模拟器门禁前向修复（含手机选词工具栏 `FlowRow` 换行）；先升服务端再升 Worker `v0.1.6`。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 - **稳定版本 [v0.14.2](docs/releases/v0.14.2.md)** · Android 端侧双引擎常驻复用与实时取消、性能核调度、跨章预合成、四档可选下载来源（支持直连魔搭 / Hugging Face）及模型管理页精简；无服务端/Worker 变更。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 - **稳定版本 [v0.14.1](docs/releases/v0.14.1.md)** · Android `arm64-v8a` 原生 `ZONOS3-Mini` + `Hy-MT3 1.8B` 双 `.so` 离线朗读/互译与模型管理（其它 3 个 ABI 分包原生膨胀 `0 B`）、服务端异步核验双源 GGUF 模型镜像与 Web 所有者管理卡片，以及后端 `P1-11` 大电子书流式读取/PDF 词框批合并缓存与 `P1-9` `pg_trgm` GIN 段落检索索引。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
