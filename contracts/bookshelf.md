@@ -173,7 +173,7 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 `book_tts_preferences` 按账号和书目只同步上表三个偏好字段（D7A），不回传 `engine_mode`。偏好和单次朗读使用相同的 `voice_id`，服务端向节点原样转发。两处传入未知 ID 均返回 422 `invalid_request`。
 
-8 款为 Zyphra 官方预设，另 4 款中文声纹来自 `ATH-MaaS/CSEMOTIONS`（Apache-2.0），取自 [kyoro1123/baybook 的固定版本](https://github.com/kyoro1123/baybook/tree/08f3acbe16ff38150d1826379477c64141d25bfe)。每份 CSEMOTIONS 声纹为 896 B 的 `float32` 数据（224 个值）。下表的声纹名用于映射，接口仅传标准 ID。
+8 款为 Zyphra 官方预设，另 4 款中文声纹来自 `ATH-MaaS/CSEMOTIONS`（Apache-2.0），取自 [kyoro1123/baybook 的固定版本](https://github.com/kyoro1123/baybook/tree/08f3acbe16ff38150d1826379477c64141d25bfe)。每份 CSEMOTIONS 声纹为 896 B 的 NPY 文件（128 B 文件头 + 192 个小端 `float32` 值）。下表的声纹名用于映射，接口仅传标准 ID。
 
 | 分组 | `voice_id` | 中文名 | 英文名 | 特点 | 来源与声纹名 |
 | --- | --- | --- | --- | --- | --- |
