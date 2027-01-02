@@ -3,6 +3,7 @@ package com.wildstring.app
 import com.wildstring.app.diagnostics.DiagnosticLog
 
 import android.content.ClipboardManager
+import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -21,6 +22,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.data.AccountPreferences
+import com.wildstring.app.data.BookSummary
+import com.wildstring.app.data.Track
 import com.wildstring.app.data.readerCacheRoot
 import com.wildstring.app.data.readerNativeSupported
 import com.wildstring.app.ui.ArchiveAnchor
@@ -637,23 +640,25 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { played.isNotEmpty() }
                 assertEquals(0, played.poll())
                 compose.onNodeWithTag("reader-narration").assertIsDisplayed()
+                compose.onNodeWithTag("book-reader-audio-toggle").assertDoesNotExist()
+                compose.onNodeWithTag("narration-compare").assertDoesNotExist()
                 // D10A: jump paragraphs using the leading play button instead of hijacking body taps.
                 compose.onNodeWithTag("narrate-block-2").performScrollTo().performClick()
                 compose.waitUntil(5_000) { played.isNotEmpty() }
                 assertEquals(2, played.poll())
-                compose.onNodeWithTag("narration-compare").performClick()
-                compose.onNodeWithTag("translate-2").performClick()
+                compose.onNodeWithTag("narration-options").performClick()
+                compose.onNodeWithTag("reader-sleep-0").performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithTag("reader-target-zh-CN").performScrollTo().assertIsSelected()
+                compose.onNodeWithTag("narration-compare").performScrollTo().assertIsOff().performClick().assertIsOn()
+                val closeOptions = compose.onNodeWithTag("reader-voice-close")
+                closeOptions.performClick()
+                compose.onNodeWithText(uiString(R.string.narration_end), substring = true).assertIsDisplayed()
+                compose.onNodeWithTag("translate-2").performScrollTo().performClick()
                 val translated = compose.onNodeWithText("河面上的光越过旧桥，洒在水面上。")
                 compose.waitUntil(5_000) { translated.isDisplayed() }
                 auditShot("reader", settle = true)
                 compose.onNodeWithTag("translate-2").performClick()
                 translated.assertDoesNotExist()
-                compose.onNodeWithTag("narration-options").performClick()
-                compose.onNodeWithTag("reader-sleep-0").performScrollTo().performClick()
-                val closeOptions = compose.onNode(hasText(uiString(R.string.books_close)) and
-                    hasAnySibling(hasText(uiString(R.string.narration_settings))))
-                closeOptions.performClick()
-                compose.onNodeWithText(uiString(R.string.narration_end)).assertIsDisplayed()
                 compose.waitUntil(12_000) {
                     compose.onNode(hasTestTag("narration-play") and hasContentDescription(uiString(R.string.play))).isDisplayed()
                 }
@@ -671,7 +676,7 @@ class BookReaderSelectionTest {
                 val worker = compose.onNodeWithTag("reader-engine-worker")
                 local.performScrollTo().performClick().assertIsSelected()
                 auditShot("reader-options", settle = true)
-                compose.onNodeWithTag("reader-manage-models").assertIsDisplayed().performClick()
+                compose.onNodeWithTag("reader-manage-models").performScrollTo().assertIsDisplayed().performClick()
                 local.assertIsSelected()
                 compose.onNodeWithTag("reader-model-speech").assertExists()
                 auditShot("reader-models", settle = true)
@@ -1336,6 +1341,220 @@ class BookReaderSelectionTest {
             } finally {
                 DiagnosticLog.enable(false)
                 compose.runOnIdle {
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    @Test fun narrationAndExistingMediaServicesPauseOneAnotherWithoutAReaderPage() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val host = (compose.activity.application as WildStringApplication).narration
+        val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
+        val song = Track("song", "合成测试", listOf("林川"), "渡口", 12000, format = "mp3")
+        val ebook = BookSummary("river", "沿河而行", null, listOf("林川"), "fiction", true, false)
+        MockWebServer().use { server ->
+            val base = fixture(withProgress = true)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                    return when {
+                        path.endsWith("/ebook/tts") -> json("""{"status":"ready","cache_key":"test"}""")
+                        path.endsWith("/tts/audio/test") || path.endsWith("/stream") ->
+                            audioStreamFixture(request, audio, "audio/mpeg", "\"audio\"")
+                        path.endsWith("/tracks/song") -> json(com.google.gson.Gson().toJson(song))
+                        path.endsWith("/listening") -> json("{}")
+                        else -> base.dispatch(request)
+                    }
+                }
+            }
+            server.start()
+            try {
+                val login = compose.runOnIdle {
+                    vm.settings.quality(0)
+                    vm.connect(server.url("/").toString(), "reader", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading &&
+                    compose.runOnIdle { vm.controller != null } }
+                val book = compose.runOnIdle { host.open(vm.repository, ebook, vm.readerModels) }
+                runBlocking { book.load(vm.repository.api().bookManifest(ebook.id)) }
+                compose.runOnIdle { vm.play(listOf(song)) }
+                compose.waitUntil(10_000) { compose.runOnIdle { host.music?.isPlaying == true } }
+                compose.runOnIdle { book.narration.start(3, 0) }
+                compose.waitUntil(10_000) { book.narration.playing && compose.runOnIdle { host.music?.playWhenReady == false } }
+                compose.runOnIdle { vm.controller!!.play() }
+                compose.waitUntil(10_000) { !host.active && compose.runOnIdle { host.music?.isPlaying == true } }
+                compose.runOnIdle { book.narration.toggle(3, 0) }
+                compose.waitUntil(10_000) { host.active && compose.runOnIdle { host.music?.playWhenReady == false } }
+                compose.runOnIdle {
+                    vm.bookPlayback.open(ebook.copy(id = "letters", hasAudiobook = true), autoplay = true)
+                }
+                compose.waitUntil(10_000) { !host.active && compose.runOnIdle { host.audiobook?.isPlaying == true } }
+                compose.runOnIdle { book.narration.toggle(3, 0) }
+                compose.waitUntil(10_000) { host.active && compose.runOnIdle { host.audiobook?.playWhenReady == false } }
+                compose.runOnIdle { vm.repository.session.invalidate() }
+                compose.waitUntil(5_000) { host.session == null && !book.narration.active }
+            } finally {
+                compose.runOnIdle {
+                    host.session?.narration?.close()
+                    vm.bookPlayback.stopAndClose()
+                    vm.controller?.stop()
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    @Test fun narrationReconnectsToForegroundSessionAndGroupedVoices() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val app = compose.activity.application as WildStringApplication
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+        val notifications = app.getSystemService(android.app.NotificationManager::class.java)
+        val positions = LinkedBlockingQueue<Int>()
+        val allowAudio = java.util.concurrent.CountDownLatch(1)
+        val listening = LinkedBlockingQueue<String>()
+        fun notification() = notifications.activeNotifications.firstOrNull { it.id == 1003 }?.notification
+        fun open() {
+            compose.runOnIdle {
+                vm.openArchiveHit(JsonObject().apply {
+                    addProperty("kind", "ebook")
+                    addProperty("book_id", "river")
+                    addProperty("spine_index", 3)
+                })
+            }
+            compose.waitUntil(15_000) { stage.isDisplayed() }
+        }
+        MockWebServer().use { server ->
+            val base = fixture(withProgress = true)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                    return when {
+                        path.endsWith("/tts-preferences") -> json("""{"voice_id":"warm_narrator","speed":1,"target_lang":"en"}""")
+                        path.endsWith("/ebook/tts") -> json("""{"status":"ready","cache_key":"test"}""")
+                        path.endsWith("/tts/audio/test") -> {
+                            allowAudio.await(15, TimeUnit.SECONDS)
+                            val bytes = 60 * 16_000
+                            val wav = okio.Buffer().writeUtf8("RIFF").writeIntLe(bytes + 36).writeUtf8("WAVEfmt ")
+                                .writeIntLe(16).writeShortLe(1).writeShortLe(1).writeIntLe(8_000).writeIntLe(16_000)
+                                .writeShortLe(2).writeShortLe(16).writeUtf8("data").writeIntLe(bytes).write(ByteArray(bytes))
+                            MockResponse().setHeader("Content-Type", "audio/wav").setBody(wav)
+                        }
+                        path.endsWith("/books/river") -> json("""{"id":"river","title":"沿河而行","language":"zh-CN","library_id":"fiction",
+                            "authors":["林川"],"has_ebook":true,"has_audiobook":false,"ebook_summary":{"format":"txt"}}""")
+                        path.endsWith("/chapters/3") -> {
+                            val blocks = List(28) { i ->
+                                val text = listOf("渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。", next,
+                                    "白鸟忽然一起飞向上游，岸上有人喊起我的名字。", "河面吹来的风掀开了信纸，又轻轻把它放下。")[i % 4]
+                                """{"block_index":$i,"tag":"p","text":"$text"}"""
+                            }
+                            json("""{"title":"第一章 旧桥","blocks":[${blocks.joinToString()}]}""")
+                        }
+                        path.endsWith("/reading-progress") && request.method == "PUT" -> {
+                            positions.add(JsonParser.parseString(request.body.readUtf8()).asJsonObject["block_index"].asInt)
+                            json("""{"version":2,"spine_index":3}""")
+                        }
+                        path.endsWith("/listening-progress") && request.method == "PUT" -> {
+                            listening.add(path)
+                            json("{}")
+                        }
+                        else -> base.dispatch(request)
+                    }
+                }
+            }
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.settings.appearance(theme) }
+                compose.waitUntil(5_000) { compose.onNodeWithTag("appearance-$theme").isDisplayed() }
+                open()
+                compose.waitUntil(10_000) { compose.onNode(hasTestTag("book-reader-audio-toggle") and isEnabled()).isDisplayed() }
+                compose.onNodeWithTag("book-reader-audio-toggle").performClick()
+                compose.waitUntil(10_000) { notification() != null && app.narration.session?.narration?.loading == true }
+                val session = checkNotNull(app.narration.session)
+                val note = checkNotNull(notification())
+                assertTrue(note.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE != 0)
+                @Suppress("DEPRECATION")
+                val token = checkNotNull(note.extras.getParcelable<android.media.session.MediaSession.Token>(android.app.Notification.EXTRA_MEDIA_SESSION))
+                val controller = android.media.session.MediaController(app, token)
+                val controls = controller.transportControls
+                val actions = checkNotNull(controller.playbackState).actions
+                assertEquals(0L, actions and (PlaybackState.ACTION_SEEK_TO or
+                    PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND))
+                assertEquals("沿河而行", controller.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE))
+                allowAudio.countDown()
+                compose.waitUntil(5_000) { session.narration.playing }
+                controls.skipToNext()
+                compose.waitUntil(5_000) { positions.contains(1) }
+                controls.skipToPrevious()
+                compose.waitUntil(5_000) { session.narration.current?.block?.index == 0 && session.narration.playing }
+                controls.pause()
+                compose.waitUntil(5_000) { !session.narration.active }
+                controls.play()
+                compose.waitUntil(5_000) { session.narration.playing }
+                compose.onNodeWithTag("narration-settings").performClick()
+                compose.onNodeWithTag("reader-voice-picker").assertIsDisplayed()
+                auditShot("narration-settings", settle = true)
+                compose.onNodeWithTag("reader-voice-picker").performClick()
+                compose.onNodeWithTag("reader-voices-zh").assertIsDisplayed()
+                compose.onNodeWithTag("reader-voice-zh_male_1").performClick().assertIsSelected()
+                auditShot("narration-voices-zh", settle = true)
+                for (voice in com.wildstring.app.data.ReaderVoice.entries) {
+                    compose.onNodeWithTag("reader-voice-${voice.id}").performScrollTo().assertIsDisplayed()
+                }
+                auditShot("narration-voices-en", settle = true)
+                compose.onNodeWithTag("reader-voice-back").performClick()
+                compose.onNodeWithTag("reader-voice-close").performClick()
+                compose.waitUntil(5_000) { compose.onNodeWithTag("narration-play").isDisplayed() }
+                auditShot("narration-bar", settle = true)
+                stage.performTouchInput { swipeUp(startY = height * .65f, endY = height * .25f) }
+                val follow = compose.onNodeWithTag("narration-follow")
+                compose.waitUntil(5_000) { follow.isDisplayed() }
+                auditShot("narration-follow", settle = true)
+                follow.performClick()
+                follow.assertDoesNotExist()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5_000) { !stage.isDisplayed() }
+                val scenario = compose.activityRule.scenario
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                val screenOff = InstrumentationRegistry.getArguments().getString("auditScreenOff") == "true"
+                val power = app.getSystemService(android.os.PowerManager::class.java)
+                fun sendKey(key: String) {
+                    val result = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("input keyevent $key")
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(result).use { it.readBytes() }
+                }
+                try {
+                    if (screenOff) {
+                        sendKey("KEYCODE_SLEEP")
+                        compose.waitUntil(5_000) { !power.isInteractive }
+                    }
+                    controls.skipToNext()
+                    compose.waitUntil(5_000) { session.narration.current?.block?.index == 1 && session.narration.playing }
+                } finally {
+                    if (screenOff) {
+                        sendKey("KEYCODE_WAKEUP")
+                        sendKey("KEYCODE_MENU")
+                    }
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                }
+                compose.activityRule.scenario.recreate()
+                open()
+                compose.waitUntil(10_000) { compose.onNodeWithTag("reader-narration").isDisplayed() }
+                assertTrue(app.narration.session === session)
+                assertTrue(session.narration.playing && session.narration.following)
+                assertEquals(1, session.narration.current?.block?.index)
+                assertTrue(listening.isEmpty())
+                auditShot("narration-rejoined", settle = true)
+                compose.onNodeWithTag("narration-close").performClick()
+                compose.waitUntil(5_000) { app.narration.session == null && notification() == null }
+            } finally {
+                allowAudio.countDown()
+                compose.runOnIdle {
+                    app.narration.session?.narration?.close()
                     vm.settings.appearance("system")
                     vm.repository.session.invalidate()
                 }

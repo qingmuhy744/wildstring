@@ -20,12 +20,14 @@ import dagger.hilt.components.SingletonComponent
 import com.wildstring.app.data.*
 import com.wildstring.app.diagnostics.CrashHandler
 import com.wildstring.app.update.AppUpdater
+import com.wildstring.app.ui.NarrationHost
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import okhttp3.OkHttpClient
 
 @HiltAndroidApp
 class WildStringApplication : Application() {
+    internal val narration = NarrationHost(this)
     internal val updater by lazy { AppUpdater(this) }
 
     @OptIn(ExperimentalFoundationApi::class)
@@ -50,12 +52,7 @@ class WildStringApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        when (level) {
-            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
-            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> releaseIdleOnDeviceModels(force = true)
-            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
-            ComponentCallbacks2.TRIM_MEMORY_MODERATE -> releaseIdleOnDeviceModels(force = false)
-        }
+        trimReaderModels(level, narration.active, ::releaseIdleOnDeviceModels)
     }
 
     /** People who picked the removed red icon disabled ClassicIcon. Turn that entry back on first. */
@@ -69,6 +66,15 @@ class WildStringApplication : Application() {
         }
     }
 }
+internal fun trimReaderModels(level: Int, active: Boolean, release: (Boolean) -> Unit) {
+    when (level) {
+        ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+        ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> release(true)
+        ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+        ComponentCallbacks2.TRIM_MEMORY_MODERATE -> if (!active) release(false)
+    }
+}
+
 @Module @InstallIn(SingletonComponent::class)
 object ApplicationModule {
     @Provides @Singleton fun client(session: SessionStore, cache: ClientCache): OkHttpClient = OkHttpClient.Builder()

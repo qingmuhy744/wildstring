@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -109,31 +110,44 @@ internal fun <T> SegmentedControl(
     tag: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val track = if (fillWidth) Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+        else Modifier.horizontalScroll(rememberScrollState())
     Row(
         modifier.selectableGroup().clip(WildStringShapes.compact)
             .background(colors.surfaceContainerLow)
             .border(WildStringSizes.hairline, colors.outlineVariant, WildStringShapes.compact)
             .padding(horizontal = WildStringShapes.segmentInset)
-            .horizontalScroll(rememberScrollState()),
+            .then(track),
     ) {
         options.forEach { (key, text) ->
             val active = key == selected
+            val segment = if (fillWidth) Modifier.weight(1f).fillMaxHeight() else Modifier
             Box(
-                Modifier.testTag(tag(key)).selectable(active, role = Role.Tab) { onSelect(key) }
+                segment.testTag(tag(key)).selectable(active, role = Role.Tab) { onSelect(key) }
                     .heightIn(min = WildStringSizes.touchTarget)
                     .padding(vertical = 4.dp)
-                    .background(if (active) {
-                        if (LocalDarkAppearance.current) colors.onSurface.copy(alpha = .14f) else colors.surface
-                    } else Color.Transparent, WildStringShapes.segment)
+                    .background(when {
+                        !active -> Color.Transparent
+                        fillWidth -> colors.primary
+                        LocalDarkAppearance.current -> colors.onSurface.copy(alpha = .14f)
+                        else -> colors.surface
+                    }, WildStringShapes.segment)
                     .sizeIn(minWidth = WildStringSizes.touchTarget, minHeight = 40.dp)
-                    .padding(horizontal = WildStringSpacing.group),
+                    .padding(horizontal = if (fillWidth) WildStringSpacing.inline else WildStringSpacing.group),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(text, style = MaterialTheme.typography.labelLarge,
-                    color = if (active) colors.onSurface else colors.onSurfaceVariant,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                    color = when {
+                        !active -> colors.onSurfaceVariant
+                        fillWidth -> colors.onPrimary
+                        else -> colors.onSurface
+                    },
+                    textAlign = if (fillWidth) TextAlign.Center else TextAlign.Unspecified,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = if (fillWidth) Int.MAX_VALUE else 1)
             }
         }
     }

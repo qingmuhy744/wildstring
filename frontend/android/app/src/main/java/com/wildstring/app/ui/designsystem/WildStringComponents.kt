@@ -48,6 +48,7 @@ internal fun FilterPill(
     trailingDescription: String? = null,
     fontFamily: FontFamily? = null,
     role: Role = Role.Checkbox,
+    emphasized: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -58,9 +59,17 @@ internal fun FilterPill(
             .semantics { this.role = role }
             .alpha(if (enabled) 1f else 0.38f),
         shape = WildStringShapes.pill,
-        color = if (active) colors.primaryContainer else colors.surfaceContainerLow,
-        contentColor = if (active) colors.onPrimaryContainer else colors.onSurface,
-        border = if (active) null else BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
+        color = when {
+            !active -> colors.surfaceContainerLow
+            emphasized -> colors.primary
+            else -> colors.primaryContainer
+        },
+        contentColor = when {
+            !active -> colors.onSurface
+            emphasized -> colors.onPrimary
+            else -> colors.onPrimaryContainer
+        },
+        border = if (active || emphasized) null else BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
     ) {
         Row(
             Modifier.heightIn(min = WildStringSizes.filterChip).padding(horizontal = WildStringSpacing.group, vertical = WildStringSpacing.inline),

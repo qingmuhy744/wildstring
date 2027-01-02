@@ -442,6 +442,8 @@ class PlaybackService : MediaSessionService() {
     private var queueEntries: List<QueueEntry> = emptyList()
     private val playbackContextPrefs by lazy { getSharedPreferences("playback-context", MODE_PRIVATE) }
 
+    private val narration get() = (application as com.wildstring.app.WildStringApplication).narration
+
     override fun onCreate() {
         super.onCreate()
         val renderers = object : DefaultRenderersFactory(this) {
@@ -462,6 +464,7 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
         player = AbsolutePlayer(engine, resolver)
+        narration.music = player
         player.onProgrammaticRestore = { entryId ->
             restoredPodcastEntry = entryId
             resumeSeekMs = null
@@ -651,6 +654,7 @@ class PlaybackService : MediaSessionService() {
                 report(); persist(force = !isPlaying)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) narration.pause()
                 if (!playWhenReady) heart.cancel()
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     checkpointPodcast("ended", true)
@@ -895,6 +899,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        narration.music = null
         checkpointPodcast(if (player.playbackState == Player.STATE_ENDED) "ended" else "stop", true)
         scope.cancel()
         health.diagnostics = null

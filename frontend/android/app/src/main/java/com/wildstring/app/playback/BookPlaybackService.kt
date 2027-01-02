@@ -56,6 +56,8 @@ class BookPlaybackService : MediaSessionService() {
     private var sleep: Job? = null
     private var sleepEndElapsedMs: Long = 0L
 
+    private val narration get() = (application as com.wildstring.app.WildStringApplication).narration
+
     override fun onCreate() {
         super.onCreate()
         // PlaybackService retains the music/podcast queue. Its late pause or artwork updates
@@ -77,6 +79,7 @@ class BookPlaybackService : MediaSessionService() {
                     true,
                 )
             }
+        narration.audiobook = player
         val activity = PendingIntent.getActivity(this, 0, MainActivity.resumeIntent(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, player)
@@ -191,6 +194,7 @@ class BookPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) narration.pause()
                 if (!playWhenReady && player.playbackState != Player.STATE_ENDED) {
                     save(player.currentMediaItem, player.currentPosition, event = "paused")
                 }
@@ -347,6 +351,7 @@ class BookPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
     override fun onDestroy() {
+        narration.audiobook = null
         isActive = false
         work.cancel()
         session.release()

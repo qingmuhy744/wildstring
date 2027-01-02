@@ -1,7 +1,9 @@
 package com.wildstring.app.data
 
+import androidx.annotation.StringRes
 import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
+import com.wildstring.app.R
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
@@ -9,15 +11,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import retrofit2.HttpException
 
-enum class ReaderVoice(val id: String) {
-    Warm("warm_narrator"),
-    Calm("calm_narrator"),
-    Bright("bright_narrator"),
-    Deep("deep_narrator"),
-    Gentle("gentle_storyteller"),
-    Lively("lively_storyteller"),
-    Clear("clear_reader"),
-    Soft("soft_reader"),
+enum class ReaderVoice(
+    val id: String,
+    val language: String,
+    @StringRes val label: Int,
+    @StringRes val style: Int,
+) {
+    LiteraryMale("zh_male_1", "zh", R.string.narration_literary_male, R.string.narration_literary_male_style),
+    LiteraryFemale("zh_female_1", "zh", R.string.narration_literary_female, R.string.narration_literary_female_style),
+    BroadcastMale("zh_male_2", "zh", R.string.narration_broadcast_male, R.string.narration_broadcast_male_style),
+    BroadcastFemale("zh_female_2", "zh", R.string.narration_broadcast_female, R.string.narration_broadcast_female_style),
+    Warm("warm_narrator", "zh", R.string.narration_warm, R.string.narration_warm_style),
+    Bright("bright_narrator", "zh", R.string.narration_bright, R.string.narration_bright_style),
+    Calm("calm_narrator", "en", R.string.narration_calm, R.string.narration_calm_style),
+    Deep("deep_narrator", "en", R.string.narration_deep, R.string.narration_deep_style),
+    Gentle("gentle_storyteller", "en", R.string.narration_gentle, R.string.narration_gentle_style),
+    Clear("clear_reader", "en", R.string.narration_clear, R.string.narration_clear_style),
+    Lively("lively_storyteller", "en", R.string.narration_lively, R.string.narration_lively_style),
+    Soft("soft_reader", "en", R.string.narration_soft, R.string.narration_soft_style),
+}
+
+// Older servers accept only the original eight ZONOS3 presets for both preferences and speech.
+internal fun HttpException.rejectsReaderVoice(voice: ReaderVoice?): Boolean {
+    if (code() != 422 || voice?.id?.startsWith("zh_") != true) return false
+    val body = extractHttpErrorDetail(this)
+    return body.isNullOrBlank() || parseAgentErrorCode(body) == "invalid_request"
 }
 
 enum class ReaderEngine(val id: String) { Auto("auto"), Local("local"), Worker("worker") }
@@ -36,11 +54,14 @@ internal data class ReadingPreferences(
     }
 
     companion object {
-        fun parse(body: JsonObject) = ReadingPreferences(
-            ReaderVoice.entries.first { it.id == body["voice_id"]?.asString },
-            body["speed"].asFloat.also { require(it in 0.5f..2f) },
-            body["target_lang"]?.takeUnless { it.isJsonNull }?.asString?.also { require(it == "zh-CN" || it == "en") },
-        )
+        fun parse(body: JsonObject): ReadingPreferences {
+            val voiceId = body["voice_id"]?.takeIf { it.isJsonPrimitive }?.asString
+            return ReadingPreferences(
+                ReaderVoice.entries.find { it.id == voiceId } ?: ReaderVoice.Warm,
+                body["speed"].asFloat.also { require(it in 0.5f..2f) },
+                body["target_lang"]?.takeUnless { it.isJsonNull }?.asString?.also { require(it == "zh-CN" || it == "en") },
+            )
+        }
     }
 }
 
@@ -67,17 +88,20 @@ internal const val DEFAULT_PARAGRAPH_WAIT_MS = 90_000L
 
 private class ParagraphTimeout : IOException("Paragraph request timed out")
 
-// An explicit local choice never sends a paragraph request. Auto falls back only for
-// connectivity and provider availability, never for permission, quota or input errors.
-internal suspend fun <T> ReaderEngine.compute(remote: suspend () -> T, local: suspend () -> T): T {
+// Only Auto can fall back for connectivity, unavailable providers or an unsupported voice.
+internal suspend fun <T> ReaderEngine.compute(
+    remote: suspend () -> T,
+    voice: ReaderVoice? = null,
+    local: suspend () -> T,
+): T {
     if (this == ReaderEngine.Local) return local()
     if (this == ReaderEngine.Worker) return remote()
     try {
         return remote()
     } catch (e: HttpException) {
-        if (e.code() != 503 || parseAgentErrorCode(extractHttpErrorDetail(e)) !in
+        val unavailable = e.code() == 503 && parseAgentErrorCode(extractHttpErrorDetail(e)) in
             setOf("translation_provider_unavailable", "tts_worker_unavailable")
-        ) throw e
+        if (!unavailable && !e.rejectsReaderVoice(voice)) throw e
     } catch (e: IOException) {
         if (e is ParagraphTimeout) throw e
     }
@@ -119,7 +143,7 @@ internal class ReaderCompute(
     }
 
     suspend fun audio(spine: Int, block: BookBlock, prefs: ReadingPreferences): ParagraphAudio =
-        prefs.mode.compute(remote = {
+        prefs.mode.compute(voice = prefs.voice, remote = {
             val input = SpeechRequest(spine, block.index, prefs.voice.id)
             val result = ready { api().paragraphSpeech(book, owner, input) }
             val audio = api().paragraphAudio(book, result["cache_key"].asString, owner)

@@ -32,8 +32,8 @@ https://huggingface.co/Zyphra/ZONOS3-Mini/tree/8843977b1f3340c2bd8d7082692809ad5
 Tencent Hy-MT3-1.8B-GGUF
 https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862
 
-All packaged voices are unmodified ZONOS3-Mini preset embeddings, 192
-float32 values each. The names below refer to assets/default_voices/*.embedding.npy.
+Each packaged voice is a ZONOS3-Mini speaker embedding of 192 float32 values.
+These eight unmodified presets come from assets/default_voices/*.embedding.npy.
 warm_narrator        Mandarin Chinese/Haoran_zh-energetic_M_1
 calm_narrator        English/Rupert_en-British_M_1
 bright_narrator      Mandarin Chinese/Meilin_zh-energetic_F_1
@@ -43,6 +43,12 @@ lively_storyteller   English/Jett_en-energetic_M_1
 clear_reader         English/Imogen_en-British_F_1
 soft_reader          English/Willow_en-asrm_F_1
 
-Baybook also credits ATH-MaaS/CSEMOTIONS (Apache-2.0) for its custom
-Chinese voices. WildString uses the Zyphra presets listed above.
+These four unmodified Mandarin embeddings come from kyoro1123/Baybook.
+https://github.com/kyoro1123/baybook/tree/08f3acbe16ff38150d1826379477c64141d25bfe/app/src/main/assets/voices
+Baybook used the ZONOS3-Mini speaker encoder on recordings from
+ATH-MaaS/CSEMOTIONS (Apache-2.0, full text in nemo-Apache-2.0.txt).
 https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS
+zh_male_1            male005
+zh_female_1          female005
+zh_male_2            male004
+zh_female_2          female004

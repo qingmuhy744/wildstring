@@ -134,6 +134,61 @@ class ReaderNarrationTest {
 
     private fun block(index: Int, text: String) = BookBlock(index = index, tag = "p", text = text, imageKey = null)
 
+    @Test fun paragraphCommandsSkipImagesAndEmptyBlocksAcrossChapters() = runBlocking {
+        val calls = java.util.concurrent.LinkedBlockingQueue<Int>()
+        val chapters = mapOf(
+            0 to listOf(block(0, "first"), block(1, " ")),
+            1 to listOf(block(0, "image").copy(imageKey = "cover")),
+            3 to listOf(block(2, "last")),
+        )
+        val (scope, reader) = fixture(ReaderEngine.Worker, chapters, { calls.add(it) }) { _, _ ->
+            error("Unexpected local call")
+        }
+        try {
+            reader.start(0, 0)
+            for (index in listOf(0, 2, 0)) {
+                assertEquals(index, calls.poll(5, TimeUnit.SECONDS))
+                withTimeout(5000) { while (!reader.playing || reader.loading) delay(5) }
+                assertEquals(if (index == 0) 0 else 3, reader.current?.spine)
+                if (index == 0 && reader.following) {
+                    reader.following = false
+                    reader.skip(previous = false)
+                } else if (index == 2) reader.skip(previous = true)
+            }
+            reader.pause()
+            assertTrue(!reader.active)
+            reader.toggle(0, 0)
+            assertTrue(reader.playing)
+            assertTrue(calls.isEmpty())
+        } finally {
+            reader.close()
+            scope.cancel()
+        }
+    }
+
+    @Test fun backgroundSynthesisSurvivesReaderScopeAndPausesBeforeAudioArrives() = runBlocking {
+        val synthesizing = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val (sessionScope, reader) = fixture(ReaderEngine.Local, mapOf(0 to listOf(block(0, "first")))) { _, _ ->
+            synthesizing.countDown()
+            try { kotlinx.coroutines.awaitCancellation() } finally { cancelled.countDown() }
+        }
+        try {
+            val pageScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            kotlinx.coroutines.withContext(pageScope.coroutineContext) { reader.start(0, 0) }
+            assertTrue(synthesizing.await(5, TimeUnit.SECONDS))
+            pageScope.cancel()
+            assertTrue(reader.active && reader.loading)
+            reader.pause()
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+            assertTrue(!reader.active)
+            assertEquals(0, reader.current?.block?.index)
+        } finally {
+            reader.close()
+            sessionScope.cancel()
+        }
+    }
+
     @Test fun localModePrefetchesNextTwoBlocksAndReusesCache() = runBlocking {
         val calls = ConcurrentHashMap<String, AtomicInteger>()
         val cache = ConcurrentHashMap<String, File>()
