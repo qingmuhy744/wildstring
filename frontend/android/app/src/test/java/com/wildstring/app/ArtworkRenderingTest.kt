@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -24,6 +25,7 @@ import coil.request.ErrorResult
 import coil.request.SuccessResult
 import com.wildstring.app.ui.BookCoverThumb
 import com.wildstring.app.ui.LocalDarkAppearance
+import com.wildstring.app.ui.LyricsStage
 import com.wildstring.app.ui.designsystem.BookCoverCard
 import com.wildstring.app.ui.designsystem.DetailHeroShell
 import java.io.IOException
@@ -107,5 +109,43 @@ class ArtworkRenderingTest {
         assertTrue(day[12, 75].blue > night[12, 75].blue)
         assertEquals(full[39, 146], day[39, 146])
         assertEquals(2, loads.get())
+    }
+
+    @Test fun lyricsStageKeepsSquareCoverInRectangularPortraitAndLandscapeStages() {
+        var motion by mutableStateOf(true)
+        var lyrics by mutableStateOf(false)
+        var portrait by mutableStateOf(true)
+        compose.setContent {
+            val width = if (portrait) 260.dp else 380.dp
+            val height = if (portrait) 380.dp else 260.dp
+            Box(Modifier.size(width, height).testTag("stage"), contentAlignment = Alignment.Center) {
+                LyricsStage(lyrics, motion) { showingLyrics ->
+                    if (showingLyrics) Box(Modifier.fillMaxSize().testTag("lyrics"))
+                    else Box(Modifier.size(260.dp).testTag("cover"))
+                }
+            }
+        }
+        for (isPortrait in listOf(true, false)) {
+            for (isMotion in listOf(true, false)) {
+                compose.runOnIdle {
+                    portrait = isPortrait
+                    motion = isMotion
+                    lyrics = false
+                }
+                compose.waitForIdle()
+                val stage = compose.onNodeWithTag("stage").fetchSemanticsNode().boundsInRoot
+                val cover = compose.onNodeWithTag("cover").fetchSemanticsNode().boundsInRoot
+                assertEquals("portrait=$isPortrait motion=$isMotion width", 260f, cover.width, 1f)
+                assertEquals("portrait=$isPortrait motion=$isMotion height", 260f, cover.height, 1f)
+                assertEquals("portrait=$isPortrait motion=$isMotion centerX", stage.center.x, cover.center.x, 1f)
+                assertEquals("portrait=$isPortrait motion=$isMotion centerY", stage.center.y, cover.center.y, 1f)
+
+                compose.runOnIdle { lyrics = true }
+                compose.waitForIdle()
+                val lyricsBounds = compose.onNodeWithTag("lyrics").fetchSemanticsNode().boundsInRoot
+                assertEquals("portrait=$isPortrait motion=$isMotion lyrics width", stage.width, lyricsBounds.width, 1f)
+                assertEquals("portrait=$isPortrait motion=$isMotion lyrics height", stage.height, lyricsBounds.height, 1f)
+            }
+        }
     }
 }

@@ -70,7 +70,9 @@ internal fun LyricsStage(lyrics: Boolean, motion: Boolean, content: @Composable 
     AnimatedContent(
         targetState = lyrics, modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center,
         transitionSpec = { lyricsChange() }, label = "player-lyrics",
-    ) { content(it) }
+    ) { showingLyrics ->
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content(showingLyrics) }
+    }
 }
 
 internal class TrackSwipe(
