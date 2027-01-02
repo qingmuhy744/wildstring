@@ -371,6 +371,7 @@ class BookshelfRealBackendTest {
             }
         }
         first.performTouchInput { longClick(Offset(20f, centerY)) }
+        compose.waitUntil(5_000) { toolbar.isDisplayed() }
         compose.onNodeWithContentDescription(uiString(R.string.books_write_annotation)).performClick()
         toolbar.assertDoesNotExist()
         val colors = listOf(R.string.books_amber, R.string.books_terracotta, R.string.books_sage, R.string.books_stone)

@@ -1540,7 +1540,10 @@ class BookReaderSelectionTest {
                 compose.runOnIdle { vm.play(listOf(song)) }
                 compose.waitUntil(10_000) { compose.runOnIdle { host.music?.isPlaying == true } }
                 compose.runOnIdle { book.narration.start(3, 0) }
-                compose.waitUntil(10_000) { book.narration.playing && compose.runOnIdle { host.music?.playWhenReady == false } }
+                compose.waitUntil(10_000) {
+                    !book.narration.loading && book.narration.playing && !book.narration.buffering &&
+                        compose.runOnIdle { host.music?.playWhenReady == false }
+                }
                 compose.runOnIdle { vm.controller!!.play() }
                 compose.waitUntil(10_000) { !host.active && compose.runOnIdle { host.music?.isPlaying == true } }
                 compose.runOnIdle { book.narration.toggle(3, 0) }
