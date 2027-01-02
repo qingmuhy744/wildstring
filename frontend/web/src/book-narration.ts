@@ -1,16 +1,40 @@
 import { api, ApiError } from './api';
 import { activeOfflineUserId, ebookTtsCacheName } from './offline';
 
-export const EBOOK_VOICE_IDS = [
-  'warm_narrator',
-  'calm_narrator',
-  'bright_narrator',
-  'deep_narrator',
-  'gentle_storyteller',
-  'lively_storyteller',
-  'clear_reader',
-  'soft_reader',
-] as const;
+const chineseVoices = {
+  language: 'zh',
+  ids: ['zh_male_1', 'zh_female_1', 'zh_male_2', 'zh_female_2', 'warm_narrator', 'bright_narrator'],
+} as const;
+const englishVoices = {
+  language: 'en',
+  ids: [
+    'calm_narrator',
+    'deep_narrator',
+    'gentle_storyteller',
+    'clear_reader',
+    'lively_storyteller',
+    'soft_reader',
+  ],
+} as const;
+
+export const EBOOK_VOICE_IDS = [...chineseVoices.ids, ...englishVoices.ids] as const;
+
+export function ebookVoiceGroups(blocks: readonly { tag: string; text: string }[], title: string) {
+  let sample = '';
+  for (const { tag, text } of blocks) {
+    if (tag === 'img' || /^h[1-6]$/.test(tag)) continue;
+    sample += ' ' + text.slice(0, 128);
+    if (sample.length >= 512) break;
+  }
+  // Prefer the language of the prose. Use the book title for empty or ambiguous samples.
+  for (const text of [sample, title]) {
+    const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+    const words = text.match(/[a-z]+/gi)?.length ?? 0;
+    if (words > han) return [englishVoices, chineseVoices];
+    if (han > words) break;
+  }
+  return [chineseVoices, englishVoices];
+}
 
 export type EbookVoiceId = (typeof EBOOK_VOICE_IDS)[number];
 export type EbookTargetLang = 'zh-CN' | 'en';

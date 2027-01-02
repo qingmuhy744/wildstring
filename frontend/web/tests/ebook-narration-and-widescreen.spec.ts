@@ -1,6 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import { login, newTestShelf, test } from './helpers';
+import { ebookVoiceGroups } from '../src/book-narration';
+import {
+  assertLayoutInvariants,
+  chooseOption,
+  login,
+  newTestShelf,
+  test,
+  waitForEntrance,
+} from './helpers';
 
 const EVIDENCE_DIR = '/tmp/v014-web-evidence';
 
@@ -27,11 +35,13 @@ function makeSilentWav(durationMs = 250): Buffer {
 
 const SILENT_WAV = makeSilentWav(5000);
 
-async function setupBookAndOpenReader(page: Page, suffix: string) {
+async function setupBookAndOpenReader(page: Page, suffix: string, language: 'zh' | 'en' = 'zh') {
   const shelfId = await newTestShelf(page);
-  const paragraphs = Array.from(
-    { length: 24 },
-    (_, i) => `第${i + 1}段：清晨退潮之后，海风掠过温暖的礁石，带来远方航船的微弱汽笛声。`,
+  const heading = language === 'zh' ? '第一章 潮汐' : 'Chapter 1 The Tide';
+  const paragraphs = Array.from({ length: 24 }, (_, i) =>
+    language === 'zh'
+      ? `第${i + 1}段：清晨退潮之后，海风掠过温暖的礁石，带来远方航船的微弱汽笛声。`
+      : `Paragraph ${i + 1}. As the tide receded, the wind carried a distant whistle across the rocks.`,
   ).join('\n\n');
   const uploaded = await page.request.post('/api/v1/books', {
     headers: { 'X-Wildstring-Client': 'web' },
@@ -40,7 +50,7 @@ async function setupBookAndOpenReader(page: Page, suffix: string) {
       file: {
         name: `story-${suffix}.txt`,
         mimeType: 'text/plain',
-        buffer: Buffer.from(`第一章 潮汐\n\n${paragraphs}\n`, 'utf8'),
+        buffer: Buffer.from(`${heading}\n\n${paragraphs}\n`, 'utf8'),
       },
     },
   });
@@ -59,6 +69,96 @@ async function setupBookAndOpenReader(page: Page, suffix: string) {
   await expect(reader).toBeVisible();
   await expect(reader.locator('[data-block="1"]')).toBeVisible();
   return { id, shelfId, reader };
+}
+
+const chinese = {
+  label: '中文音色（6）',
+  ids: ['zh_male_1', 'zh_female_1', 'zh_male_2', 'zh_female_2', 'warm_narrator', 'bright_narrator'],
+};
+const english = {
+  label: '英文音色（6）',
+  ids: [
+    'calm_narrator',
+    'deep_narrator',
+    'gentle_storyteller',
+    'clear_reader',
+    'lively_storyteller',
+    'soft_reader',
+  ],
+};
+
+test('朗读分组跳过章标题与插图，正文无法判断语言时参考书名', () => {
+  const heading = { tag: 'h2', text: '第一章 潮汐与月亮的故事' };
+  const paragraph = { tag: 'p', text: 'We sailed to the island at sunrise.' };
+  expect(ebookVoiceGroups([heading, paragraph], '潮汐')[0].language).toBe('en');
+  expect(ebookVoiceGroups([heading, { tag: 'img', text: '' }], 'The Tide')[0].language).toBe('en');
+  expect(ebookVoiceGroups([{ tag: 'p', text: '123' }], '潮汐')[0].language).toBe('zh');
+});
+
+for (const language of ['zh', 'en'] as const) {
+  test(`朗读按正文语言置顶音色组，12 款音色逐项保存并读回（${language}）`, async ({ page }) => {
+    const theme = language === 'zh' ? 'light' : 'dark';
+    await page.emulateMedia({ colorScheme: theme });
+    await login(page);
+    const { id, reader } = await setupBookAndOpenReader(page, 'voices-' + language, language);
+    const path = `/api/v1/books/${id}/tts-preferences`;
+    const loaded = page.waitForResponse('**' + path);
+    await reader.getByTestId('reader-narration-toggle').click();
+    expect((await loaded).ok()).toBeTruthy();
+    const voice = reader.getByRole('combobox', { name: '音色' });
+    await expect(voice).toHaveText('温暖旁白');
+    const list = page.getByRole('listbox', { name: '音色' });
+    const groups = list.getByRole('group');
+    const expected = language === 'zh' ? [chinese, english] : [english, chinese];
+    for (const width of language === 'zh' ? [390, 1360] : [1360, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await voice.click();
+      await waitForEntrance(list);
+      await expect(groups).toHaveCount(2);
+      for (const [index, group] of expected.entries()) {
+        await expect(groups.nth(index)).toHaveAccessibleName(group.label);
+        await expect(list.getByText(group.label, { exact: true })).toBeInViewport({ ratio: 1 });
+        const options = groups.nth(index).getByRole('option');
+        expect(
+          await options.evaluateAll((items) =>
+            items.map((item) => item.getAttribute('data-value')),
+          ),
+        ).toEqual(group.ids);
+      }
+      await expect(list.getByRole('option', { name: /文学男声.*普通话.*male005/ })).toHaveCount(1);
+      await assertLayoutInvariants(page);
+      await page.screenshot({
+        path: `/tmp/wave143-web-evidence/voices-${language}-${width}-${theme}.png`,
+      });
+      await page.keyboard.press('Escape');
+      await expect(voice).toBeFocused();
+    }
+
+    for (const voice_id of expected.flatMap((group) => group.ids)) {
+      const saved = page.waitForResponse(
+        (r) => r.url().endsWith(path) && r.request().method() === 'PUT',
+      );
+      await chooseOption(voice, voice_id);
+      const response = await saved;
+      expect(response.status()).toBe(200);
+      const prefs = { voice_id, speed: 1, target_lang: null };
+      expect(response.request().postDataJSON()).toEqual(prefs);
+      expect(await (await page.request.get(path)).json()).toEqual(prefs);
+      await expect(voice).toHaveAttribute('data-value', voice_id);
+    }
+
+    // In a short window the selected last voice and the first group must both be reachable.
+    await page.setViewportSize({ width: 390, height: 580 });
+    await voice.click();
+    await waitForEntrance(list);
+    await list.hover();
+    await page.mouse.wheel(0, -900);
+    await expect(list.getByText(expected[0].label)).toBeInViewport({ ratio: 1 });
+    await page.mouse.wheel(0, 900);
+    await expect(list.getByRole('option', { selected: true })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(voice).toBeFocused();
+  });
 }
 
 test('Option B 宽屏居中对齐、底缘渐隐遮罩及窄屏保态', async ({ page }) => {
