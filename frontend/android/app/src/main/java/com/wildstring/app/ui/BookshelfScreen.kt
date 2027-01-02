@@ -28,7 +28,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
@@ -3547,11 +3546,7 @@ private fun BookReading(
                                             textColumn,
                                             state = list,
                                             contentPadding = PaddingValues(
-                                                top = androidx.compose.ui.unit.lerp(
-                                                    WildStringSpacing.page,
-                                                    WildStringSpacing.group,
-                                                    topProgress.value,
-                                                ) + headerSpace * topProgress.value,
+                                                top = WildStringSpacing.group + headerSpace * topProgress.value,
                                                 bottom = bottomReserve,
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(spacing),
@@ -3658,7 +3653,7 @@ private fun BookReading(
                                     val topFade = remember(palette) { Brush.verticalGradient(listOf(palette, palette.copy(alpha = 0f))) }
                                     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                                         Spacer(Modifier.fillMaxWidth().height(headerSpace * topProgress.value + WildStringSpacing.inline * (1f - topProgress.value)).background(palette))
-                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.section).background(topFade))
+                                        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.related).background(topFade))
                                     }
                                     if (!natural) {
                                         val fade = remember(palette) { Brush.verticalGradient(listOf(palette.copy(alpha = 0f), palette)) }
@@ -4249,7 +4244,10 @@ private fun BookReading(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                            FlowRow(
+                                Modifier.padding(horizontal = WildStringSpacing.inline),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 // D10A: SelectionContainer owns long presses, leaving all tap zones intact.
                                 TextButton(
                                     onClick = tactile { startNatural(selectedRange.block) },
@@ -4279,7 +4277,6 @@ private fun BookReading(
                                         modifier = Modifier.testTag("book-recall-selection"),
                                     ) { Icon(Icons.Default.History, stringResource(R.string.book_recall)) }
                                 }
-                                AnnotationColors(chosen = null) { saveAnnotation(selectedRange, it) }
                                 if (hasAI) IconButton({ askReader(selectedRange) }, Modifier.testTag("book-ask-selection")) {
                                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
                                 }
@@ -4287,6 +4284,7 @@ private fun BookReading(
                                     annotation = selectedRange
                                     clearSelection()
                                 }) { Icon(Icons.Default.Edit, stringResource(R.string.books_write_annotation)) }
+                                AnnotationColors(chosen = null) { saveAnnotation(selectedRange, it) }
                             }
                         }
                     }
