@@ -124,15 +124,22 @@ class ClientAuditNetworkTest {
     }
 
     @Test fun onlyAlbumRequestsFoldEditionsForBrowsingAndQueuePages() = Fixture().use { fixture ->
+        val live = Track("live", "Live", listOf("A"), "Album", 180000, loved = true)
+        val primary = live.copy(id = "studio", loved = false, alternates = listOf(live))
+        fixture.repository.rememberPlaybackTrack(live.copy(loved = false))
         fixture.respond { request ->
             val url = request.requestUrl!!
-            json("""{"items":[],"total":0,"limit":${url.queryParameter("limit")},"offset":0}""")
+            val tracks = if (url.queryParameter("fold_editions") == "1") listOf(primary) else emptyList()
+            json(fixture.gson.toJson(Page(tracks, tracks.size, url.queryParameter("limit")!!.toInt(), 0)))
         }
         runBlocking {
             val album = CatalogQuery(kind = "tracks", collection = "albums", collectionId = "a")
             for (query in listOf(album, album.copy(collection = "artists", collectionId = "b", albumFilter = "a"),
                 CatalogQuery(kind = "tracks", albumFilter = "a"))) {
-                fixture.repository.catalog(query)
+                val row = fixture.repository.catalog(query).tracks.single()
+                assertFalse(row.loved)
+                assertTrue(row.alternates.single().loved)
+                assertTrue(fixture.repository.knownTracks.getValue(live.id).loved)
                 fixture.repository.collectionTracks(query)
                 for (limit in listOf("50", "200")) {
                     val url = fixture.server.takeRequest().requestUrl!!

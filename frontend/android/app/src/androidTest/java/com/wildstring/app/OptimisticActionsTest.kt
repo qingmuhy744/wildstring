@@ -41,12 +41,13 @@ class OptimisticActionsTest {
                         request.path!!.contains("/auth/status") -> json("""{"configured":true,"authenticated":${loggedIn.get()},"user":${if (loggedIn.get()) """{"id":"optimistic-user","username":"listener","profile":"user"}""" else "null"}}""")
                         request.path!!.contains("/auth/login") -> { loggedIn.set(true); json("{}").setHeader("Set-Cookie", "wildstring_session=test-session; Path=/; HttpOnly") }
                         request.path!!.contains("/favorite") -> { received.set(true); gate.await(10, TimeUnit.SECONDS); json("{}").setResponseCode(if (success.get()) 200 else 503) }
-                        request.path!!.contains("/tracks") && holdTracks.get() -> {
-                            oldListReceived.set(true)
-                            oldListGate.await(10, TimeUnit.SECONDS)
+                        request.requestUrl!!.encodedPath == "/api/v1/tracks" -> {
+                            if (holdTracks.get()) {
+                                oldListReceived.set(true)
+                                oldListGate.await(10, TimeUnit.SECONDS)
+                            }
                             json("""{"items":[${com.google.gson.Gson().toJson(track)}],"total":1,"limit":50,"offset":0}""")
                         }
-                        request.path!!.contains("/tracks") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                         else -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                     }
                 }
@@ -56,12 +57,18 @@ class OptimisticActionsTest {
             try {
                 compose.runOnIdle { vm.connect(address, "listener", "test-password-original", true) }
                 compose.waitUntil(15000) { vm.state.value.account?.id == "optimistic-user" && !vm.state.value.loading }
-                compose.runOnIdle { vm.repository.knownTracks[track.id] = track; vm.favorite(track); vm.favorite(track) }
+                compose.runOnIdle { vm.navigate("library"); vm.kind("tracks") }
+                compose.waitUntil(5000) { !vm.state.value.loading && vm.state.value.window.trackAt(0)?.id == track.id }
+                compose.runOnIdle { vm.favorite(track); vm.favorite(track) }
                 compose.waitUntil(5000) { received.get() && vm.state.value.pendingFavorites.contains(track.id) }
                 assertTrue(vm.repository.knownTracks[track.id]!!.loved)
+                assertTrue(vm.state.value.tracks.single().loved)
+                assertTrue(vm.state.value.window.trackAt(0)!!.loved)
                 gate.countDown()
                 compose.waitUntil(5000) { !vm.state.value.pendingFavorites.contains(track.id) }
                 assertFalse(vm.repository.knownTracks[track.id]!!.loved)
+                assertFalse(vm.state.value.tracks.single().loved)
+                assertFalse(vm.state.value.window.trackAt(0)!!.loved)
                 val feedback = uiString(R.string.vm_favorite_not_saved, uiString(R.string.repo_server_unavailable))
                 compose.onNode(hasAnyAncestor(hasTestTag("mutation-feedback")) and hasText(feedback)).assertIsDisplayed()
                 assertNull(vm.state.value.error)

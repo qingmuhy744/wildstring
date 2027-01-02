@@ -246,6 +246,7 @@ internal fun recommendationIssue(code: String): String = when {
         if (showSkeleton) recommendationPlaceholders(columns)
         itemsIndexed(entries, key = { _, entry -> entry.track.id }, contentType = { _, _ -> "track" }) { index, item ->
             val track = item.track
+            val loved = track.loved
             val active = current.current?.id == track.id
             val chosen = track.id in selectedIds
             Row(Modifier.fillMaxWidth().heightIn(min = WildStringSizes.trackRow).testTag("daily-track-${track.id}")
@@ -280,6 +281,10 @@ internal fun recommendationIssue(code: String): String = when {
                         maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     Text(formatTime(track.durationMs), Modifier.widthIn(min = 52.dp), textAlign = TextAlign.End,
                         style = WildStringType.numeric(MaterialTheme.typography.bodySmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!selecting) FavoriteControl(loved, track.id in current.pendingFavorites,
+                        modifier = Modifier.size(WildStringSizes.touchTarget).testTag("daily-favorite-${track.id}"),
+                        unlovedTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .55f),
+                    ) { vm.favorite(track) }
                 }
                 if (!selecting) Box {
                     IconButton({ trackMenu = track.id }, Modifier.testTag("daily-more-${track.id}")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title)) }
@@ -289,9 +294,8 @@ internal fun recommendationIssue(code: String): String = when {
                         DropdownMenuItem(text = { Text(stringResource(R.string.playlist_add)) }, leadingIcon = { Icon(Icons.Default.LibraryMusic, null) }, onClick = { trackMenu = null; playlistTracks = listOf(track) })
                         DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_view)) }, leadingIcon = { Icon(Icons.Default.Lyrics, null) }, onClick = { trackMenu = null; lyricTrack = track })
                         HorizontalDivider()
-                        val loved = vm.repository.knownTracks[track.id]?.loved ?: track.loved
                         DropdownMenuItem(text = { Text(stringResource(if (loved) R.string.favorite_remove else R.string.favorite_add)) },
-                            leadingIcon = { Icon(Icons.Default.FavoriteBorder, null) }, enabled = track.id !in current.pendingFavorites,
+                            leadingIcon = { Icon(if (loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null) }, enabled = track.id !in current.pendingFavorites,
                             onClick = tactile(favoriteFeedback(loved)) { trackMenu = null; vm.favorite(track) })
                         listOf("dismiss_track" to R.string.recommendation_not_interested, "less_artist" to R.string.recommendation_less_artist).forEach { (key, name) ->
                             DropdownMenuItem(text = { Text(stringResource(name)) }, leadingIcon = { Icon(if (key == "dismiss_track") Icons.Default.DoNotDisturb else Icons.Default.PersonOff, null) },

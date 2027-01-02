@@ -1,8 +1,10 @@
 package com.wildstring.app
 
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.TrackSelection
 import com.wildstring.app.ui.activeEdition
+import com.wildstring.app.ui.withCatalogTracks
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -40,6 +42,29 @@ class CatalogWindowTest {
         assertEquals("song-1", tracks[1].activeEdition(editions).id)
         val selection = TrackSelection(all = true).toggle(live)
         assertEquals(listOf(tracks.first(), tracks.last()), selection.resolve(CatalogWindow(), 3, editions) { rows })
+    }
+
+    @Test fun favoritesFollowPhysicalEditionsAcrossWindowRefreshAndRollback() {
+        val original = page(50, 52)
+        val live = original.tracks.first().copy(id = "live", version = "现场")
+        val primary = original.tracks.first().copy(alternates = listOf(live), loved = true)
+        val folded = original.copy(tracks = listOf(primary, original.tracks.last()))
+        val window = CatalogWindow(mapOf(50 to folded, 0 to page(0, 52)))
+        val state = MusicState(title = "", albumEditions = mapOf(primary.id to live.id))
+        val liked = state.withCatalogTracks(window) { if (it == live.id) true else null }
+        assertTrue(liked.tracks[50].loved)
+        assertEquals(live.id, liked.tracks[50].id)
+        assertEquals(liked.tracks[50], liked.window.trackAt(50)!!.alternates.single())
+        assertFalse(window.trackAt(50)!!.alternates.single().loved)
+        assertFalse(liked.tracks[51].loved)
+
+        val rolledBack = liked.withCatalogTracks(liked.window) { if (it == live.id) false else null }
+        assertEquals(live, rolledBack.tracks[50])
+        assertEquals(primary, rolledBack.window.trackAt(50))
+        val refreshed = rolledBack.withCatalogTracks(window.withPage(50, original)) { if (it == primary.id) true else null }
+        assertEquals(primary.id, refreshed.tracks[50].id)
+        assertTrue(refreshed.tracks[50].loved)
+        assertEquals(refreshed.tracks[50], refreshed.window.trackAt(50))
     }
 
     @Test fun albumMetadataIsIndependentAndOmitsMissingSeparators() {

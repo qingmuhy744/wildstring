@@ -192,6 +192,11 @@ class MusicViewModel @Inject constructor(
     private val dailyState = MutableStateFlow(DailyState())
     internal val daily = dailyState.asStateFlow()
 
+    private fun DailyRecommendations.withFavorites() = copy(items = items.map { item ->
+        val loved = repository.knownTracks[item.track.id]?.loved
+        if (loved == null || loved == item.track.loved) item else item.copy(track = item.track.copy(loved = loved))
+    })
+
     private var dailyJob: Job? = null
     private fun clearDaily() {
         dailyJob?.cancel()
@@ -303,7 +308,7 @@ class MusicViewModel @Inject constructor(
         dailyJob = viewModelScope.launch {
             fun publish(next: DailyState) {
                 if (isActive && repository.session.cacheScope() == owner)
-                    dailyState.value = next.copy(batch = next.batch?.authorizedFor(state.value))
+                    dailyState.value = next.copy(batch = next.batch?.authorizedFor(state.value)?.withFavorites())
             }
             try {
                 if (!refresh && loading.batch == null && state.value.librariesSupported) publish(loading.copy(batch = repository.cachedDaily()))
@@ -415,15 +420,11 @@ class MusicViewModel @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CatalogPage>?) = size > 24
     }
     private fun query() = navigation.page.query
-    private fun MusicState.withPage(page: CatalogPage) = copy(tracks = page.tracks.map { row ->
-        val track = row.activeEdition(albumEditions)
-        track.copy(loved = optimisticFavorites[track.id] ?: repository.knownTracks[track.id]?.loved ?: track.loved)
-    }, albums = page.albums, artists = page.artists,
-        addedTracks = page.addedTracks.orEmpty(), playlists = page.playlists, total = page.total, discs = page.discs.orEmpty(), hasContent = true)
     private fun MusicState.withWindow(value: CatalogWindow): MusicState {
-        val ordered = value.pages.toSortedMap().values
-        return withPage(CatalogPage(tracks = ordered.flatMap { it.tracks }, albums = ordered.flatMap { it.albums },
-            artists = ordered.flatMap { it.artists }, playlists = ordered.flatMap { it.playlists }, addedTracks = ordered.flatMap { it.addedTracks.orEmpty() }, total = value.total, discs = ordered.firstOrNull()?.discs)).copy(window = value)
+        val next = withCatalogTracks(value) { id -> optimisticFavorites[id] ?: repository.knownTracks[id]?.loved }
+        val ordered = next.window.pages.values
+        return next.copy(albums = ordered.flatMap { it.albums }, artists = ordered.flatMap { it.artists },
+            playlists = ordered.flatMap { it.playlists }, total = value.total, discs = ordered.firstOrNull()?.discs.orEmpty(), hasContent = true)
     }
     private fun cancelRanges() {
         val active = rangeJobs.values.toList()
@@ -2384,8 +2385,11 @@ class MusicViewModel @Inject constructor(
     private fun showFavorite(track: Track) {
         val published = repository.publishFavorite(track)
         cast.updateRemoteTrack(published)
-        mutable.update { s -> s.copy(current = if (s.current?.id == track.id) published else s.current,
-            tracks = s.tracks.map { if (it.id == track.id) it.copy(loved = track.loved) else it }) }
+        dailyState.update { it.copy(batch = it.batch?.withFavorites()) }
+        mutable.update { state ->
+            state.withCatalogTracks(state.window) { id -> if (id == track.id) track.loved else null }
+                .copy(current = if (state.current?.id == track.id) published else state.current)
+        }
     }
     fun favorite(track: Track) = viewModelScope.launch {
         val profile = repository.session.cacheScope()
