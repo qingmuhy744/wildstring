@@ -21,6 +21,7 @@ const maxEbookParagraphRunes = 4000
 var ebookVoices = []string{
 	"warm_narrator", "calm_narrator", "bright_narrator", "deep_narrator",
 	"gentle_storyteller", "lively_storyteller", "clear_reader", "soft_reader",
+	"zh_male_1", "zh_male_2", "zh_female_1", "zh_female_2",
 }
 
 type ttsPreferences struct {
