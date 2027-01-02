@@ -2,9 +2,16 @@
 // Adapted from kyoro1123/Baybook, app/src/main/cpp (08f3acbe16ff38150d1826379477c64141d25bfe).
 // WildString changes: Android CPU-only, isolated builds and per-paragraph JNI.
 
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "ggml-cpu.h"
 #include "laci-heads-en.h"
@@ -23,21 +30,80 @@ namespace {
 constexpr double LOUDNESS_LUFS = -19.0;
 constexpr double FMAX_HZ = 18000.0;
 
-struct Engine {
-    zonos3_model model;
-    zac_model codec;
-    zyphra_textnorm * normalizer = zyphra_textnorm_new(nullptr, 0);
+struct CancelState {
+    std::mutex mu;
+    int64_t active_token = 0;
+    std::atomic<bool> cancelled{false};
+    std::vector<int64_t> pre_cancelled;
 
-    ~Engine() {
-        zyphra_textnorm_delete(normalizer);
-        zac_free(codec);
-        zonos3_model_free(model);
+    bool begin(int64_t token) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (token != 0) {
+            auto it = std::find(pre_cancelled.begin(), pre_cancelled.end(), token);
+            if (it != pre_cancelled.end()) {
+                pre_cancelled.erase(it);
+                return false;
+            }
+        }
+        active_token = token;
+        cancelled.store(false, std::memory_order_release);
+        return true;
+    }
+
+    void cancel(int64_t token) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (token == 0) return;
+        if (active_token == token) {
+            cancelled.store(true, std::memory_order_release);
+            return;
+        }
+        if (std::find(pre_cancelled.begin(), pre_cancelled.end(), token) == pre_cancelled.end()) {
+            if (pre_cancelled.size() >= 64) pre_cancelled.erase(pre_cancelled.begin());
+            pre_cancelled.push_back(token);
+        }
+    }
+
+    void end(int64_t token) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (active_token == token) {
+            active_token = 0;
+            cancelled.store(false, std::memory_order_release);
+        }
+    }
+
+    bool is_cancelled() const {
+        return cancelled.load(std::memory_order_acquire);
     }
 };
 
-struct Batch {
-    zonos3_batch_ctx ctx;
-    ~Batch() { zonos3_batch_free(ctx); }
+struct CancelGuard {
+    CancelState & state;
+    int64_t token;
+    bool active;
+
+    CancelGuard(CancelState & s, int64_t t) : state(s), token(t), active(s.begin(t)) {}
+    ~CancelGuard() {
+        if (active) state.end(token);
+    }
+};
+
+struct Engine {
+    std::string backbone_path;
+    std::string codec_path;
+    zonos3_model model;
+    zac_model codec;
+    zonos3_batch_ctx batch;
+    zyphra_textnorm * normalizer = nullptr;
+    zonos3_laci::LaciHeads heads_zh;
+    zonos3_laci::LaciHeads heads_en;
+
+    ~Engine() {
+        // Free batch KV/graphs before releasing the backend-owning model.
+        zonos3_batch_free(batch);
+        if (normalizer) zyphra_textnorm_delete(normalizer);
+        zac_free(codec);
+        zonos3_model_free(model);
+    }
 };
 
 struct Codes {
@@ -45,10 +111,41 @@ struct Codes {
     int end;
 };
 
+CancelState g_cancel;
+std::mutex g_engine_mu;
+std::unique_ptr<Engine> g_engine;
+
+Engine * ensure_engine(const std::string & backbone_path, const std::string & codec_path) {
+    if (g_engine && g_engine->backbone_path == backbone_path && g_engine->codec_path == codec_path) {
+        return g_engine.get();
+    }
+    // Release any previous resident engine before loading another ~1.1 GB pair.
+    g_engine.reset();
+    auto candidate = std::make_unique<Engine>();
+    candidate->backbone_path = backbone_path;
+    candidate->codec_path = codec_path;
+    if (!zonos3_model_load(candidate->model, backbone_path.c_str(), false)) {
+        throw std::runtime_error("Speech model load failed");
+    }
+    if (g_cancel.is_cancelled()) return nullptr;
+    if (!zac_load(candidate->codec, codec_path.c_str(), false)) {
+        throw std::runtime_error("Speech codec load failed");
+    }
+    candidate->normalizer = zyphra_textnorm_new(nullptr, 0);
+    if (!candidate->normalizer) throw std::runtime_error("Speech normalizer init failed");
+    candidate->heads_zh = zonos3_laci::LaciHeads::parse(
+        std::string(reinterpret_cast<const char *>(laci_heads_zh_json), laci_heads_zh_json_len), "zh");
+    candidate->heads_en = zonos3_laci::LaciHeads::parse(
+        std::string(reinterpret_cast<const char *>(laci_heads_en_json), laci_heads_en_json_len), "en");
+    g_engine = std::move(candidate);
+    return g_engine.get();
+}
+
 // Run a single scheduler slot. LACI retains all rows until it has verified the
 // passage. A retry replaces only the failed suffix, including its sampler history.
-std::optional<Codes> generate(const zonos3_model & model, const zonos3_prompt & prompt,
+std::optional<Codes> generate(Engine & engine, const zonos3_prompt & prompt,
                               const zonos3_laci::LaciHeads & heads, int threads) {
+    const auto & model = engine.model;
     int start, length;
     if (!zonos3_locate_text_span(model, prompt.ids.data(), prompt.n_rows, start, length)) return std::nullopt;
     const int frames = std::min(zonos3_generation().max_frames, static_cast<int>(model.hp.n_ctx_train) - prompt.n_rows);
@@ -67,14 +164,20 @@ std::optional<Codes> generate(const zonos3_model & model, const zonos3_prompt & 
         params.prefill_rows.emplace_back(row, row + width);
     }
     zonos3_laci::LaciSession laci(std::move(params));
-    Batch batch;
-    if (!zonos3_batch_init(batch.ctx, model, 1, prompt.n_rows + frames, {}, {length}))
-        throw std::runtime_error("Speech context failed");
+    const int required_cap = prompt.n_rows + frames;
+    if (engine.batch.model != &model || engine.batch.slot_cap < required_cap ||
+        engine.batch.features.probe_max_text < length) {
+        const int cap = std::min(static_cast<int>(model.hp.n_ctx_train), std::max(required_cap, 2304));
+        const int probe_max = std::min(cap, std::max(length, 512));
+        if (!zonos3_batch_init(engine.batch, model, 1, cap, {}, {probe_max}))
+            throw std::runtime_error("Speech context failed");
+    }
 
     const auto & stream = laci.stream();
     std::vector<float> logits(model.hp.audio_vocab * ncb);
     std::optional<zonos3_laci::Continuation> retry;
     do {
+        if (g_cancel.is_cancelled()) return std::nullopt;
         zonos3_slot slot;
         slot.index = 0;
         slot.active = true;
@@ -98,13 +201,14 @@ std::optional<Codes> generate(const zonos3_model & model, const zonos3_prompt & 
         }
         sampler.generated = 0;
         ggml_backend_cpu_set_n_threads(model.backend, fit_threads(threads));
-        if (!zonos3_batch_slot_prefill(batch.ctx, 0, ids.data(), slot.n_past, prompt.cond, logits.data()))
+        if (!zonos3_batch_slot_prefill(engine.batch, 0, ids.data(), slot.n_past, prompt.cond, logits.data()))
             throw std::runtime_error("Speech prefill failed");
 
         const int budget = retry ? retry->max_tokens : frames;
         const float * next = logits.data();
         std::vector<int32_t> sampled;
         while (true) {
+            if (g_cancel.is_cancelled()) return std::nullopt;
             sampler.stop_bias = static_cast<float>(laci.stop_boost());
             sampled.clear();
             zonos3_slot_sample(model, slot, sampler, next, sampled, budget, {});
@@ -119,9 +223,9 @@ std::optional<Codes> generate(const zonos3_model & model, const zonos3_prompt & 
                     slot.probe.windows.push_back({w.head.layer, w.head.head, w.lo, w.hi});
             }
             ggml_backend_cpu_set_n_threads(model.backend, fit_threads(threads));
-            if (!zonos3_batch_step(batch.ctx, {&slot})) throw std::runtime_error("Speech decode failed");
+            if (!zonos3_batch_step(engine.batch, {&slot})) throw std::runtime_error("Speech decode failed");
             laci.on_step(probe, slot.step, slot.readout.argmax, slot.readout.centroid);
-            next = zonos3_batch_slot_logits(batch.ctx, 0);
+            next = zonos3_batch_slot_logits(engine.batch, 0);
         }
         retry = laci.finish_attempt();
     } while (retry);
@@ -156,10 +260,7 @@ bool synthesize(Engine & engine, const std::vector<float> & speaker, std::u32str
         return (c >= 0x3400 && c <= 0x9fff) || (c >= 0x20000 && c <= 0x323af);
     });
     const char * language = zh ? "zh" : "en";
-    const auto heads = zonos3_laci::LaciHeads::parse(
-        std::string(reinterpret_cast<const char *>(zh ? laci_heads_zh_json : laci_heads_en_json),
-                    zh ? laci_heads_zh_json_len : laci_heads_en_json_len),
-        language);
+    const auto & heads = zh ? engine.heads_zh : engine.heads_en;
     const auto input = utf8_from_u32(paragraph);
     std::unique_ptr<char, decltype(&zyphra_textnorm_free)> normalized(
         zyphra_textnorm_normalize(engine.normalizer, input.data(), input.size(), language, 2), zyphra_textnorm_free);
@@ -174,22 +275,25 @@ bool synthesize(Engine & engine, const std::vector<float> & speaker, std::u32str
     wav.write(reinterpret_cast<const char *>(header.data()), header.size());
     uint32_t data_size = 0;
     for (auto part : passages(spoken, zh ? 220 : 600)) {
+        if (g_cancel.is_cancelled()) return false;
         zonos3_prompt prompt;
         std::string error;
         if (!zonos3_build_prompt(model, utf8_from_u32(part), options, prompt, &error))
             throw std::runtime_error("Speech prompt failed");
-        const auto codes = generate(model, prompt, heads, threads);
+        const auto codes = generate(engine, prompt, heads, threads);
         if (!codes) return false;
 
         const int height = codes->rows.size() / codec.n_codebooks;
         zac_stream stream;
         std::vector<float> pcm;
         while (stream.n_done < codes->end) {
+            if (g_cancel.is_cancelled()) return false;
             ggml_backend_cpu_set_n_threads(codec.backend, fit_threads(threads));
             const int stop = std::min(stream.n_done + 16, codes->end);
             if (!zac_stream_decode(codec, stream, codes->rows.data(), height, stop, pcm))
                 throw std::runtime_error("Speech codec failed");
         }
+        if (g_cancel.is_cancelled()) return false;
         if (!zac_stream_flush(codec, stream, pcm)) throw std::runtime_error("Speech codec flush failed");
         const float gain = zac_output_gain(codec, -1.0);
         for (auto & sample : pcm) sample *= gain;
@@ -212,7 +316,7 @@ bool synthesize(Engine & engine, const std::vector<float> & speaker, std::u32str
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_wildstring_app_data_OnDeviceReaderJni_synthesize(
     JNIEnv * env, jobject, jstring backbone, jstring codec, jbyteArray voice, jstring text, jint threads,
-    jstring output) {
+    jstring output, jlong token) {
     try {
         std::vector<uint8_t> data(env->GetArrayLength(voice));
         env->GetByteArrayRegion(voice, 0, data.size(), reinterpret_cast<jbyte *>(data.data()));
@@ -220,15 +324,34 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_wildstring_app_data_OnDeviceReade
         std::string error;
         if (!npy::parse(data.data(), data.size(), embedding, error) || embedding.descr != "<f4")
             throw std::runtime_error("Invalid voice");
-        Engine engine;
-        if (!zonos3_model_load(engine.model, utf8(env, backbone).c_str(), false) ||
-            embedding.data.size() != engine.model.hp.speaker_dim ||
-            !zac_load(engine.codec, utf8(env, codec).c_str(), false))
-            throw std::runtime_error("Speech model load failed");
+        const auto backbone_path = utf8(env, backbone);
+        const auto codec_path = utf8(env, codec);
+        const auto paragraph = java_text(env, text);
+        const auto output_path = utf8(env, output);
+
+        std::lock_guard<std::mutex> lock(g_engine_mu);
+        CancelGuard guard(g_cancel, static_cast<int64_t>(token));
+        if (!guard.active) return JNI_FALSE;
+        Engine * engine = ensure_engine(backbone_path, codec_path);
+        if (!engine || g_cancel.is_cancelled()) return JNI_FALSE;
+        if (embedding.data.size() != engine->model.hp.speaker_dim)
+            throw std::runtime_error("Invalid voice");
         std::vector<float> speaker(embedding.data.begin(), embedding.data.end());
-        return synthesize(engine, speaker, java_text(env, text), threads, utf8(env, output));
+        return synthesize(*engine, speaker, paragraph, threads, output_path) ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception &) {
+        if (g_cancel.is_cancelled()) return JNI_FALSE;
         env->ThrowNew(env->FindClass("java/io/IOException"), "Offline speech synthesis failed");
         return JNI_FALSE;
     }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_wildstring_app_data_OnDeviceReaderJni_cancelSpeech(
+    JNIEnv *, jobject, jlong token) {
+    g_cancel.cancel(static_cast<int64_t>(token));
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_wildstring_app_data_OnDeviceReaderJni_releaseSpeech(
+    JNIEnv *, jobject) {
+    std::lock_guard<std::mutex> lock(g_engine_mu);
+    g_engine.reset();
 }

@@ -21,19 +21,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 import com.wildstring.app.data.ReaderEngine
+import com.wildstring.app.data.ReaderModelDownloadSource
 import com.wildstring.app.data.ReaderModelError
 import com.wildstring.app.data.ReaderModelInstall
 import com.wildstring.app.data.ReaderModelManager
 import com.wildstring.app.data.ReaderModelPack
 import com.wildstring.app.data.ReaderModelSource
 import com.wildstring.app.data.ReaderModelStatus
+import com.wildstring.app.ui.designsystem.SegmentedControl
 import com.wildstring.app.ui.designsystem.SpinnerSize
 import com.wildstring.app.ui.designsystem.WildProgressBar
 import com.wildstring.app.ui.designsystem.WildSpinner
@@ -60,9 +58,42 @@ internal fun ReaderModelSettings(
     onModeChange: ((ReaderEngine) -> Unit)? = null,
 ) {
     val default by manager.defaultEngine.collectAsStateWithLifecycle()
+    val downloadSource by manager.downloadSource.collectAsStateWithLifecycle()
     SettingsGroup(stringResource(if (mode == null) R.string.reader_models_engine else R.string.reader_models_book_engine)) {
         Column(Modifier.padding(WildStringSpacing.group), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
             ReaderEnginePicker(mode ?: default, onModeChange ?: manager::setDefaultEngine)
+        }
+    }
+    SettingsGroup(stringResource(R.string.reader_models_source)) {
+        Column(Modifier.padding(WildStringSpacing.group), verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
+            SegmentedControl(
+                listOf(
+                    ReaderModelDownloadSource.Auto to stringResource(R.string.reader_models_source_auto),
+                    ReaderModelDownloadSource.ModelScope to stringResource(R.string.reader_models_source_modelscope),
+                    ReaderModelDownloadSource.HuggingFace to stringResource(R.string.reader_models_source_huggingface),
+                    ReaderModelDownloadSource.ServerOnly to stringResource(R.string.reader_models_source_server),
+                ),
+                downloadSource,
+                {
+                    when (it) {
+                        ReaderModelDownloadSource.Auto -> "reader-source-auto"
+                        ReaderModelDownloadSource.ModelScope -> "reader-source-modelscope"
+                        ReaderModelDownloadSource.HuggingFace -> "reader-source-huggingface"
+                        ReaderModelDownloadSource.ServerOnly -> "reader-source-server"
+                    }
+                },
+                manager::setDownloadSource,
+            )
+            val hint = when (downloadSource) {
+                ReaderModelDownloadSource.Auto -> R.string.reader_models_source_auto_hint
+                ReaderModelDownloadSource.ServerOnly -> R.string.reader_models_source_server_hint
+                ReaderModelDownloadSource.ModelScope,
+                ReaderModelDownloadSource.HuggingFace -> null
+            }
+            if (hint != null) {
+                Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     for (install in manager.installs.values) {
@@ -70,22 +101,6 @@ internal fun ReaderModelSettings(
             if (install.state.value.status == ReaderModelStatus.Checking) install.readyDirectory()
         }
         SettingsGroup { ModelDownloadRow(install) }
-    }
-    val credit = stringResource(R.string.reader_models_credit)
-    val link = LinkAnnotation.Url("https://github.com/kyoro1123/baybook",
-        TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary)))
-    SettingsGroup {
-        Column(Modifier.padding(WildStringSpacing.group),
-            verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related)) {
-            Text(stringResource(R.string.reader_models_sources), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(buildAnnotatedString {
-                append(credit)
-                val project = "kyoro1123/baybook"
-                val start = credit.indexOf(project)
-                if (start >= 0) addLink(link, start, start + project.length)
-            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -110,6 +125,7 @@ private fun ModelDownloadRow(install: ReaderModelInstall) {
             ReaderModelError.Catalog -> R.string.reader_models_error_manifest
             ReaderModelError.Integrity -> R.string.reader_models_error_integrity
             ReaderModelError.Storage -> R.string.reader_models_error_storage
+            ReaderModelError.NotCached -> R.string.reader_models_error_not_cached
             else -> R.string.reader_models_error_network
         })
     }

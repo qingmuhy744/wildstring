@@ -3,6 +3,7 @@ package com.wildstring.app
 import com.wildstring.app.diagnostics.DiagnosticLog
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -45,6 +46,16 @@ class WildStringApplication : Application() {
         CrashHandler.install(this)
         CrashHandler.captureUncapturedProcessExit(this)
         restoreClassicLauncher()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when (level) {
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> releaseIdleOnDeviceModels(force = true)
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+            ComponentCallbacks2.TRIM_MEMORY_MODERATE -> releaseIdleOnDeviceModels(force = false)
+        }
     }
 
     /** People who picked the removed red icon disabled ClassicIcon. Turn that entry back on first. */

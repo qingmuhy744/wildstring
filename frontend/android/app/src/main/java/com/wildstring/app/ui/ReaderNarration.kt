@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
+import java.io.File
 import androidx.annotation.OptIn
 import androidx.compose.runtime.*
 import androidx.core.content.edit
@@ -121,6 +122,48 @@ internal class BookVoiceSettings(
     }
 }
 
+internal interface NarrationPlayer {
+    val playbackState: Int
+    fun setMedia(audio: ParagraphAudio)
+    fun setSpeed(speed: Float)
+    fun prepare()
+    fun play()
+    fun pause()
+    fun stop()
+    fun release()
+}
+
+@OptIn(UnstableApi::class)
+private class ExoNarrationPlayer(context: Context, listener: Player.Listener) : NarrationPlayer {
+    private val player = ExoPlayer.Builder(context)
+        .setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
+            true,
+        ).setHandleAudioBecomingNoisy(true).build().also { it.addListener(listener) }
+
+    override val playbackState: Int get() = player.playbackState
+
+    override fun setMedia(audio: ParagraphAudio) {
+        when (audio) {
+            is ParagraphAudio.Original -> {
+                val factory = ProgressiveMediaSource.Factory { ByteArrayDataSource(audio.bytes) }
+                player.setMediaSource(factory.createMediaSource(MediaItem.fromUri("memory://paragraph")))
+            }
+            is ParagraphAudio.Local -> player.setMediaItem(MediaItem.fromUri(Uri.fromFile(audio.file)))
+        }
+    }
+
+    override fun setSpeed(speed: Float) {
+        player.playbackParameters = PlaybackParameters(speed)
+    }
+
+    override fun prepare() = player.prepare()
+    override fun play() = player.play()
+    override fun pause() = player.pause()
+    override fun stop() = player.stop()
+    override fun release() = player.release()
+}
+
 @OptIn(UnstableApi::class)
 internal class ReaderNarration(
     private val context: Context,
@@ -128,21 +171,204 @@ internal class ReaderNarration(
     private val compute: ReaderCompute,
     private val settings: BookVoiceSettings,
     private val order: List<Int>,
+    private val playerFactory: (Player.Listener) -> NarrationPlayer = { ExoNarrationPlayer(context, it) },
     private val chapter: suspend (Int) -> List<BookBlock>,
 ) : Player.Listener {
+    private companion object {
+        const val LOOKAHEAD_BLOCKS = 2
+    }
+
+    private data class LocalPrefetchKey(val spine: Int, val blockIndex: Int, val voice: ReaderVoice)
+    private class InFlightPrefetch(val key: LocalPrefetchKey, val deferred: Deferred<Result<File>>)
+
     var current by mutableStateOf<SpokenBlock?>(null)
         private set
     var following by mutableStateOf(true)
-    var sleep by mutableStateOf<ParagraphSleep?>(null)
+    private var sleepState by mutableStateOf<ParagraphSleep?>(null)
+    var sleep: ParagraphSleep?
+        get() = sleepState
+        set(value) {
+            sleepState = value
+            if (value?.minutes == 0) cancelPrefetch()
+        }
     var playing by mutableStateOf(false)
         private set
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<Int?>(null)
         private set
-    private var player: ExoPlayer? = null
+    private var player: NarrationPlayer? = null
     private var job: Job? = null
     private var finished = false
+    private val prefetchLock = Any()
+    private var prefetchJob: Job? = null
+    private var inFlightPrefetch: InFlightPrefetch? = null
+    private var activePrefetchVoice: ReaderVoice? = null
+    private val prefetchQueue = ArrayDeque<Pair<LocalPrefetchKey, BookBlock>>()
+    private val completedPrefetchKeys = mutableSetOf<LocalPrefetchKey>()
+
+    private fun cancelPrefetch() {
+        val (activeJob, activeDeferred) = synchronized(prefetchLock) {
+            val pair = prefetchJob to inFlightPrefetch?.deferred
+            prefetchJob = null
+            inFlightPrefetch = null
+            activePrefetchVoice = null
+            prefetchQueue.clear()
+            completedPrefetchKeys.clear()
+            pair
+        }
+        activeDeferred?.cancel()
+        activeJob?.cancel()
+    }
+
+    private fun takeInFlightPrefetch(key: LocalPrefetchKey): Deferred<Result<File>>? =
+        synchronized(prefetchLock) {
+            val current = inFlightPrefetch
+            if (current != null && current.key == key && current.deferred.isActive) current.deferred else null
+        }
+
+    private fun isAfter(candidate: LocalPrefetchKey, target: LocalPrefetchKey): Boolean {
+        val candidateOrder = order.indexOf(candidate.spine)
+        val targetOrder = order.indexOf(target.spine)
+        val spineCmp = if (candidateOrder >= 0 && targetOrder >= 0) {
+            candidateOrder.compareTo(targetOrder)
+        } else {
+            candidate.spine.compareTo(target.spine)
+        }
+        return if (spineCmp != 0) spineCmp > 0 else candidate.blockIndex > target.blockIndex
+    }
+
+    private fun canPreservePrefetch(target: LocalPrefetchKey): Boolean =
+        synchronized(prefetchLock) {
+            if (activePrefetchVoice != target.voice || target !in completedPrefetchKeys) return@synchronized false
+            val running = inFlightPrefetch?.key ?: return@synchronized true
+            isAfter(running, target)
+        }
+
+    private suspend fun upcomingBlocks(after: SpokenBlock, limit: Int): List<Pair<SpokenBlock, BookBlock>> {
+        val results = mutableListOf<Pair<SpokenBlock, BookBlock>>()
+        val pages = sequenceOf(after.spine) + order.asSequence().filter { it > after.spine }
+        for (page in pages) {
+            val blocks = chapter(page)
+            for (block in blocks) {
+                if (page == after.spine && block.index <= after.block.index) continue
+                if (block.imageKey != null || block.text.isBlank()) continue
+                results += SpokenBlock(page, block) to block
+                if (results.size >= limit) return results
+            }
+        }
+        return results
+    }
+
+    private fun scheduleLocalPrefetch(after: SpokenBlock, prefs: ReadingPreferences) {
+        if (sleepState?.minutes == 0) {
+            cancelPrefetch()
+            return
+        }
+        val voice = prefs.voice
+        scope.launch {
+            val upcoming = try {
+                upcomingBlocks(after, LOOKAHEAD_BLOCKS)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (upcoming.isEmpty() || sleepState?.minutes == 0 || settings.value.voice != voice) return@launch
+            // Guard against stale schedule calls after the user paused or jumped elsewhere.
+            val active = current
+            if (active == null || active.spine != after.spine || active.block.index != after.block.index) return@launch
+            val items = upcoming.map { (spoken, block) -> LocalPrefetchKey(spoken.spine, spoken.block.index, voice) to block }
+            val desiredKeys = items.mapTo(mutableSetOf()) { it.first }
+            val currentKey = LocalPrefetchKey(after.spine, after.block.index, voice)
+            val shouldStart = synchronized(prefetchLock) {
+                if (activePrefetchVoice != voice) {
+                    prefetchJob?.cancel()
+                    inFlightPrefetch?.deferred?.cancel()
+                    prefetchJob = null
+                    inFlightPrefetch = null
+                    prefetchQueue.clear()
+                    completedPrefetchKeys.clear()
+                    activePrefetchVoice = voice
+                }
+                val inFlightKey = inFlightPrefetch?.key
+                prefetchQueue.clear()
+                for (item in items) {
+                    if (item.first != inFlightKey && item.first !in completedPrefetchKeys) {
+                        prefetchQueue.addLast(item)
+                    }
+                }
+                completedPrefetchKeys.retainAll(buildSet {
+                    add(currentKey)
+                    addAll(desiredKeys)
+                    if (inFlightKey != null) add(inFlightKey)
+                })
+                if (prefetchJob?.isActive != true && prefetchQueue.isNotEmpty()) {
+                    true
+                } else false
+            }
+            if (!shouldStart) return@launch
+            lateinit var runner: Job
+            runner = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    while (isActive) {
+                        val next = synchronized(prefetchLock) {
+                            if (prefetchJob !== runner) null
+                            else prefetchQueue.removeFirstOrNull() ?: run {
+                                prefetchJob = null
+                                null
+                            }
+                        } ?: break
+                        val (key, block) = next
+                        val deferred = async(start = CoroutineStart.LAZY) {
+                            try {
+                                Result.success(compute.prefetchLocal(block, key.voice))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Result.failure(e)
+                            }
+                        }
+                        val registered = synchronized(prefetchLock) {
+                            if (prefetchJob !== runner) false
+                            else {
+                                inFlightPrefetch = InFlightPrefetch(key, deferred)
+                                true
+                            }
+                        }
+                        if (!registered) {
+                            deferred.cancel()
+                            break
+                        }
+                        deferred.start()
+                        try {
+                            val result = deferred.await()
+                            if (result.isSuccess) {
+                                synchronized(prefetchLock) {
+                                    if (prefetchJob === runner) completedPrefetchKeys.add(key)
+                                }
+                            }
+                        } finally {
+                            synchronized(prefetchLock) {
+                                if (inFlightPrefetch?.deferred === deferred) inFlightPrefetch = null
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(prefetchLock) {
+                        if (prefetchJob === runner) prefetchJob = null
+                    }
+                }
+            }
+            val startRunner = synchronized(prefetchLock) {
+                if (activePrefetchVoice == voice && prefetchJob?.isActive != true && prefetchQueue.isNotEmpty()) {
+                    prefetchJob = runner
+                    true
+                } else false
+            }
+            if (startRunner) runner.start() else runner.cancel()
+        }
+    }
 
     fun start(spine: Int, index: Int) {
         job?.cancel()
@@ -157,31 +383,36 @@ internal class ReaderNarration(
                     val block = chapter(page).firstOrNull {
                         (page != spine || it.index >= index) && it.imageKey == null && it.text.isNotBlank()
                     } ?: continue
-                    current = SpokenBlock(page, block)
-                    val audio = compute.audio(page, block, settings.value)
-                    ensureActive()
-                    val playback = player ?: ExoPlayer.Builder(context)
-                        .setAudioAttributes(
-                            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
-                            true,
-                        ).setHandleAudioBecomingNoisy(true).build().also {
-                            it.addListener(this@ReaderNarration)
-                            player = it
+                    val target = SpokenBlock(page, block)
+                    current = target
+                    val prefs = settings.value
+                    val key = LocalPrefetchKey(page, block.index, prefs.voice)
+                    val joined = if (prefs.mode == ReaderEngine.Local) takeInFlightPrefetch(key) else null
+                    val audio = when {
+                        joined != null -> ParagraphAudio.Local(joined.await().getOrThrow())
+                        else -> {
+                            if (prefs.mode != ReaderEngine.Local || !canPreservePrefetch(key)) {
+                                cancelPrefetch()
+                            }
+                            compute.audio(page, block, prefs)
                         }
-                    when (audio) {
-                        is ParagraphAudio.Original -> {
-                            val factory = ProgressiveMediaSource.Factory { ByteArrayDataSource(audio.bytes) }
-                            playback.setMediaSource(factory.createMediaSource(MediaItem.fromUri("memory://paragraph")))
-                        }
-                        is ParagraphAudio.Local -> playback.setMediaItem(MediaItem.fromUri(Uri.fromFile(audio.file)))
                     }
-                    playback.playbackParameters = PlaybackParameters(settings.value.speed)
+                    ensureActive()
+                    val playback = player ?: playerFactory(this@ReaderNarration).also { player = it }
+                    playback.setMedia(audio)
+                    playback.setSpeed(settings.value.speed)
                     playback.prepare()
                     playback.play()
+                    if (audio is ParagraphAudio.Local) {
+                        scheduleLocalPrefetch(target, settings.value)
+                    } else {
+                        cancelPrefetch()
+                    }
                     return@launch
                 }
                 finished = true
                 sleep = null
+                cancelPrefetch()
                 if (current == null) error = R.string.narration_empty
             } catch (e: Exception) {
                 error = e.paragraphError()
@@ -193,6 +424,7 @@ internal class ReaderNarration(
 
     fun pause() {
         job?.cancel()
+        cancelPrefetch()
         loading = false
         player?.pause()
     }
@@ -201,9 +433,10 @@ internal class ReaderNarration(
         val previous = settings.value
         if (next == previous) return
         settings.save(next)
-        player?.playbackParameters = PlaybackParameters(next.speed)
+        player?.setSpeed(next.speed)
         val active = current ?: return
         if (previous.voice != next.voice || previous.mode != next.mode) {
+            cancelPrefetch()
             error = null
             if (playing || loading) start(active.spine, active.block.index)
             else player?.stop()
@@ -216,9 +449,13 @@ internal class ReaderNarration(
         when {
             loading -> {
                 job?.cancel()
+                cancelPrefetch()
                 loading = false
             }
-            playing -> playback?.pause()
+            playing -> {
+                cancelPrefetch()
+                playback?.pause()
+            }
             active == null || finished -> start(spine, index)
             playback == null || playback.playbackState == Player.STATE_IDLE || error != null ->
                 start(active.spine, active.block.index)
@@ -232,6 +469,7 @@ internal class ReaderNarration(
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        cancelPrefetch()
         player?.pause()
         this.error = R.string.narration_failed
     }
@@ -240,6 +478,7 @@ internal class ReaderNarration(
         if (playbackState != Player.STATE_ENDED) return
         player?.pause()
         if (sleep?.stopAtEnd(SystemClock.elapsedRealtime()) == true) {
+            cancelPrefetch()
             sleep = null
             return
         }
@@ -248,6 +487,7 @@ internal class ReaderNarration(
 
     fun close() {
         job?.cancel()
+        cancelPrefetch()
         player?.release()
         player = null
         current = null

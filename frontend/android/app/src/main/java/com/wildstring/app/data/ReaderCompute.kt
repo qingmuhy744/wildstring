@@ -126,6 +126,8 @@ internal class ReaderCompute(
             ParagraphAudio.Original(audio.use { it.bytes() })
         }, local = { ParagraphAudio.Local(speech(block.text, prefs.voice)) })
 
+    suspend fun prefetchLocal(block: BookBlock, voice: ReaderVoice): File = speech(block.text, voice)
+
     suspend fun translation(spine: Int, block: BookBlock, prefs: ReadingPreferences): String {
         val target = prefs.target ?: "zh-CN"
         return prefs.mode.compute(remote = {
