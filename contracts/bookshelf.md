@@ -165,9 +165,32 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 | 字段 | 默认值 | 取值 |
 | --- | --- | --- |
-| `voice_id` | `warm_narrator` | 最长 64 字符，限 `warm_narrator`、`calm_narrator`、`bright_narrator`、`deep_narrator`、`gentle_storyteller`、`lively_storyteller`、`clear_reader`、`soft_reader` |
+| `voice_id` | `warm_narrator` | 最长 64 字符，限下表的 12 个标准 ID |
 | `speed` | 1.0 | 0.5 到 2.0，含端点。原速音频由客户端调速播放 |
 | `target_lang` | `null` | `zh-CN` 或 `en`，显式传 `null` 清除默认翻译目标 |
+
+#### 标准声纹（V1）
+
+`book_tts_preferences` 按账号和书目只同步上表三个偏好字段（D7A），不回传 `engine_mode`。偏好和单次朗读使用相同的 `voice_id`，服务端向节点原样转发。两处传入未知 ID 均返回 422 `invalid_request`。
+
+8 款为 Zyphra 官方预设，另 4 款中文声纹来自 `ATH-MaaS/CSEMOTIONS`（Apache-2.0），取自 [kyoro1123/baybook 的固定版本](https://github.com/kyoro1123/baybook/tree/08f3acbe16ff38150d1826379477c64141d25bfe)。每份 CSEMOTIONS 声纹为 896 B 的 `float32` 数据（224 个值）。下表的声纹名用于映射，接口仅传标准 ID。
+
+| 分组 | `voice_id` | 中文名 | 英文名 | 特点 | 来源与声纹名 |
+| --- | --- | --- | --- | --- | --- |
+| 中文 | `zh_male_1` | 文学男声 | Literary Male | 普通话 · 文学朗读 | CSEMOTIONS `male005` |
+| 中文 | `zh_female_1` | 文学女声 | Literary Female | 普通话 · 细腻叙事 | CSEMOTIONS `female005` |
+| 中文 | `zh_male_2` | 播报男声 | Broadcast Male | 普通话 · 日常播报 | CSEMOTIONS `male004` |
+| 中文 | `zh_female_2` | 播报女声 | Broadcast Female | 普通话 · 日常播报 | CSEMOTIONS `female004` |
+| 中文 | `warm_narrator` | 温暖旁白 | Warm Narrator | 活力男声 | Zyphra Haoran |
+| 中文 | `bright_narrator` | 明亮旁白 | Bright Narrator | 活力女声 | Zyphra Meilin |
+| 英文 | `calm_narrator` | 沉静旁白 | Calm Narrator | 英式男声 | Zyphra Rupert |
+| 英文 | `deep_narrator` | 低沉旁白 | Deep Narrator | 美式男声 | Zyphra Wyatt |
+| 英文 | `gentle_storyteller` | 温柔讲述 | Gentle Storyteller | 美式女声 | Zyphra Savannah |
+| 英文 | `clear_reader` | 清晰朗读 | Clear Reader | 英式女声 | Zyphra Imogen |
+| 英文 | `lively_storyteller` | 生动讲述 | Lively Storyteller | 活力男声 | Zyphra Jett |
+| 英文 | `soft_reader` | 轻声朗读 | Soft Reader | 轻声女声 | Zyphra Willow |
+
+阅读器按「中文音色（6）」和「英文音色（6）」分组（G1），各组内顺序如上。优先展示与书籍正文语言相符的一组，无法从正文判断时参考书名。另一组仍可选择，排序不改变默认音色或已保存的偏好。
 
 ### 端侧模型镜像
 

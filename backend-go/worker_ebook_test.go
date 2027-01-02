@@ -366,6 +366,16 @@ func TestWorkerEbookPriorityExpiryAndLRU(t *testing.T) {
 		t.Fatalf("expected no new job during cooldown, count=%d err=%v", totalForBlock, err)
 	}
 
+	// A failed default voice must not block another voice on the same paragraph.
+	for _, voice := range chineseEbookVoices {
+		input := object{"spine_index": 0, "block_index": 2, "voice_id": voice, "wait_ms": 0}
+		queued := bookResponse(t, bookAPI(mux, "owner", "POST", speechPath, input), 202)
+		got := claim()
+		if got["job_id"] != queued["job_id"] || got["job_type"] != "ebook_tts" || got["voice_id"] != voice || got["text"] != "three" {
+			t.Fatalf("claim for %s: %v", voice, got)
+		}
+	}
+
 	// LRU eviction keeps clip1 (recently read) and clip3 (newest), evicting clip2.
 	clip := rssFixtureWAV()
 	s.ebookTTSCacheLimit = int64(len(clip) * 2)

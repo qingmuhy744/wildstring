@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +20,18 @@ const (
 	translationPath = "books/b/ebook/translate"
 	preferencePath  = "books/b/tts-preferences"
 )
+
+var chineseEbookVoices = []string{"zh_male_1", "zh_male_2", "zh_female_1", "zh_female_2"}
+
+func TestEbookVoices(t *testing.T) {
+	original := []string{
+		"warm_narrator", "calm_narrator", "bright_narrator", "deep_narrator",
+		"gentle_storyteller", "lively_storyteller", "clear_reader", "soft_reader",
+	}
+	if want := slices.Concat(original, chineseEbookVoices); !slices.Equal(ebookVoices, want) {
+		t.Fatalf("ebook voices = %v, want %v", ebookVoices, want)
+	}
+}
 
 func speechFixture(t *testing.T) (*server, *http.ServeMux) {
 	t.Helper()
@@ -53,6 +67,7 @@ func TestEbookPreferencesAndTranslation(t *testing.T) {
 	// D7A: engine_mode is strictly device-local and rejected as an unknown field.
 	for _, input := range []object{
 		{"voice_id": "unknown"},
+		{"voice_id": "zh_male_3"},
 		{"voice_id": strings.Repeat("a", 65)},
 		{"speed": 2.01},
 		{"speed": 0.499},
@@ -70,12 +85,24 @@ func TestEbookPreferencesAndTranslation(t *testing.T) {
 	if _, hasEngine := got["engine_mode"]; hasEngine {
 		t.Fatalf("unexpected engine_mode field: %v", got)
 	}
+	for _, voice := range chineseEbookVoices {
+		p["voice_id"] = voice
+		if got := call("owner", "PUT", preferencePath, object{"voice_id": voice}, 200); !maps.Equal(got, p) {
+			t.Fatalf("updated preferences = %v, want %v", got, p)
+		}
+		if got := call("owner", "GET", preferencePath, nil, 200); !maps.Equal(got, p) {
+			t.Fatalf("saved preferences = %v, want %v", got, p)
+		}
+	}
 	for _, def := range []object{call("listener", "GET", preferencePath, nil, 200), call("owner", "GET", "books/c/tts-preferences", nil, 200)} {
 		if len(def) != 3 || def["speed"] != 1.0 || def["voice_id"] != "warm_narrator" || def["target_lang"] != nil {
 			t.Fatal(def)
 		}
 	}
 	pos := object{"spine_index": 0, "block_index": 0}
+	if got := call("editor", "POST", speechPath, object{"spine_index": 0, "block_index": 0, "voice_id": "zh_male_3"}, 422); got["detail"] != "invalid_request" {
+		t.Fatal(got)
+	}
 	for _, input := range []object{{}, {"spine_index": 0}, {"spine_index": -1, "block_index": 0}, {"spine_index": 0, "block_index": 0, "audio_base64": "fake"}, {"spine_index": 0, "block_index": 0, "wait_ms": 15001}, {"spine_index": 0, "block_index": 0, "prefetch": 4}, {"spine_index": 0, "block_index": 0, "speed": 0}} {
 		call("editor", "POST", speechPath, input, 422)
 	}
