@@ -102,6 +102,7 @@ internal fun MusicInfoSheet(
     }
     if (sidePanel) {
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            DialogSystemBars(edgeToEdge = true)
             val window = (LocalView.current.parent as? DialogWindowProvider)?.window
             SideEffect { window?.setDimAmount(if (dark) 0.30f else 0.18f) }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
@@ -123,6 +124,9 @@ internal fun MusicInfoSheet(
         sheetGesturesEnabled = false,
         dragHandle = null,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
-    ) { body() }
+        properties = systemBarSheetProperties(),
+    ) {
+        DialogSystemBars()
+        body()
+    }
 }

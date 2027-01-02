@@ -1,6 +1,5 @@
 package com.wildstring.app.ui
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -46,8 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
 import com.wildstring.app.data.CastNode
@@ -114,19 +110,8 @@ internal fun CastNodesDialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        val view = LocalView.current
+        DialogSystemBars(edgeToEdge = true)
         val focus = LocalFocusManager.current
-        val darkBars = LocalDarkAppearance.current
-        LaunchedEffect(view, darkBars) {
-            (view.parent as? DialogWindowProvider)?.window?.let { window ->
-                WindowCompat.enableEdgeToEdge(window)
-                if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars
-                    isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
         Surface(
             modifier = Modifier.secondaryWindow().testTag("cast-nodes-dialog"),
             color = colors.surfaceContainerLow,

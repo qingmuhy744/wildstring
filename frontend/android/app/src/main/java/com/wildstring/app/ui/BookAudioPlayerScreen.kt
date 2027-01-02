@@ -236,7 +236,9 @@ internal fun BookAudioPlayerScreen(
         ModalBottomSheet(
             onDismissRequest = { transcriptSearch.edit(null) },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            properties = systemBarSheetProperties(),
         ) {
+            DialogSystemBars()
             BookTranscriptSearchPane(vm, bookState, transcriptSearch,
                 Modifier.fillMaxWidth().fillMaxHeight(.62f).padding(horizontal = WildStringSpacing.section))
         }
@@ -246,7 +248,9 @@ internal fun BookAudioPlayerScreen(
         ModalBottomSheet(
             onDismissRequest = { onChaptersSheetChange(false) },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            properties = systemBarSheetProperties(),
         ) {
+            DialogSystemBars()
             Column(
                 Modifier
                     .fillMaxWidth()

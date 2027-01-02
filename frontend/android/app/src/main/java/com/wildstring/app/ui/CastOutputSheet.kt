@@ -163,7 +163,9 @@ internal fun CastOutputSheet(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = WildStringShapes.bottomSheet,
             modifier = Modifier.testTag("cast-output-sheet"),
+            properties = systemBarSheetProperties(),
         ) {
+            DialogSystemBars()
             CastOutputContent(
                 vm = vm,
                 castState = castState,

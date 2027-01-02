@@ -42,7 +42,9 @@
     <string name="narration_failed">Could not process this paragraph. Try again.</string>
     <string name="narration_empty">No readable text here</string>
     <string name="narration_unsynced">Preferences could not sync. Using device settings.</string>
-    <string name="narration_tap">Read from this paragraph</string>
+    <string name="narration_tap">Read from here</string>
+    <string name="narration_previous">Previous paragraph</string>
+    <string name="narration_next">Next paragraph</string>
     <string name="narration_literary_male">Literary Male</string>
     <string name="narration_literary_male_style">Mandarin · Literary reading · CSEMOTIONS male005</string>
     <string name="narration_literary_female">Literary Female</string>

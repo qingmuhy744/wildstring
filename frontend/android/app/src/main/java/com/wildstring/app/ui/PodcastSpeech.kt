@@ -167,7 +167,8 @@ internal fun PodcastSpeechLayout(
         )
         val height = with(LocalDensity.current) { size.height.toDp() }
         ModalBottomSheet(onDismissRequest = close, sheetState = sheet, dragHandle = null,
-            containerColor = MaterialTheme.colorScheme.surface) {
+            properties = systemBarSheetProperties(), containerColor = MaterialTheme.colorScheme.surface) {
+            DialogSystemBars()
             Box(Modifier.height((height * .59f).coerceAtLeast(320.dp)).testTag("speech-sheet")) { pane() }
         }
     }

@@ -548,7 +548,9 @@ internal fun PdfReader(
         ModalBottomSheet(
             onDismissRequest = { searchOpen = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            properties = systemBarSheetProperties(),
         ) {
+            DialogSystemBars()
             PdfUnifiedSearchPane(
                 find = find,
                 stickies = checkNotNull(stickies),

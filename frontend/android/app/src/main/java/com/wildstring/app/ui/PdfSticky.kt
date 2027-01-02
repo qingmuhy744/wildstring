@@ -396,6 +396,7 @@ private fun PdfStickies.StickyEditor(pin: PdfPin, canSplit: Boolean, pens: PdfPe
         Surface(modifier.testTag("sticky-pane"), content = edit)
     } else {
         Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            DialogSystemBars(edgeToEdge = true)
             // Keep the same Ink view attached while the dialog changes size.
             val window = if (fullScreen) Modifier.fillMaxSize().testTag("sticky-expanded")
                 else Modifier.safeDrawingPadding().imePadding().padding(12.dp)

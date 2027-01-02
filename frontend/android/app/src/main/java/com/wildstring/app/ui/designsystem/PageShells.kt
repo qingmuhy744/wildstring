@@ -175,7 +175,10 @@ internal fun BrowseShell(
     showGlow: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().then(if (showGlow) Modifier.warmLight() else Modifier)) {
+    Column(
+        Modifier.fillMaxSize().then(if (showGlow) Modifier.warmLight() else Modifier)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+    ) {
         header()
         controls()
         content()

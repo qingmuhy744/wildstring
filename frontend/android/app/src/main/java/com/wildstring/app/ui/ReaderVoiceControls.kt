@@ -26,9 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -96,7 +98,6 @@ internal fun ReaderVoiceOptions(
 ) {
     var voices by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(if (voices) R.string.narration_choose_voice else R.string.narration_settings)
-    val dark = LocalDarkAppearance.current
     val colors = MaterialTheme.colorScheme
     val optionsScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -113,11 +114,9 @@ internal fun ReaderVoiceOptions(
         sheetState = sheet,
         shape = WildStringShapes.bottomSheet,
         containerColor = colors.background,
-        properties = ModalBottomSheetProperties(
-            isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark,
-            shouldDismissOnBackPress = !voices,
-        ),
+        properties = systemBarSheetProperties(shouldDismissOnBackPress = !voices),
     ) {
+        DialogSystemBars()
         CatalogSheetEscape { if (voices) voices = false else dismiss() }
         BackHandler(voices) { voices = false }
         Column(Modifier.fillMaxWidth().fillMaxHeight(.86f).padding(horizontal = WildStringSpacing.section)) {
@@ -288,40 +287,29 @@ private fun VoicePicker(language: String, selected: ReaderVoice, choose: (Reader
 }
 
 @Composable
-internal fun NarrationParagraph(
-    index: Int,
-    active: Boolean,
-    playing: Boolean,
-    ink: Color,
-    start: () -> Unit,
-    content: @Composable () -> Unit,
-) {
+internal fun Modifier.narrationParagraph(active: Boolean, start: () -> Unit): Modifier {
     val label = stringResource(R.string.narration_tap)
+    val paragraph = semantics {
+        if (active) selected = true
+        customActions = listOf(CustomAccessibilityAction(label) { start(); true })
+    }
+    if (!active) return paragraph
     val accent = MaterialTheme.colorScheme.primary
-    Row(
-        Modifier.fillMaxWidth().semantics {
-            selected = active
-            customActions = listOf(CustomAccessibilityAction(label) { start(); true })
-        },
-    ) {
-        DisableSelection {
-            IconButton(onClick = start, modifier = Modifier.size(WildStringSizes.touchTarget).testTag("narrate-block-$index")) {
-                Icon(if (active && playing) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
-                    label, Modifier.size(18.dp), tint = if (active) accent else ink.copy(alpha = .6f))
-            }
-        }
-        val highlight = if (active) Modifier.background(accent.copy(alpha = .11f), WildStringShapes.row)
-            .drawBehind { drawRect(accent, size = Size(WildStringSizes.episodeProgress.toPx(), size.height)) }
-            else Modifier
-        Box(Modifier.weight(1f).then(highlight).padding(WildStringSpacing.related)) { content() }
+    return paragraph.drawBehind {
+        drawRect(accent.copy(alpha = .11f))
+        // Keep the stripe in the margin, even for headings and unindented paragraphs.
+        val stripe = WildStringSizes.narrationStripe.toPx()
+        drawRect(accent, topLeft = Offset(-stripe, 0f), size = Size(stripe, size.height))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NaturalVoiceBar(
     narration: ReaderNarration,
     prefs: ReadingPreferences,
     palette: Color,
+    speechModelReady: Boolean,
     toggle: () -> Unit,
     options: () -> Unit,
     openModels: () -> Unit,
@@ -329,83 +317,130 @@ internal fun NaturalVoiceBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val active = narration.playing || narration.loading
+    val active = narration.active
     val settings = stringResource(R.string.narration_settings)
-    val card = WildStringShapes.floatingPanel
-    val fade = remember(palette) {
-        Brush.verticalGradient(0f to palette.copy(alpha = 0f), .45f to palette)
+    val error = narration.error?.takeUnless { it == R.string.narration_no_model && speechModelReady }
+    val missing = error == R.string.narration_no_model
+    val frame = Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = WildStringSpacing.related)
+    val fade = remember(palette) { Brush.verticalGradient(listOf(palette.copy(alpha = 0f), palette)) }
+    fun skip(previous: Boolean) {
+        narration.following = true
+        narration.skip(previous)
     }
-    Box(modifier.fillMaxWidth().background(fade), contentAlignment = Alignment.BottomCenter) {
-        Column(
-            Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = WildStringSpacing.group)
-                .padding(bottom = WildStringSpacing.group),
-            horizontalAlignment = Alignment.End,
-        ) {
-            Box(Modifier.heightIn(min = WildStringSizes.touchTarget), contentAlignment = Alignment.CenterEnd) {
-                if (!narration.following) {
+    Column(modifier.fillMaxWidth()) {
+        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.page).background(fade))
+        Column(Modifier.fillMaxWidth().background(palette), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!narration.following) {
+                Box(frame.padding(bottom = WildStringSpacing.related), contentAlignment = Alignment.BottomEnd) {
                     Surface(
-                        onClick = tactile { narration.following = true }, modifier = Modifier.testTag("narration-follow"),
+                        onClick = tactile { narration.following = true },
+                        modifier = Modifier.testTag("narration-follow").heightIn(min = WildStringSizes.touchTarget),
                         shape = WildStringShapes.pill, color = colors.surface, contentColor = colors.primary,
                         border = BorderStroke(WildStringSizes.hairline, colors.primary.copy(alpha = .32f)),
                         shadowElevation = WildStringSpacing.optical,
                     ) {
-                        Text(stringResource(R.string.narration_follow), style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = WildStringSpacing.group, vertical = WildStringSpacing.related))
+                        Box(Modifier.padding(horizontal = WildStringSpacing.section), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.narration_follow), style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
-            narration.error?.let { ParagraphProblem(it, options, openModels) }
             Surface(
-                modifier = Modifier.fillMaxWidth().testTag("reader-narration"),
-                color = colors.surface, shape = card, shadowElevation = WildStringSpacing.inline,
+                modifier = frame.padding(bottom = WildStringSpacing.group).testTag("reader-narration"),
+                color = colors.surface, shape = WildStringShapes.floatingPanel, shadowElevation = WildStringSpacing.inline,
                 border = BorderStroke(WildStringSizes.hairline, colors.outlineVariant),
             ) {
-                Row(
-                    Modifier.heightIn(min = WildStringSizes.miniPlayer).padding(end = WildStringSpacing.inline),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        Modifier.weight(1f).testTag("narration-options")
-                            .clickable(role = Role.Button, onClickLabel = settings, onClick = tactile(options))
-                            .heightIn(min = WildStringSizes.touchTarget).padding(start = WildStringSpacing.section),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            stringResource(prefs.voice.label) + " · ${prefs.speed}×",
-                            style = WildStringType.numeric(MaterialTheme.typography.labelLarge),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        val timer = narration.sleep?.minutes
-                        val state = stringResource(when {
-                            narration.loading -> R.string.preparing
-                            narration.playing -> R.string.narration_playing
-                            else -> R.string.playback_paused
-                        })
-                        val paragraph = narration.current?.block?.index
-                        val status = when {
-                            timer == 0 -> "$state · " + stringResource(R.string.narration_end)
-                            timer != null -> "$state · " + stringResource(R.string.narration_minutes, timer)
-                            paragraph != null -> stringResource(R.string.narration_paragraph, state, paragraph + 1)
-                            else -> state
+                Column(Modifier.padding(start = WildStringSpacing.group, end = WildStringSpacing.inline)) {
+                    if (error != null) {
+                        FlowRow(
+                            Modifier.fillMaxWidth().padding(top = WildStringSpacing.related, end = WildStringSpacing.related),
+                            horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(error),
+                                Modifier.weight(1f).widthIn(min = 128.dp).testTag("narration-error"),
+                                style = MaterialTheme.typography.bodyMedium, color = colors.error,
+                            )
+                            if (missing) Button(
+                                onClick = tactile(openModels),
+                                modifier = Modifier.testTag("narration-manage-models"),
+                            ) { Text(stringResource(R.string.narration_models)) }
                         }
-                        Text(status, style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
-                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = tactile(options), modifier = Modifier.testTag("narration-settings")) {
-                        Icon(Icons.Default.Settings, settings, tint = colors.onSurfaceVariant)
-                    }
-                    FilledIconButton(
-                        onClick = tactile(toggle),
-                        modifier = Modifier.testTag("narration-play").semantics { selected = active },
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(vertical = WildStringSpacing.inline),
+                        horizontalArrangement = Arrangement.End,
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            if (active) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            stringResource(if (active) R.string.pause else R.string.play),
-                            if (active) Modifier else Modifier.offset(x = WildStringSizes.hairline),
-                        )
-                    }
-                    IconButton(onClick = tactile(close), modifier = Modifier.testTag("narration-close")) {
-                        Icon(Icons.Default.Close, stringResource(R.string.narration_stop), tint = colors.onSurfaceVariant)
+                        Column(
+                            Modifier.weight(1f).widthIn(min = 84.dp * LocalDensity.current.fontScale)
+                                .testTag("narration-options")
+                                .clickable(role = Role.Button, onClickLabel = settings, onClick = tactile(options))
+                                .heightIn(min = WildStringSizes.touchTarget),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val titleStyle = WildStringType.numeric(MaterialTheme.typography.labelMedium)
+                                Text(stringResource(prefs.voice.label), Modifier.weight(1f, fill = false),
+                                    style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(" · ${prefs.speed.toString().removeSuffix(".0")}×", style = titleStyle)
+                                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(WildStringSpacing.section),
+                                    tint = colors.onSurfaceVariant)
+                            }
+                            val timer = narration.sleep?.minutes
+                            val state = stringResource(when {
+                                narration.loading -> R.string.preparing
+                                narration.playing -> R.string.narration_playing
+                                else -> R.string.playback_paused
+                            })
+                            val paragraph = narration.current?.block?.index
+                            val status = when {
+                                timer == 0 -> "$state · " + stringResource(R.string.narration_end)
+                                timer != null -> "$state · " + stringResource(R.string.narration_minutes, timer)
+                                paragraph != null -> stringResource(R.string.narration_paragraph, state, paragraph + 1)
+                                else -> state
+                            }
+                            Text(status, style = WildStringType.numeric(MaterialTheme.typography.bodySmall),
+                                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val target = Modifier.size(WildStringSizes.touchTarget)
+                            if (!missing) {
+                                val canSkip = narration.current != null
+                                IconButton(
+                                    onClick = tactile { skip(previous = true) }, enabled = canSkip,
+                                    modifier = target.testTag("narration-previous"),
+                                ) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.narration_previous)) }
+                                IconButton(
+                                    onClick = tactile(toggle),
+                                    modifier = target.testTag("narration-play").semantics { selected = active },
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxSize().padding(WildStringSpacing.inline)
+                                            .background(colors.primary, WildStringShapes.pill),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (active) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            stringResource(if (active) R.string.pause else R.string.play),
+                                            if (active) Modifier else Modifier.offset(x = WildStringSizes.hairline),
+                                            tint = colors.onPrimary,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = tactile { skip(previous = false) }, enabled = canSkip,
+                                    modifier = target.testTag("narration-next"),
+                                ) { Icon(Icons.Default.SkipNext, stringResource(R.string.narration_next)) }
+                            }
+                            IconButton(onClick = tactile(options), modifier = target.testTag("narration-settings")) {
+                                Icon(Icons.Default.Settings, settings, tint = colors.onSurfaceVariant)
+                            }
+                            IconButton(onClick = tactile(close), modifier = target.testTag("narration-close")) {
+                                Icon(Icons.Default.Close, stringResource(R.string.narration_stop), tint = colors.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

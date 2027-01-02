@@ -77,7 +77,6 @@ internal fun SongActionsSheet(
     val (track, fromPlayer) = target
     val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
-    val dark = LocalDarkAppearance.current
     val colors = MaterialTheme.colorScheme
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val motion = preferences.interfaceAnimations && playbackMotionAllowed()
@@ -122,11 +121,9 @@ internal fun SongActionsSheet(
         sheetGesturesEnabled = false,
         dragHandle = null,
         containerColor = if (phoneLyrics != null) colors.surface else colors.surfaceContainerHigh,
-        properties = ModalBottomSheetProperties(
-            isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark,
-            shouldDismissOnBackPress = submenu == null,
-        ),
+        properties = systemBarSheetProperties(shouldDismissOnBackPress = submenu == null),
     ) {
+        DialogSystemBars()
         CatalogSheetEscape { if (submenu != null) submenu = null else onDismiss() }
         BackHandler(submenu != null) { submenu = null }
         MusicSheetHeader(vm, track.artworkId, track.coverId, track.title, stringResource(R.string.track_actions_close), onDismiss,

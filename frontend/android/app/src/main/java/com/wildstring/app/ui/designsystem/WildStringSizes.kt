@@ -17,6 +17,7 @@ internal object WildStringSizes {
     val discoveryMaxWidth = 1040.dp
     val hairline = 1.dp
     val bookProgress = 3.5.dp
+    val narrationStripe = 3.dp
     val miniPlayer = 52.dp
     val miniCover = 36.dp
     val miniProgress = 2.dp

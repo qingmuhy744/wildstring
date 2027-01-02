@@ -42,7 +42,9 @@
     <string name="narration_failed">此段处理失败，请重试</string>
     <string name="narration_empty">此处没有可朗读的正文</string>
     <string name="narration_unsynced">偏好同步失败，正在使用本机设置</string>
-    <string name="narration_tap">从这段开始朗读</string>
+    <string name="narration_tap">从此处朗读</string>
+    <string name="narration_previous">上一段</string>
+    <string name="narration_next">下一段</string>
     <string name="narration_literary_male">文学男声</string>
     <string name="narration_literary_male_style">普通话 · 文学朗读 · CSEMOTIONS male005</string>
     <string name="narration_literary_female">文学女声</string>

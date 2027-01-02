@@ -125,12 +125,14 @@ internal fun BoxScope.BookReaderPanel(
         if (!visible) return
         if (bottomSheet) {
             ModalBottomSheet(
+                properties = systemBarSheetProperties(),
                 onDismissRequest = {
                     DiagnosticLog.record("reader", "sheet_dismiss")
                     close()
                 },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
+                DialogSystemBars()
                 val height = if (halfSheet) Modifier.fillMaxHeight(.5f)
                     else Modifier.heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .78f)
                 Column(Modifier.fillMaxWidth().then(height).padding(horizontal = 16.dp)
@@ -156,7 +158,7 @@ internal fun BoxScope.BookReaderPanel(
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
     var horizontal by rememberSaveable { mutableFloatStateOf(1f) }
     var vertical by rememberSaveable { mutableFloatStateOf(0f) }
-    BoxWithConstraints(Modifier.matchParentSize().then(if (companion && !pinned) Modifier.imePadding().padding(12.dp) else Modifier)) {
+    BoxWithConstraints(Modifier.matchParentSize().systemBarsPadding().then(if (companion && !pinned) Modifier.imePadding().padding(12.dp) else Modifier)) {
         val floating = companion && !pinned
         val windowWidth = minOf(maxWidth, 392.dp)
         val windowHeight = minOf(maxHeight, 740.dp, maxOf(460.dp, maxHeight * .85f))
@@ -223,6 +225,7 @@ internal fun BoxScope.BookReaderDialog(
         )
         Surface(
             Modifier.align(Alignment.Center)
+                .systemBarsPadding()
                 .padding(16.dp)
                 .widthIn(max = 360.dp)
                 .heightIn(max = 560.dp)
@@ -371,7 +374,7 @@ internal fun BoxScope.BookReaderChrome(
     showBottomBar: Boolean = bottomBar != null,
     onTopBarTap: (() -> Unit)? = null,
 ) {
-    val bottomProgress = readerRevealProgress(visible && showBottomBar && bottomBar != null, animate, "book-reader-bottom")
+    val bottomProgress = readerChromeProgress(visible && showBottomBar && bottomBar != null, animate, "book-reader-bottom")
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
     if (visible || topProgress.isRevealed()) {
         val access = if (visible) Modifier else Modifier.clearAndSetSemantics {}
@@ -405,9 +408,18 @@ internal fun BoxScope.BookReaderChrome(
 private fun State<Float>.isRevealed(): Boolean = remember(this) { computedStateOf { value > 0.001f } }.value
 
 @Composable
-internal fun readerRevealProgress(visible: Boolean, animate: Boolean, label: String): State<Float> {
+internal fun readerChromeProgress(visible: Boolean, animate: Boolean, label: String) =
+    readerRevealProgress(visible, animate, label, WildStringMotion.readerChrome)
+
+@Composable
+internal fun readerRevealProgress(
+    visible: Boolean,
+    animate: Boolean,
+    label: String,
+    spec: androidx.compose.animation.core.AnimationSpec<Float> = WildStringMotion.stage,
+): State<Float> {
     val target = if (visible) 1f else 0f
-    return if (animate) animateFloatAsState(target, WildStringMotion.stage, label = label)
+    return if (animate) animateFloatAsState(target, spec, label = label)
     else rememberUpdatedState(target)
 }
 

@@ -169,19 +169,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
         else -> 720.dp
     }
     Dialog(onDismissRequest = leave, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = androidx.compose.ui.platform.LocalView.current
-        val darkBars = LocalDarkAppearance.current
-        // Dialog reapplies its platform window parameters in a SideEffect. Apply the
-        // user's app theme afterwards so a system-light dialog cannot reset dark icons.
-        LaunchedEffect(view, darkBars) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                androidx.core.view.WindowCompat.enableEdgeToEdge(window)
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars; isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = true)
         val pageColor = if (route in groupedFeatureRoutes) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
         Surface(Modifier.secondaryWindow(limit).testTag("feature-$route"), color = pageColor) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {

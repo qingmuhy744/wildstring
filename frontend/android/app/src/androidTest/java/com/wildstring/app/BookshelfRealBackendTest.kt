@@ -312,7 +312,7 @@ class BookshelfRealBackendTest {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isEmpty()
         }
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
-        assertEquals(72f, (compose.onNode(chapter).getBoundsInRoot().top - stage.top).value, 1f)
+        assertEquals(12f, (compose.onNode(chapter).getBoundsInRoot().top - stage.top).value, 1f)
         capture("reader-immersive.png")
         tapReader()
         compose.waitUntil(5_000) {

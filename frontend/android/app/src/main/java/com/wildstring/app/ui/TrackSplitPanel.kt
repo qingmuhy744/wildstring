@@ -220,7 +220,9 @@ internal fun TrackSplitPanel(vm: MusicViewModel, track: Track, onDismiss: () -> 
                 initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
                 confirmValueChange = { it != SheetValue.Hidden || !submitting }),
             modifier = Modifier.fillMaxHeight(.94f).testTag("split-sheet"),
+            properties = systemBarSheetProperties(),
             shape = WildStringShapes.bottomSheet, containerColor = colors.surfaceContainerLow) {
+            DialogSystemBars()
             body()
         }
     }

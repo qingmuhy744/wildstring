@@ -518,10 +518,7 @@ private fun PodcastQueueWindow(
                 sheetState = sheet,
                 containerColor = MaterialTheme.colorScheme.surface,
                 dragHandle = null,
-                properties = ModalBottomSheetProperties(
-                    isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark,
-                    shouldDismissOnBackPress = !showRules,
-                ),
+                properties = systemBarSheetProperties(shouldDismissOnBackPress = !showRules),
             ) {
                 content {
                     if (motion) scope.launch { sheet.hide(); onDismiss() } else onDismiss()
@@ -566,19 +563,7 @@ private fun PodcastUnifiedQueueSheet(
     val phone = LocalAndroidLayoutMode.current == AndroidLayoutMode.Phone
     val episodesList = rememberLazyListState()
     PodcastQueueWindow(phone, showRules, onDismiss) { close ->
-        // The sheet owns its own window. Keep system icons readable if the theme changes while open.
-        val view = androidx.compose.ui.platform.LocalView.current
-        val darkBars = LocalDarkAppearance.current
-        LaunchedEffect(view, darkBars) {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
-                if (!phone) androidx.core.view.WindowCompat.enableEdgeToEdge(window)
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-                androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkBars
-                    isAppearanceLightNavigationBars = !darkBars
-                }
-            }
-        }
+        DialogSystemBars(edgeToEdge = !phone)
         val playAllButton: @Composable () -> Unit = {
             FilledTonalButton(
                 onClick = onPlayAll,

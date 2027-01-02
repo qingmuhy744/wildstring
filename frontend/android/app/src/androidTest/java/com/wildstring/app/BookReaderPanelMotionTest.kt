@@ -19,7 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.ui.BookReaderChrome
 import com.wildstring.app.ui.BookReaderPanel
 import com.wildstring.app.ui.BookReaderToolbar
-import com.wildstring.app.ui.readerRevealProgress
+import com.wildstring.app.ui.readerChromeProgress
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -203,6 +203,7 @@ class BookReaderPanelMotionTest {
     @Test fun immersiveChromeMovesWithoutReflowAndReducedMotionSnaps() {
         val visible = mutableStateOf(false)
         val showBottom = mutableStateOf(true)
+        lateinit var progress: androidx.compose.runtime.State<Float>
         val animate = mutableStateOf(true)
         val injectedOffset = mutableStateOf(0)
         val inject = InstrumentationRegistry.getArguments().getString("injectBookPanelJump") == "true"
@@ -219,9 +220,10 @@ class BookReaderPanelMotionTest {
                         Text("Body height never changes when reader chrome or companion audio enters or leaves.", Modifier.testTag("reader-body"))
                     }
                     Box(Modifier.matchParentSize().padding(top = 96.dp, bottom = 40.dp).offset { IntOffset(0, injectedOffset.value) }) {
+                        progress = readerChromeProgress(visible.value, animate.value, "book-reader-chrome")
                         BookReaderChrome(
                             visible = visible.value,
-                            topProgress = readerRevealProgress(visible.value, animate.value, "book-reader-chrome"),
+                            topProgress = progress,
                             animate = animate.value,
                             showBottomBar = showBottom.value,
                             topBar = {
@@ -244,6 +246,7 @@ class BookReaderPanelMotionTest {
         val bottomTag = "book-reader-bottom-bar"
         fun bounds(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
         val bodyBounds = checkNotNull(bounds("reader-body"))
+        val alpha = mutableListOf<Float>()
         fun frames(count: Int, capture: Boolean = false): List<Pair<Frame, Rect?>> = buildList {
             var previous: Bitmap? = null
             repeat(count) { index ->
@@ -251,6 +254,7 @@ class BookReaderPanelMotionTest {
                     compose.runOnUiThread { injectedOffset.value = if (index == 5) -120 else 0 }
                 }
                 compose.mainClock.advanceTimeByFrame()
+                alpha.add(progress.value)
                 val top = bounds(topTag)
                 val text = checkNotNull(bounds("reader-body"))
                 assertEquals("Reader body must stay fixed while chrome moves", bodyBounds, text)
@@ -273,6 +277,8 @@ class BookReaderPanelMotionTest {
             compose.mainClock.autoAdvance = false
             compose.onNodeWithTag("toggle-chrome").performClick()
             val entry = frames(25, capture = true)
+            val entryAlpha = alpha.toList()
+            assertTrue("Missing chrome fade-in: $entryAlpha", entryAlpha.count { it > 0f && it < 1f } >= 8)
             val entryFrames = entry.map { it.first }
             val visibleTop = entryFrames.filter { it.panel != null }
             val topEdges = visibleTop.map { it.panel!!.top }
@@ -306,6 +312,8 @@ class BookReaderPanelMotionTest {
 
             compose.onNodeWithTag("toggle-chrome").performClick()
             val exit = frames(25)
+            val exitAlpha = alpha.takeLast(25)
+            entryAlpha.zip(exitAlpha).forEach { (enter, leave) -> assertEquals(1f, enter + leave, .01f) }
             val exitFrames = exit.map { it.first }
             val exitTopEdges = exitFrames.mapNotNull { it.panel?.top }
             val exitBottomEdges = exit.mapNotNull { it.second?.top }
@@ -316,6 +324,14 @@ class BookReaderPanelMotionTest {
             assertTrue(exitFrames.filter { it.time >= 300 }.all { it.panel == null && it.stage == stage && it.button == button })
             assertTrue(exit.filter { it.first.time >= 300 }.all { it.second == null })
 
+            compose.onNodeWithTag("toggle-chrome").performClick()
+            frames(7)
+            val interrupted = progress.value
+            assertTrue(interrupted in .01f.. .99f)
+            compose.onNodeWithTag("toggle-chrome").performClick()
+            frames(25)
+            assertTrue("Interrupted fade must not flash fully opaque", alpha.takeLast(25).max() < 1f)
+            assertEquals(0f, progress.value, 0f)
             compose.runOnUiThread { animate.value = false }
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithTag("toggle-chrome").performClick()
