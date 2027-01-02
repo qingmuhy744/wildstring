@@ -1116,7 +1116,11 @@ private fun ArchiveHitCard(hit: JsonObject, index: Int, open: () -> Unit) {
     }
     val pageChrome = standalone || onNotifications != null || onSettings != null
     val historyContent: @Composable (Modifier) -> Unit = { modifier ->
-        LazyColumn(modifier.testTag("agent-history"), state = historyScroll) {
+        LazyColumn(
+            modifier.testTag("agent-history"),
+            state = historyScroll,
+            contentPadding = PaddingValues(bottom = LocalCatalogBottomPadding.current + 12.dp),
+        ) {
             item {
                 if (action.busy || (!action.message.isNullOrBlank() && action.message != AppLanguage.string(R.string.completed) && action.message != "\u5df2\u5b8c\u6210")) ActionStatus(action)
             }
@@ -1155,7 +1159,7 @@ private fun ArchiveHitCard(hit: JsonObject, index: Int, open: () -> Unit) {
                 }
             }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+                Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(bottom = LocalCatalogBottomPadding.current)) {
                     val showBack = pageChrome && (playback.canGoBack || onBack != null)
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("assistant-toolbar").padding(start = if (showBack) 4.dp else 12.dp, end = 2.dp),
@@ -1554,14 +1558,14 @@ internal fun AgentConnectionChoice(
                 { open = true },
                 enabled = enabled,
                 modifier = Modifier.testTag("ai-connection-choice").then(
-                    if (compact) Modifier.fillMaxWidth().heightIn(min = WildStringSizes.touchTarget) else Modifier
+                    if (compact) Modifier.heightIn(min = WildStringSizes.touchTarget) else Modifier
                 ),
                 contentPadding = if (compact) PaddingValues(horizontal = WildStringSpacing.related) else ButtonDefaults.TextButtonContentPadding,
             ) {
                 Text(
                     chosen?.let { "${it.text("name")} · ${it.text("model")}" }
                         ?: if (selected == null) defaultLabel else stringResource(if (allowLocal) R.string.rec_panel_issue_connection else R.string.ask_unavailable),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = compact),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(Icons.Default.ArrowDropDown, null)
             }

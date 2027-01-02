@@ -106,7 +106,7 @@ internal fun AlbumDetailHeader(
         }
     }
     DetailHeroShell(Modifier.fillMaxWidth().testTag("album-detail")
-        .padding(horizontal = if (side) 20.dp else 16.dp, vertical = if (side) 20.dp else 8.dp),
+        .padding(horizontal = if (side) 20.dp else 16.dp, vertical = if (side) 20.dp else 12.dp),
         artworkId = artworkId,
         verticalArrangement = Arrangement.spacedBy(if (side) 16.dp else 8.dp)) { onArtwork ->
         val cover: @Composable (Modifier) -> Unit = { modifier ->

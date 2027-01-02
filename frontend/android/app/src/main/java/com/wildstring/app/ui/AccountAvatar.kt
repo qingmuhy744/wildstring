@@ -83,15 +83,15 @@ private data class AvatarDraft(val owner: String, val bytes: ByteArray)
             pending = AvatarDraft(captured, bytes); action.message = resources.getString(R.string.avatar_preview_hint)
         } }
     }
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).testTag("avatar-settings"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(bottom = 12.dp).testTag("avatar-settings"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ListItem(headlineContent = { Text(stringResource(R.string.avatar_custom)) }, supportingContent = { Text(stringResource(R.string.avatar_format_hint)) }, leadingContent = { AccountAvatar(vm, Modifier.size(48.dp)) })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton({ pickerOwner = owner; chooser.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, enabled = !action.busy && owner != null, shape = WildStringShapes.control, colors = tonalActionColors()) { Text(stringResource(R.string.avatar_choose)) }
             OutlinedButton({ scope.launch { action.run {
                 vm.repository.feature("auth/avatar", "DELETE"); vm.clearAvatarVersion(); vm.settings.avatarChanged(); action.message = resources.getString(R.string.avatar_reset_done)
             } } }, enabled = !action.busy, shape = WildStringShapes.control) { Text(stringResource(R.string.avatar_reset)) }
         }
-        ActionStatus(action)
+        Box(Modifier.padding(horizontal = 16.dp)) { ActionStatus(action) }
     }
     pending?.let { draft -> AlertDialog(onDismissRequest = { if (!action.busy) pending = null }, title = { Text(stringResource(R.string.avatar_preview)) }, text = {
         Column {

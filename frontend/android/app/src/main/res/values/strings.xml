@@ -597,6 +597,7 @@
     <string name="recommendation_source_personal">Your favorites</string>
     <string name="recommendation_source_community">Popular here</string>
     <string name="home_continue">Continue</string>
+    <string name="home_resume_at">At %1$s</string>
     <string name="home_find_music">Find music</string>
     <string name="home_episodes">New from your podcasts</string>
     <string name="home_books">Recently added books</string>

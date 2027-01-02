@@ -51,5 +51,5 @@ internal fun WaveModelFixture(back: () -> Unit = {}) {
             root.deleteRecursively()
         }
     }
-    ReaderModelsPage(manager, back = back)
+    ReaderModelsPage(manager, nativeSupported = true, back = back)
 }

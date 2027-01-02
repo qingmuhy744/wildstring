@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.wildstring.app.R
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.ui.designsystem.TwoPaneSplitShell
 
@@ -75,7 +76,8 @@ internal fun <T> SettingsTransition(
         },
         topBar = {
             TopAppBar(title = {
-                Text(if (sidebar == null && section != null) stringResource(section.title) else title)
+                Text(if (sidebar == null && section != null) stringResource(section.title) else title,
+                    fontWeight = FontWeight.SemiBold)
             }, navigationIcon = {
                 IconButton({ if (backEnabled) back() }, Modifier.testTag("settings-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
             }, windowInsets = WindowInsets(0, 0, 0, 0),
@@ -84,11 +86,11 @@ internal fun <T> SettingsTransition(
         val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val uncoveredNavigation = (navigationBottom - padding.calculateBottomPadding()).coerceAtLeast(0.dp)
         TwoPaneSplitShell(if (sidebar != null) 260.dp else null,
-            Modifier.fillMaxSize().padding(padding).padding(bottom = uncoveredNavigation).then(if (sidebar != null) Modifier.testTag("settings-two-pane") else Modifier), sidebar = {
+            Modifier.fillMaxSize().padding(padding).then(if (sidebar != null) Modifier.testTag("settings-two-pane") else Modifier), sidebar = {
             if (sidebar != null) Column(
                 Modifier.fillMaxSize().testTag("settings-categories")
                     .verticalScroll(sidebarScrollState, overscrollEffect = null)
-                    .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + uncoveredNavigation),
             ) { sidebar() }
         }) {
             SettingsTransition(section, motion, isDetail = { it != null },
@@ -102,7 +104,7 @@ internal fun <T> SettingsTransition(
                         Column(
                             Modifier.widthIn(max = 720.dp).fillMaxWidth()
                                 .testTag("settings-scroll")
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + uncoveredNavigation),
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) { content(displayed) }
                     }

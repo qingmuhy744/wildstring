@@ -18,7 +18,7 @@
     <string name="narration_local">Device only</string>
     <string name="narration_worker">Worker only</string>
     <string name="narration_no_model">Download the required model to use this device.</string>
-    <string name="narration_abi">On-device speech and translation require an ARM64 processor with i8mm. This device is unsupported. Use a worker instead.</string>
+    <string name="narration_abi">This device\'s processor doesn\'t support on-device narration or translation. Use a worker node instead.</string>
     <string name="narration_no_engine">On-device inference is unavailable. Switch to a worker.</string>
     <string name="narration_alignment">Audio alignment failed. Retry or switch to a worker.</string>
     <string name="narration_models">Manage models</string>
@@ -46,13 +46,13 @@
     <string name="narration_previous">Previous paragraph</string>
     <string name="narration_next">Next paragraph</string>
     <string name="narration_literary_male">Literary Male</string>
-    <string name="narration_literary_male_style">Mandarin · Literary reading · CSEMOTIONS male005</string>
+    <string name="narration_literary_male_style">Mandarin · Literary male</string>
     <string name="narration_literary_female">Literary Female</string>
-    <string name="narration_literary_female_style">Mandarin · Nuanced narration · CSEMOTIONS female005</string>
+    <string name="narration_literary_female_style">Mandarin · Nuanced female</string>
     <string name="narration_broadcast_male">Broadcast Male</string>
-    <string name="narration_broadcast_male_style">Mandarin · Everyday broadcast · CSEMOTIONS male004</string>
+    <string name="narration_broadcast_male_style">Mandarin · Clear male</string>
     <string name="narration_broadcast_female">Broadcast Female</string>
-    <string name="narration_broadcast_female_style">Mandarin · Everyday broadcast · CSEMOTIONS female004</string>
+    <string name="narration_broadcast_female_style">Mandarin · Clear female</string>
     <string name="narration_warm">Warm Narrator</string>
     <string name="narration_warm_style">Haoran · Energetic male</string>
     <string name="narration_bright">Bright Narrator</string>

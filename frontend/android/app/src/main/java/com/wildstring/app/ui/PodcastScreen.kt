@@ -1580,15 +1580,6 @@ private fun PodcastDetailView(
                             }
                         }
 
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.pod_speech_people), Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleMedium)
-                            TextButton(tactile(onFindSpeech), Modifier.heightIn(min = 48.dp).testTag("speech-find")) {
-                                Icon(Icons.Default.Search, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.pod_speech_find))
-                            }
-                        }
                         val summary = remember(podcast.description) { podcastDescription(podcast.description) }
                         if (summary.isNotBlank()) {
                             Text(
@@ -1599,8 +1590,13 @@ private fun PodcastDetailView(
                                 overflow = TextOverflow.Ellipsis,
                                 lineHeight = 18.sp,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .clickable { showDescription = true }.padding(vertical = 12.dp),
+                                    .clickable { showDescription = true }.padding(vertical = 8.dp),
                             )
+                        }
+                        TextButton(tactile(onFindSpeech), Modifier.heightIn(min = 48.dp).testTag("speech-find")) {
+                            Icon(Icons.Default.Search, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.pod_speech_heading))
                         }
                     }
                     Row(

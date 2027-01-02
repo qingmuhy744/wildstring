@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -42,6 +41,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
 import com.wildstring.app.data.*
@@ -84,6 +84,7 @@ internal fun firstVoiceLanguage(language: String?, blocks: List<BookBlock>?): St
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderVoiceOptions(
     settings: BookVoiceSettings,
@@ -114,8 +115,11 @@ internal fun ReaderVoiceOptions(
         sheetState = sheet,
         shape = WildStringShapes.bottomSheet,
         containerColor = colors.background,
+        scrimColor = colors.scrim.copy(alpha = if (LocalDarkAppearance.current) 0.58f else 0.36f),
+        contentWindowInsets = { WindowInsets(0) },
         properties = systemBarSheetProperties(shouldDismissOnBackPress = !voices),
     ) {
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         DialogSystemBars()
         CatalogSheetEscape { if (voices) voices = false else dismiss() }
         BackHandler(voices) { voices = false }
@@ -138,10 +142,12 @@ internal fun ReaderVoiceOptions(
             if (!settings.loaded) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { WildSpinner(SpinnerSize.Lg28) }
             } else if (voices) {
-                VoicePicker(language, settings.value.voice) { narration.update(settings.value.copy(voice = it)) }
+                VoicePicker(language, settings.value.voice, bottomPadding = WildStringSpacing.section + navBottom) {
+                    narration.update(settings.value.copy(voice = it))
+                }
             } else {
                 Column(
-                    Modifier.verticalScroll(optionsScroll).padding(bottom = WildStringSpacing.section),
+                    Modifier.verticalScroll(optionsScroll).padding(bottom = WildStringSpacing.section + navBottom),
                     verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group),
                 ) {
                     val prefs = settings.value
@@ -160,9 +166,10 @@ internal fun ReaderVoiceOptions(
                         VoiceSpeed(prefs.speed) { narration.update(prefs.copy(speed = it)) }
                     }
                     ReaderSettingsCard(R.string.narration_sleep) {
-                        Row(
-                            Modifier.selectableGroup().horizontalScroll(rememberScrollState()),
+                        FlowRow(
+                            Modifier.fillMaxWidth().selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
+                            verticalArrangement = Arrangement.spacedBy(WildStringSpacing.related),
                         ) {
                             for (minutes in listOf(null, 0, 15, 30, 60)) {
                                 val label = when (minutes) {
@@ -251,11 +258,16 @@ private fun VoiceSpeed(speed: Float, change: (Float) -> Unit) {
 }
 
 @Composable
-private fun VoicePicker(language: String, selected: ReaderVoice, choose: (ReaderVoice) -> Unit) {
+private fun VoicePicker(
+    language: String,
+    selected: ReaderVoice,
+    bottomPadding: Dp = WildStringSpacing.section,
+    choose: (ReaderVoice) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val groups = remember(language) { ReaderVoice.entries.groupBy { it.language }.entries.sortedBy { it.key != language } }
     Column(
-        Modifier.fillMaxWidth().selectableGroup().verticalScroll(rememberScrollState()).padding(bottom = WildStringSpacing.section),
+        Modifier.fillMaxWidth().selectableGroup().verticalScroll(rememberScrollState()).padding(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(WildStringSpacing.group),
     ) {
         for ((key, voices) in groups) {
@@ -296,10 +308,11 @@ internal fun Modifier.narrationParagraph(active: Boolean, start: () -> Unit): Mo
     if (!active) return paragraph
     val accent = MaterialTheme.colorScheme.primary
     return paragraph.drawBehind {
-        drawRect(accent.copy(alpha = .11f))
-        // Keep the stripe in the margin, even for headings and unindented paragraphs.
+        val bleed = 10.dp.toPx()
         val stripe = WildStringSizes.narrationStripe.toPx()
-        drawRect(accent, topLeft = Offset(-stripe, 0f), size = Size(stripe, size.height))
+        drawRect(accent.copy(alpha = .11f), topLeft = Offset(-bleed, 0f), size = Size(size.width + bleed * 2f, size.height))
+        // Keep the stripe in the margin with breathing room before wrapped text lines.
+        drawRect(accent, topLeft = Offset(-bleed, 0f), size = Size(stripe, size.height))
     }
 }
 
@@ -315,6 +328,7 @@ internal fun NaturalVoiceBar(
     openModels: () -> Unit,
     close: () -> Unit,
     modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val active = narration.active
@@ -327,24 +341,27 @@ internal fun NaturalVoiceBar(
         narration.following = true
         narration.skip(previous)
     }
-    Column(modifier.fillMaxWidth()) {
-        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.page).background(fade))
-        Column(Modifier.fillMaxWidth().background(palette), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!narration.following) {
-                Box(frame.padding(bottom = WildStringSpacing.related), contentAlignment = Alignment.BottomEnd) {
-                    Surface(
-                        onClick = tactile { narration.following = true },
-                        modifier = Modifier.testTag("narration-follow").heightIn(min = WildStringSizes.touchTarget),
-                        shape = WildStringShapes.pill, color = colors.surface, contentColor = colors.primary,
-                        border = BorderStroke(WildStringSizes.hairline, colors.primary.copy(alpha = .32f)),
-                        shadowElevation = WildStringSpacing.optical,
-                    ) {
-                        Box(Modifier.padding(horizontal = WildStringSpacing.section), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.narration_follow), style = MaterialTheme.typography.labelLarge)
-                        }
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!narration.following) {
+            Box(frame.padding(bottom = WildStringSpacing.related), contentAlignment = Alignment.BottomEnd) {
+                Surface(
+                    onClick = tactile { narration.following = true },
+                    modifier = Modifier.testTag("narration-follow").heightIn(min = WildStringSizes.touchTarget),
+                    shape = WildStringShapes.pill, color = colors.surface, contentColor = colors.primary,
+                    border = BorderStroke(WildStringSizes.hairline, colors.primary.copy(alpha = .32f)),
+                    shadowElevation = WildStringSpacing.optical,
+                ) {
+                    Box(Modifier.padding(horizontal = WildStringSpacing.section), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.narration_follow), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
+        }
+        Spacer(Modifier.fillMaxWidth().height(WildStringSpacing.page).background(fade))
+        Column(
+            Modifier.fillMaxWidth().background(palette).padding(bottom = bottomInset),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Surface(
                 modifier = frame.padding(bottom = WildStringSpacing.group).testTag("reader-narration"),
                 color = colors.surface, shape = WildStringShapes.floatingPanel, shadowElevation = WildStringSpacing.inline,
