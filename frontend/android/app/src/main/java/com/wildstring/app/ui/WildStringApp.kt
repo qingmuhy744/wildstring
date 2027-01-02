@@ -392,23 +392,20 @@ private fun PlaybackDock(
     val dark = LocalDarkAppearance.current
     val paper = MaterialTheme.colorScheme.background
     val showSlot = hasPlayer || offer != null
-    val navigationInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     Column(
         modifier.fillMaxWidth().drawWithCache {
-            // Start above the controls and reach solid paper at the system navigation edge.
-            val feather = if (overContent) WildStringSpacing.page.toPx() else 0f
+            // The player glass needs a solid backing. Fade only in the space above the dock.
+            val feather = WildStringSpacing.page.toPx()
             val fade = Brush.verticalGradient(
-                0f to paper.copy(alpha = 0f),
-                .55f to paper.copy(alpha = .76f),
-                .82f to paper.copy(alpha = .96f),
-                1f to paper,
-                startY = -feather,
-                endY = size.height - navigationInset.getBottom(this),
+                listOf(paper.copy(alpha = 0f), paper), startY = -feather, endY = 0f,
             )
             onDrawBehind {
-                if (showSlot || navigation != null) drawRect(fade, Offset(0f, -feather), size.copy(height = size.height + feather))
+                if (showSlot || navigation != null) {
+                    drawRect(paper)
+                    if (overContent) drawRect(fade, Offset(0f, -feather), size.copy(height = feather))
+                }
             }
-        }.windowInsetsPadding(navigationInset),
+        }.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (showSlot) {

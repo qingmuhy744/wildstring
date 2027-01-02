@@ -96,7 +96,26 @@ class TrackFavoritesTest {
                     assertTrue("Expected title behind the dock at $y, got $title", title.top <= y && title.bottom > y)
                     val contrast = (title.left.toInt() until title.right.toInt()).maxOf { delta(image.getPixel(it, y), paper) }
                     assertTrue("Title visible under the $theme dock, channel difference $contrast", contrast <= 2)
+                    // The system strip can be opaque while glyphs still bleed through the player glass.
+                    val slot = bounds("playback-slot")
+                    val offset = title.center.y - slot.center.y
+                    list.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, offset)) }
+                    compose.waitForIdle()
+                    val moved = bounds("track-title-24")
+                    assertEquals(slot.center.y, moved.center.y, 1f)
+                    val after = compose.onRoot().captureToImage().asAndroidBitmap()
+                    val overlap = slot.intersect(moved)
+                    assertTrue("Missing intersection between player and title", !overlap.isEmpty)
+                    val changed = (overlap.top.toInt() until overlap.bottom.toInt()).maxOf { row ->
+                        (overlap.left.toInt() until overlap.right.toInt()).maxOf { x ->
+                            delta(image.getPixel(x, row), after.getPixel(x, row))
+                        }
+                    }
+                    after.recycle()
                     image.recycle()
+                    assertEquals("List visible inside the $theme player", 0, changed)
+                    list.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, -offset)) }
+                    compose.waitForIdle()
                 }
                 list.performScrollToIndex(fixture.tracks.size)
                 assertTrue(bounds("track-action-47").bottom <= bounds("playback-slot").top)
