@@ -19,11 +19,11 @@
 
 ## Quick start
 
-**Upgrading to [v0.14.1](docs/releases/v0.14.1.md)?** This release adds Android `arm64-v8a` native `ZONOS3-Mini` + `Hy-MT3 1.8B` dual engines (with `i8mm` guard, 8 aligned speaker embeddings, 3-mode selector, and model download manager), server-side `cache/model-mirror/` async-verified dual-source GGUF mirroring with an owner-only Web management card, backend `P1-11` streaming ebook/cover reads and batched PDF bbox caching, and `P1-9` `pg_trgm` GIN archive search indexing. **Compatibility**: Fully compatible with Worker `v0.1.5` (no Worker upgrade required). The PostgreSQL role must allow creating the built-in `pg_trgm` extension. Routine backups may exclude `cache/`.
+**Upgrading to [v0.14.2](docs/releases/v0.14.2.md)?** Android on-device reading hotfix: keeps `ZONOS3-Mini` and `Hy-MT3 1.8B` resident across paragraphs with race-free native cancellation, performance-core thread selection (`2..6`, halved when locked), idle/`onTrimMemory`/pre-removal cleanup, and depth-2 cross-chapter lookahead prefetch to eliminate inter-paragraph gaps. Adds a 4-way model download source picker (Auto / ModelScope / Hugging Face / Server only) so phones off-LAN can download directly from public mirrors, and removes the redundant footer notice/credit card from the model manager screen (all legal notices remain in `assets/licenses/`). **Compatibility**: Zero backend, Web, database, or Worker changes; fully compatible with server `v0.14.1` and Worker `v0.1.5`.
 
 **Moving from Python and SQLite?** The final Python server image is v0.9.2. Back up the existing deployment and follow the [SQLite migration guide](backend-go/README.md#从-python-sqlite-迁移) before starting the Go API. Keep the old deployment for rollback.
 
-**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.1` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
+**New installation** · The [Compose file](deploy/compose.go.yaml) uses `ghcr.io/qingmuhy744/wildstring-go:v0.14.2` with PostgreSQL by default. Create a private `.env.go` file in the repository root. Set `WILDSTRING_GO_PG_PASSWORD` and `WILDSTRING_ADMIN_PASSWORD` to different strong passwords. Use 12 to 128 characters for the admin password, then run Docker Compose.
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -74,6 +74,7 @@ The recommendations screens come from the v0.11.0 release candidate. Album and p
 
 ## Release highlights
 
+- **Stable [v0.14.2](docs/releases/v0.14.2.md)** · Android on-device reading hotfix: resident `ZONOS3-Mini`/`Hy-MT3` engines, race-free cancellation, performance-core scheduling, cross-chapter lookahead prefetch, 4-way selectable download source, and cleaner model manager UI. No backend or Worker changes. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 - **Stable [v0.14.1](docs/releases/v0.14.1.md)** · Android `arm64-v8a` native `ZONOS3-Mini` + `Hy-MT3 1.8B` dual `.so` offline narration/translation and model manager (`0 B` native bloat on the other 3 ABI splits), async-verified server GGUF model mirror with owner-only Web management card, and backend `P1-11` streaming ebooks/batched PDF bbox + `P1-9` `pg_trgm` GIN archive search index. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 ## Local development

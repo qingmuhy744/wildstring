@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+## [0.14.2] - 2027-01-02
+
+- **Android 端侧朗读常驻复用与跨章预合成（PR #437）**：`ZONOS3-Mini`（含可复用 `zonos3_batch_ctx` 与预解析 `LaciHeads`）与 `Hy-MT3 1.8B` 改为常驻内存，不再逐段重载/释放约 `1.1 GB` / `1.35 GB` 权重；新增无竞态 native 取消（`cancelSpeech` / `cancelTranslation` + `llama_set_abort_callback`，通过 `suspendCancellableCoroutine` 实时触发）、5 分钟空闲自动释放、`onTrimMemory` 回收与删包前句柄释放。推理线程改为选择性能核（最高频 `>= 75%`，限 `2..6`，锁屏减半），WAV 缓存命中直接走 `Dispatchers.IO` 不排队等待预合成。`ReaderNarration` 在本机朗读模式下开启深度 `2` 的跨章预合成与进行中任务合流，跳转、暂停、`sleep=0` 或切音色时立即取消过期预取（Worker 模式保持不变）。
+- **Android 端侧模型下载来源可选与界面精简（PR #437）**：模型管理页新增本地记忆的四档下载来源选择（`自动` / `魔搭` / `Hugging Face` / `仅本服`）；直连 `魔搭` / `Hugging Face` 完全跳过本服目录请求（外网或离线直连高速下载），`自动` 在目录网络不可达时回退公网源（HTTP 401/403/500 与非法 JSON 仍报错拦截，不触发公网流量），`仅本服` 未缓存时返回 `NotCached`；移除页面底部说明与致谢卡片（完整开源许可仍保留在 `assets/licenses/`）。
+- **升级说明**：本版无后端、Web、数据库或 Worker 变更，完全兼容服务端 `v0.14.1` 与 Worker `v0.1.5`；Android 直接覆盖安装同签名正式包即可。详情见[发布说明](docs/releases/v0.14.2.md)。
+
 ## [0.14.1] - 2027-01-02
 
 - **Android `arm64-v8a` 原生双引擎离线朗读/互译与端侧模型管理（PR #434）**：新增固定提交子模块 `third_party/zonos3`（`77a3baf`）与 `third_party/llama.cpp`（`752103e`），编译两座隐藏符号隔离 `ggml` 的 CPU-only ARM64 动态库 `libwildstring_tts.so`（`ZONOS3-Mini` + `zyphra-textnorm` + LACI 对齐 + `fit_threads`）与 `libwildstring_mt.so`（`Hy-MT3 1.8B`，修复重复句首标记），`arm64-v8a` / `universal` 仅增约 `7.38 MiB`、其余 3 个 ABI 分包原生膨胀 `0 B`；打包与 Worker `v0.1.5` 比特级一致的 8 份 896 字节声纹及完整开源许可；增加 `i8mm` 防崩守卫，恢复设备本地三档算力选择、模型下载管理（含 404 平滑回退上游清单、断点续传、SHA-256 校验与清理）以及切号取消下载和登出清理偏好/私有缓存。

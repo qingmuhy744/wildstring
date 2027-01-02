@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-**升级到 [v0.14.1](docs/releases/v0.14.1.md)** · 新增 Android `arm64-v8a` 原生 `ZONOS3-Mini` + `Hy-MT3 1.8B` 双引擎动态库（含 `i8mm` 防崩守卫、8 份对齐声纹、三档算力选择与端侧模型下载管理），服务端 `cache/model-mirror/` 异步校验双源镜像与 Web 所有者管理卡片，以及后端 `P1-11` 流式电子书/PDF 词框批合并缓存与 `P1-9` `pg_trgm` GIN 段落检索索引。**兼容性**：完全兼容 Worker `v0.1.5`（无需升级算力节点）；PostgreSQL 初始化角色需允许创建内置 `pg_trgm` 扩展；日常备份可排除 `cache/` 目录。
+**升级到 [v0.14.2](docs/releases/v0.14.2.md)** · Android 端侧阅读速修版：将 `ZONOS3-Mini` 与 `Hy-MT3 1.8B` 原生引擎改为常驻复用并支持实时取消、性能核（`2..6`）调度、空闲/`onTrimMemory`/删包前自动释放，新增深度 `2` 的跨章预合成消除段间停顿；新增四档下载来源选择（自动 / 魔搭 / Hugging Face / 仅本服），支持离线或外网直连公网源；移除模型管理页底部说明与致谢卡片（完整许可保留于 `assets/licenses/`）。**兼容性**：无后端、Web、数据库或 Worker 变更，完全兼容服务端 `v0.14.1` 与 Worker `v0.1.5`。
 
 **从 Python 和 SQLite 迁移**
 
@@ -27,7 +27,7 @@
 
 **新安装**
 
-[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.14.1`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
+[Compose 配置](deploy/compose.go.yaml)默认使用 `ghcr.io/qingmuhy744/wildstring-go:v0.14.2`。在仓库根目录创建私有文件 `.env.go`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置不同的强密码。管理员密码须为 12 至 128 个字符。保存后运行 Docker Compose。
 
 ```sh
 docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
@@ -78,6 +78,7 @@ docker compose --env-file .env.go -f deploy/compose.go.yaml up -d --wait
 
 ## 版本动态
 
+- **稳定版本 [v0.14.2](docs/releases/v0.14.2.md)** · Android 端侧双引擎常驻复用与实时取消、性能核调度、跨章预合成、四档可选下载来源（支持直连魔搭 / Hugging Face）及模型管理页精简；无服务端/Worker 变更。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 - **稳定版本 [v0.14.1](docs/releases/v0.14.1.md)** · Android `arm64-v8a` 原生 `ZONOS3-Mini` + `Hy-MT3 1.8B` 双 `.so` 离线朗读/互译与模型管理（其它 3 个 ABI 分包原生膨胀 `0 B`）、服务端异步核验双源 GGUF 模型镜像与 Web 所有者管理卡片，以及后端 `P1-11` 大电子书流式读取/PDF 词框批合并缓存与 `P1-9` `pg_trgm` GIN 段落检索索引。见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
 
 ## 本地开发
