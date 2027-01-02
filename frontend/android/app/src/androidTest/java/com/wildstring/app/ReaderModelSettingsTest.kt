@@ -56,13 +56,11 @@ class ReaderModelSettingsTest {
         for (mode in listOf("local", "worker", "auto")) {
             tag("reader-engine-$mode").performScrollTo().performClick().assertIsSelected()
         }
-        val credit = compose.onNodeWithText("kyoro1123/baybook", substring = true)
-        credit.assertExists()
-        auditShot("models", settle = true)
-        if (!credit.isDisplayed()) {
-            credit.performScrollTo()
-            auditShot("models-credit", settle = true)
+        for (source in listOf("modelscope", "huggingface", "server", "auto")) {
+            tag("reader-source-$source").performScrollTo().performClick().assertIsSelected()
         }
+        compose.onNodeWithText("kyoro1123/baybook", substring = true).assertDoesNotExist()
+        auditShot("models", settle = true)
         tag("$speech-pause").performScrollTo().performClick()
         compose.waitUntil(5_000) { tag("$speech-paused").isDisplayed() }
         auditShot("models-paused", settle = true)

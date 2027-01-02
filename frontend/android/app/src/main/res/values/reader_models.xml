@@ -19,8 +19,14 @@
     <string name="reader_models_error_network">Download interrupted. Check your connection and retry.</string>
     <string name="reader_models_error_integrity">File verification failed. Download again.</string>
     <string name="reader_models_error_storage">Cannot save or remove files. Check free space and retry.</string>
+    <string name="reader_models_source">Download source</string>
+    <string name="reader_models_source_auto">Auto</string>
+    <string name="reader_models_source_modelscope">ModelScope</string>
+    <string name="reader_models_source_huggingface">Hugging Face</string>
+    <string name="reader_models_source_server">Server only</string>
+    <string name="reader_models_source_auto_hint">Uses your server cache first, then falls back to ModelScope and Hugging Face.</string>
+    <string name="reader_models_source_server_hint">Downloads only from your server cache and never contacts public mirrors.</string>
+    <string name="reader_models_error_not_cached">This model is not cached on your server. Prefetch it in Admin or switch download source.</string>
     <string name="reader_models_remove">Remove files</string>
     <string name="reader_models_cancel">Cancel download</string>
-    <string name="reader_models_sources">Downloads use your server when cached, then ModelScope and Hugging Face. On-device audio and translations stay on this device.</string>
-    <string name="reader_models_credit">Thanks to kyoro1123/baybook (GPL-3.0) for the model selection and download design.</string>
 </resources>

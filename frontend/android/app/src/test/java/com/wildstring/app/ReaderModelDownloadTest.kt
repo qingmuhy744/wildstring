@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import com.wildstring.app.data.ModelFailure
 import com.wildstring.app.data.ReaderModelDownload
+import com.wildstring.app.data.ReaderModelDownloadSource
 import com.wildstring.app.data.ReaderModelError
 import com.wildstring.app.data.ReaderModelInstall
 import com.wildstring.app.data.ReaderModelManager
@@ -12,6 +13,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -352,5 +354,127 @@ class ReaderModelDownloadTest {
         install.start()
         install.awaitStatus(ReaderModelStatus.Paused)
         assertFalse(File(temporary.root, pack.id).exists())
+    }
+
+    @Test fun directModelScopeSkipsCatalogEvenWhenOfflineOrDisconnected() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val server = OkHttpClient.Builder().addInterceptor { error("Server must not be queried") }.build()
+        val upstream = OkHttpClient.Builder().addInterceptor { chain ->
+            hosts += chain.request().url.host
+            chain.request().modelResponse(bytes)
+        }.build()
+        val manager = ReaderModelManager(this, temporary.root, ReaderModelDownload(server, { null }, upstream), manifests = manifests)
+        manager.setDownloadSource(ReaderModelDownloadSource.ModelScope)
+        val install = manager.installs.getValue(pack)
+        install.start()
+        install.awaitStatus(ReaderModelStatus.Ready)
+        assertEquals(listOf("modelscope.cn"), hosts)
+        assertArrayEquals(bytes, manager.readyDirectory(pack)!!.resolve(name).readBytes())
+    }
+
+    @Test fun directHuggingFaceSkipsCatalogAndUsesOnlyHuggingFace() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val server = OkHttpClient.Builder().addInterceptor { error("Server must not be queried") }.build()
+        val upstream = OkHttpClient.Builder().addInterceptor { chain ->
+            hosts += chain.request().url.host
+            chain.request().modelResponse(bytes)
+        }.build()
+        val manager = ReaderModelManager(this, temporary.root, ReaderModelDownload(server, { null }, upstream), manifests = manifests)
+        manager.setDownloadSource(ReaderModelDownloadSource.HuggingFace)
+        val install = manager.installs.getValue(pack)
+        install.start()
+        install.awaitStatus(ReaderModelStatus.Ready)
+        assertEquals(listOf("huggingface.co"), hosts)
+        assertArrayEquals(bytes, manager.readyDirectory(pack)!!.resolve(name).readBytes())
+    }
+
+    @Test fun serverOnlyNeverHitsPublicMirrorsAndReportsNotCachedOrCatalogError() = runBlocking {
+        val upstream = OkHttpClient.Builder().addInterceptor { error("Unexpected public traffic") }.build()
+        val uncachedServer = OkHttpClient.Builder().addInterceptor { chain ->
+            chain.request().modelResponse(modelListing(mapOf(name to bytes), cached = false).encodeToByteArray())
+        }.build()
+        val uncachedManager = ReaderModelManager(
+            this, temporary.newFolder(), ReaderModelDownload(uncachedServer, { request }, upstream), manifests = manifests,
+        )
+        uncachedManager.setDownloadSource(ReaderModelDownloadSource.ServerOnly)
+        val uncachedInstall = uncachedManager.installs.getValue(pack)
+        uncachedInstall.start()
+        assertEquals(ReaderModelError.NotCached, uncachedInstall.awaitStatus(ReaderModelStatus.Failed).error)
+
+        val unreachableServer = OkHttpClient.Builder().addInterceptor { throw IOException("off-LAN") }.build()
+        val offlineManager = ReaderModelManager(
+            this, temporary.newFolder(), ReaderModelDownload(unreachableServer, { request }, upstream), manifests = manifests,
+        )
+        offlineManager.setDownloadSource(ReaderModelDownloadSource.ServerOnly)
+        val offlineInstall = offlineManager.installs.getValue(pack)
+        offlineInstall.start()
+        assertEquals(ReaderModelError.Catalog, offlineInstall.awaitStatus(ReaderModelStatus.Failed).error)
+    }
+
+    @Test fun autoFallsBackToPublicMirrorsWhenCatalogIsUnreachable() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val server = OkHttpClient.Builder().addInterceptor { throw IOException("off-LAN") }.build()
+        val upstream = OkHttpClient.Builder().addInterceptor { chain ->
+            hosts += chain.request().url.host
+            if (chain.request().url.host == "modelscope.cn") chain.request().modelResponse(byteArrayOf(), 503)
+            else chain.request().modelResponse(bytes)
+        }.build()
+        val manager = ReaderModelManager(this, temporary.root, ReaderModelDownload(server, { request }, upstream), manifests = manifests)
+        val install = manager.installs.getValue(pack)
+        install.start()
+        install.awaitStatus(ReaderModelStatus.Ready)
+        assertEquals(listOf("modelscope.cn", "huggingface.co"), hosts)
+    }
+
+    @Test fun pauseSwitchSourceAndResumeContinuesPartialFile() = runBlocking {
+        val entered = CountDownLatch(1)
+        val hosts = mutableListOf<String>()
+        val server = OkHttpClient.Builder().addInterceptor { chain ->
+            val r = chain.request()
+            hosts += r.url.host
+            if (r.url == request.url) r.modelResponse(listing.encodeToByteArray())
+            else {
+                entered.countDown()
+                r.modelResponse(bytes.copyOf(5))
+            }
+        }.build()
+        val upstream = OkHttpClient.Builder().addInterceptor { chain ->
+            val r = chain.request()
+            hosts += r.url.host
+            assertEquals("bytes=5-", r.header("Range"))
+            r.modelResponse(bytes.copyOfRange(5, bytes.size), 206, "bytes 5-${bytes.lastIndex}/${bytes.size}")
+        }.build()
+        val manager = ReaderModelManager(this, temporary.root, ReaderModelDownload(server, { request }, upstream), manifests = manifests)
+        val install = manager.installs.getValue(pack)
+        val part = temporary.root.resolve(pack.id).resolve(pack.version).resolve("$name.part")
+        part.parentFile!!.mkdirs()
+        part.writeBytes(bytes.copyOf(5))
+        manager.setDownloadSource(ReaderModelDownloadSource.HuggingFace)
+        install.start()
+        install.awaitStatus(ReaderModelStatus.Ready)
+        assertEquals(listOf("huggingface.co"), hosts)
+        assertArrayEquals(bytes, manager.readyDirectory(pack)!!.resolve(name).readBytes())
+    }
+
+    @Test fun removeInvokesReleaseCallbackBeforeDeletingModelFiles() = runBlocking {
+        val dir = temporary.root.resolve(pack.id).resolve(pack.version).apply { mkdirs() }
+        val file = dir.resolve(name).apply { writeBytes(bytes) }
+        val callbackCalls = AtomicInteger(0)
+        var existedDuringRelease = false
+        val manager = ReaderModelManager(
+            this, temporary.root, ReaderModelDownload(OkHttpClient(), { null }), manifests = manifests,
+            onBeforeRemove = { released ->
+                assertEquals(pack, released)
+                existedDuringRelease = file.isFile
+                callbackCalls.incrementAndGet()
+            },
+        )
+        val install = manager.installs.getValue(pack)
+        assertEquals(dir, install.readyDirectory())
+        install.remove()
+        install.awaitStatus(ReaderModelStatus.Missing)
+        assertEquals(1, callbackCalls.get())
+        assertTrue(existedDuringRelease)
+        assertFalse(file.exists())
     }
 }

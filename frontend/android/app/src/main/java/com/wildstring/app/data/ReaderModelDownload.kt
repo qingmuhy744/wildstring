@@ -53,7 +53,13 @@ internal enum class ReaderModelPack(
 }
 
 internal enum class ReaderModelSource { Server, ModelScope, HuggingFace }
-internal enum class ReaderModelError { Catalog, Network, Integrity, Storage }
+internal enum class ReaderModelDownloadSource(val id: String) {
+    Auto("auto"),
+    ModelScope("modelscope"),
+    HuggingFace("huggingface"),
+    ServerOnly("server"),
+}
+internal enum class ReaderModelError { Catalog, Network, Integrity, Storage, NotCached }
 
 internal class ModelFailure(val reason: ReaderModelError) : IOException()
 
@@ -132,12 +138,21 @@ internal class ReaderModelDownload(
     private val upstream: OkHttpClient = OkHttpClient.Builder().followSslRedirects(false).build(),
     val profiles: StateFlow<String?>? = null,
 ) {
-    fun checkOwner(request: Request) {
-        val owner = request.tag(RequestOwner::class.java) ?: return
-        if (owner.profile != profiles?.value) throw CancellationException("Reader account changed")
+    fun checkOwner(profile: String?) {
+        if (profile != null && profile != profiles?.value) throw CancellationException("Reader account changed")
     }
 
-    suspend fun cachedFiles(request: Request, pack: ReaderModelPack, weights: List<ModelWeight>): Set<String> {
+    fun checkOwner(request: Request) {
+        val owner = request.tag(RequestOwner::class.java) ?: return
+        checkOwner(owner.profile)
+    }
+
+    suspend fun cachedFiles(
+        request: Request,
+        pack: ReaderModelPack,
+        weights: List<ModelWeight>,
+        allowNetworkFallback: Boolean = false,
+    ): Set<String> {
         checkOwner(request)
         val root = try {
             server.read(request) { response ->
@@ -147,8 +162,12 @@ internal class ReaderModelDownload(
                     else -> throw ModelFailure(ReaderModelError.Catalog)
                 }
             }
+        } catch (error: ModelFailure) {
+            throw error
         } catch (_: IOException) {
             currentCoroutineContext().ensureActive()
+            checkOwner(request)
+            if (allowNetworkFallback) return emptySet()
             throw ModelFailure(ReaderModelError.Catalog)
         } catch (_: JsonParseException) {
             throw ModelFailure(ReaderModelError.Catalog)
@@ -170,21 +189,39 @@ internal class ReaderModelDownload(
     }
 
     suspend fun fetch(
-        catalog: Request,
+        catalog: Request?,
         pack: ReaderModelPack,
         weight: ModelWeight,
         cached: Boolean,
         target: File,
+        ownerProfile: String? = catalog?.tag(RequestOwner::class.java)?.profile,
+        downloadSource: ReaderModelDownloadSource = ReaderModelDownloadSource.Auto,
         progress: (ReaderModelSource?, Long) -> Unit,
     ) {
         val part = File(target.parentFile, "${weight.name}.part")
         val sources = buildList {
-            if (cached) {
-                val url = catalog.url.newBuilder().addPathSegments("${pack.id}/files/${weight.name}").build()
-                add(ReaderModelSource.Server to catalog.newBuilder().url(url))
+            when (downloadSource) {
+                ReaderModelDownloadSource.Auto -> {
+                    if (cached && catalog != null) {
+                        val url = catalog.url.newBuilder().addPathSegments("${pack.id}/files/${weight.name}").build()
+                        add(ReaderModelSource.Server to catalog.newBuilder().url(url))
+                    }
+                    add(ReaderModelSource.ModelScope to Request.Builder().url(pack.modelScope + weight.path))
+                    add(ReaderModelSource.HuggingFace to Request.Builder().url(pack.huggingFace + weight.path))
+                }
+                ReaderModelDownloadSource.ModelScope -> {
+                    add(ReaderModelSource.ModelScope to Request.Builder().url(pack.modelScope + weight.path))
+                }
+                ReaderModelDownloadSource.HuggingFace -> {
+                    add(ReaderModelSource.HuggingFace to Request.Builder().url(pack.huggingFace + weight.path))
+                }
+                ReaderModelDownloadSource.ServerOnly -> {
+                    if (cached && catalog != null) {
+                        val url = catalog.url.newBuilder().addPathSegments("${pack.id}/files/${weight.name}").build()
+                        add(ReaderModelSource.Server to catalog.newBuilder().url(url))
+                    }
+                }
             }
-            add(ReaderModelSource.ModelScope to Request.Builder().url(pack.modelScope + weight.path))
-            add(ReaderModelSource.HuggingFace to Request.Builder().url(pack.huggingFace + weight.path))
         }
         var failure = ReaderModelError.Network
         suspend fun publishIfComplete(): Boolean {
@@ -196,17 +233,18 @@ internal class ReaderModelDownload(
                 return false
             }
             currentCoroutineContext().ensureActive()
-            checkOwner(catalog)
+            checkOwner(ownerProfile)
             if (!part.renameTo(target)) throw ModelFailure(ReaderModelError.Storage)
             return true
         }
 
         // A pause during verification can leave a fully downloaded part.
         if (publishIfComplete()) return
+        if (sources.isEmpty()) throw ModelFailure(ReaderModelError.NotCached)
         val context = currentCoroutineContext()
         for ((source, builder) in sources) {
             context.ensureActive()
-            checkOwner(catalog)
+            checkOwner(ownerProfile)
             try {
                 val offset = part.length()
                 if (offset > 0) builder.header("Range", "bytes=$offset-")

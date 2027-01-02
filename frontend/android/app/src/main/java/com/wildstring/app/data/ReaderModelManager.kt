@@ -37,6 +37,7 @@ internal class ReaderModelManager(
     download: ReaderModelDownload,
     private val preferences: SharedPreferences? = null,
     manifests: Map<ReaderModelPack, List<ModelWeight>> = emptyMap(),
+    onBeforeRemove: suspend (ReaderModelPack) -> Unit = { releaseOnDeviceModel(it) },
 ) {
     constructor(scope: CoroutineScope, context: Context, repository: Repository) : this(
         scope, File(context.noBackupFilesDir, "reader-models"),
@@ -59,8 +60,22 @@ internal class ReaderModelManager(
         engine.value = mode
     }
 
+    private val source = MutableStateFlow(
+        ReaderModelDownloadSource.entries.find { it.id == preferences?.getString("download_source", null) }
+            ?: ReaderModelDownloadSource.Auto,
+    )
+    val downloadSource = source.asStateFlow()
+    fun setDownloadSource(next: ReaderModelDownloadSource) {
+        preferences?.edit { putString("download_source", next.id) }
+        source.value = next
+    }
+
     val installs = ReaderModelPack.entries.associateWith {
-        ReaderModelInstall(scope, it, File(root, it.id), download, manifests[it] ?: it.weights)
+        ReaderModelInstall(
+            scope, it, File(root, it.id), download, manifests[it] ?: it.weights,
+            downloadSource = { source.value },
+            onBeforeRemove = onBeforeRemove,
+        )
     }
 
     suspend fun readyDirectory(pack: ReaderModelPack): File? = installs.getValue(pack).readyDirectory()
@@ -76,6 +91,8 @@ internal class ReaderModelInstall(
     private val root: File,
     private val download: ReaderModelDownload,
     private val weights: List<ModelWeight>,
+    private val downloadSource: () -> ReaderModelDownloadSource = { ReaderModelDownloadSource.Auto },
+    private val onBeforeRemove: suspend (ReaderModelPack) -> Unit = { releaseOnDeviceModel(it) },
 ) {
     private val directory = File(root, pack.version)
     private val total = weights.sumOf { it.size }
@@ -129,9 +146,13 @@ internal class ReaderModelInstall(
     @Synchronized fun start() {
         if (state.value.status == ReaderModelStatus.Downloading || state.value.status == ReaderModelStatus.Removing) return
         // Snapshot before dispatch. The repository may already point at a new
-        // account by the time an IO thread can acquire the file lock.
+        // account or source by the time an IO thread can acquire the file lock.
+        val sourcePreference = downloadSource()
         val request = download.catalogRequest()
-        if (request == null) {
+        val ownerProfile = request?.tag(RequestOwner::class.java)?.profile ?: download.profiles?.value
+        val needsCatalog = sourcePreference == ReaderModelDownloadSource.Auto ||
+            sourcePreference == ReaderModelDownloadSource.ServerOnly
+        if (needsCatalog && request == null) {
             mutable.value = state.value.copy(status = ReaderModelStatus.Failed, error = ReaderModelError.Catalog)
             return
         }
@@ -139,18 +160,29 @@ internal class ReaderModelInstall(
         val active = scope.launch(Dispatchers.IO) {
             fileLock.withLock {
                 fun publish(next: ReaderModelState) {
-                    download.checkOwner(request)
+                    download.checkOwner(ownerProfile)
                     mutable.update { if (isActive) next else it }
                 }
                 try {
-                    val cached = download.cachedFiles(request, pack, weights)
+                    val cached = when (sourcePreference) {
+                        ReaderModelDownloadSource.Auto ->
+                            download.cachedFiles(request!!, pack, weights, allowNetworkFallback = true)
+                        ReaderModelDownloadSource.ServerOnly ->
+                            download.cachedFiles(request!!, pack, weights, allowNetworkFallback = false)
+                        ReaderModelDownloadSource.ModelScope,
+                        ReaderModelDownloadSource.HuggingFace -> emptySet()
+                    }
                     if (!directory.isDirectory && !directory.mkdirs()) throw ModelFailure(ReaderModelError.Storage)
                     root.listFiles()?.filter { it.isDirectory && it != directory }?.forEach { it.deleteRecursively() }
                     var complete = 0L
                     for (weight in weights) {
                         val file = File(directory, weight.name)
                         if (!verified(file, weight)) {
-                            download.fetch(request, pack, weight, weight.name in cached, file) { source, received ->
+                            download.fetch(
+                                request, pack, weight, weight.name in cached, file,
+                                ownerProfile = ownerProfile,
+                                downloadSource = sourcePreference,
+                            ) { source, received ->
                                 publish(ReaderModelState(ReaderModelStatus.Downloading, complete + received, total, source))
                             }
                             verifiedTimes[file] = file.lastModified()
@@ -168,9 +200,8 @@ internal class ReaderModelInstall(
         // A passive expiry can happen during a blocked read on either client.
         // Cancel only this job, even if its successor has already started.
         val observer = download.profiles?.let { profiles ->
-            val owner = request.tag(RequestOwner::class.java)?.profile
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                profiles.first { it != owner }
+                profiles.first { it != ownerProfile }
                 active.cancel()
             }
         }
@@ -195,6 +226,7 @@ internal class ReaderModelInstall(
         mutable.value = state.value.copy(status = ReaderModelStatus.Removing, source = null)
         job = scope.launch(Dispatchers.IO) {
             fileLock.withLock {
+                onBeforeRemove(pack)
                 verifiedTimes.clear()
                 mutable.value = if (root.deleteRecursively()) {
                     ReaderModelState(ReaderModelStatus.Missing, 0, total)

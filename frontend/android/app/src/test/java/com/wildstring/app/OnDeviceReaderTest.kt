@@ -7,12 +7,19 @@ import com.wildstring.app.data.OnDeviceUnavailable
 import com.wildstring.app.data.OnDeviceUnavailable.Reason
 import com.wildstring.app.data.ReaderModelPack
 import com.wildstring.app.data.ReaderVoice
+import com.wildstring.app.data.readerInferenceThreads
 import com.wildstring.app.data.readerNativeSupported
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -35,7 +42,7 @@ class OnDeviceReaderTest {
         }
 
         override fun synthesize(
-            backbone: String, codec: String, voice: ByteArray, text: String, threads: Int, outputWav: String,
+            backbone: String, codec: String, voice: ByteArray, text: String, threads: Int, outputWav: String, token: Long,
         ): Boolean {
             assertEquals("backbone-ptq.gguf", File(backbone).name)
             assertEquals("zac-keep2.gguf", File(codec).name)
@@ -155,18 +162,130 @@ class OnDeviceReaderTest {
         assertTrue(a.exists() && c.exists())
         assertFalse(b.exists())
         assertEquals(listOf("a", "b", "c"), engine.paragraphs)
-        val cores = Runtime.getRuntime().availableProcessors()
-        assertEquals(listOf(cores, cores, maxOf(1, cores / 2)), engine.threadsUsed)
+        val expectedUnlocked = readerInferenceThreads(false)
+        val expectedLocked = readerInferenceThreads(true)
+        assertEquals(listOf(expectedUnlocked, expectedUnlocked, expectedLocked), engine.threadsUsed)
+    }
+
+    @Test fun bigLittlePrefersPerformanceCoresAndHalvesWhenLocked() {
+        val snapdragon = listOf(3_300_000L, 3_000_000L, 3_000_000L, 3_000_000L, 2_000_000L, 2_000_000L, 2_000_000L, 2_000_000L)
+        assertEquals(4, readerInferenceThreads(false, { snapdragon }, { 8 }))
+        assertEquals(2, readerInferenceThreads(true, { snapdragon }, { 8 }))
+        val allBig = List(10) { 3_200_000L }
+        assertEquals(6, readerInferenceThreads(false, { allBig }, { 10 }))
+        assertEquals(3, readerInferenceThreads(true, { allBig }, { 10 }))
+        val singleBig = listOf(3_400_000L, 1_800_000L, 1_800_000L)
+        assertEquals(2, readerInferenceThreads(false, { singleBig }, { 3 }))
+        assertEquals(1, readerInferenceThreads(true, { singleBig }, { 3 }))
+        assertEquals(4, readerInferenceThreads(false, { emptyList() }, { 8 }))
+        assertEquals(2, readerInferenceThreads(true, { emptyList() }, { 8 }))
+    }
+
+    @Test fun cancellingSpeechAndTranslationNotifiesNativeAndCleansTempFiles() = runBlocking {
+        val speechStarted = CountDownLatch(1)
+        val speechCancelled = CountDownLatch(1)
+        val speechToken = AtomicLong(-1L)
+        val speechEngine = object : OnDeviceSpeechEngine {
+            override fun synthesize(
+                backbone: String, codec: String, voice: ByteArray, text: String, threads: Int, outputWav: String, token: Long,
+            ): Boolean {
+                speechToken.set(token)
+                File(outputWav).writeText("partial")
+                speechStarted.countDown()
+                assertTrue(speechCancelled.await(5, TimeUnit.SECONDS))
+                return false
+            }
+
+            override fun cancelSpeech(token: Long) {
+                assertEquals(speechToken.get(), token)
+                speechCancelled.countDown()
+            }
+        }
+        val mtStarted = CountDownLatch(1)
+        val mtCancelled = CountDownLatch(1)
+        val mtToken = AtomicLong(-1L)
+        val mtEngine = object : OnDeviceTranslationEngine {
+            override fun translate(model: String, text: String, target: String, threads: Int, token: Long): String {
+                mtToken.set(token)
+                mtStarted.countDown()
+                assertTrue(mtCancelled.await(5, TimeUnit.SECONDS))
+                return ""
+            }
+
+            override fun cancelTranslation(token: Long) {
+                assertEquals(mtToken.get(), token)
+                mtCancelled.countDown()
+            }
+        }
+        val reader = OnDeviceReader(
+            temporary.root, { temporary.root }, { true }, { false }, { ByteArray(896) },
+            speechEngine = { speechEngine }, translationEngine = { mtEngine }, idleReleaseMs = 0L,
+        )
+        var speechError: Throwable? = null
+        val speechJob = launch(kotlinx.coroutines.Dispatchers.Default) {
+            speechError = runCatching { reader.speech("long", ReaderVoice.Warm) }.exceptionOrNull()
+        }
+        assertTrue(speechStarted.await(5, TimeUnit.SECONDS))
+        speechJob.cancel()
+        speechJob.join()
+        assertTrue(speechError is CancellationException)
+        assertEquals(0L, speechCancelled.count)
+        assertFalse(temporary.root.walk().any { it.isFile })
+
+        var mtError: Throwable? = null
+        val mtJob = launch(kotlinx.coroutines.Dispatchers.Default) {
+            mtError = runCatching { reader.translate("long", "en") }.exceptionOrNull()
+        }
+        assertTrue(mtStarted.await(5, TimeUnit.SECONDS))
+        mtJob.cancel()
+        mtJob.join()
+        assertTrue(mtError is CancellationException)
+        assertEquals(0L, mtCancelled.count)
+    }
+
+    @Test fun idleReleaseFiresAfterDelayAndResetsOnSubsequentUse() = runBlocking {
+        val releases = AtomicInteger(0)
+        val released = CountDownLatch(1)
+        val engine = object : OnDeviceSpeechEngine {
+            override fun synthesize(
+                backbone: String, codec: String, voice: ByteArray, text: String, threads: Int, outputWav: String, token: Long,
+            ): Boolean {
+                File(outputWav).writeBytes(
+                    ("524946462600000057415645666d74201000000001000100401f0000803e000002001000" +
+                        "64617461020000000000").hexToByteArray(),
+                )
+                return true
+            }
+
+            override fun releaseSpeech() {
+                releases.incrementAndGet()
+                released.countDown()
+            }
+        }
+        val reader = OnDeviceReader(
+            temporary.root, { temporary.root }, { true }, { false }, { ByteArray(896) },
+            speechEngine = { engine }, idleReleaseMs = 150L,
+        )
+        reader.speech("one", ReaderVoice.Warm)
+        Thread.sleep(70)
+        assertEquals(0, releases.get())
+        reader.speech("two", ReaderVoice.Warm)
+        Thread.sleep(70)
+        assertEquals(0, releases.get())
+        assertTrue(released.await(2, TimeUnit.SECONDS))
+        assertEquals(1, releases.get())
     }
 
     @Test fun translationReusesOnlyMatchingTargetAndModelRevisionAndRejectsEmptyResults() = runBlocking {
         var revision = "revision-one"
         var calls = 0
-        val engine = OnDeviceTranslationEngine { model, text, target, _ ->
-            assertEquals("Hy-MT3-1.8B-Q4_K_M.gguf", File(model).name)
-            assertEquals(revision, File(model).parentFile!!.name)
-            calls++
-            if (text == "empty") "  " else "$target $calls"
+        val engine = object : OnDeviceTranslationEngine {
+            override fun translate(model: String, text: String, target: String, threads: Int, token: Long): String {
+                assertEquals("Hy-MT3-1.8B-Q4_K_M.gguf", File(model).name)
+                assertEquals(revision, File(model).parentFile!!.name)
+                calls++
+                return if (text == "empty") "  " else "$target $calls"
+            }
         }
         val reader = OnDeviceReader(temporary.root, { pack ->
             assertEquals(ReaderModelPack.Translation, pack)
